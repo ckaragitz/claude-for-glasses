@@ -16,7 +16,7 @@ enum GlassesScreens {
     case .listening: listening(s, act)
     case .chat: chat(s, act)
     case .agents: agents(s, act)
-    case .run(let id): s.run(id).map { run($0, act) } ?? agents(s, act)
+    case .run(let id): s.run(id).map { run($0, act, tick: s.tick) } ?? agents(s, act)
     case .approval(let id): s.run(id).map { approval($0, act) } ?? agents(s, act)
     }
   }
@@ -35,6 +35,24 @@ enum GlassesScreens {
       Text(label, style: .meta, color: .secondary).flexGrow(1)
       if let trailing { Text(trailing, style: .meta, color: .secondary) }
     }
+  }
+
+  /// "Thinking" → "Thinking·", "Thinking··", "Thinking···" while busy.
+  static func busy(_ label: String, _ on: Bool, _ tick: Int) -> String {
+    on ? label + String(repeating: "·", count: tick % 4) : label
+  }
+
+  /// A little level meter that moves while listening. Plain dots, so it
+  /// reads on any font the glasses use.
+  static func meter(_ tick: Int, heard: Int) -> String {
+    let gain: Double = heard > 0 ? 1 : 0.5
+    var parts: [String] = []
+    for i in 0..<11 {
+      let phase: Double = Double(i) * 0.8 + Double(tick) * 1.3 + Double(heard) * 0.7
+      let level: Double = abs(sin(phase)) * gain
+      parts.append(level > 0.55 ? "●" : (level > 0.25 ? "•" : "·"))
+    }
+    return parts.joined(separator: " ")
   }
 
   static func icon(_ i: StepIcon) -> IconName {
@@ -133,7 +151,7 @@ enum GlassesScreens {
   static func listening(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
     let said = s.partialTranscript.isEmpty ? "Listening…" : "“\(s.partialTranscript)”"
     return FlexBox(direction: .column, spacing: 18, padding: EdgeInsets(all: 24)) {
-      header("Listening", trailing: "on-device")
+      header(busy("Listening", true, s.tick), trailing: "on-device")
       if s.listenIntent == .look, let photo = s.photo {
         FlexBox(direction: .row, spacing: 16, crossAlignment: .center) {
           Image(image: photo, sizePreset: .fill, cornerRadius: .medium).flexGrow(1)
@@ -146,6 +164,7 @@ enum GlassesScreens {
         Text(s.listenIntent.prompt, style: .meta, color: .secondary)
         Text(said, style: .heading)
       }
+      Text(meter(s.tick, heard: s.partialTranscript.count), style: .heading, color: .secondary)
       ButtonGroup(alignment: .start) {
         Button(label: "Cancel", style: .outline, iconName: .x) { Task { @MainActor in act.show(.home) } }
       }
@@ -155,14 +174,16 @@ enum GlassesScreens {
   @MainActor
   static func chat(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
     let feed = s.chat
-    let pages = paginate(parseMarkdown(feed.text))
+    // A blinking cursor while Claude is still writing.
+    let writing = feed.phase == .writing && !feed.done
+    let pages = paginate(parseMarkdown(feed.text + (writing && s.tick % 2 == 0 ? " ▍" : "")))
     let page = min(s.page, max(pages.count - 1, 0))
     let counter = pages.count > 1 ? "\(page + 1)/\(pages.count)" : (s.demo ? "DEMO" : nil)
     let step = feed.steps.last { $0.status == .running } ?? feed.steps.last
     let sources = feed.sources.prefix(3).map(\.domain).joined(separator: " · ")
 
     return FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
-      header(feed.phaseLabel, trailing: counter)
+      header(busy(feed.phaseLabel, feed.isBusy, s.tick), trailing: counter)
       if let prompt = s.prompt, page == 0 {
         Text("“\(tail(prompt, 70))”", style: .meta, color: .secondary)
       }
@@ -239,18 +260,18 @@ enum GlassesScreens {
   }
 
   @MainActor
-  static func run(_ r: RunSummary, _ act: GlassesActions) -> FlexBox {
+  static func run(_ r: RunSummary, _ act: GlassesActions, tick: Int = 0) -> FlexBox {
     let feed = r.feed
     let steps = feed.steps.suffix(feed.text.isEmpty ? 3 : 1)
     let report = paginate(parseMarkdown(feed.text), budget: 260).first ?? []
     return FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
-      header(feed.phaseLabel, trailing: feed.elapsedMs.map { "\($0 / 1000)s" }, image: clawd)
+      header(busy(feed.phaseLabel, feed.isBusy, tick), trailing: feed.elapsedMs.map { "\($0 / 1000)s" }, image: clawd)
       Text(r.title, style: .heading)
       for st in steps {
         FlexBox(direction: .row, spacing: 10, crossAlignment: .center) {
           Icon(name: st.status == .done ? .checkmarkCircle : st.status == .failed ? .x : icon(st.icon),
                style: st.status == .running ? .outline : .filled)
-          Text(st.label, style: .body)
+          Text(st.status == .running ? busy(st.label, true, tick) : st.label, style: .body)
           if let d = st.detail { Text(d, style: .meta, color: .secondary).flexShrink(1) }
         }
       }

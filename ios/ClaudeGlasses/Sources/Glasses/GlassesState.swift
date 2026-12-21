@@ -53,6 +53,8 @@ struct GlassesSnapshot: Sendable {
   var runs: [RunSummary]
   var visionEnabled: Bool
   var demo: Bool
+  /// Animation frame, advanced only while something is in progress.
+  var tick: Int = 0
 
   func run(_ id: String) -> RunSummary? { runs.first { $0.id == id } }
 }

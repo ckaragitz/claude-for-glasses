@@ -11,9 +11,9 @@ func feed(_ evs: [HudEvent], until stop: (HudEvent) -> Bool = { _ in false }) ->
   var f = Feed(); for e in evs { f.apply(e); if stop(e) { break } }; return f
 }
 func snap(_ screen: GlassesScreen, intent: ListenIntent = .ask, partial: String = "", prompt: String? = nil, chat: Feed = Feed(),
-          page: Int = 0, runs: [RunSummary] = [], photo: UIImage? = nil) -> GlassesSnapshot {
+          page: Int = 0, runs: [RunSummary] = [], photo: UIImage? = nil, tick: Int = 2) -> GlassesSnapshot {
   GlassesSnapshot(screen: screen, listenIntent: intent, partialTranscript: partial, prompt: prompt, photo: photo, chat: chat,
-                  page: page, runs: runs, visionEnabled: true, demo: false)
+                  page: page, runs: runs, visionEnabled: true, demo: false, tick: tick)
 }
 var scenes: [(String, String)] = []
 @MainActor func write(_ name: String, _ caption: String, _ s: GlassesSnapshot) {
@@ -34,6 +34,7 @@ write("01-home", "Home", snap(.home))
 write("02-listening", "Listening (on-device speech)", snap(.listening, partial: "what's the weather this afternoon"))
 write("03-thinking", "Thinking, live summary", snap(.chat, prompt: "What's the weather this afternoon?", chat: feed(weather) { if case .thinking(let t) = $0 { return t.contains("key numbers") }; return false }))
 write("04-searching", "Searching the web", snap(.chat, prompt: "What's the weather this afternoon?", chat: feed(weather) { if case .step(_, .start, _, _, _) = $0 { return true }; return false }))
+write("04b-writing", "Streaming, with cursor", snap(.chat, prompt: "What's the weather this afternoon?", chat: feed(weather) { if case .text(let t) = $0 { return t.hasPrefix("71") }; return false }))
 write("05-answer", "Answer with key fact", snap(.chat, prompt: "What's the weather this afternoon?", chat: feed(weather)))
 write("06-code", "Code answer", snap(.chat, prompt: "A shell command to find big files", chat: feed(code)))
 var long = Feed(); long.apply(.phase(.done, "Done")); long.apply(.text(longText)); long.apply(.done(stopReason: "end_turn", elapsedMs: 4200))

@@ -35,6 +35,7 @@ struct SettingsView: View {
           if model.glassesStatus == .needsRegistration {
             Button("Connect glasses") { Task { await model.glasses.register() } }
           }
+          Toggle("Intro and celebration animations", isOn: $model.settings.glassesAnimations)
           Toggle("Use simulated glasses", isOn: $model.settings.simulatedGlasses)
           if model.settings.simulatedGlasses {
             SimulatedGlassesPreview(controller: model.glasses)

@@ -16,6 +16,23 @@ struct AppSettings: Codable, Equatable {
   var deleteAgentSessions = true
   /// Use Meta's simulated glasses instead of real hardware.
   var simulatedGlasses = false
+  /// Full-screen intro and celebration animations on the glasses.
+  var glassesAnimations = true
+
+  init() {}
+
+  // Missing keys keep their defaults, so adding a setting never resets the others.
+  init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    let d = AppSettings()
+    lookEnabled = try c.decodeIfPresent(Bool.self, forKey: .lookEnabled) ?? d.lookEnabled
+    chatWebSearch = try c.decodeIfPresent(Bool.self, forKey: .chatWebSearch) ?? d.chatWebSearch
+    agentWebAccess = try c.decodeIfPresent(Bool.self, forKey: .agentWebAccess) ?? d.agentWebAccess
+    autoApprove = try c.decodeIfPresent(Bool.self, forKey: .autoApprove) ?? d.autoApprove
+    deleteAgentSessions = try c.decodeIfPresent(Bool.self, forKey: .deleteAgentSessions) ?? d.deleteAgentSessions
+    simulatedGlasses = try c.decodeIfPresent(Bool.self, forKey: .simulatedGlasses) ?? d.simulatedGlasses
+    glassesAnimations = try c.decodeIfPresent(Bool.self, forKey: .glassesAnimations) ?? d.glassesAnimations
+  }
 }
 
 struct ChatTurn: Identifiable {
@@ -71,6 +88,16 @@ final class AppModel {
   private(set) var page = 0 { didSet { scheduleRender() } }
   private(set) var turns: [ChatTurn] = []
   private(set) var runs: [RunModel] = []
+
+  // Moments the phone UI animates on (each bump triggers its animation once).
+  private(set) var answerLanded = 0
+  private(set) var celebrations = 0
+  private(set) var approvalsRaised = 0
+
+  /// Animation frame for the glasses, advanced only while something is in progress.
+  private(set) var tick = 0
+  private var ticker: Task<Void, Never>?
+  private var introPlayed = false
 
   private var chatEngine: any ChatAnswering = DemoChat()
   private var agentEngine: any AgentStarting = DemoAgents()
@@ -130,9 +157,22 @@ final class AppModel {
 
   private func wireGlasses() {
     glasses.onStatus = { [weak self] s in self?.glassesStatus = s }
-    glasses.onDisplayReady = { [weak self] in self?.renderNow() }
+    glasses.onDisplayReady = { [weak self] in
+      guard let self else { return }
+      self.renderNow()
+      if !self.introPlayed {
+        self.introPlayed = true
+        self.playMoment(.intro)
+      }
+    }
     glasses.onTranscript = { [weak self] text, isFinal in self?.heard(text, isFinal: isFinal) }
-    glasses.onVoiceLaunch = { [weak self] in self?.listen(.ask) }
+    glasses.onVoiceLaunch = { [weak self] in
+      guard let self else { return }
+      Task { @MainActor in
+        if self.settings.glassesAnimations { await self.glasses.play(.intro) }
+        self.listen(.ask)
+      }
+    }
     glasses.onInput = { [weak self] input in self?.handle(input) }
     glasses.start()
     if settings.simulatedGlasses { glasses.useSimulatedGlasses() }
@@ -164,7 +204,7 @@ final class AppModel {
     GlassesSnapshot(
       screen: screen, listenIntent: listenIntent, partialTranscript: partial, prompt: prompt, photo: photo,
       chat: chat, page: page, runs: runs.map { RunSummary(id: $0.id, title: $0.title, feed: $0.feed) },
-      visionEnabled: settings.lookEnabled, demo: isDemo)
+      visionEnabled: settings.lookEnabled, demo: isDemo, tick: tick)
   }
 
   func scheduleRender() {
@@ -178,6 +218,40 @@ final class AppModel {
 
   private func renderNow() {
     glasses.show(snapshot, actions)
+    updateTicker()
+  }
+
+  private var somethingMoving: Bool {
+    switch screen {
+    case .listening: true
+    case .chat: chat.isBusy
+    case .run(let id): runs.first { $0.id == id }?.feed.isBusy ?? false
+    default: false
+    }
+  }
+
+  /// Runs a slow animation clock (about 2 frames a second over Bluetooth) only while busy.
+  private func updateTicker() {
+    if somethingMoving, ticker == nil {
+      ticker = Task { @MainActor [weak self] in
+        while !Task.isCancelled {
+          try? await Task.sleep(for: .milliseconds(450))
+          guard let self, self.somethingMoving else { break }
+          self.tick &+= 1
+          self.scheduleRender()
+        }
+        self?.ticker = nil
+      }
+    }
+  }
+
+  private func playMoment(_ clip: GlassesController.Clip) {
+    guard settings.glassesAnimations else { return }
+    Task { await glasses.play(clip) }
+  }
+
+  private static func haptic(_ kind: UINotificationFeedbackGenerator.FeedbackType) {
+    UINotificationFeedbackGenerator().notificationOccurred(kind)
   }
 
   // MARK: Navigation
@@ -270,7 +344,13 @@ final class AppModel {
     chatTask = Task { @MainActor [weak self] in
       for await e in engine.ask(text, photo: jpeg) {
         guard let self, !Task.isCancelled else { return }
+        let wasEmpty = self.chat.text.isEmpty
         self.chat.apply(e)
+        if case .text = e, wasEmpty { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
+        if case .done = e {
+          self.answerLanded += 1
+          Self.haptic(.success)
+        }
       }
     }
   }
@@ -356,9 +436,21 @@ final class AppModel {
         if case .approval = e, self.screen != .listening {
           // An agent needs an OK: bring the card up right away.
           self.screen = .approval(model.id)
-          UINotificationFeedbackGenerator().notificationOccurred(.warning)
+          self.approvalsRaised += 1
+          Self.haptic(.warning)
         }
-        if case .done = e, self.screen == .approval(model.id) { self.screen = .run(model.id) }
+        if case .done(let reason, _) = e {
+          if self.screen == .approval(model.id) { self.screen = .run(model.id) }
+          if reason == "end_turn" {
+            self.celebrations += 1
+            Self.haptic(.success)
+            // Celebrate on the glasses unless the wearer is in the middle of something.
+            if self.screen != .listening, !self.chat.isBusy {
+              self.playMoment(.done)
+              self.screen = .run(model.id)
+            }
+          }
+        }
         self.scheduleRender()
       }
     }

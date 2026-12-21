@@ -9,6 +9,7 @@ struct HomeView: View {
   @State private var showSettings = false
   @State private var pickedPhoto: PhotosPickerItem?
   @FocusState private var typing: Bool
+  @State private var sent = 0
 
   private let suggestions = [
     "What's the weather this afternoon?",
@@ -23,7 +24,8 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 22) {
           topBar
           if model.isDemo { demoBanner }
-          HudMirror(snap: model.snapshot, act: model.actions)
+          HudMirror(snap: model.snapshot, act: model.actions, flash: model.answerLanded)
+            .padding(.vertical, 6)
           composer
           if model.chat.done && !model.chat.text.isEmpty { answerActions }
           agentsSection
@@ -33,7 +35,10 @@ struct HomeView: View {
         .padding(.bottom, 40)
       }
       .scrollDismissesKeyboard(.interactively)
-      .background(Theme.background.ignoresSafeArea())
+      .background(AmbientBackdrop(energy: energy))
+      .overlay { Celebration(trigger: model.celebrations).ignoresSafeArea() }
+      .animation(.spring(duration: 0.5, bounce: 0.2), value: model.runs.map(\.id))
+      .animation(.spring(duration: 0.4), value: model.turns.count)
       .sheet(isPresented: $showSettings) { SettingsView() }
       .onChange(of: pickedPhoto) { _, item in
         guard let item else { return }
@@ -48,12 +53,25 @@ struct HomeView: View {
     }
   }
 
+  /// How much is going on, for the backdrop.
+  private var energy: Double {
+    if model.runs.contains(where: { $0.feed.approval != nil }) { return 1 }
+    if model.chat.isBusy || model.screen == .listening { return 0.8 }
+    return model.runs.contains { $0.feed.isBusy } ? 0.5 : 0.1
+  }
+
   private var topBar: some View {
     HStack(spacing: 10) {
       StarburstView(active: model.chat.isBusy || model.runs.contains { $0.feed.isBusy }, size: 26)
       SwiftUI.Text("Claude").font(Theme.title(26))
       Spacer()
-      Pill(text: model.glassesStatus.label, dot: statusColor)
+      HStack(spacing: 6) {
+        PulsingDot(color: statusColor, pulsing: model.glassesStatus == .connected)
+        SwiftUI.Text(model.glassesStatus.label).font(.caption.weight(.semibold))
+      }
+      .foregroundStyle(Theme.secondary)
+      .padding(.horizontal, 10).padding(.vertical, 5)
+      .background(.ultraThinMaterial, in: Capsule())
       Button { showSettings = true } label: {
         SwiftUI.Image(systemName: "gearshape.fill").font(.title3).foregroundStyle(Theme.secondary)
       }
@@ -103,19 +121,21 @@ struct HomeView: View {
         if draft.isEmpty {
           Button { model.listen(.ask) } label: {
             SwiftUI.Image(systemName: "eyeglasses").font(.title3.weight(.semibold))
+              .symbolEffect(.pulse, isActive: model.screen == .listening)
               .foregroundStyle(.black).padding(9).background(Theme.accent, in: Circle())
           }
           .accessibilityLabel("Talk on the glasses")
         } else {
           Button(action: send) {
             SwiftUI.Image(systemName: "arrow.up").font(.title3.weight(.bold))
+              .symbolEffect(.bounce, value: sent)
               .foregroundStyle(.black).padding(9).background(Theme.accent, in: Circle())
           }
           .accessibilityLabel("Send")
         }
       }
       .padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 6)
-      .background(Theme.surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+      .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
       .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Theme.hairline))
 
       if model.prompt == nil {
@@ -153,6 +173,7 @@ struct HomeView: View {
   }
 
   private func send() {
+    sent += 1
     let text = draft
     draft = ""
     typing = false
@@ -186,6 +207,8 @@ struct HomeView: View {
       }
       ForEach(model.runs) { run in
         RunCard(run: run)
+          .transition(.asymmetric(insertion: .scale(scale: 0.92).combined(with: .opacity).combined(with: .offset(y: 20)),
+                                  removal: .opacity.combined(with: .scale(scale: 0.95))))
       }
     }
   }
@@ -242,8 +265,12 @@ struct RunCard: View {
           SwiftUI.Image(systemName: "ellipsis.circle").font(.title3).foregroundStyle(Theme.secondary)
         }
       }
-      ForEach(run.feed.steps.suffix(4)) { StepRow(step: $0) }
-      if !run.feed.text.isEmpty { MarkdownText(text: run.feed.text, size: 15) }
+      ForEach(run.feed.steps.suffix(4)) {
+        StepRow(step: $0).transition(.move(edge: .bottom).combined(with: .opacity))
+      }
+      if !run.feed.text.isEmpty {
+        StreamingText(text: run.feed.text, writing: run.feed.phase == .writing && !run.feed.done, size: 15)
+      }
       if let note = run.feed.note { SwiftUI.Text(note).font(.caption).foregroundStyle(Theme.secondary) }
       if let error = run.feed.error { SwiftUI.Text(error).font(.caption).foregroundStyle(.red) }
       if let a = run.feed.approval {
@@ -261,6 +288,8 @@ struct RunCard: View {
         }
         .padding(12)
         .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12))
+        .transition(.asymmetric(insertion: .scale(scale: 0.85, anchor: .top).combined(with: .opacity),
+                                removal: .scale(scale: 0.9).combined(with: .opacity)))
       }
       if run.feed.done {
         HStack {
@@ -271,9 +300,12 @@ struct RunCard: View {
       }
     }
     .padding(14)
-    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-      .strokeBorder(run.feed.approval != nil ? Theme.accent : Theme.hairline))
+    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.hairline))
+    .attentionPulse(run.feed.approval != nil)
+    .animation(.spring(duration: 0.45, bounce: 0.3), value: run.feed.approval?.id)
+    .animation(.spring(duration: 0.4), value: run.feed.steps.count)
+    .animation(.easeInOut, value: run.feed.done)
   }
 
   private func followUp() {

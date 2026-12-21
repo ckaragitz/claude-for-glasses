@@ -12,59 +12,96 @@ enum Theme {
   static func title(_ size: CGFloat = 28) -> Font { .system(size: size, weight: .semibold, design: .serif) }
 }
 
-/// Clawd, the pixel crab, with a little life in him.
+/// Clawd, the pixel crab. His poses are stepped at a low frame rate on purpose, like a sprite.
 struct ClawdView: View {
   enum Mood { case idle, working, asking, happy, sleepy }
   var mood: Mood = .idle
   var size: CGFloat = 56
-  @State private var up = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
-    SwiftUI.Image("clawd")
-      .resizable()
-      .interpolation(.none)
-      .aspectRatio(contentMode: .fit)
-      .frame(width: size, height: size)
-      .offset(y: up ? -size * 0.06 : 0)
-      .rotationEffect(.degrees(mood == .asking ? (up ? -6 : 6) : 0))
-      .opacity(mood == .sleepy ? 0.55 : 1)
-      .animation(animation, value: up)
-      .onAppear { up = true }
-      .accessibilityLabel("Clawd")
+    TimelineView(.animation(minimumInterval: 1.0 / 12, paused: reduceMotion)) { ctx in
+      let p = Pose.at(ctx.date.timeIntervalSinceReferenceDate, mood)
+      SwiftUI.Image("clawd")
+        .resizable()
+        .interpolation(.none)
+        .aspectRatio(contentMode: .fit)
+        .frame(width: size, height: size)
+        .scaleEffect(x: p.sx, y: p.sy, anchor: .bottom)
+        .rotationEffect(.degrees(p.r), anchor: .bottom)
+        .offset(x: p.x * size, y: p.y * size)
+        .opacity(mood == .sleepy ? 0.6 : 1)
+        .overlay(alignment: .topTrailing) {
+          if mood == .sleepy { Zzz(t: ctx.date.timeIntervalSinceReferenceDate, size: size) }
+        }
+    }
+    .accessibilityLabel("Clawd")
   }
 
-  private var animation: Animation? {
-    switch mood {
-    case .idle: .easeInOut(duration: 1.4).repeatForever()
-    case .working: .easeInOut(duration: 0.28).repeatForever()
-    case .asking: .easeInOut(duration: 0.5).repeatForever()
-    case .happy: .spring(duration: 0.4, bounce: 0.6).repeatForever()
-    case .sleepy: .easeInOut(duration: 2.6).repeatForever()
+  struct Pose {
+    var x = 0.0, y = 0.0, r = 0.0, sx = 1.0, sy = 1.0
+
+    /// Snap a value to a few levels so motion reads as pixel steps.
+    static func steps(_ v: Double, _ n: Double) -> Double { (v * n).rounded() / n }
+
+    static func at(_ t: Double, _ mood: Mood) -> Pose {
+      switch mood {
+      case .idle:
+        return Pose(y: -0.04 * steps((sin(t * 2.2) + 1) / 2, 2))
+      case .working:
+        // Scuttle side to side with little steps.
+        let beat = Int(t * 8) % 4
+        return Pose(x: [-0.06, 0, 0.06, 0][beat], y: beat % 2 == 0 ? -0.03 : 0)
+      case .asking:
+        return Pose(r: [-9, 0, 9, 0][Int(t * 3) % 4])
+      case .happy:
+        let phase = (t * 1.5).truncatingRemainder(dividingBy: 1)
+        let landing = phase < 0.1
+        return Pose(y: -0.28 * steps(sin(phase * .pi), 5), sx: landing ? 1.12 : 1, sy: landing ? 0.86 : 1)
+      case .sleepy:
+        return Pose(y: 0.03 * steps((sin(t * 0.9) + 1) / 2, 2))
+      }
     }
   }
 }
 
-/// The Claude starburst; it turns while Claude is working.
+/// Little z's drifting up from a sleepy Clawd.
+struct Zzz: View {
+  var t: Double
+  var size: CGFloat
+  var body: some View {
+    ZStack {
+      ForEach(0..<3, id: \.self) { i in
+        let phase = (t * 0.5 + Double(i) / 3).truncatingRemainder(dividingBy: 1)
+        SwiftUI.Text("z")
+          .font(.system(size: size * (0.18 + 0.1 * phase), weight: .heavy, design: .rounded))
+          .foregroundStyle(Theme.accent.opacity(1 - phase))
+          .offset(x: size * 0.25 * phase, y: -size * 0.5 * phase)
+      }
+    }
+    .offset(x: size * 0.1, y: -size * 0.05)
+  }
+}
+
+/// The Claude starburst. While Claude works it turns, breathes and glows.
 struct StarburstView: View {
   var active = false
   var size: CGFloat = 22
-  @State private var turn = 0.0
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
-    SwiftUI.Image("starburst")
-      .resizable()
-      .aspectRatio(contentMode: .fit)
-      .frame(width: size, height: size)
-      .rotationEffect(.degrees(turn))
-      .scaleEffect(active ? 1.0 : 0.92)
-      .onChange(of: active, initial: true) { _, on in
-        if on {
-          withAnimation(.linear(duration: 6).repeatForever(autoreverses: false)) { turn = 360 }
-        } else {
-          withAnimation(.easeOut(duration: 0.4)) { turn = 0 }
-        }
-      }
-      .accessibilityHidden(true)
+    TimelineView(.animation(paused: !active || reduceMotion)) { ctx in
+      let t = ctx.date.timeIntervalSinceReferenceDate
+      SwiftUI.Image("starburst")
+        .resizable()
+        .aspectRatio(contentMode: .fit)
+        .frame(width: size, height: size)
+        .rotationEffect(.degrees(active ? (t * 75).truncatingRemainder(dividingBy: 360) : 0))
+        .scaleEffect(active ? 1 + 0.07 * sin(t * 3.2) : 0.94)
+        .shadow(color: Theme.accent.opacity(active ? 0.75 : 0), radius: active ? size * 0.35 : 0)
+    }
+    .animation(.easeOut(duration: 0.4), value: active)
+    .accessibilityHidden(true)
   }
 }
 

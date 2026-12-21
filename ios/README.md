@@ -69,6 +69,23 @@ The glasses and the Meta AI app are Meta software, and this app can't change wha
 they do on their own. Review the Meta AI app's privacy settings. If you want Claude
 over Meta AI, use "Hey Meta, open Claude" and keep using Claude from there.
 
+## Motion
+
+On the glasses:
+- A 2-second intro plays when the glasses connect or when you open Claude by voice. A short "agent finished" moment plays when an agent completes. Both are full-screen MP4s in `Resources/Clips/`, made from the real brand assets. You can turn them off in Settings → Glasses.
+- While you're on a screen, it animates live: a dot meter while listening, dots after "Thinking" and "Answering", a blinking cursor while the answer streams, and a progress ellipsis on the running agent step.
+- If a clip can't play, the app goes straight back to the normal screen.
+
+On the iPhone:
+- Clawd is a sprite with moods: idle bob, working scuttle, asking tilt, happy hop, sleepy Zzz.
+- The starburst spins and breathes while Claude works.
+- The glasses mirror shows a live glow ring colored by phase, with a flash when an answer lands.
+- Thinking text shimmers, answers stream with a cursor, and a starburst confetti burst plays when an agent finishes.
+- The backdrop drifts, approvals pulse, and there are haptics for the first word, the answer, approvals and finished agents.
+- Everything respects Reduce Motion.
+
+Regenerate the clips with `CHROMIUM_PATH=/opt/pw-browsers/chromium node ios/ClaudeGlasses/Clips/make-clips.mjs`. This needs ffmpeg and `npm install` in `glasses-app/`.
+
 ## Develop
 
 ```bash

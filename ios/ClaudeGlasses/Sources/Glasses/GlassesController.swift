@@ -262,7 +262,7 @@ final class GlassesController {
 
   func render(_ view: FlexBox) {
     pendingView = view
-    guard !sending, displayReady else { return }
+    guard !sending, !playingClip, displayReady else { return }
     sending = true
     Task { [weak self] in
       while let self, let next = self.pendingView {
@@ -272,6 +272,49 @@ final class GlassesController {
       }
       self?.sending = false
     }
+  }
+
+  // MARK: Full-screen moments
+
+  enum Clip: String { case intro, done }
+  private var playingClip = false
+  private var clipEnded: CheckedContinuation<Void, Never>?
+
+  /// Plays a short full-screen animation (bundled MP4; black is see-through), then lets the
+  /// latest screen draw again. If the glasses can't play it, nothing is shown and the UI just continues.
+  func play(_ clip: Clip) async {
+    guard displayReady, !playingClip, let d = display,
+          let url = Bundle.main.url(forResource: clip.rawValue, withExtension: "mp4") else { return }
+    playingClip = true
+    d.onPlaybackEvent = { [weak self] event in
+      switch event.type {
+      case .ended, .stopped, .error: Task { @MainActor in self?.finishClip() }
+      default: break
+      }
+    }
+    do {
+      try await d.send(VideoPlayer(provider: .uri(url.absoluteString), codec: .mp4) { [weak self] _ in
+        Task { @MainActor in self?.finishClip() }
+      })
+      // Never hold the UI hostage: give up after a few seconds whatever the player says.
+      Task { [weak self] in
+        try? await Task.sleep(for: .seconds(4))
+        self?.finishClip()
+      }
+      await withCheckedContinuation { clipEnded = $0 }
+    } catch {
+      clipEnded = nil
+    }
+    d.onPlaybackEvent = nil
+    playingClip = false
+    if let next = pendingView { render(next) }
+  }
+
+  private func finishClip() {
+    guard let c = clipEnded else { return }
+    clipEnded = nil
+    Task { await display?.sendVideoStop() }
+    c.resume()
   }
 
   // MARK: Speech

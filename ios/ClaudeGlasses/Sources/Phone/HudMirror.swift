@@ -6,28 +6,41 @@ import SwiftUI
 struct HudMirror: View {
   var snap: GlassesSnapshot
   var act: GlassesActions
+  /// Bumped when an answer lands, to flash the ring.
+  var flash: Int = 0
+  @State private var voiceEnergy = 0.0
 
   var body: some View {
     ZStack(alignment: .topLeading) {
       RoundedRectangle(cornerRadius: 28, style: .continuous)
         .fill(LinearGradient(colors: [Color(white: 0.09), .black], startPoint: .top, endPoint: .bottom))
-      RoundedRectangle(cornerRadius: 28, style: .continuous)
-        .strokeBorder(LinearGradient(colors: [Theme.accent.opacity(glow), Theme.hairline], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
       content
         .padding(22)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .id(screenKey)
+        .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.97)).combined(with: .offset(y: 8)),
+                                removal: .opacity))
     }
     .aspectRatio(1, contentMode: .fit)
-    .shadow(color: Theme.accent.opacity(glow * 0.35), radius: 30)
-    .animation(.easeInOut(duration: 0.25), value: snap.screen)
+    .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+    .phaseGlow(glow, flash: flash)
+    .animation(.spring(duration: 0.45, bounce: 0.15), value: screenKey)
+    .onChange(of: snap.partialTranscript) {
+      // Each new word from the microphone kicks the waveform.
+      voiceEnergy = 1
+      withAnimation(.easeOut(duration: 0.9)) { voiceEnergy = 0.25 }
+    }
   }
 
-  private var glow: Double {
+  private var screenKey: String { String(describing: snap.screen) }
+
+  private var glow: GlowStyle {
     switch snap.screen {
-    case .chat: snap.chat.isBusy ? 0.9 : 0.35
-    case .listening: 0.9
-    case .approval: 1
-    default: 0.25
+    case .listening: .listening
+    case .approval: .asking
+    case .chat: .for(snap.chat)
+    case .run(let id): snap.run(id).map { .for($0.feed) } ?? .idle
+    default: .idle
     }
   }
 
@@ -85,7 +98,7 @@ struct HudMirror: View {
         }
       }
       Spacer(minLength: 0)
-      Waveform().frame(height: 26)
+      Waveform(level: max(voiceEnergy, snap.partialTranscript.isEmpty ? 0.3 : 0.45)).frame(height: 30)
     }
   }
 
@@ -107,12 +120,15 @@ struct HudMirror: View {
             }
             if !feed.thinking.isEmpty {
               SwiftUI.Text(feed.thinking).font(.callout.italic()).foregroundStyle(Theme.secondary).lineLimit(4)
+                .shimmer(feed.isBusy)
+                .contentTransition(.opacity)
+                .animation(.easeOut(duration: 0.3), value: feed.thinking)
             }
             if let step = feed.steps.last {
-              StepRow(step: step)
+              StepRow(step: step).transition(.move(edge: .leading).combined(with: .opacity))
             }
           } else {
-            MarkdownText(text: feed.text, size: 16)
+            StreamingText(text: feed.text, writing: feed.phase == .writing && !feed.done, size: 16)
             if !feed.sources.isEmpty {
               SwiftUI.Text(feed.sources.prefix(3).map(\.domain).joined(separator: " · "))
                 .font(.caption).foregroundStyle(Theme.secondary)
@@ -165,9 +181,12 @@ struct HudMirror: View {
       ScrollView(showsIndicators: false) {
         VStack(alignment: .leading, spacing: 8) {
           if !r.feed.text.isEmpty { MarkdownText(text: r.feed.text, size: 15) }
-          ForEach(r.feed.steps.suffix(r.feed.text.isEmpty ? 4 : 2)) { StepRow(step: $0) }
+          ForEach(r.feed.steps.suffix(r.feed.text.isEmpty ? 4 : 2)) {
+            StepRow(step: $0).transition(.move(edge: .bottom).combined(with: .opacity))
+          }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .animation(.spring(duration: 0.4), value: r.feed.steps.count)
       }
     }
   }
@@ -216,10 +235,12 @@ struct StepRow: View {
         switch step.status {
         case .running: ProgressView().controlSize(.mini).tint(Theme.accent)
         case .done: SwiftUI.Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent)
+            .transition(.scale(scale: 0.3).combined(with: .opacity))
         case .failed: SwiftUI.Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
         }
       }
       .frame(width: 16)
+      .animation(.spring(duration: 0.35, bounce: 0.5), value: step.status)
       SwiftUI.Text(step.label).font(.subheadline)
       if let d = step.detail {
         SwiftUI.Text(d).font(.system(.caption, design: .monospaced)).foregroundStyle(Theme.accent.opacity(0.85)).lineLimit(1)
@@ -228,19 +249,24 @@ struct StepRow: View {
   }
 }
 
-/// A gentle live waveform while listening.
+/// A live waveform while listening; `level` (0…1) rises as words come in.
 struct Waveform: View {
+  var level: Double = 0.4
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
   var body: some View {
-    TimelineView(.animation) { t in
+    TimelineView(.animation(paused: reduceMotion)) { t in
       Canvas { ctx, size in
-        let bars = 28
+        let bars = 32
         let w = size.width / CGFloat(bars)
         let time = t.date.timeIntervalSinceReferenceDate
         for i in 0..<bars {
-          let phase = Double(i) * 0.45 + time * 5
-          let h = (0.25 + 0.75 * abs(sin(phase) * cos(phase * 0.37))) * size.height
+          let x = Double(i) / Double(bars - 1)
+          let envelope = sin(x * .pi)                       // taller in the middle
+          let wave = abs(sin(Double(i) * 0.55 + time * 6) * cos(Double(i) * 0.21 - time * 2.3))
+          let h = max(0.08, (0.15 + 0.85 * wave) * envelope * level) * size.height
           let rect = CGRect(x: CGFloat(i) * w + w * 0.25, y: (size.height - h) / 2, width: w * 0.5, height: h)
-          ctx.fill(Path(roundedRect: rect, cornerRadius: w * 0.25), with: .color(Theme.accent.opacity(0.85)))
+          ctx.fill(Path(roundedRect: rect, cornerRadius: w * 0.25), with: .color(Theme.accent.opacity(0.5 + 0.5 * level)))
         }
       }
     }

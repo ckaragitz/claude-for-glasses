@@ -27,6 +27,7 @@ struct OnboardingView: View {
   var finish: () -> Void
   @State private var page = 0
   @State private var key = ""
+  @State private var appeared = false
 
   var body: some View {
     VStack(spacing: 0) {
@@ -50,16 +51,39 @@ struct OnboardingView: View {
       }
       .padding(24)
     }
-    .background(Theme.background.ignoresSafeArea())
+    .background(AmbientBackdrop(energy: page == 0 ? 0.7 : 0.3))
+    .onAppear {
+      withAnimation(.spring(duration: 1.1, bounce: 0.35).delay(0.1)) { appeared = true }
+    }
   }
 
   private var welcome: some View {
     VStack(spacing: 22) {
       Spacer()
-      ClawdView(mood: .happy, size: 120)
-      SwiftUI.Text("Claude, on your glasses").font(Theme.title(32)).multilineTextAlignment(.center)
-      SwiftUI.Text("Ask anything by voice. Watch Claude think, search and answer right in your view. Send agents off to do real work and approve their steps with a pinch.")
+      ZStack {
+        Circle()
+          .fill(RadialGradient(colors: [Theme.accent.opacity(0.55), .clear], center: .center, startRadius: 0, endRadius: 130))
+          .frame(width: 260, height: 260)
+          .scaleEffect(appeared ? 1 : 0.3)
+          .opacity(appeared ? 1 : 0)
+        StarburstView(active: true, size: 96)
+          .rotationEffect(.degrees(appeared ? 0 : -200))
+          .scaleEffect(appeared ? 1 : 0.1)
+          .offset(y: -36)
+        ClawdView(mood: .happy, size: 70)
+          .offset(y: appeared ? 78 : 220)
+          .opacity(appeared ? 1 : 0)
+          .animation(.spring(duration: 0.9, bounce: 0.45).delay(0.55), value: appeared)
+      }
+      .frame(height: 280)
+      SwiftUI.Text("Claude, on your glasses")
+        .font(Theme.title(34)).multilineTextAlignment(.center)
+        .opacity(appeared ? 1 : 0).offset(y: appeared ? 0 : 16)
+        .animation(.easeOut(duration: 0.6).delay(0.75), value: appeared)
+      SwiftUI.Text("Ask anything by voice. Watch Claude think, search and answer right in your view. Point and ask about what you see. Send agents off to do real work.")
         .multilineTextAlignment(.center).foregroundStyle(Theme.secondary)
+        .opacity(appeared ? 1 : 0).offset(y: appeared ? 0 : 16)
+        .animation(.easeOut(duration: 0.6).delay(0.95), value: appeared)
       Spacer()
     }
     .padding(.horizontal, 28)

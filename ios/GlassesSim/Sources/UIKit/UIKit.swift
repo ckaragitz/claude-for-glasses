@@ -19,5 +19,6 @@ extension UIImage {
   public func jpegData(compressionQuality: Double) -> Data? { nil }
 }
 public final class UIGraphicsImageRenderer { public init(size: CGSize) {}; public func image(_ f: (Int) -> Void) -> UIImage { fatalError() } }
-@MainActor public final class UINotificationFeedbackGenerator { public init() {}; public enum FeedbackType { case warning }; public func notificationOccurred(_ t: FeedbackType) {} }
+@MainActor public final class UINotificationFeedbackGenerator { public init() {}; public enum FeedbackType { case warning, success, error }; public func notificationOccurred(_ t: FeedbackType) {} }
 open class UIView {}
+@MainActor public final class UIImpactFeedbackGenerator { public enum FeedbackStyle { case soft, light, rigid }; public init(style: FeedbackStyle) {}; public func impactOccurred() {} }
