@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Build the README's animated GIFs from the real clips and simulated glasses screens.
+#   docs/media/make-media.sh   (needs ffmpeg; run ios/GlassesSim/simulate.sh first)
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+sim="$here/../simulation/native"
+clips="$here/../../ios/ClaudeGlasses/Resources/Clips"
+W=420
+
+gif_from_video() { # in out
+  ffmpeg -v error -y -i "$1" -vf "fps=20,scale=$W:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a" -loop 0 "$2"
+}
+
+slideshow() { # out hold fade img...
+  local out=$1 hold=$2 fade=$3; shift 3
+  local n=$# args=() fc="" prev="0:v" off i
+  for img in "$@"; do args+=(-loop 1 -t "$hold" -i "$sim/$img.glass.png"); done
+  for ((i=1; i<n; i++)); do
+    off=$(awk "BEGIN{print $i*($hold-$fade)}")
+    fc+="[$prev][$i:v]xfade=transition=fade:duration=$fade:offset=$off[x$i];"
+    prev="x$i"
+  done
+  fc+="[$prev]fps=15,scale=$W:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse=dither=sierra2_4a"
+  ffmpeg -v error -y "${args[@]}" -filter_complex "$fc" -loop 0 "$out"
+}
+
+gif_from_video "$clips/intro.mp4" "$here/intro.gif"
+gif_from_video "$clips/done.mp4" "$here/done.gif"
+slideshow "$here/ask.gif" 1.6 0.35 01-home 02-listening 03-thinking 04-searching 04b-writing 05-answer 06-code
+slideshow "$here/look.gif" 2.0 0.4 09-look-listen 10-look-answer
+slideshow "$here/agents.gif" 1.8 0.35 11-agents-empty 12-agent-working 13-approval 14-agent-done 16-home-agents
+ls -la "$here"/*.gif
