@@ -40,6 +40,8 @@ export const config = {
   environmentId: env("CLAUDE_ENVIRONMENT_ID"),
   /** How long an approval prompt waits on the glasses before it is denied. */
   approvalTimeoutMs: Number(env("APPROVAL_TIMEOUT_MS") ?? 90_000),
+  /** Auto mode: allow every step the agent would otherwise pause on. Commands run in Anthropic's cloud sandbox. */
+  autoApprove: env("AGENT_AUTO_APPROVE") === "1",
 };
 
 let client: Anthropic | undefined;

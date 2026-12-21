@@ -1,0 +1,400 @@
+import Foundation
+
+let agentsBeta = ["managed-agents-2026-04-01"]
+
+public let glassesAgentSystemPrompt = """
+  You are a capable agent the wearer kicked off from their Meta Ray-Ban Display glasses.
+  They will glance at your progress on a small heads-up display, so:
+  - Work autonomously; do not ask clarifying questions unless the task is impossible without an answer.
+  - Your final message is read on the glasses: lead with the outcome in 1-3 short sentences. Light Markdown is fine (**bold** for the key fact, short "-" bullets, fenced code only for code).
+  - Save any long output (reports, code, data) to files in /mnt/session/outputs/ and mention the file name.
+  """
+
+/// Choices the wearer makes on the phone about what agents may do.
+public struct AgentSettings: Sendable, Equatable, Codable {
+  /// Lets agents search and read the web. Off by default: the sandbox has no open internet.
+  public var webAccess: Bool
+  /// Allows every step without asking. Off by default.
+  public var autoApprove: Bool
+  /// Deletes the session (and its history on Anthropic's side) when a run is dismissed.
+  public var deleteWhenDismissed: Bool
+  /// Seconds to wait for Allow / Deny before denying.
+  public var approvalTimeout: Double
+
+  public init(webAccess: Bool = false, autoApprove: Bool = false, deleteWhenDismissed: Bool = true, approvalTimeout: Double = 180) {
+    self.webAccess = webAccess
+    self.autoApprove = autoApprove
+    self.deleteWhenDismissed = deleteWhenDismissed
+    self.approvalTimeout = approvalTimeout
+  }
+}
+
+/// The agent and environment created once on the wearer's own Anthropic account.
+public struct AgentSetup: Sendable, Equatable, Codable {
+  public var agentId: String
+  public var environmentId: String
+  public var webAccess: Bool
+  public var model: String
+  public init(agentId: String, environmentId: String, webAccess: Bool, model: String) {
+    self.agentId = agentId
+    self.environmentId = environmentId
+    self.webAccess = webAccess
+    self.model = model
+  }
+}
+
+/// A running (or finished) agent task, seen as HUD events.
+public protocol AgentRunning: AnyObject, Sendable {
+  var id: String { get }
+  var title: String { get }
+  var events: AsyncStream<HudEvent> { get }
+  func decide(_ approvalId: String, allow: Bool) async
+  func interrupt() async
+  func send(_ text: String) async
+  func dismiss() async
+}
+
+public protocol AgentStarting: Sendable {
+  func start(_ task: String) async throws -> any AgentRunning
+}
+
+/// Starts Claude Managed Agents sessions on the wearer's own account.
+public actor AgentEngine: AgentStarting {
+  private let http: ClaudeHTTP
+  private var settings: AgentSettings
+  private var setup: AgentSetup?
+  private let saveSetup: @Sendable (AgentSetup) -> Void
+
+  public init(config: ClaudeConfig, settings: AgentSettings, setup: AgentSetup?, saveSetup: @escaping @Sendable (AgentSetup) -> Void) {
+    self.http = ClaudeHTTP(config: config)
+    self.settings = settings
+    self.setup = setup
+    self.saveSetup = saveSetup
+  }
+
+  public func update(settings: AgentSettings) { self.settings = settings }
+
+  /// Creates the environment and agent the first time (or when web access changes).
+  public func prepare() async throws -> AgentSetup {
+    let model = http.config.model
+    if let s = setup, s.webAccess == settings.webAccess, s.model == model { return s }
+    let web = settings.webAccess
+    let networking: JSON = web
+      ? ["type": "unrestricted"]
+      : ["type": "limited", "allow_package_managers": true, "allow_mcp_servers": false]
+    let env = try await http.send(
+      "POST", "/v1/environments",
+      body: ["name": .string("claude-for-glasses-\(web ? "web" : "offline")"),
+             "config": ["type": "cloud", "networking": networking]],
+      betas: agentsBeta)
+    let agent = try await http.send(
+      "POST", "/v1/agents",
+      body: [
+        "name": "Glasses Agent",
+        "description": "Agent launched from Meta Ray-Ban Display glasses",
+        "model": .string(model),
+        "system": .string(glassesAgentSystemPrompt),
+        "tools": [[
+          "type": "agent_toolset_20260401",
+          // `auto`: safe calls go through, risky ones pause for an Allow / Deny card.
+          "default_config": ["enabled": true, "permission_policy": ["type": "auto"]],
+          "configs": [
+            ["name": "web_fetch", "enabled": .bool(web)],
+            ["name": "web_search", "enabled": .bool(web)],
+          ],
+        ]],
+      ],
+      betas: agentsBeta)
+    guard let envId = env["id"]?.string, let agentId = agent["id"]?.string else {
+      throw ClaudeAPIError(status: 0, type: "bad_response", message: "Agent setup returned no ids")
+    }
+    let s = AgentSetup(agentId: agentId, environmentId: envId, webAccess: web, model: model)
+    setup = s
+    saveSetup(s)
+    return s
+  }
+
+  public func start(_ task: String) async throws -> any AgentRunning {
+    let s = try await prepare()
+    let run = AgentRun(http: http, title: titleFor(task), settings: settings)
+    try await run.begin(task, setup: s)
+    return run
+  }
+}
+
+/// A short title for the run list: the task's first words.
+public func titleFor(_ task: String) -> String {
+  let clean = task.trimmingCharacters(in: .whitespacesAndNewlines)
+  let words = clean.split(separator: " ")
+  let head = words.prefix(6).joined(separator: " ")
+  let title = words.count > 6 ? head + "…" : head
+  return title.prefix(1).uppercased() + title.dropFirst()
+}
+
+/// Follows one Managed Agents session and turns its events into HUD events.
+public final class AgentRun: AgentRunning, @unchecked Sendable {
+  public let id = UUID().uuidString
+  public let title: String
+  public let events: AsyncStream<HudEvent>
+  private let continuation: AsyncStream<HudEvent>.Continuation
+  private let http: ClaudeHTTP
+  private let settings: AgentSettings
+  private let state = RunState()
+
+  init(http: ClaudeHTTP, title: String, settings: AgentSettings) {
+    self.http = http
+    self.title = title
+    self.settings = settings
+    (events, continuation) = AsyncStream.makeStream(bufferingPolicy: .unbounded)
+  }
+
+  private func emit(_ e: HudEvent) { continuation.yield(e) }
+
+  func begin(_ task: String, setup: AgentSetup) async throws {
+    emit(.phase(.thinking, "Starting agent"))
+    let session = try await http.send(
+      "POST", "/v1/sessions",
+      body: ["agent": .string(setup.agentId), "environment_id": .string(setup.environmentId),
+             "async_tools": ["type": "enabled"], "title": .string("Glasses: \(title)")],
+      betas: agentsBeta)
+    guard let sid = session["id"]?.string else {
+      throw ClaudeAPIError(status: 0, type: "bad_response", message: "No session id")
+    }
+    await state.setSession(sid)
+    try await sendUserMessage(task)
+  }
+
+  private var streamQuery: [URLQueryItem] { [URLQueryItem(name: "event_deltas[]", value: "agent.message")] }
+
+  private func sendUserMessage(_ text: String) async throws {
+    let sid = await state.sessionId
+    await state.beginTurn()
+    // Stream-first: open the stream before sending so no early event is missed.
+    let stream = try http.events("GET", "/v1/sessions/\(sid)/events/stream", betas: agentsBeta, query: streamQuery)
+    try await http.send(
+      "POST", "/v1/sessions/\(sid)/events",
+      body: ["events": [["type": "user.message", "content": [["type": "text", "text": .string(text)]]]]],
+      betas: agentsBeta)
+    if await state.claimFollower() {
+      Task { await self.follow(first: stream) }
+    }
+  }
+
+  /// Read the stream, reconnecting (and catching up) until the turn is over.
+  private func follow(first: AsyncThrowingStream<JSON, Error>) async {
+    let sid = await state.sessionId
+    var stream: AsyncThrowingStream<JSON, Error>? = first
+    defer { Task { await state.releaseFollower() } }
+    while !(await state.turnOver) {
+      do {
+        let live = try stream ?? http.events("GET", "/v1/sessions/\(sid)/events/stream", betas: agentsBeta, query: streamQuery)
+        stream = nil
+        try await catchUp(sid)
+        if await state.turnOver { break }
+        for try await e in live {
+          await handle(e)
+          if await state.turnOver { break }
+        }
+      } catch let error as ClaudeAPIError where !error.retryable && ![408, 409].contains(error.status) {
+        emit(.error(error.description, retryable: false))
+        finishTurn(stopReason: "error")
+        return
+      } catch is CancellationError {
+        return
+      } catch {
+        // Streams can end or time out mid-turn: reconnect.
+      }
+      if !(await state.turnOver) { try? await Task.sleep(nanoseconds: 1_000_000_000) }
+    }
+  }
+
+  private func catchUp(_ sid: String) async throws {
+    var page: String?
+    repeat {
+      var path = "/v1/sessions/\(sid)/events"
+      if let p = page, let enc = p.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) { path += "?page=\(enc)" }
+      let body = try await http.send("GET", path, betas: agentsBeta)
+      for e in body["data"]?.array ?? [] { await handle(e) }
+      page = body["next_page"]?.string
+    } while page != nil
+  }
+
+  func handle(_ event: JSON) async {
+    if let eid = event["id"]?.string, event["processed_at"] != nil {
+      guard await state.firstSighting(eid, processed: event["processed_at"]?.string != nil) else { return }
+    }
+    switch event["type"]?.string ?? "" {
+    case "session.status_running", "span.model_request_start", "agent.thinking":
+      emit(.phase(.thinking, "Thinking"))
+    case "event_start":
+      if event["event"]?["type"]?.string == "agent.message", let pid = event["event"]?["id"]?.string {
+        await beginText()
+        await state.setPreview(pid, "")
+      }
+    case "event_delta":
+      guard let pid = event["event_id"]?.string, let prev = await state.preview(pid) else { break }
+      let content = event["delta"]?["content"]
+      if content?["type"]?.string == "text", let t = content?["text"]?.string, !t.isEmpty {
+        await state.setPreview(pid, prev + t)
+        emit(.text(t))
+      }
+    case "agent.message":
+      let full = (event["content"]?.array ?? []).compactMap { $0["type"]?.string == "text" ? $0["text"]?.string : nil }.joined()
+      let pid = event["id"]?.string ?? ""
+      if let preview = await state.takePreview(pid) {
+        // Previews are a prefix; deltas can be shed under load.
+        if full.hasPrefix(preview), full.count > preview.count { emit(.text(String(full.dropFirst(preview.count)))) }
+      } else {
+        await beginText()
+        emit(.text(full))
+      }
+    case "agent.tool_use", "agent.mcp_tool_use":
+      let name = event["name"]?.string ?? "tool"
+      let input = event["input"] ?? [:]
+      let d = describeAgentTool(name, input)
+      let tid = event["id"]?.string ?? UUID().uuidString
+      emit(.phase(name == "web_search" || name == "web_fetch" ? .searching : .working, d.label))
+      emit(.step(id: tid, status: .start, icon: d.icon, label: d.label, detail: d.detail))
+      if event["evaluated_permission"]?.string == "ask" {
+        Task { await self.askWearer(id: tid, name: name, input: input) }
+      }
+    case "agent.tool_result", "agent.mcp_tool_result":
+      let tid = event["tool_use_id"]?.string ?? event["mcp_tool_use_id"]?.string ?? ""
+      let failed = event["is_error"]?.bool ?? false
+      emit(.step(id: tid, status: failed ? .error : .end, icon: .check, label: failed ? "Step failed" : "Done", detail: nil))
+    case "session.status_idle":
+      let reason = event["stop_reason"]?["type"]?.string ?? "end_turn"
+      if reason == "requires_action" {
+        emit(.phase(.waiting, "Waiting for you"))
+        break
+      }
+      if reason == "retries_exhausted" || reason == "refusal" {
+        emit(.error(reason == "refusal" ? "The agent declined this task." : "The agent hit repeated errors.",
+                    retryable: reason != "refusal"))
+      }
+      finishTurn(stopReason: reason)
+    case "session.status_terminated":
+      emit(.phase(.done, "Session ended"))
+      finishTurn(stopReason: "terminated", phase: false)
+    case "session.error":
+      emit(.note("The agent hit an error and is retrying"))
+    default:
+      break
+    }
+  }
+
+  private func finishTurn(stopReason: String, phase: Bool = true) {
+    Task {
+      guard await state.endTurn() else { return }
+      let ms = await state.elapsedMs
+      if phase { emit(.phase(.done, stopReason == "end_turn" ? "Done" : stopReason)) }
+      emit(.done(stopReason: stopReason, elapsedMs: ms))
+    }
+  }
+
+  private func beginText() async {
+    if await state.markWrote() { emit(.text("\n\n")) } else { emit(.phase(.writing, "Reporting back")) }
+  }
+
+  /// Put an Allow / Deny card on the glasses; deny if nobody answers in time.
+  private func askWearer(id: String, name: String, input: JSON) async {
+    let d = describeAgentTool(name, input)
+    let sid = await state.sessionId
+    if settings.autoApprove {
+      try? await confirm(sid, id, allow: true)
+      emit(.note("Auto mode allowed: \(d.detail ?? d.label)"))
+      return
+    }
+    emit(.approval(Approval(id: id, tool: name, summary: d.detail.map { "\(d.label): \($0)" } ?? d.label,
+                            action: d.label, code: exactTarget(name, input))))
+    emit(.phase(.waiting, "Needs your OK"))
+    let allow = await state.waitForDecision(id, timeout: settings.approvalTimeout)
+    try? await confirm(sid, id, allow: allow)
+    emit(.phase(.working, allow ? "Approved" : "Denied"))
+  }
+
+  private func confirm(_ sid: String, _ id: String, allow: Bool) async throws {
+    try await http.send(
+      "POST", "/v1/sessions/\(sid)/events",
+      body: ["events": [["type": "user.tool_confirmation", "tool_use_id": .string(id), "result": allow ? "allow" : "deny"]]],
+      betas: agentsBeta)
+  }
+
+  public func decide(_ approvalId: String, allow: Bool) async {
+    await state.decide(approvalId, allow: allow)
+  }
+
+  public func interrupt() async {
+    let sid = await state.sessionId
+    guard !sid.isEmpty else { return }
+    _ = try? await http.send("POST", "/v1/sessions/\(sid)/events", body: ["events": [["type": "user.interrupt"]]], betas: agentsBeta)
+    emit(.note("Stopped by you"))
+  }
+
+  public func send(_ text: String) async {
+    do { try await sendUserMessage(text) } catch {
+      emit(.error((error as? ClaudeAPIError)?.description ?? error.localizedDescription, retryable: true))
+    }
+  }
+
+  /// Ends the run; deletes the session on Anthropic's side if the wearer chose that.
+  public func dismiss() async {
+    let sid = await state.sessionId
+    await state.endTurn()
+    continuation.finish()
+    guard settings.deleteWhenDismissed, !sid.isEmpty else { return }
+    _ = try? await http.send("POST", "/v1/sessions/\(sid)/events", body: ["events": [["type": "user.interrupt"]]], betas: agentsBeta)
+    _ = try? await http.send("DELETE", "/v1/sessions/\(sid)", betas: agentsBeta)
+  }
+}
+
+/// Mutable state for one run, kept on its own actor.
+actor RunState {
+  private(set) var sessionId = ""
+  private(set) var turnOver = false
+  private var following = false
+  private var wrote = false
+  private var started = Date()
+  private var seen = Set<String>()
+  private var previews: [String: String] = [:]
+  private var pending: [String: CheckedContinuation<Bool, Never>] = [:]
+  private var early: [String: Bool] = [:]
+  private var resolved = Set<String>()
+
+  var elapsedMs: Int { Int(Date().timeIntervalSince(started) * 1000) }
+  func setSession(_ id: String) { sessionId = id }
+  func beginTurn() { turnOver = false; wrote = false; started = Date() }
+  /// Returns true only the first time a turn ends.
+  @discardableResult func endTurn() -> Bool { defer { turnOver = true }; return !turnOver }
+  func claimFollower() -> Bool { if following { return false }; following = true; return true }
+  func releaseFollower() { following = false }
+  func firstSighting(_ id: String, processed: Bool) -> Bool {
+    if seen.contains(id) { return false }
+    if processed { seen.insert(id) }
+    return true
+  }
+  func setPreview(_ id: String, _ text: String) { previews[id] = text }
+  func preview(_ id: String) -> String? { previews[id] }
+  func takePreview(_ id: String) -> String? { previews.removeValue(forKey: id) }
+  /// Returns true if text was already written this turn.
+  func markWrote() -> Bool { defer { wrote = true }; return wrote }
+
+  func waitForDecision(_ id: String, timeout: Double) async -> Bool {
+    if let v = early.removeValue(forKey: id) { resolved.insert(id); return v }
+    Task { [weak self] in
+      try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+      await self?.decide(id, allow: false)
+    }
+    return await withCheckedContinuation { pending[id] = $0 }
+  }
+
+  func decide(_ id: String, allow: Bool) {
+    guard !resolved.contains(id) else { return }
+    if let c = pending.removeValue(forKey: id) {
+      resolved.insert(id)
+      c.resume(returning: allow)
+    } else if !turnOver {
+      early[id] = allow
+    }
+  }
+}

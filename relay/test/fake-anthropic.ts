@@ -68,14 +68,16 @@ const MESSAGE_EVENTS = [
   { type: "message_stop" },
 ];
 
+export type FakeRequest = { method: string; path: string; query: string; body: any; headers: Record<string, string | undefined> };
+
 export type FakeAnthropic = {
   url: string;
-  requests: { path: string; body: any }[];
+  requests: FakeRequest[];
   close(): Promise<void>;
 };
 
 export async function startFakeAnthropic(): Promise<FakeAnthropic> {
-  const requests: { path: string; body: any }[] = [];
+  const requests: FakeRequest[] = [];
   let pushSessionEvent: ((e: any) => void) | undefined;
   let awaitingConfirmation: ((allow: boolean) => void) | undefined;
 
@@ -83,7 +85,40 @@ export async function startFakeAnthropic(): Promise<FakeAnthropic> {
     const url = new URL(req.url ?? "/", "http://fake");
     const path = url.pathname;
     const b = req.method === "POST" ? await body(req) : undefined;
-    requests.push({ path, body: b });
+    if (path === "/__requests") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(requests));
+      return;
+    }
+    requests.push({
+      method: req.method ?? "GET",
+      path,
+      query: url.search,
+      body: b,
+      headers: {
+        "x-api-key": req.headers["x-api-key"] as string | undefined,
+        "anthropic-version": req.headers["anthropic-version"] as string | undefined,
+        "anthropic-beta": req.headers["anthropic-beta"] as string | undefined,
+      },
+    });
+
+    if (path === "/v1/environments" && req.method === "POST") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ id: "env_fake", type: "environment", name: b.name }));
+      return;
+    }
+
+    if (path === "/v1/agents" && req.method === "POST") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ id: "agent_fake", type: "agent", version: 1, name: b.name }));
+      return;
+    }
+
+    if (path === "/v1/sessions/sesn_fake" && req.method === "DELETE") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ id: "sesn_fake", type: "session_deleted" }));
+      return;
+    }
 
     if (path === "/v1/messages" && req.method === "POST") {
       const send = sse(res);

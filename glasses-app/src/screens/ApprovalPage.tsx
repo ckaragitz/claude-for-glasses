@@ -47,9 +47,6 @@ export function ApprovalPage() {
                       {approval.action ?? approval.summary}
                     </TextView>
                     {approval.code && <CodeBlock code={approval.code} lang={approval.tool === 'bash' ? 'shell' : undefined} />}
-                    <TextView as="p" textStyle={TextStyle.META1} textColor={TextColor.SECONDARY}>
-                      Nothing runs until you choose. No answer means no.
-                    </TextView>
                   </>
                 ) : (
                   <TextView as="p" textStyle={TextStyle.BODY2} textColor={TextColor.SECONDARY}>

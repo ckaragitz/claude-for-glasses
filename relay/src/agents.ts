@@ -223,6 +223,13 @@ class SessionFollower implements RunController {
   /** Put an Allow / Deny card on the glasses; deny if nobody answers in time. */
   private async askWearer(call: ToolCall): Promise<void> {
     const d = describeAgentTool(call.name, call.input);
+    if (config.autoApprove) {
+      await this.sessions.events.send(this.sessionId, {
+        events: [{ type: "user.tool_confirmation", tool_use_id: call.id, result: "allow" }],
+      });
+      this.run.emit({ type: "note", text: `Auto mode allowed: ${d.detail ?? d.label}` });
+      return;
+    }
     this.run.emit({
       type: "approval",
       id: call.id,

@@ -1,0 +1,161 @@
+import Foundation
+
+/// What Claude is doing right now, sized for a heads-up display. The same
+/// protocol as the relay's `hud.ts`, so the web app and the iPhone app tell
+/// the same story.
+public enum Phase: String, Sendable, Equatable {
+  case listening, thinking, searching, working, writing, waiting, done, error
+}
+
+public enum StepIcon: String, Sendable, Equatable {
+  case search, globe, terminal, file, pencil, code, sparkle, check
+}
+
+public enum StepStatus: Sendable, Equatable {
+  case start, end, error
+}
+
+public struct Source: Sendable, Equatable {
+  public let title: String
+  public let domain: String
+  public let url: String
+}
+
+public struct Approval: Sendable, Equatable {
+  public let id: String
+  public let tool: String
+  public let summary: String
+  /// The plain-language step ("Running a command").
+  public let action: String
+  /// The exact command or target, shown verbatim.
+  public let code: String?
+}
+
+public enum HudEvent: Sendable, Equatable {
+  case phase(Phase, String)
+  case thinking(String)
+  case text(String)
+  case step(id: String, status: StepStatus, icon: StepIcon, label: String, detail: String?)
+  case approval(Approval)
+  case sources([Source])
+  case note(String)
+  case done(stopReason: String, elapsedMs: Int)
+  case error(String, retryable: Bool)
+}
+
+public struct Step: Sendable, Equatable, Identifiable {
+  public enum Status: Sendable, Equatable { case running, done, failed }
+  public let id: String
+  public let icon: StepIcon
+  public let label: String
+  public var detail: String?
+  public var status: Status
+}
+
+/// Everything shown for one Claude turn or agent run, folded from HUD events.
+public struct Feed: Sendable, Equatable {
+  public var phase: Phase
+  public var phaseLabel: String
+  public var thinking = ""
+  public var text = ""
+  public var steps: [Step] = []
+  public var sources: [Source] = []
+  public var note: String?
+  public var approval: Approval?
+  public var error: String?
+  public var done = false
+  public var elapsedMs: Int?
+  /// Advances with every streamed fragment; drives the starburst's motion.
+  public var pulse = 0
+
+  public init(phase: Phase = .listening, phaseLabel: String = "Ready") {
+    self.phase = phase
+    self.phaseLabel = phaseLabel
+  }
+
+  public var isBusy: Bool {
+    !done && error == nil && [.thinking, .searching, .working, .writing, .waiting].contains(phase)
+  }
+
+  public mutating func apply(_ event: HudEvent) {
+    switch event {
+    case .phase(let p, let label):
+      phase = p
+      phaseLabel = label
+      if p != .waiting { approval = nil }
+      if p != .done { done = false }
+    case .thinking(let delta):
+      thinking += delta
+      pulse += 1
+    case .text(let delta):
+      text += delta
+      pulse += 1
+    case .step(let id, let status, let icon, let label, let detail):
+      let mapped: Step.Status = status == .start ? .running : status == .end ? .done : .failed
+      if let i = steps.firstIndex(where: { $0.id == id }) {
+        // Keep the original label ("Searching the web"); adopt the result as detail.
+        steps[i].status = mapped
+        if status == .start {
+          steps[i].detail = detail ?? steps[i].detail
+        } else if label != "Done" {
+          steps[i].detail = label
+        }
+      } else {
+        steps.append(Step(id: id, icon: icon, label: label, detail: detail, status: mapped))
+      }
+      pulse += 1
+    case .approval(let a):
+      approval = a
+    case .sources(let items):
+      sources = items
+    case .note(let text):
+      note = text
+    case .done(_, let ms):
+      done = true
+      elapsedMs = ms
+      approval = nil
+    case .error(let message, _):
+      error = message
+      phase = .error
+      phaseLabel = "Error"
+    }
+  }
+}
+
+/// A short, human label for an agent tool call.
+public func describeAgentTool(_ name: String, _ input: JSON) -> (icon: StepIcon, label: String, detail: String?) {
+  func str(_ k: String) -> String? { input[k]?.string }
+  func short(_ s: String?, _ n: Int = 48) -> String? {
+    guard let s else { return nil }
+    return s.count > n ? String(s.prefix(n - 1)) + "…" : s
+  }
+  func base(_ p: String?) -> String? { p?.split(separator: "/").last.map(String.init) }
+  switch name {
+  case "bash": return (.terminal, "Running a command", short(str("command")))
+  case "read": return (.file, "Reading a file", short(base(str("file_path"))))
+  case "write": return (.pencil, "Writing a file", short(base(str("file_path"))))
+  case "edit": return (.pencil, "Editing a file", short(base(str("file_path"))))
+  case "glob", "grep": return (.search, "Searching files", short(str("pattern")))
+  case "web_search": return (.search, "Searching the web", short(str("query")))
+  case "web_fetch": return (.globe, "Reading a page", short(domainOf(str("url"))))
+  default: return (.sparkle, "Using \(name)", nil)
+  }
+}
+
+/// The exact command or target an approval is about, capped for the display.
+public func exactTarget(_ name: String, _ input: JSON) -> String? {
+  let value: String? =
+    switch name {
+    case "bash": input["command"]?.string
+    case "web_fetch": input["url"]?.string
+    case "web_search": input["query"]?.string
+    default: input["file_path"]?.string ?? input["pattern"]?.string
+    }
+  guard let value else { return nil }
+  return value.count > 400 ? String(value.prefix(399)) + "…" : value
+}
+
+public func domainOf(_ url: String?) -> String? {
+  guard let url, let host = URLComponents(string: url)?.host else { return nil }
+  return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+}
