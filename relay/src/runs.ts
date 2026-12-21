@@ -31,6 +31,8 @@ export class Run {
   updatedAt = Date.now();
   status: RunStatus = "starting";
   lastLine = "Starting…";
+  /** The agent's latest reply, so the run list can show how it ended. */
+  private reply = "";
   sessionId?: string;
   controller?: RunController;
 
@@ -43,13 +45,22 @@ export class Run {
     this.history.push(event);
     if (this.history.length > 2000) this.history.splice(0, this.history.length - 2000);
     this.updatedAt = Date.now();
-    if (event.type === "step" && event.status === "start") this.lastLine = event.label;
+    if (event.type === "step" && event.status === "start") {
+      this.lastLine = event.label;
+      this.reply = "";
+    }
+    if (event.type === "text") this.reply += event.delta;
     if (event.type === "approval") {
       this.status = "waiting";
       this.lastLine = `Needs approval: ${event.summary}`;
     }
     if (event.type === "phase") {
-      if (event.phase === "done") this.status = "idle";
+      if (event.phase === "done") {
+        this.status = "idle";
+        const first = this.reply.trim().split(/\n|(?<=[.!?])\s/)[0] ?? "";
+        this.lastLine = first ? (first.length > 80 ? `${first.slice(0, 79)}…` : first) : event.label;
+        this.reply = "";
+      }
       else if (event.phase === "error") this.status = "failed";
       else if (event.phase !== "waiting") this.status = "running";
     }

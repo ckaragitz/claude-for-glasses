@@ -1,0 +1,278 @@
+:root {
+  color-scheme: dark;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  background: var(--uit-color-background-window);
+}
+
+body {
+  overflow: hidden;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+.action-page-shell {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  block-size: 100%;
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+
+.action-dock {
+  min-inline-size: 0;
+  padding-block-end: var(--uit-spacing-xsmall);
+}
+
+.content-inset {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--uit-spacing-large) + var(--uit-spacing-xsmall));
+  min-inline-size: 0;
+  padding: var(--uit-spacing-large);
+}
+
+/* ---- Claude theme ---------------------------------------------------- */
+
+[data-app-root] {
+  /* Claude's brand terracotta (src/assets/brand). */
+  --app-accent: #d97757;
+  --uit-color-text-accent: var(--app-accent);
+  --uit-color-icon-accent: var(--app-accent);
+}
+
+.answer {
+  padding-block-start: var(--uit-spacing-small);
+}
+
+.answer-text {
+  white-space: pre-wrap;
+}
+
+/* Status panel: the spark beside what Claude is doing. */
+.status-panel {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--uit-spacing-medium);
+}
+
+.status-mark {
+  display: grid;
+  place-items: center;
+}
+
+.status-line {
+  color: var(--app-accent);
+}
+
+.status-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uit-spacing-2xs);
+  min-inline-size: 0;
+}
+
+
+/* Tool-step timeline. */
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uit-spacing-xsmall);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--uit-spacing-small);
+}
+
+.step-icon {
+  inline-size: var(--uit-spacing-large);
+  block-size: var(--uit-spacing-large);
+}
+
+
+.step-copy {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--uit-spacing-small);
+}
+
+.panel-inset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uit-spacing-xsmall);
+  padding: var(--uit-spacing-large);
+}
+
+.thinking-text {
+  font-style: italic;
+}
+
+.hello {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--uit-spacing-medium);
+  text-align: center;
+}
+
+/* ---- Brand marks ------------------------------------------------------ */
+
+.starburst,
+.clawd {
+  display: inline-grid;
+  place-items: center;
+  inline-size: var(--uit-spacing-5xl);
+  block-size: var(--uit-spacing-5xl);
+}
+
+.starburst-large,
+.clawd-large {
+  inline-size: calc(var(--uit-spacing-5xl) * 2);
+  block-size: calc(var(--uit-spacing-5xl) * 2);
+}
+
+.starburst img,
+.clawd img {
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+/* Starburst: each streamed fragment turns it a notch; it breathes while busy. */
+.starburst {
+  transform: rotate(var(--burst-turn, 0deg));
+  transition: transform 0.35s ease-out;
+}
+
+.starburst-active img {
+  animation: burst-breathe 1.6s ease-in-out infinite;
+}
+
+.starburst-searching img {
+  animation-duration: 0.9s;
+}
+
+.starburst-error img {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+
+@keyframes burst-breathe {
+  0%,
+  100% {
+    transform: scale(0.86);
+  }
+  50% {
+    transform: scale(1.06);
+  }
+}
+
+/* Clawd: stepped, pixel-art motion. */
+.clawd {
+  position: relative;
+}
+
+.clawd-idle img {
+  animation: clawd-bob 2.4s steps(4, jump-none) infinite;
+}
+
+.clawd-working img {
+  animation: clawd-scuttle 0.9s steps(2, jump-none) infinite;
+}
+
+.clawd-asking img {
+  animation: clawd-tilt 1.8s steps(3, jump-none) infinite;
+}
+
+.clawd-happy img {
+  animation: clawd-hop 1.4s steps(5, jump-none) infinite;
+}
+
+.clawd-sleepy img {
+  opacity: 0.7;
+  animation: clawd-snooze 3.2s ease-in-out infinite;
+}
+
+
+@keyframes clawd-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-8%);
+  }
+}
+
+@keyframes clawd-scuttle {
+  0%,
+  100% {
+    transform: translateX(-7%) translateY(0);
+  }
+  50% {
+    transform: translateX(7%) translateY(-5%);
+  }
+}
+
+@keyframes clawd-tilt {
+  0%,
+  100% {
+    transform: rotate(-9deg);
+  }
+  50% {
+    transform: rotate(9deg);
+  }
+}
+
+@keyframes clawd-hop {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0) scale(1, 1);
+  }
+  20% {
+    transform: translateY(0) scale(1.12, 0.86);
+  }
+  40% {
+    transform: translateY(-24%) scale(0.92, 1.1);
+  }
+}
+
+@keyframes clawd-snooze {
+  0%,
+  100% {
+    transform: scale(1, 1);
+  }
+  50% {
+    transform: scale(1.04, 0.95);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .starburst,
+  .starburst img,
+  .clawd img {
+    animation: none !important;
+    transition: none !important;
+  }
+}
