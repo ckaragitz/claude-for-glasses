@@ -145,7 +145,7 @@ final class AgentEngineTests: XCTestCase {
       if case .approval(let a) = e, !approved {
         approved = true
         XCTAssertEqual(a.code, "rm -rf build && npm test")
-        XCTAssertEqual(a.action, "Running a command")
+        XCTAssertEqual(a.action, "Run a command")
         await run.decide(a.id, allow: true)
       }
       if case .done = e { break }

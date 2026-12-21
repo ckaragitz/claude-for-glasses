@@ -1,27 +1,65 @@
 # Claude for Glasses
 
 Claude on Meta Ray-Ban Display glasses. You can:
-- Ask anything out loud and watch Claude think, search the web and answer.
-- Start Claude agents that keep working in the cloud.
-- Approve an agent's risky steps from the glasses.
+- Ask anything out loud and watch Claude think, search the web and answer in your view.
+- **Look:** press once and ask Claude about what's in front of you (optional, off by default).
+- Send Claude agents off to do real work in the cloud, and approve their risky steps with a pinch (or turn on auto mode).
 
-![Simulated through-the-lens view](docs/simulation/sheet.png)
+Everything runs on your own Anthropic account and API key.
 
-*Simulated at the display's 600×600 resolution, composited the way an
-additive display looks through the lens (black is see-through).*
+![The iPhone app's glasses screens, simulated through the lens](docs/simulation/native/sheet.png)
 
-## Pieces
+*The native app's real glasses screens, rendered at the display's 600×600 and
+composited the way an additive display looks through the lens (black is see-through).*
 
-| Folder | What it is |
-| --- | --- |
-| `glasses-app/` | The app that runs on the glasses: a Meta Web App built with the Wearables UI Toolkit. It has no secrets in it. |
-| `relay/` | A small server that holds the Claude API key. It streams Claude's work to the glasses as display-sized events, using the Messages API for chat and Managed Agents for agents. |
+## Two ways to run it
+
+| | **iPhone app** (recommended) | **Web app + relay** |
+| --- | --- | --- |
+| Folder | `ios/` | `glasses-app/` + `relay/` |
+| Where Claude is called from | The iPhone, directly | Your relay server |
+| API key lives | In the iPhone Keychain | On the relay |
+| Voice | Meta toolkit speech (on-device) | Glasses dictation |
+| Look (camera + Claude vision) | Yes, opt-in | No |
+| Agents with approvals | Yes | Yes |
+| Server to host | None | The relay |
 
 ```
-glasses ──HTTPS──▶ relay ──▶ Claude API (Messages + Managed Agents)
+iPhone app:   glasses ──Bluetooth──▶ iPhone ──HTTPS──▶ api.anthropic.com
+Web app:      glasses ──HTTPS──▶ relay ──▶ api.anthropic.com
 ```
 
-## Try it now, in demo mode (no API key)
+## Privacy
+
+Built for someone who would rather Meta didn't see what he's asking about:
+
+- **Your key, your data.** In the iPhone app, questions and photos go straight
+  from the phone to Anthropic. There's no server in between. Anthropic doesn't
+  train on API data by default.
+- **Camera off by default.** Look is a switch in Settings. When it's on, the camera
+  opens for one photo only when you press Look, and closes right after. The photo
+  is kept in the app's memory and sent only to Claude.
+- **No toolkit analytics.** The app opts out of the Meta toolkit's analytics and
+  crash reporting (`MWDAT > Analytics > OptOut` in `Info.plist`).
+- **Agents ask first, and leave no trace if you like.** Risky steps need your OK
+  unless you turn on auto mode. Their web access is off by default. Dismissing a
+  run deletes its session on Anthropic's side.
+
+What this can't change: the glasses and the Meta AI app are still Meta software.
+Connecting the app goes through the Meta AI app, and "Hey Meta" is Meta's wake word.
+Say "Hey Meta, open Claude" to hand over to Claude, and review the privacy
+settings in the Meta AI app too.
+
+## iPhone app
+
+See [`ios/README.md`](ios/README.md). In short, the setup is
+`brew install xcodegen && cd ios/ClaudeGlasses && xcodegen`, then open it in
+Xcode, set your team and Meta app ID, and run it on the iPhone. It starts in
+demo mode. Add the API key in Settings.
+
+## Web app + relay
+
+### Try it now, in demo mode (no API key)
 
 ```bash
 cd relay && npm install && CLAUDE_GLASSES_MOCK=1 npm run dev
@@ -32,16 +70,13 @@ cd glasses-app && npm install && npm run dev
 ```
 
 Open the Vite URL at 600×600. Arrow keys work as the D-pad and Enter works as
-a pinch. To render every screen:
+a pinch. To render every screen, run `cd glasses-app && npm run build && npm run simulate`.
 
-```bash
-cd glasses-app && npm run build && npm run simulate
-```
-
-## Go live
+### Go live
 
 1. Give the relay a key: `ant auth login` on the machine that runs it, or set
-   `ANTHROPIC_API_KEY`. See `relay/.env.example` for every setting.
+   `ANTHROPIC_API_KEY`. See `relay/.env.example` for every setting
+   (`AGENT_AUTO_APPROVE=1` turns on auto mode).
 2. Create the agent once with `cd relay && npm run setup-agent`. Copy the
    printed `CLAUDE_ENVIRONMENT_ID` and `CLAUDE_AGENT_ID` into the relay's
    environment.
@@ -53,14 +88,13 @@ cd glasses-app && npm run build && npm run simulate
    `Claude` and the URL `https://<your-relay>/?token=<RELAY_TOKEN>`. The app
    saves the token on the glasses and removes it from the URL.
 
-## Tests
+## Tests and simulations
 
 ```bash
-cd relay && npm test
+cd relay && npm test                      # relay: mock flows + live mapping vs a fake Claude API
+cd ios/ClaudeKit && swift test            # iPhone engine: chat, vision, agents, approvals, auto mode
+ios/GlassesSim/simulate.sh                # render the native glasses screens to docs/simulation/native
 ```
-
-This tests the mock flows, plus the live Messages and Managed Agents mapping
-against a fake Claude API.
 
 Brand assets and their sources are listed in
 `glasses-app/src/assets/brand/README.md`.

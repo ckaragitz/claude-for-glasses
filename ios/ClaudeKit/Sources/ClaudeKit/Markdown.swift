@@ -62,13 +62,14 @@ public func keyFact(_ text: String) -> String? {
 
 /// Split blocks into display pages of roughly `budget` characters each, so long
 /// answers can be paged with a swipe instead of scrolling.
-public func paginate(_ blocks: [MDBlock], budget: Int = 220) -> [[MDBlock]] {
+public func paginate(_ blocks: [MDBlock], budget: Int = 340) -> [[MDBlock]] {
   var pages: [[MDBlock]] = []
   var cur: [MDBlock] = []
   var used = 0
   func size(_ b: MDBlock) -> Int {
     switch b {
-    case .paragraph(let s), .bullet(let s), .heading(let s): return s.count + 20
+    case .paragraph(let s), .heading(let s): return s.count + 30
+    case .bullet(let s): return s.count + 14
     case .code(let s, _): return s.count + 40
     }
   }

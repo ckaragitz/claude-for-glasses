@@ -1,0 +1,345 @@
+import ClaudeKit
+import MWDATCamera
+import MWDATCore
+import MWDATDisplay
+import MWDATInputs
+import MWDATMockDevice
+import MWDATSpeech
+import UIKit
+
+/// Owns the connection to the glasses through Meta's Wearables Device Access Toolkit.
+///
+/// Privacy: this talks to the glasses over Bluetooth on the phone. Speech is
+/// transcribed on the glasses/phone by the toolkit. The camera is only opened for a single photo
+/// when the wearer presses Look, and is closed right after. Analytics are opted out in Info.plist.
+@MainActor
+final class GlassesController {
+  enum Status: Equatable {
+    case starting
+    case needsRegistration
+    case registering
+    case waitingForGlasses
+    case connecting
+    case connected
+    case failed(String)
+
+    var label: String {
+      switch self {
+      case .starting: "Starting"
+      case .needsRegistration: "Connect your glasses"
+      case .registering: "Approve in the Meta AI app"
+      case .waitingForGlasses: "Waiting for glasses"
+      case .connecting: "Connecting"
+      case .connected: "Connected"
+      case .failed(let m): m
+      }
+    }
+  }
+
+  private(set) var status: Status = .starting { didSet { if status != oldValue { onStatus?(status) } } }
+  var onStatus: ((Status) -> Void)?
+  var onInput: ((GlassesInput) -> Void)?
+  var onTranscript: ((_ text: String, _ isFinal: Bool) -> Void)?
+  var onVoiceLaunch: (() -> Void)?
+  /// Called when the display is ready, so the app can draw the current screen.
+  var onDisplayReady: (() -> Void)?
+
+  private var wearables: (any WearablesInterface)?
+  private var session: DeviceSession?
+  private var display: Display?
+  private var speech: Speech?
+  private var inputs: Inputs?
+  private var voice: VoiceInvocationsStream?
+  private var displayReady = false
+  private let bag = ListenerTokenBag()
+  private var tasks: [Task<Void, Never>] = []
+
+  // Rendering is coalesced: the latest view wins, sent at most every `minInterval`.
+  private var pendingView: FlexBox?
+  private var sending = false
+  private let minInterval: Duration = .milliseconds(180)
+
+  // Simulated glasses (Meta's MockDeviceKit), for trying the app without hardware.
+  private(set) var mock: (any MockGlasses)?
+
+  // MARK: Setup
+
+  func start() {
+    do {
+      try Wearables.configure()
+    } catch {
+      status = .failed("Glasses toolkit failed to start: \(error.localizedDescription)")
+      return
+    }
+    let w = Wearables.shared
+    wearables = w
+    tasks.append(Task { [weak self] in
+      for await state in w.registrationStateStream() {
+        guard let self else { return }
+        switch state {
+        case .registered:
+          if self.session == nil { self.status = .waitingForGlasses }
+        case .registering: self.status = .registering
+        case .available, .unavailable: self.status = .needsRegistration
+        @unknown default: break
+        }
+      }
+    })
+    tasks.append(Task { [weak self] in
+      for await devices in w.devicesStream() {
+        guard let self else { return }
+        if !devices.isEmpty, self.session == nil { self.connect() }
+      }
+    })
+  }
+
+  /// Opens the Meta AI app so the wearer can allow this app to use the glasses.
+  func register() async {
+    do {
+      try await wearables?.startRegistration()
+    } catch {
+      status = .failed("Registration failed: \(error.localizedDescription)")
+    }
+  }
+
+  func handle(url: URL) async {
+    _ = try? await wearables?.handleUrl(url)
+  }
+
+  /// Turns on Meta's simulated Ray-Ban Display glasses (no hardware needed).
+  func useSimulatedGlasses() {
+    let kit = MockDeviceKit.shared
+    if !kit.isEnabled { kit.enable() }
+    guard mock == nil else { return }
+    do {
+      let g = try kit.pairGlasses(model: .metaRayBanDisplay)
+      g.powerOn()
+      g.don()
+      mock = g
+    } catch {
+      status = .failed("Simulated glasses failed: \(error.localizedDescription)")
+    }
+  }
+
+  func simulatedPreview() -> UIView? { mock?.services.display.createPreviewView() }
+
+  /// Feeds a phrase to the simulated glasses' microphone.
+  func simulateSpeech(_ text: String) {
+    guard let speech = mock?.services.speech else { return }
+    let words = text.split(separator: " ")
+    for i in words.indices {
+      speech.simulateTranscription(text: words[...i].joined(separator: " "), isFinal: i == words.count - 1, confidence: 0.95)
+    }
+  }
+
+  // MARK: Session
+
+  private func connect() {
+    guard let w = wearables, session == nil else { return }
+    status = .connecting
+    do {
+      let selector = AutoDeviceSelector(wearables: w) { $0.supportsDisplay() }
+      let s = try w.createSession(deviceSelector: selector)
+      session = s
+      tasks.append(Task { [weak self] in
+        for await state in s.stateStream() {
+          guard let self else { return }
+          switch state {
+          case .started: self.attachCapabilities(s)
+          case .stopped:
+            self.teardown()
+            self.status = .waitingForGlasses
+          default: break
+          }
+        }
+      })
+      tasks.append(Task { [weak self] in
+        for await error in s.errorStream() {
+          guard let self else { return }
+          if case .datAppOnTheGlassesUpdateRequired = error {
+            self.status = .failed("Update the glasses in the Meta AI app")
+          } else {
+            self.status = .failed(error.localizedDescription)
+          }
+        }
+      })
+      try s.start()
+    } catch {
+      session = nil
+      status = .failed("Could not connect: \(error.localizedDescription)")
+    }
+  }
+
+  private func attachCapabilities(_ s: DeviceSession) {
+    do {
+      let d = try s.addDisplay()
+      display = d
+      d.statePublisher.listen { [weak self] state in
+        Task { @MainActor in
+          guard let self else { return }
+          self.displayReady = state == .started
+          if self.displayReady {
+            self.status = .connected
+            self.onDisplayReady?()
+          }
+        }
+      }.store(in: bag)
+      d.start()
+    } catch {
+      status = .failed("Display unavailable: \(error.localizedDescription)")
+      return
+    }
+
+    if let i = try? s.addInputs(configuration: InputsConfiguration(consumeBack: true)) {
+      inputs = i
+      tasks.append(Task { [weak self] in
+        for await event in i.events {
+          guard let self, let input = Self.map(event) else { continue }
+          self.onInput?(input)
+        }
+      })
+    }
+
+    if let sp = try? s.addSpeech() {
+      speech = sp
+      sp.transcriptionPublisher.listen { [weak self] r in
+        Task { @MainActor in self?.onTranscript?(r.text, r.isFinal) }
+      }.store(in: bag)
+    }
+
+    if let w = wearables, let v = try? VoiceInvocationsStream(wearables: w) {
+      voice = v
+      v.invocationsPublisher.listen { [weak self] invocation in
+        guard let launch = invocation as? LaunchApp else { return }
+        Task {
+          _ = await launch.responseHandle.sendSuccess(actionOutput: "Claude is listening")
+        }
+        Task { @MainActor in self?.onVoiceLaunch?() }
+      }.store(in: bag)
+      try? v.start(deviceIdentifier: s.deviceId)
+    }
+  }
+
+  private static func map(_ e: InputEvent) -> GlassesInput? {
+    switch e {
+    case .select: .select
+    case .back: .back
+    case .nav(let dir, _, _):
+      switch dir {
+      case .left: .left
+      case .right: .right
+      case .up: .up
+      case .down: .down
+      @unknown default: nil
+      }
+    case .capture(let press, _, _): press == .shortPress ? .capture : nil
+    default: nil
+    }
+  }
+
+  private func teardown() {
+    voice?.stop()
+    voice = nil
+    speech?.stop()
+    speech = nil
+    inputs = nil
+    display?.stop()
+    display = nil
+    displayReady = false
+    session = nil
+    bag.clear()
+  }
+
+  // MARK: Display
+
+  var isDisplayReady: Bool { displayReady }
+
+  /// Draw the screen for this state (coalesced).
+  func show(_ snapshot: GlassesSnapshot, _ actions: GlassesActions) {
+    guard displayReady else { return }
+    render(GlassesScreens.view(snapshot, actions))
+  }
+
+  func render(_ view: FlexBox) {
+    pendingView = view
+    guard !sending, displayReady else { return }
+    sending = true
+    Task { [weak self] in
+      while let self, let next = self.pendingView {
+        self.pendingView = nil
+        try? await self.display?.send(next)
+        try? await Task.sleep(for: self.minInterval)
+      }
+      self?.sending = false
+    }
+  }
+
+  // MARK: Speech
+
+  func startListening() { speech?.start() }
+  func stopListening() { speech?.stop() }
+  var canListen: Bool { speech != nil }
+
+  // MARK: Camera (Look)
+
+  enum LookError: LocalizedError {
+    case notConnected, timedOut, failed(String)
+    var errorDescription: String? {
+      switch self {
+      case .notConnected: "Glasses aren't connected"
+      case .timedOut: "The photo took too long"
+      case .failed(let m): m
+      }
+    }
+  }
+
+  /// Camera permission is asked only when the wearer turns Look on.
+  func requestCameraPermission() async -> Bool {
+    guard let w = wearables else { return false }
+    if (try? await w.checkPermissionStatus(.camera)) == .granted { return true }
+    return (try? await w.requestPermission(.camera)) == .granted
+  }
+
+  /// Takes one photo with the glasses camera and closes the camera again.
+  /// The photo stays on the phone until it's sent to Claude with the question.
+  func capturePhoto() async throws -> Data {
+    guard let s = session else { throw LookError.notConnected }
+    let camera: Camera
+    do {
+      guard let c = try s.addCamera() else { throw LookError.failed("Camera unavailable") }
+      camera = c
+    } catch let e as LookError {
+      throw e
+    } catch {
+      throw LookError.failed(error.localizedDescription)
+    }
+    defer { camera.stop() }
+    let localBag = ListenerTokenBag()
+    defer { localBag.clear() }
+
+    return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
+      let once = OnceBox(cont)
+      camera.photo.photoDataPublisher.listen { data in once.resume(.success(data.imageData)) }.store(in: localBag)
+      camera.photo.errorPublisher.listen { err in once.resume(.failure(LookError.failed(err.description))) }.store(in: localBag)
+      camera.photo.statePublisher.listen { state in
+        if state == .started { camera.photo.capturePhoto(resolution: .medium, quality: .high) }
+      }.store(in: localBag)
+      camera.photo.start()
+      Task {
+        try? await Task.sleep(for: .seconds(15))
+        once.resume(.failure(LookError.timedOut))
+      }
+    }
+  }
+}
+
+/// Resumes a continuation exactly once, from any thread.
+final class OnceBox<T: Sendable>: @unchecked Sendable {
+  private var cont: CheckedContinuation<T, Error>?
+  private let lock = NSLock()
+  init(_ c: CheckedContinuation<T, Error>) { cont = c }
+  func resume(_ r: Result<T, Error>) {
+    let c: CheckedContinuation<T, Error>? = lock.withLock { defer { cont = nil }; return cont }
+    c?.resume(with: r)
+  }
+}

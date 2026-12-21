@@ -143,6 +143,20 @@ public func describeAgentTool(_ name: String, _ input: JSON) -> (icon: StepIcon,
 }
 
 /// The exact command or target an approval is about, capped for the display.
+/// What an approval card asks, as an imperative ("Run a command").
+public func approvalAction(_ name: String) -> String {
+  switch name {
+  case "bash": "Run a command"
+  case "read": "Read a file"
+  case "write": "Write a file"
+  case "edit": "Edit a file"
+  case "glob", "grep": "Search your files"
+  case "web_search": "Search the web"
+  case "web_fetch": "Open a web page"
+  default: "Use \(name.replacingOccurrences(of: "_", with: " "))"
+  }
+}
+
 public func exactTarget(_ name: String, _ input: JSON) -> String? {
   let value: String? =
     switch name {

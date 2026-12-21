@@ -1,0 +1,385 @@
+import ClaudeKit
+import Observation
+import UIKit
+
+/// The wearer's choices. Every privacy-relevant switch starts off.
+struct AppSettings: Codable, Equatable {
+  /// Look: one photo from the glasses camera per press, sent only to Claude.
+  var lookEnabled = false
+  /// Lets chat answers use web search (queries go through Anthropic's search tool).
+  var chatWebSearch = true
+  /// Lets agents search and read the web.
+  var agentWebAccess = false
+  /// Agents take every step without asking.
+  var autoApprove = false
+  /// Delete an agent's session on Anthropic's side when it is dismissed.
+  var deleteAgentSessions = true
+  /// Use Meta's simulated glasses instead of real hardware.
+  var simulatedGlasses = false
+}
+
+struct ChatTurn: Identifiable {
+  let id = UUID()
+  var prompt: String
+  var photo: UIImage?
+  var feed: Feed
+}
+
+@MainActor
+@Observable
+final class RunModel: Identifiable {
+  let id: String
+  let title: String
+  let run: any AgentRunning
+  let started = Date()
+  var feed = Feed(phase: .thinking, phaseLabel: "Starting agent")
+
+  init(run: any AgentRunning) {
+    self.run = run
+    self.id = run.id
+    self.title = run.title
+  }
+}
+
+@MainActor
+@Observable
+final class AppModel {
+  // Settings and key
+  var settings: AppSettings {
+    didSet {
+      guard settings != oldValue else { return }
+      UserDefaults.standard.set(try? JSONEncoder().encode(settings), forKey: "settings")
+      if settings.simulatedGlasses, !oldValue.simulatedGlasses { glasses.useSimulatedGlasses() }
+      rebuildEngines()
+      scheduleRender()
+    }
+  }
+  private(set) var hasKey = false
+  var isDemo: Bool { !hasKey }
+
+  // Glasses
+  let glasses = GlassesController()
+  private(set) var glassesStatus: GlassesController.Status = .starting
+
+  // What's on the glasses
+  var screen: GlassesScreen = .home { didSet { scheduleRender() } }
+  private(set) var listenIntent: ListenIntent = .ask
+  private(set) var partial = "" { didSet { scheduleRender() } }
+  private(set) var prompt: String?
+  private(set) var photo: UIImage?
+  private(set) var chat = Feed() { didSet { scheduleRender() } }
+  private(set) var page = 0 { didSet { scheduleRender() } }
+  private(set) var turns: [ChatTurn] = []
+  private(set) var runs: [RunModel] = []
+
+  private var chatEngine: any ChatAnswering = DemoChat()
+  private var agentEngine: any AgentStarting = DemoAgents()
+  private var chatTask: Task<Void, Never>?
+  private var listenDeadline: Task<Void, Never>?
+  private var renderQueued = false
+
+  init() {
+    if let data = UserDefaults.standard.data(forKey: "settings"),
+       let s = try? JSONDecoder().decode(AppSettings.self, from: data) {
+      settings = s
+    } else {
+      settings = AppSettings()
+    }
+    rebuildEngines()
+    wireGlasses()
+  }
+
+  // MARK: Key and engines
+
+  func saveKey(_ key: String) {
+    let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !k.isEmpty, KeyStore.save(k) else { return }
+    rebuildEngines()
+    scheduleRender()
+  }
+
+  func removeKey() {
+    KeyStore.delete()
+    UserDefaults.standard.removeObject(forKey: "agentSetup")
+    rebuildEngines()
+    scheduleRender()
+  }
+
+  private var agentSettings: AgentSettings {
+    AgentSettings(webAccess: settings.agentWebAccess, autoApprove: settings.autoApprove,
+                  deleteWhenDismissed: settings.deleteAgentSessions)
+  }
+
+  private func rebuildEngines() {
+    if let key = KeyStore.load() {
+      hasKey = true
+      let config = ClaudeConfig(apiKey: key, webSearch: settings.chatWebSearch)
+      chatEngine = ChatEngine(config: config)
+      let saved = UserDefaults.standard.data(forKey: "agentSetup").flatMap { try? JSONDecoder().decode(AgentSetup.self, from: $0) }
+      agentEngine = AgentEngine(config: config, settings: agentSettings, setup: saved) { setup in
+        UserDefaults.standard.set(try? JSONEncoder().encode(setup), forKey: "agentSetup")
+      }
+    } else {
+      hasKey = false
+      chatEngine = DemoChat()
+      agentEngine = DemoAgents(autoApprove: settings.autoApprove)
+    }
+  }
+
+  // MARK: Glasses wiring
+
+  private func wireGlasses() {
+    glasses.onStatus = { [weak self] s in self?.glassesStatus = s }
+    glasses.onDisplayReady = { [weak self] in self?.renderNow() }
+    glasses.onTranscript = { [weak self] text, isFinal in self?.heard(text, isFinal: isFinal) }
+    glasses.onVoiceLaunch = { [weak self] in self?.listen(.ask) }
+    glasses.onInput = { [weak self] input in self?.handle(input) }
+    glasses.start()
+    if settings.simulatedGlasses { glasses.useSimulatedGlasses() }
+  }
+
+  func handleURL(_ url: URL) { Task { await glasses.handle(url: url) } }
+
+  /// On-display buttons handle select; the capture button is Look (when on).
+  private func handle(_ input: GlassesInput) {
+    switch input {
+    case .capture where settings.lookEnabled: look()
+    case .left where screen == .chat: turnPage(-1)
+    case .right where screen == .chat: turnPage(1)
+    default: break
+    }
+  }
+
+  var actions: GlassesActions {
+    GlassesActions(
+      listen: { [weak self] in self?.listen($0) },
+      look: { [weak self] in self?.look() },
+      show: { [weak self] in self?.show($0) },
+      decide: { [weak self] run, approval, allow in self?.decide(runId: run, approvalId: approval, allow: allow) },
+      stopRun: { [weak self] in self?.stop(runId: $0) },
+      page: { [weak self] in self?.turnPage($0) })
+  }
+
+  var snapshot: GlassesSnapshot {
+    GlassesSnapshot(
+      screen: screen, listenIntent: listenIntent, partialTranscript: partial, prompt: prompt, photo: photo,
+      chat: chat, page: page, runs: runs.map { RunSummary(id: $0.id, title: $0.title, feed: $0.feed) },
+      visionEnabled: settings.lookEnabled, demo: isDemo)
+  }
+
+  func scheduleRender() {
+    guard !renderQueued else { return }
+    renderQueued = true
+    Task { @MainActor [weak self] in
+      self?.renderQueued = false
+      self?.renderNow()
+    }
+  }
+
+  private func renderNow() {
+    glasses.show(snapshot, actions)
+  }
+
+  // MARK: Navigation
+
+  func show(_ s: GlassesScreen) {
+    if screen == .listening { cancelListening() }
+    screen = s
+  }
+
+  func turnPage(_ delta: Int) {
+    let pages = max(paginate(parseMarkdown(chat.text)).count, 1)
+    page = min(max(page + delta, 0), pages - 1)
+  }
+
+  // MARK: Listening
+
+  /// Start listening on the glasses for a spoken request.
+  func listen(_ intent: ListenIntent) {
+    listenIntent = intent
+    partial = ""
+    if intent != .look { photo = nil }
+    screen = .listening
+    glasses.startListening()
+    armListenDeadline(seconds: 12)
+  }
+
+  private func armListenDeadline(seconds: Double) {
+    listenDeadline?.cancel()
+    listenDeadline = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(seconds))
+      guard let self, !Task.isCancelled, self.screen == .listening else { return }
+      if !self.partial.isEmpty || self.listenIntent == .look {
+        self.finishListening(self.partial)
+      } else {
+        self.cancelListening()
+        self.screen = .home
+      }
+    }
+  }
+
+  private func heard(_ text: String, isFinal: Bool) {
+    guard screen == .listening else { return }
+    partial = text
+    if isFinal { finishListening(text) } else { armListenDeadline(seconds: 3) }
+  }
+
+  private func cancelListening() {
+    listenDeadline?.cancel()
+    glasses.stopListening()
+  }
+
+  private func finishListening(_ text: String) {
+    cancelListening()
+    submit(text, intent: listenIntent)
+  }
+
+  /// A request from the glasses (spoken) or the phone (typed).
+  func submit(_ raw: String, intent: ListenIntent, photo phonePhoto: UIImage? = nil) {
+    let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    switch intent {
+    case .ask, .look:
+      let image = phonePhoto ?? (intent == .look ? photo : nil)
+      guard !text.isEmpty || image != nil else { screen = .home; return }
+      ask(text.isEmpty ? "What am I looking at?" : text, photo: image)
+    case .agentTask:
+      guard !text.isEmpty else { screen = .agents; return }
+      startAgent(text)
+    case .followUp(let id):
+      guard !text.isEmpty, let r = runs.first(where: { $0.id == id }) else { screen = .run(id); return }
+      r.feed = Feed(phase: .thinking, phaseLabel: "Sending")
+      screen = .run(id)
+      Task { await r.run.send(text) }
+    }
+  }
+
+  // MARK: Chat
+
+  func ask(_ text: String, photo image: UIImage? = nil) {
+    chatTask?.cancel()
+    if let p = prompt, !chat.text.isEmpty || chat.error != nil {
+      turns.insert(ChatTurn(prompt: p, photo: photo, feed: chat), at: 0)
+    }
+    prompt = text
+    photo = image
+    page = 0
+    chat = Feed(phase: .thinking, phaseLabel: image == nil ? "Thinking" : "Looking")
+    screen = .chat
+    let jpeg = image.flatMap { Self.jpeg($0) }
+    let engine = chatEngine
+    chatTask = Task { @MainActor [weak self] in
+      for await e in engine.ask(text, photo: jpeg) {
+        guard let self, !Task.isCancelled else { return }
+        self.chat.apply(e)
+      }
+    }
+  }
+
+  func newConversation() {
+    chatTask?.cancel()
+    if let p = prompt, !chat.text.isEmpty { turns.insert(ChatTurn(prompt: p, photo: photo, feed: chat), at: 0) }
+    prompt = nil
+    photo = nil
+    chat = Feed()
+    let engine = chatEngine
+    Task { await engine.reset() }
+    screen = .home
+  }
+
+  // MARK: Look
+
+  /// Takes one photo with the glasses, then listens for the question.
+  func look() {
+    guard settings.lookEnabled else { return }
+    chatTask?.cancel()
+    prompt = nil
+    chat = Feed(phase: .thinking, phaseLabel: "Taking a photo")
+    screen = .chat
+    Task { @MainActor in
+      do {
+        let data = try await glasses.capturePhoto()
+        guard let image = UIImage(data: data) else { throw GlassesController.LookError.failed("Unreadable photo") }
+        photo = image
+        listen(.look)
+      } catch {
+        chat.apply(.error(error.localizedDescription, retryable: true))
+      }
+    }
+  }
+
+  /// Turn Look on (asks for the glasses camera permission once).
+  func setLook(_ on: Bool) async {
+    if on {
+      let granted = settings.simulatedGlasses ? true : await glasses.requestCameraPermission()
+      settings.lookEnabled = granted
+    } else {
+      settings.lookEnabled = false
+    }
+  }
+
+  /// Downscaled JPEG (long side ≤ 1280 px) for Claude vision.
+  static func jpeg(_ image: UIImage) -> Data? {
+    let maxSide: CGFloat = 1280
+    let scale = min(1, maxSide / max(image.size.width, image.size.height))
+    let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+    let renderer = UIGraphicsImageRenderer(size: size)
+    let resized = renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+    return resized.jpegData(compressionQuality: 0.8)
+  }
+
+  // MARK: Agents
+
+  func startAgent(_ task: String) {
+    let engine = agentEngine
+    screen = .agents
+    Task { @MainActor in
+      do {
+        let run = try await engine.start(task)
+        let model = RunModel(run: run)
+        runs.insert(model, at: 0)
+        screen = .run(model.id)
+        follow(model)
+      } catch {
+        chat = Feed()
+        prompt = task
+        chat.apply(.error("Couldn't start the agent: \((error as? ClaudeAPIError)?.description ?? error.localizedDescription)", retryable: true))
+        screen = .chat
+      }
+    }
+  }
+
+  private func follow(_ model: RunModel) {
+    Task { @MainActor [weak self] in
+      for await e in model.run.events {
+        model.feed.apply(e)
+        guard let self else { continue }
+        if case .approval = e, self.screen != .listening {
+          // An agent needs an OK: bring the card up right away.
+          self.screen = .approval(model.id)
+          UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        }
+        if case .done = e, self.screen == .approval(model.id) { self.screen = .run(model.id) }
+        self.scheduleRender()
+      }
+    }
+  }
+
+  func decide(runId: String, approvalId: String, allow: Bool) {
+    guard let r = runs.first(where: { $0.id == runId }) else { return }
+    r.feed.approval = nil
+    screen = .run(runId)
+    Task { await r.run.decide(approvalId, allow: allow) }
+  }
+
+  func stop(runId: String) {
+    guard let r = runs.first(where: { $0.id == runId }) else { return }
+    Task { await r.run.interrupt() }
+  }
+
+  func dismiss(runId: String) {
+    guard let i = runs.firstIndex(where: { $0.id == runId }) else { return }
+    let r = runs.remove(at: i)
+    Task { await r.run.dismiss() }
+    if screen == .run(runId) || screen == .approval(runId) { screen = .agents }
+  }
+}

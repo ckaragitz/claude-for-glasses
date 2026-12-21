@@ -306,7 +306,7 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
       return
     }
     emit(.approval(Approval(id: id, tool: name, summary: d.detail.map { "\(d.label): \($0)" } ?? d.label,
-                            action: d.label, code: exactTarget(name, input))))
+                            action: approvalAction(name), code: exactTarget(name, input))))
     emit(.phase(.waiting, "Needs your OK"))
     let allow = await state.waitForDecision(id, timeout: settings.approvalTimeout)
     try? await confirm(sid, id, allow: allow)
