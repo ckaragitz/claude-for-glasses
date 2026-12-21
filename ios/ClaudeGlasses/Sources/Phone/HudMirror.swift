@@ -85,7 +85,7 @@ struct HudMirror: View {
 
   private var listening: some View {
     VStack(alignment: .leading, spacing: 14) {
-      header("Listening", active: true, trailing: "on-device")
+      header("Listening", active: true, trailing: "to Claude")
       HStack(alignment: .top, spacing: 14) {
         if snap.listenIntent == .look, let photo = snap.photo {
           SwiftUI.Image(uiImage: photo).resizable().scaledToFill()

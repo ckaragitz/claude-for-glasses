@@ -7,6 +7,8 @@ Claude on Meta Ray-Ban Display glasses. You can:
 
 Everything runs on your own Anthropic account and API key.
 
+**New here? Read the [guide](docs/GUIDE.md):** what it does, how it compares to Mira, the privacy promises, and how it works.
+
 ![The iPhone app's glasses screens, simulated through the lens](docs/simulation/native/sheet.png)
 
 *The native app's real glasses screens, rendered at the display's 600×600 and

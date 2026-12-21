@@ -151,7 +151,7 @@ enum GlassesScreens {
   static func listening(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
     let said = s.partialTranscript.isEmpty ? "Listening…" : "“\(s.partialTranscript)”"
     return FlexBox(direction: .column, spacing: 18, padding: EdgeInsets(all: 24)) {
-      header(busy("Listening", true, s.tick), trailing: "on-device")
+      header(busy("Listening", true, s.tick), trailing: "to Claude")
       if s.listenIntent == .look, let photo = s.photo {
         FlexBox(direction: .row, spacing: 16, crossAlignment: .center) {
           Image(image: photo, sizePreset: .fill, cornerRadius: .medium).flexGrow(1)
