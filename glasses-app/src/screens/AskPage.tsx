@@ -14,6 +14,7 @@ import newChatFilled from '@wearables-ui-toolkit/icons/svg/speechbubbleplus__fil
 import {useState} from 'react';
 import {useNavigate} from 'react-router-dom';
 import {Clawd} from '../components/Brand';
+import {RichText} from '../components/RichText';
 import {Status} from '../components/StatusPanel';
 import {Steps} from '../components/Steps';
 import {isBusy} from '../feed';
@@ -65,9 +66,7 @@ export function AskPage() {
               <>
                 <Status feed={chat} eyebrow="YOU ASKED" subject={prompt} />
                 {answering ? (
-                  <TextView as="p" textStyle={TextStyle.BODY2} className="answer-text">
-                    {chat.text}
-                  </TextView>
+                  <RichText text={chat.text} />
                 ) : (
                   chat.thinking && (
                     <TextView as="p" textStyle={TextStyle.META1} textColor={TextColor.SECONDARY} className="thinking-text">

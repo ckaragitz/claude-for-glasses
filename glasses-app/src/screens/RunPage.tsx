@@ -4,6 +4,7 @@ import alertFilled from '@wearables-ui-toolkit/icons/svg/circlealert__filled.svg
 import plusFilled from '@wearables-ui-toolkit/icons/svg/circleplus__filled.svg';
 import {useEffect, useRef, useState} from 'react';
 import {useNavigate, useParams} from 'react-router-dom';
+import {RichText} from '../components/RichText';
 import {Status} from '../components/StatusPanel';
 import {Steps} from '../components/Steps';
 import {isBusy} from '../feed';
@@ -60,9 +61,7 @@ export function RunPage() {
           </Panel>
           <div className="content-inset">
             {feed.text && (
-              <TextView as="p" textStyle={TextStyle.BODY2} className="answer-text">
-                {feed.text.trim()}
-              </TextView>
+              <RichText text={feed.text.trim()} />
             )}
             <Steps steps={feed.steps} limit={feed.done ? 3 : 6} />
             {feed.note && (

@@ -30,7 +30,7 @@ const SCRIPTS: { match: RegExp; script: Script }[] = [
         ],
       },
       answer:
-        "Mostly sunny and 64°F right now, peaking at 71° around 3 PM. Rain chances stay under 10% until tonight, so no umbrella needed.",
+        "**Mostly sunny, 64°F** right now, peaking at 71° around 3 PM.\n\n- Rain: under 10% until tonight\n- Wind: light, 5 mph\n\nNo umbrella needed.",
     },
   },
   {
@@ -47,6 +47,14 @@ const SCRIPTS: { match: RegExp; script: Script }[] = [
       },
       answer:
         "They won 27–20. The go-ahead touchdown came with 2:14 left, and the defense held on a fourth-down stop to seal it.",
+    },
+  },
+  {
+    match: /code|python|javascript|script|function|regex|command|terminal/i,
+    script: {
+      thinking: ["A small code example will answer this best. ", "Keeping it short enough to read on the display."],
+      answer:
+        "Here's a **one-liner** that finds your 5 biggest files:\n\n```shell\ndu -ah . | sort -rh | head -5\n```\n\n`du` measures sizes, `sort -rh` puts the largest first.",
     },
   },
   {
@@ -146,7 +154,7 @@ function agentPlan(task: string): { steps: AgentStep[]; report: string } {
       { icon: "terminal", label: "Running a command", detail: "git commit -m \"Fix\"", ms: 1200 },
     ],
     report:
-      "All set. I fixed the failing date parser, added two tests, and all 48 tests pass. The change is committed on a new branch, ready for review.",
+      "**All set.** The date parser was dropping time zones.\n\n- Fixed `parseDate` in app.ts\n- Added 2 tests, all **48 pass**\n- Committed on branch `fix-date-parser`\n\nReady for your review.",
   };
 }
 
@@ -191,7 +199,7 @@ class MockAgent implements RunController {
   }
 
   private ask(id: string, summary: string): Promise<boolean> {
-    this.run.emit({ type: "approval", id, tool: "bash", summary });
+    this.run.emit({ type: "approval", id, tool: "bash", summary, action: "Run a command", code: summary.replace(/^[^:]*:\s*/, "") });
     this.run.emit({ type: "phase", phase: "waiting", label: "Needs your OK" });
     return new Promise((resolve) => {
       this.approval = { id, resolve };

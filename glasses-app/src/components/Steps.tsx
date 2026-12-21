@@ -52,7 +52,11 @@ export function Steps({steps, limit}: {steps: Step[]; limit?: number}) {
               {step.label}
             </TextView>
             {step.detail && (
-              <TextView as="span" textStyle={TextStyle.META2} textColor={TextColor.SECONDARY}>
+              <TextView
+                as="span"
+                textStyle={TextStyle.META2}
+                textColor={TextColor.SECONDARY}
+                className={step.icon === 'terminal' || step.icon === 'file' || step.icon === 'code' ? 'step-mono' : undefined}>
                 {step.detail}
               </TextView>
             )}

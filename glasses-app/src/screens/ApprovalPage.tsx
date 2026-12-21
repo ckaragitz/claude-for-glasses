@@ -4,6 +4,7 @@ import xFilled from '@wearables-ui-toolkit/icons/svg/circlex__filled.svg';
 import {useState} from 'react';
 import {useNavigate, useParams} from 'react-router-dom';
 import {Clawd} from '../components/Brand';
+import {CodeBlock} from '../components/RichText';
 import {relay} from '../relay';
 import {useRunFeed} from '../store';
 
@@ -34,17 +35,20 @@ export function ApprovalPage() {
         <ScrollView insetForHeader ariaLabel="Agent approval request" tabIndex={0}>
             <Panel width="100%">
               <div className="panel-inset">
-                <Clawd mood="asking" />
+                <div className="approval-mark">
+                  <Clawd mood="asking" />
+                </div>
                 {approval ? (
                   <>
                     <TextView as="p" textStyle={TextStyle.LABEL} textColor={TextColor.SECONDARY}>
                       THE AGENT WANTS TO
                     </TextView>
                     <TextView as="p" textStyle={TextStyle.BODY2_EMPHASIZED}>
-                      {approval.summary}
+                      {approval.action ?? approval.summary}
                     </TextView>
+                    {approval.code && <CodeBlock code={approval.code} lang={approval.tool === 'bash' ? 'shell' : undefined} />}
                     <TextView as="p" textStyle={TextStyle.META1} textColor={TextColor.SECONDARY}>
-                      {`Tool: ${approval.tool}. It waits for you.`}
+                      Nothing runs until you choose. No answer means no.
                     </TextView>
                   </>
                 ) : (

@@ -113,9 +113,11 @@ describe("mock mode", () => {
         });
       }
     });
-    assert.ok(events.some((e) => e.type === "approval"));
+    const approval = events.find((e) => e.type === "approval");
+    assert.ok(approval && approval.type === "approval");
+    assert.equal(approval.code, "npm test");
     assert.ok(events.filter((e) => e.type === "step" && e.status === "start").length >= 4);
-    assert.match(text(events), /tests pass/);
+    assert.match(text(events), /48 pass/);
     const list = await (await fetch(`${base}/api/runs`, { headers })).json();
     assert.equal(list.runs[0].status, "idle");
   });
@@ -201,6 +203,7 @@ describe("live mode against a fake Claude API", () => {
     const approval = events.find((e) => e.type === "approval");
     assert.ok(approval && approval.type === "approval");
     assert.match(approval.summary, /Running a command: rm -rf build/);
+    assert.equal(approval.code, "rm -rf build && npm test", "the exact command reaches the glasses unshortened");
     assert.equal(text(events), "All tests pass.", "preview + buffered message reconcile without duplication");
     const sessionCreate = fake.requests.find((r) => r.path === "/v1/sessions")!.body;
     assert.equal(sessionCreate.agent, "agent_fake");

@@ -8,7 +8,7 @@ export type Step = {
   status: 'running' | 'done' | 'failed';
 };
 
-export type Approval = {id: string; tool: string; summary: string};
+export type Approval = {id: string; tool: string; summary: string; action?: string; code?: string};
 
 /** Everything the HUD shows for one Claude turn or agent run, folded from HUD events. */
 export type Feed = {
@@ -74,7 +74,7 @@ export function reduceFeed(feed: Feed, e: HudEvent): Feed {
       };
     }
     case 'approval':
-      return {...feed, approval: {id: e.id, tool: e.tool, summary: e.summary}};
+      return {...feed, approval: {id: e.id, tool: e.tool, summary: e.summary, action: e.action, code: e.code}};
     case 'sources':
       return {...feed, sources: e.items};
     case 'note':

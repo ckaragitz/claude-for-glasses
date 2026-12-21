@@ -52,22 +52,31 @@ async function waitForRelay() {
   throw new Error('relay did not start');
 }
 
-/** A soft outdoor-ish backdrop: sky, horizon, warm ground, a little texture. */
+/**
+ * What the wearer sees through the lens: an out-of-focus room at dusk (the
+ * eye focuses on the display plane), dimmed by the lens tint. The display is
+ * additive, so it can only add light over this.
+ */
 async function backdrop() {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600">
     <defs>
-      <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color="#5d7389"/><stop offset="0.55" stop-color="#8a96a0"/>
-        <stop offset="0.56" stop-color="#5b5a52"/><stop offset="1" stop-color="#3b3a35"/>
+      <linearGradient id="room" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#3a4250"/><stop offset="0.6" stop-color="#4b4a4c"/>
+        <stop offset="1" stop-color="#2b2724"/>
       </linearGradient>
+      <radialGradient id="window" cx="0.5" cy="0.5" r="0.5">
+        <stop offset="0" stop-color="#9fb4c8"/><stop offset="1" stop-color="#9fb4c8" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="lamp" cx="0.5" cy="0.5" r="0.5">
+        <stop offset="0" stop-color="#e6b47a"/><stop offset="1" stop-color="#e6b47a" stop-opacity="0"/>
+      </radialGradient>
     </defs>
-    <rect width="600" height="600" fill="url(#sky)"/>
-    <rect x="40" y="190" width="120" height="150" fill="#4e5660"/>
-    <rect x="180" y="150" width="90" height="190" fill="#566069"/>
-    <rect x="420" y="170" width="140" height="170" fill="#4a535c"/>
-    <circle cx="330" cy="300" r="60" fill="#56684f"/>
+    <rect width="600" height="600" fill="url(#room)"/>
+    <ellipse cx="150" cy="200" rx="190" ry="150" fill="url(#window)" opacity="0.55"/>
+    <ellipse cx="500" cy="330" rx="120" ry="120" fill="url(#lamp)" opacity="0.6"/>
+    <rect x="0" y="430" width="600" height="170" fill="#221f1c" opacity="0.6"/>
   </svg>`;
-  return sharp(Buffer.from(svg)).png().toBuffer();
+  return sharp(Buffer.from(svg)).blur(24).linear(0.8, 0).png().toBuffer();
 }
 
 const scenes = [];
@@ -140,6 +149,15 @@ async function main() {
   await waitText(page, 'Done', 30000);
   await page.waitForTimeout(300);
   await shot(page, '05-answer', 'Answer with sources');
+
+  await page.goto(base);
+  const codeInput = page.getByRole('textbox').first();
+  await codeInput.waitFor({timeout: 20000});
+  await codeInput.fill('Give me a command to find my biggest files');
+  await codeInput.press('Enter');
+  await waitText(page, 'Done', 30000);
+  await page.waitForTimeout(300);
+  await shot(page, '05b-code', 'Code answer');
 
   console.log('Agents');
   await page.goto(`${base}/agents`);

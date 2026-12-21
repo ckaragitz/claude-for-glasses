@@ -22,7 +22,7 @@ export type HudEvent =
   | {type: 'thinking'; delta: string}
   | {type: 'text'; delta: string}
   | {type: 'step'; id: string; status: 'start' | 'end' | 'error'; icon: StepIcon; label: string; detail?: string}
-  | {type: 'approval'; id: string; tool: string; summary: string}
+  | {type: 'approval'; id: string; tool: string; summary: string; action?: string; code?: string}
   | {type: 'sources'; items: {title: string; domain: string; url: string}[]}
   | {type: 'note'; text: string}
   | {type: 'done'; stopReason: string; usage?: {inputTokens: number; outputTokens: number}; elapsedMs: number}

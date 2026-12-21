@@ -228,6 +228,8 @@ class SessionFollower implements RunController {
       id: call.id,
       tool: call.name,
       summary: d.detail ? `${d.label}: ${d.detail}` : d.label,
+      action: d.label,
+      code: exactTarget(call.name, call.input),
     });
     this.run.emit({ type: "phase", phase: "waiting", label: "Needs your OK" });
     const allow = await new Promise<boolean>((resolve) => {
@@ -270,4 +272,16 @@ export function errorMessage(err: unknown): string {
   if (err instanceof Anthropic.APIError) return `Claude API error ${err.status ?? ""}`.trim();
   if (err instanceof Error) return err.message;
   return String(err);
+}
+
+/** The full command or path an approval is about, unshortened (capped for the display). */
+function exactTarget(name: string, input: Record<string, unknown>): string | undefined {
+  const pick = (k: string) => (typeof input[k] === "string" ? (input[k] as string) : undefined);
+  const value =
+    name === "bash" ? pick("command")
+    : name === "web_fetch" ? pick("url")
+    : name === "web_search" ? pick("query")
+    : (pick("file_path") ?? pick("pattern"));
+  if (!value) return undefined;
+  return value.length > 400 ? `${value.slice(0, 399)}…` : value;
 }

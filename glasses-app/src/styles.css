@@ -276,3 +276,59 @@ body {
     transition: none !important;
   }
 }
+
+/* ---- Rich text ------------------------------------------------------- */
+
+.md {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uit-spacing-small);
+  min-inline-size: 0;
+}
+
+.md strong {
+  color: var(--app-accent);
+}
+
+.md-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uit-spacing-2xs);
+  margin: 0;
+  padding-inline-start: var(--uit-spacing-large);
+}
+
+.md-ul li::marker {
+  color: var(--app-accent);
+}
+
+.md-ol li::marker {
+  color: var(--app-accent);
+}
+
+.md-inline-code,
+.step-mono {
+  color: var(--app-accent);
+}
+
+.md-code {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uit-spacing-2xs);
+  min-inline-size: 0;
+  padding: var(--uit-spacing-large);
+}
+
+.md-code-lang {
+  color: var(--app-accent);
+  text-transform: uppercase;
+}
+
+.md-code-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.approval-mark {
+  align-self: flex-start;
+}

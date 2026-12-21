@@ -36,7 +36,8 @@ export type HudEvent =
       detail?: string;
     }
   /** The agent needs a yes/no from the wearer before running a tool. */
-  | { type: "approval"; id: string; tool: string; summary: string }
+  /** `action` is the plain-language step; `code` the exact command or target, shown verbatim. */
+  | { type: "approval"; id: string; tool: string; summary: string; action?: string; code?: string }
   /** Sources the answer drew on (deduplicated domains). */
   | { type: "sources"; items: { title: string; domain: string; url: string }[] }
   /** Small footnote, e.g. "answered by fallback model". */
