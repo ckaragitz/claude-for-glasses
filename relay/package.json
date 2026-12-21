@@ -1,0 +1,26 @@
+{
+  "name": "claude-glasses-relay",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Relay between Meta Ray-Ban Display glasses and the Claude Messages + Managed Agents APIs",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test --test-timeout=30000 test/*.test.ts",
+    "setup-agent": "tsx scripts/setup-agent.ts"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.23.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2"
+  }
+}

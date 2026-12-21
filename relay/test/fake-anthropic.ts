@@ -1,0 +1,164 @@
+/**
+ * A tiny stand-in for the Claude API, used by the tests to drive the relay's
+ * LIVE code paths (Messages streaming and Managed Agents sessions) through the
+ * real Anthropic SDK, without an API key. Point the SDK at it with
+ * ANTHROPIC_BASE_URL.
+ */
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+
+function sse(res: ServerResponse) {
+  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+  res.flushHeaders();
+  return (data: { type: string } & Record<string, unknown>) =>
+    res.write(`event: ${data.type}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
+async function body(req: IncomingMessage): Promise<any> {
+  let s = "";
+  for await (const c of req) s += c;
+  return s ? JSON.parse(s) : {};
+}
+
+const MESSAGE_EVENTS = [
+  {
+    type: "message_start",
+    message: {
+      id: "msg_fake",
+      type: "message",
+      role: "assistant",
+      model: "claude-opus-5-5",
+      content: [],
+      stop_reason: null,
+      stop_sequence: null,
+      usage: { input_tokens: 120, output_tokens: 0, cache_read_input_tokens: 900 },
+    },
+  },
+  { type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: "", signature: "" } },
+  { type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "Checking the forecast." } },
+  { type: "content_block_delta", index: 0, delta: { type: "signature_delta", signature: "sig" } },
+  { type: "content_block_stop", index: 0 },
+  {
+    type: "content_block_start",
+    index: 1,
+    content_block: { type: "server_tool_use", id: "srvtoolu_1", name: "web_search", input: {} },
+  },
+  { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: '{"query":"weath' } },
+  { type: "content_block_delta", index: 1, delta: { type: "input_json_delta", partial_json: 'er today"}' } },
+  { type: "content_block_stop", index: 1 },
+  {
+    type: "content_block_start",
+    index: 2,
+    content_block: {
+      type: "web_search_tool_result",
+      tool_use_id: "srvtoolu_1",
+      content: [
+        { type: "web_search_result", title: "Forecast", url: "https://www.weather.gov/x", encrypted_content: "e", page_age: null },
+        { type: "web_search_result", title: "Hourly", url: "https://weather.gov/y", encrypted_content: "e", page_age: null },
+        { type: "web_search_result", title: "Radar", url: "https://radar.example.com/", encrypted_content: "e", page_age: null },
+      ],
+    },
+  },
+  { type: "content_block_stop", index: 2 },
+  { type: "content_block_start", index: 3, content_block: { type: "text", text: "" } },
+  { type: "content_block_delta", index: 3, delta: { type: "text_delta", text: "Sunny, " } },
+  { type: "content_block_delta", index: 3, delta: { type: "text_delta", text: "high of 71°F." } },
+  { type: "content_block_stop", index: 3 },
+  { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 42 } },
+  { type: "message_stop" },
+];
+
+export type FakeAnthropic = {
+  url: string;
+  requests: { path: string; body: any }[];
+  close(): Promise<void>;
+};
+
+export async function startFakeAnthropic(): Promise<FakeAnthropic> {
+  const requests: { path: string; body: any }[] = [];
+  let pushSessionEvent: ((e: any) => void) | undefined;
+  let awaitingConfirmation: ((allow: boolean) => void) | undefined;
+
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", "http://fake");
+    const path = url.pathname;
+    const b = req.method === "POST" ? await body(req) : undefined;
+    requests.push({ path, body: b });
+
+    if (path === "/v1/messages" && req.method === "POST") {
+      const send = sse(res);
+      for (const e of MESSAGE_EVENTS) send(e);
+      res.end();
+      return;
+    }
+
+    if (path === "/v1/sessions" && req.method === "POST") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ id: "sesn_fake", type: "session", status: "idle" }));
+      return;
+    }
+
+    if (path === "/v1/sessions/sesn_fake/events/stream") {
+      const send = sse(res);
+      pushSessionEvent = send;
+      req.on("close", () => {
+        if (pushSessionEvent === send) pushSessionEvent = undefined;
+      });
+      return;
+    }
+
+    if (path === "/v1/sessions/sesn_fake/events" && req.method === "GET") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ data: [], next_page: null }));
+      return;
+    }
+
+    if (path === "/v1/sessions/sesn_fake/events" && req.method === "POST") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ data: [] }));
+      const ev = b.events?.[0];
+      const now = new Date().toISOString();
+      if (ev?.type === "user.message") {
+        void (async () => {
+          const push = (e: any) => pushSessionEvent?.(e);
+          await new Promise((r) => setTimeout(r, 30));
+          push({ type: "session.status_running", id: "e1", processed_at: now });
+          push({ type: "span.model_request_start", id: "e2", processed_at: now });
+          push({
+            type: "agent.tool_use",
+            id: "tool_1",
+            name: "bash",
+            input: { command: "rm -rf build && npm test" },
+            evaluated_permission: "ask",
+            processed_at: now,
+          });
+          const allow = await new Promise<boolean>((r) => (awaitingConfirmation = r));
+          push({ type: "agent.tool_result", id: "e4", tool_use_id: "tool_1", is_error: !allow, processed_at: now });
+          push({ type: "event_start", event: { type: "agent.message", id: "msg_1" } });
+          push({ type: "event_delta", event_id: "msg_1", delta: { type: "content_delta", index: 0, content: { type: "text", text: "All tests " } } });
+          push({ type: "agent.message", id: "msg_1", content: [{ type: "text", text: "All tests pass." }], processed_at: now });
+          push({ type: "span.model_request_end", id: "e6", processed_at: now });
+          push({ type: "session.status_idle", id: "e7", stop_reason: { type: "end_turn" }, processed_at: now });
+        })();
+      } else if (ev?.type === "user.tool_confirmation") {
+        awaitingConfirmation?.(ev.result === "allow");
+      }
+      return;
+    }
+
+    res.writeHead(404, { "content-type": "application/json" });
+    res.end(JSON.stringify({ type: "error", error: { type: "not_found_error", message: path } }));
+  });
+
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    requests,
+    close: () =>
+      new Promise((r) => {
+        server.closeAllConnections();
+        server.close(() => r());
+      }),
+  };
+}
