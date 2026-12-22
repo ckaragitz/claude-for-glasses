@@ -310,7 +310,8 @@ glasses, and an iPhone notification with **Allow**, **Deny** or **Reply** built 
 
 ### 💸 What it costs to run
 
-You pay Anthropic for what you use, with no subscription. These are estimates from list prices, not a bill:
+The app uses your own Anthropic API key, and you pay for what you use. If you're on Claude Max or Ultra,
+[your plan's API credits](#use-your-claude-plan) may cover it. These are estimates from list prices, not a bill:
 
 | | About |
 | --- | --- |
@@ -324,6 +325,31 @@ You pay Anthropic for what you use, with no subscription. These are estimates fr
 
 The model for quick questions was [picked by testing](ios/Eval/README.md). On our test questions the one that answered best was also
 faster and about 40% cheaper than the one we'd started with.
+
+#### Use your Claude plan
+
+Some Claude plans come with [monthly API credits](https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans).
+They work with everything this app does through your API key: chat, meetings and agents.
+
+| Plan | API credits a month (December 2026) |
+| --- | --- |
+| Max | $100 |
+| Ultra | $200 |
+| Team | $20 or $100 a seat, shared by the team and capped at $500. An owner claims them |
+| Free, Pro, Enterprise | none, so you pay for what you use |
+
+By the estimates above, 100 quick questions a day, 20 hours of meetings, 60 agent jobs and 10 decks come to
+about $75 a month.
+
+1. On claude.ai in a browser, open **Settings → Billing → API credits → Link organization**. Choose carefully:
+   only Anthropic's support can change it later. New subscribers wait seven days first.
+2. Create an API key in that same organization and give it to the app.
+3. To never pay more than the credits, leave auto-reload off and don't buy extra ones. When they run
+   out, Claude stops answering until the next month's arrive. Unused credits don't roll over.
+
+Work you send to your own Mac doesn't touch these credits. It runs in Claude Code and Cowork, signed in as
+you, and counts toward your plan's usual limits. The app itself can't sign in with a Claude account: Anthropic
+doesn't allow that in other developers' apps.
 
 ---
 
