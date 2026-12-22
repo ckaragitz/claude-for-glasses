@@ -199,6 +199,11 @@ public enum VoiceRouter {
   }
 
   private static func making(_ t: String) -> Handoff? {
+    // "Turn these ideas into a slide deck"
+    if let r = t.range(of: #"^(let's |lets |i want to |i need to |help me )?(turn|make) .+ into (a |an |some )?([a-z]+ ){0,2}(deck|slides|presentation|doc|document)($| (for|about|with|on|and|that)\b)"#,
+                       options: .regularExpression) {
+      return handoff(in: String(t[r]).components(separatedBy: " into ").last ?? t)
+    }
     guard t.range(of: #"^(let's |lets |i want to |i need to |help me )?(make|create|start|draft|write|build|put together|spin up|open)( me| us| up)? (a |an |the |my |this |that |some )?([a-z]+ ){0,3}(deck|slides|presentation|doc|document|google doc|claude doc)\b"#,
                   options: .regularExpression) != nil else { return nil }
     return handoff(in: t)
