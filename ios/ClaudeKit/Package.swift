@@ -9,7 +9,8 @@ let package = Package(
   platforms: [.iOS(.v17), .macOS(.v14)],
   products: [.library(name: "ClaudeKit", targets: ["ClaudeKit"])],
   targets: [
-    .target(name: "ClaudeKit"),
+    // Studio is the design skill agents use for slides, documents and flyers.
+    .target(name: "ClaudeKit", resources: [.copy("Studio")]),
     .testTarget(name: "ClaudeKitTests", dependencies: ["ClaudeKit"]),
   ]
 )

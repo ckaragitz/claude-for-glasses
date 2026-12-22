@@ -61,7 +61,7 @@
 <rect x="910" y="206" width="280" height="74" rx="12" fill="#26201C"/>
 <text x="924" y="229" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#6A9BCC" text-anchor="start" opacity="1">Managed Agents</text>
 <text x="924" y="249" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">/v1/agents, /v1/sessions, live events</text>
-<text x="924" y="269" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">decks and docs when the Mac is asleep</text>
+<text x="924" y="269" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">decks, docs and flyers, reviewed</text>
 <rect x="910" y="294" width="280" height="54" rx="12" fill="#26201C"/>
 <text x="924" y="317" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#F2EDE6" text-anchor="start" opacity="1">Vaults and git proxy</text>
 <text x="924" y="337" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">GitHub access the sandbox never sees</text>

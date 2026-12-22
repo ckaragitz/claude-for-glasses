@@ -92,6 +92,8 @@ extension AppModel {
     case "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     case "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     case "pdf": "application/pdf"
+    case "png": "image/png"
+    case "jpg", "jpeg": "image/jpeg"
     case "md", "txt": "text/plain"
     case "csv": "text/csv"
     default: "application/octet-stream"

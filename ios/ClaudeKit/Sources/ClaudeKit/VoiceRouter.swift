@@ -33,6 +33,8 @@ public enum VoiceCommand: Sendable, Equatable {
 /// Where Assistant's work can go.
 public enum Handoff: String, Sendable, Equatable, Codable, CaseIterable {
   case document, slides, agent
+  /// One page made to be looked at: a flyer, a poster, a one-pager.
+  case design
   /// A new Cowork session in the Claude app on the wearer's Mac.
   case cowork
 }
@@ -196,10 +198,13 @@ public enum VoiceRouter {
   private static func handoff(in t: String) -> Handoff? {
     if t.range(of: cowork, options: .regularExpression) != nil { return .cowork }
     if t.range(of: #"\b(slides?|deck|presentation)\b"#, options: .regularExpression) != nil { return .slides }
+    if t.range(of: #"\b\#(designs)\b"#, options: .regularExpression) != nil { return .design }
     if t.range(of: #"\b(docs?|document|write ?up)\b"#, options: .regularExpression) != nil { return .document }
     if t.range(of: #"\bagent\b"#, options: .regularExpression) != nil { return .agent }
     return nil
   }
+
+  private static let designs = "(flyers?|posters?|one[- ]pagers?|infographic|invitation|brochure|handout)"
 
   /// However speech recognition spells it.
   private static let cowork = #"\bco[- ]?work\b"#
@@ -209,11 +214,11 @@ public enum VoiceRouter {
     if t.range(of: #"^(let's |lets |i want to |i need to |help me )?(open|start|make|turn|create|build|draft|write|do|put|send|take|move|continue|finish|work on|spin up|use)\b.*"# + cowork,
                options: .regularExpression) != nil { return .cowork }
     // "Turn these ideas into a slide deck"
-    if let r = t.range(of: #"^(let's |lets |i want to |i need to |help me )?(turn|make) .+ into (a |an |some )?([a-z]+ ){0,2}(deck|slides|presentation|doc|document)($| (for|about|with|on|and|that)\b)"#,
+    if let r = t.range(of: #"^(let's |lets |i want to |i need to |help me )?(turn|make) .+ into (a |an |some )?([a-z]+ ){0,2}(deck|slides|presentation|doc|document|\#(designs))($| (for|about|with|on|and|that)\b)"#,
                        options: .regularExpression) {
       return handoff(in: String(t[r]).components(separatedBy: " into ").last ?? t)
     }
-    guard t.range(of: #"^(let's |lets |i want to |i need to |help me )?(make|create|start|draft|write|build|put together|spin up|open)( me| us| up)? (a |an |the |my |this |that |some )?([a-z]+ ){0,3}(deck|slides|presentation|doc|document|google doc|claude doc)\b"#,
+    guard t.range(of: #"^(let's |lets |i want to |i need to |help me )?(make|create|start|draft|write|build|put together|spin up|open)( me| us| up)? (a |an |the |my |this |that |some )?([a-z]+ ){0,3}(deck|slides|presentation|doc|document|google doc|claude doc|\#(designs))\b"#,
                   options: .regularExpression) != nil else { return nil }
     return handoff(in: t)
   }

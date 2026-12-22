@@ -125,6 +125,7 @@ extension AppModel {
     switch h {
     case .slides: "Make a presentation from these notes: \(title)"
     case .document: "Write this up as a document: \(title)"
+    case .design: "Make a one-page flyer from these notes: \(title)"
     case .agent: "Take care of the to-dos in these notes: \(title)"
     case .cowork: "Help me work on this: \(title)"
     }
@@ -132,7 +133,7 @@ extension AppModel {
 
   // MARK: Making things together
 
-  /// Slides, documents and anything "in Cowork" open a Cowork session in the Claude app on the wearer's
+  /// Slides, documents, flyers and anything "in Cowork" open a Cowork session in the Claude app on the wearer's
   /// Mac, and stay open for changes. An agent does the rest, and stands in when
   /// the Mac is asleep, locked or not connected.
   func make(_ kind: Handoff, _ request: String, from note: SavedNote? = nil) {
@@ -155,9 +156,12 @@ extension AppModel {
           }
         }
         if run == nil, kind == .cowork {
-          throw CodeModeError(why.map { "\($0), so Cowork can't open. Ask for slides or a document and an agent will make it now." } ?? "Cowork needs your Mac. Connect it in Settings, My Mac.")
+          throw CodeModeError(why.map { "\($0), so Cowork can't open. Ask for slides, a document or a flyer and an agent will make it now." } ?? "Cowork needs your Mac. Connect it in Settings, My Mac.")
         }
-        if run == nil { run = try await agents.start(makePrompt(kind, request: request, notes: notes, inCowork: false)) }
+        if run == nil {
+          let task = makePrompt(kind, request: request, notes: notes, inCowork: false)
+          if let rubric = makeRubric(kind) { run = try await agents.make(task, rubric: rubric) } else { run = try await agents.start(task) }
+        }
         guard let run else { return }
         let m = RunModel(run: run, mode: kind == .agent ? .agents : .assistant, title: title)
         if let why { m.feed.apply(.note("\(why), so an agent is making this")) }

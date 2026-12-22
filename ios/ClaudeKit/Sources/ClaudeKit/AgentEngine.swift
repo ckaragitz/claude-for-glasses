@@ -7,6 +7,7 @@ public let glassesAgentSystemPrompt = """
   They will glance at your progress on a small heads-up display, so:
   - Work autonomously. If only they can decide something that changes the result, use ask_wearer with two or three short options; otherwise make a sensible choice and say so.
   - Your final message is read on the glasses: lead with the outcome in 1-3 short sentences. Light Markdown is fine (**bold** for the key fact, short "-" bullets, fenced code only for code).
+  - For anything new that someone will look at, present, print or send (slides, documents, flyers, one-pagers, images), use the glasses-studio skill if you have it. Look at your own work before you call it done.
   - Save any long output (reports, code, data) to files in /mnt/session/outputs/ and mention the file name.
   """
 
@@ -37,13 +38,16 @@ public struct AgentSetup: Sendable, Equatable, Codable {
   public var model: String
   /// Which version of the built-in agent this is; an older one is replaced.
   public var revision: Int?
-  public static let currentRevision = 3
-  public init(agentId: String, environmentId: String, webAccess: Bool, model: String, revision: Int? = AgentSetup.currentRevision) {
+  /// The design skill uploaded to the wearer's account, if that worked.
+  public var studioId: String?
+  public static let currentRevision = 4
+  public init(agentId: String, environmentId: String, webAccess: Bool, model: String, revision: Int? = AgentSetup.currentRevision, studioId: String? = nil) {
     self.agentId = agentId
     self.environmentId = environmentId
     self.webAccess = webAccess
     self.model = model
     self.revision = revision
+    self.studioId = studioId
   }
 }
 
@@ -67,10 +71,13 @@ extension AgentRunning {
 public protocol AgentStarting: Sendable {
   /// Starts a task with one of the wearer's own agents, or the built-in one when `agent` is nil.
   func start(_ task: String, with agent: ConnectedAgent?) async throws -> any AgentRunning
+  /// Makes one finished file. A separate reviewer checks it against the rubric and sends it back until it's right.
+  func make(_ task: String, rubric: String) async throws -> any AgentRunning
 }
 
 extension AgentStarting {
   public func start(_ task: String) async throws -> any AgentRunning { try await start(task, with: nil) }
+  public func make(_ task: String, rubric: String) async throws -> any AgentRunning { try await start(task) }
 }
 
 /// Starts Claude Managed Agents sessions on the wearer's own account.
@@ -97,6 +104,7 @@ public actor AgentEngine: AgentStarting {
     let networking: JSON = web
       ? ["type": "unrestricted"]
       : ["type": "limited", "allow_package_managers": true, "allow_mcp_servers": false]
+    let studio = try await studioSkill()
     let env = try await http.send(
       "POST", "/v1/environments",
       body: ["name": .string("claude-for-glasses-\(web ? "web" : "offline")"),
@@ -118,17 +126,38 @@ public actor AgentEngine: AgentStarting {
             ["name": "web_search", "enabled": .bool(web)],
           ],
         ], askWearerTool],
-        // Anthropic's own skills for real PowerPoint, Word, Excel and PDF files.
-        "skills": .array(["pptx", "docx", "xlsx", "pdf"].map { ["type": "anthropic", "skill_id": .string($0)] }),
+        // Our design skill for new work, and Anthropic's own for editing PowerPoint, Word, Excel and PDF files.
+        "skills": .array(
+          (studio.map { [["type": "custom", "skill_id": .string($0), "version": "latest"]] } ?? [])
+            + ["pptx", "docx", "xlsx", "pdf"].map { ["type": "anthropic", "skill_id": .string($0)] }),
       ],
       betas: agentsBeta)
     guard let envId = env["id"]?.string, let agentId = agent["id"]?.string else {
       throw ClaudeAPIError(status: 0, type: "bad_response", message: "Agent setup returned no ids")
     }
-    let s = AgentSetup(agentId: agentId, environmentId: envId, webAccess: web, model: model)
+    let s = AgentSetup(agentId: agentId, environmentId: envId, webAccess: web, model: model, studioId: studio)
     setup = s
     saveSetup(s)
     return s
+  }
+
+  /// Uploads the design skill, or a new version of it. If this account can't have custom skills,
+  /// agents still work with Anthropic's own.
+  private func studioSkill() async throws -> String? {
+    if let s = setup, let id = s.studioId, s.revision == AgentSetup.currentRevision { return id }
+    let files = Studio.files()
+    guard !files.isEmpty else { return nil }
+    if let old = setup?.studioId, (try? await http.upload("/v1/skills/\(old)/versions", files: files)) != nil { return old }
+    do { return try await http.upload("/v1/skills", files: files)["id"]?.string } catch let e as ClaudeAPIError where !e.retryable && e.status != 401 {
+      return nil
+    }
+  }
+
+  public func make(_ task: String, rubric: String) async throws -> any AgentRunning {
+    let s = try await prepare()
+    let run = AgentRun(http: http, title: titleFor(task), settings: settings, collectsFiles: true)
+    try await run.begin(task, rubric: rubric, setup: s)
+    return run
   }
 
   public func start(_ task: String, with agent: ConnectedAgent?) async throws -> any AgentRunning {
@@ -177,7 +206,7 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
 
   private func emit(_ e: HudEvent) { continuation.yield(e) }
 
-  func begin(_ task: String, setup: AgentSetup) async throws {
+  func begin(_ task: String, rubric: String? = nil, setup: AgentSetup) async throws {
     emit(.phase(.thinking, "Starting agent"))
     var body: [String: JSON] = [
       "agent": .string(setup.agentId), "environment_id": .string(setup.environmentId),
@@ -189,19 +218,25 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
       throw ClaudeAPIError(status: 0, type: "bad_response", message: "No session id")
     }
     await state.setSession(sid)
-    try await sendUserMessage(task)
+    // With a rubric the job is an outcome: do it, have it reviewed, improve it. Without one it's a message.
+    try await take(rubric.map {
+      ["type": "user.define_outcome", "description": .string(task), "rubric": ["type": "text", "content": .string($0)], "max_iterations": 3]
+    } ?? Self.message(task))
   }
+
+  private static func message(_ text: String) -> JSON { ["type": "user.message", "content": [["type": "text", "text": .string(text)]]] }
 
   private var streamQuery: [URLQueryItem] { [URLQueryItem(name: "event_deltas[]", value: "agent.message")] }
 
-  private func sendUserMessage(_ text: String) async throws {
+  /// Sends something that starts a turn, and follows what happens.
+  private func take(_ event: JSON) async throws {
     let sid = await state.sessionId
     await state.beginTurn()
     // Stream-first: open the stream before sending so no early event is missed.
     let stream = try http.events("GET", "/v1/sessions/\(sid)/events/stream", betas: agentsBeta, query: streamQuery)
     try await http.send(
       "POST", "/v1/sessions/\(sid)/events",
-      body: ["events": [["type": "user.message", "content": [["type": "text", "text": .string(text)]]]]],
+      body: ["events": [event]],
       betas: agentsBeta)
     if await state.claimFollower() {
       Task { await self.follow(first: stream) }
@@ -302,6 +337,17 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
       let tid = event["tool_use_id"]?.string ?? event["mcp_tool_use_id"]?.string ?? ""
       let failed = event["is_error"]?.bool ?? false
       emit(.step(id: tid, status: failed ? .error : .end, icon: .check, label: failed ? "Step failed" : "Done", detail: nil))
+    case "span.outcome_evaluation_start":
+      emit(.phase(.working, "Checking the work"))
+      emit(.step(id: event["id"]?.string ?? "review", status: .start, icon: .search, label: "Checking the work", detail: nil))
+    case "span.outcome_evaluation_end":
+      let result = event["result"]?.string ?? ""
+      if let sid = event["outcome_evaluation_start_id"]?.string, !sid.isEmpty {
+        let label = result == "satisfied" ? "Passed review" : result == "needs_revision" ? "Found things to improve" : "Review finished"
+        emit(.step(id: sid, status: .end, icon: .check, label: label, detail: nil))
+      }
+      if result == "needs_revision" { emit(.phase(.working, "Making it better")) }
+      if result == "max_iterations_reached" { emit(.note("The reviewer still had notes. Give it a look before you share it.")) }
     case "session.status_idle":
       let reason = event["stop_reason"]?["type"]?.string ?? "end_turn"
       if reason == "requires_action" {
@@ -414,7 +460,7 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
   }
 
   public func send(_ text: String) async {
-    do { try await sendUserMessage(text) } catch {
+    do { try await take(Self.message(text)) } catch {
       emit(.error((error as? ClaudeAPIError)?.description ?? error.localizedDescription, retryable: true))
     }
   }

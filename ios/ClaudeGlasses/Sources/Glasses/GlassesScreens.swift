@@ -315,6 +315,7 @@ enum GlassesScreens {
     switch h {
     case .document: "Make a doc"
     case .slides: "Make slides"
+    case .design: "Make a flyer"
     case .agent: "Give to agent"
     case .cowork: "Open in Cowork"
     }

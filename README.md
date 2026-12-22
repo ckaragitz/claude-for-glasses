@@ -90,8 +90,9 @@ Finished notes stay on your iPhone. People, projects and decisions go into a
 first. Say *"send"* and a new Cowork session starts in the Claude app on your Mac, with your
 notes. Its progress and questions come to your glasses, and you just say what to change.
 
-**Mac asleep or locked?** A Claude agent makes a real PowerPoint or Word file instead. It
+**Mac asleep or locked?** A Claude agent makes a real PowerPoint, Word or PDF file instead. It
 lands on your iPhone, ready to open or share, and in your Google Drive if you connect it.
+Ask for a flyer, poster or one-pager the same way.
 
 </td>
 <td width="50%"><img src="docs/media/assistant.gif" alt="Assistant: a live board, a suggestion of what to say, notes, then a deck"></td>
@@ -101,6 +102,26 @@ lands on your iPhone, ready to open or share, and in your Google Drive if you co
 > The glasses' speech feature gives text without saying who's talking, so Claude works out
 > names only from what's said ("thanks, Priya"), and leaves them out when it can't tell.
 > Let people know before you use it in a meeting: recording rules vary by place.
+
+### What an agent can make
+
+<img src="docs/media/studio.png" alt="Six slides, a two-page Word document and a flyer, all built with the design kit">
+
+<sub>Samples built with the app's design kit, using made-up content. The app hasn't made one through a live agent yet.</sub>
+
+The app gives its agent a **design kit** it wrote and tested, so it isn't starting from a blank page:
+
+- **It plans, the kit draws.** Claude decides the story and picks from 13 kinds of slide. The
+  kit handles type, color and spacing. Charts, tables and titles stay editable in PowerPoint.
+- **It looks at its work.** Every page is turned into a picture and checked. The kit speaks up
+  about text that doesn't fit, missing notes or colors that are hard to read.
+- **A second Claude reviews it** against a checklist, and sends it back up to three times. You
+  see *Checking the work* and *Making it better* on the glasses.
+- **Nothing made up.** If a number is missing, it tells you instead of inventing one.
+
+The review makes a better file but takes longer and uses more of your API credit than a single
+draft. The kit is in [`Studio/`](ios/ClaudeKit/Sources/ClaudeKit/Studio), and the app adds it to
+your own Anthropic account the first time an agent runs.
 
 ## 👁️ Look: "what am I looking at?"
 
@@ -235,7 +256,7 @@ between.
 | **Chat** | Claude's Messages API, called from the iPhone | Your Claude API key |
 | **Assistant** | The same Messages API. The board is updated when people pause. | Nothing more |
 | **Slides and docs** | Cowork, in the Claude app on your Mac. The glasses start it. A small local connector lets it report back. | Your Mac, unlocked, with the Claude app |
-| **…when the Mac is asleep, locked or missing** | A Claude Managed Agent with Anthropic's PowerPoint, Word, Excel and PDF skills. The iPhone downloads the file and can upload it to Drive. | Nothing more. Google Drive is optional. |
+| **…when the Mac is asleep, locked or missing** | A Claude Managed Agent with our design kit, plus Anthropic's PowerPoint, Word, Excel and PDF skills. A second Claude reviews the result. The iPhone downloads the file and can upload it to Drive. | Nothing more. Google Drive is optional. |
 | **Agents** | Claude Managed Agents, each in its own cloud sandbox | Nothing more. Connect your own if you have them. |
 | **Code** | Whichever you pick: a Managed Agent, your Mac, or a VM | A GitHub token, or scan a QR code |
 
@@ -380,8 +401,9 @@ program, pair the glasses, and add an Anthropic API key (it starts in demo mode)
 
 | Checked for real | Not yet |
 | --- | --- |
-| The engine: chat, agents, Assistant, voice routing, memory saving files to Drive (31 tests against stand-ins for Claude and Google) | The iPhone app in Xcode, and anything on the glasses |
+| The engine: chat, agents, Assistant, voice routing, memory saving files to Drive (35 tests against stand-ins for Claude and Google) | The iPhone app in Xcode, and anything on the glasses |
 | Every glasses screen, rendered from the app's own code | Calls to the live Claude API and Google Drive |
+| The design kit: sample decks, a document and a flyer, built and looked at. The Office files pass a format check. | A deck made start to finish by a live agent, and the files in Microsoft Office itself |
 | The Mac link with real Claude Code: an open terminal, approvals, questions, alerts | Claude Code cloud sessions, and Cowork in the Claude app |
 
 Meta's speech feature is experimental for now. It works for your own glasses in developer

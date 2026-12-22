@@ -22,6 +22,9 @@ final class ReadmePhrasesTests: XCTestCase {
       XCTAssertEqual(try route(said) { $0.assistantOn = on }, .make(.slides, "turn these ideas into a slide deck"))
     }
     XCTAssertEqual(try route("Claude, make these slides into a document for Priya"), .make(.document, "make these slides into a document for Priya"))
+    XCTAssertEqual(try route("Claude, make a flyer for Saturday's planting day"), .make(.design, "make a flyer for Saturday's planting day"))
+    XCTAssertEqual(try route("Claude, turn this into a one-pager"), .make(.design, "turn this into a one-pager"))
+    guard case .ask = try route("Claude, what makes a good poster?") else { return XCTFail() }
     XCTAssertEqual(try route("Claude, make the second slide shorter") { $0.draftOpen = true }, .followUp("make the second slide shorter"))
     for said in ["turn these ideas into a slide deck in Cowork", "open this in co-work", "make a presentation in co work"] {
       XCTAssertEqual(try route("Claude, " + said), .make(.cowork, said))

@@ -275,22 +275,30 @@ public func makePrompt(_ kind: Handoff, request: String, notes: String?, inCowor
     let how = switch kind {
     case .slides: "\n\nUse Claude Slides if you can. A clear story, one idea a slide, short text."
     case .document: "\n\nUse Claude Docs if you can. Lead with what matters."
+    case .design: "\n\nMake it one page, with one thing that stands out."
     case .agent, .cowork: ""
     }
     return request + how + (notes.map { "\n\nMy notes so far:\n\n\($0)" } ?? "")
   }
   let source = notes.map { "\n\nHere's what we have so far:\n<notes>\n\($0)\n</notes>" } ?? ""
   let task = switch kind {
-  case .slides: "Make a presentation with the wearer: a clear story, one idea a slide, short text, speaker notes."
-  case .document: "Write a document with the wearer: lead with what matters, plain headings, short paragraphs."
+  case .slides: "Make a presentation for the wearer: a clear story, one idea a slide, short text, speaker notes."
+  case .document: "Write a document for the wearer: lead with what matters, plain headings, short paragraphs."
+  case .design: "Make a one-page design for the wearer: one thing that stands out, few words, ready to print or post."
   case .agent, .cowork: "Take this on for the wearer."
+  }
+  let file = switch kind {
+  case .slides: "a PowerPoint (.pptx)"
+  case .document: "a Word (.docx)"
+  case .design: "a PDF to print, or a PNG if it's for posting online,"
+  case .agent, .cowork: ""
   }
   return """
     \(task) They're talking to you through their smart glasses, so their words come from speech recognition and they'll keep asking for changes.
 
-    They said: "\(request)"\(source)\(kind == .agent ? "" : "\n\nSave it as a \(kind == .slides ? "PowerPoint (.pptx)" : "Word (.docx)") file in /mnt/session/outputs/, named after the topic. Keep that name when you change it. The app picks it up from there.")
+    They said: "\(request)"\(source)\(kind == .agent ? "" : "\n\nUse the glasses-studio skill if you have it. Save the result as \(file) in /mnt/session/outputs/, named after the topic. Keep that name when you change it. The app picks it up from there.")
 
-    Get a good first version up quickly, then report back in one or two short sentences with the one thing you most need from them.
+    \(file.isEmpty ? "Get a good first version up quickly, then report" : "Take the time to get it right: they'll see it finished, not in progress. Then report") back in one or two short sentences with the one thing you most need from them.
     """
 }
 

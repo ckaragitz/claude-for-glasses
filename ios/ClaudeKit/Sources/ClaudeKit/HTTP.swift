@@ -98,6 +98,24 @@ public struct ClaudeHTTP: Sendable {
     return data.isEmpty ? .null : try JSON.parse(data)
   }
 
+  /// Upload files as multipart form data.
+  func upload(_ path: String, files: [(path: String, data: Data)]) async throws -> JSON {
+    var req = try request("POST", path)
+    let boundary = "glasses-\(UUID().uuidString)"
+    req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "content-type")
+    var body = Data()
+    for f in files {
+      body.append(Data("--\(boundary)\r\ncontent-disposition: form-data; name=\"files[]\"; filename=\"\(f.path)\"\r\ncontent-type: application/octet-stream\r\n\r\n".utf8))
+      body.append(f.data)
+      body.append(Data("\r\n".utf8))
+    }
+    body.append(Data("--\(boundary)--\r\n".utf8))
+    req.httpBody = body
+    let (data, status) = try await perform(req)
+    guard (200..<300).contains(status) else { throw ClaudeAPIError.from(status: status, body: data) }
+    return try JSON.parse(data)
+  }
+
   /// Download a file's bytes.
   public func data(_ path: String) async throws -> Data {
     let (data, status) = try await perform(try request("GET", path))

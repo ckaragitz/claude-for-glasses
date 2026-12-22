@@ -52,7 +52,7 @@ text(575, 822, "Demo mode runs all of this offline.", 13, anchor="middle", op=.6
 # Anthropic
 box(890, 40, 320, 330, ORANGE, "Anthropic", "your account, your API key")
 card(910, 118, 280, "Messages API", "POST /v1/messages, streamed", "Chat and Assistant", color=ORANGE)
-card(910, 206, 280, "Managed Agents", "/v1/agents, /v1/sessions, live events", "decks and docs when the Mac is asleep", color=SKY)
+card(910, 206, 280, "Managed Agents", "/v1/agents, /v1/sessions, live events", "decks, docs and flyers, reviewed", color=SKY)
 card(910, 294, 280, "Vaults and git proxy", "GitHub access the sandbox never sees")
 
 # Computer

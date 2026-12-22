@@ -172,7 +172,11 @@ final class AgentEngineTests: XCTestCase {
     XCTAssertEqual(confirm["body"]?["events"]?[0]?["result"]?.string, "allow")
     let stream = try XCTUnwrap(reqs.last { $0["path"]?.string == "/v1/sessions/sesn_fake/events/stream" })
     XCTAssertEqual(stream["query"]?.string, "?event_deltas%5B%5D=agent.message")
-    XCTAssertEqual(agent["body"]?["skills"]?.array?.compactMap { $0["skill_id"]?.string }, ["pptx", "docx", "xlsx", "pdf"])
+    XCTAssertEqual(agent["body"]?["skills"]?.array?.compactMap { $0["skill_id"]?.string }, ["skill_studio", "pptx", "docx", "xlsx", "pdf"])
+    XCTAssertEqual(saved.value?.studioId, "skill_studio")
+    let skill = try XCTUnwrap(reqs.last { $0["path"]?.string == "/v1/skills" })
+    let sent = skill["body"]?["files"]?.array?.compactMap(\.string) ?? []
+    for f in ["SKILL.md", "deck.py", "doc.py", "page.py", "style.py", "icons.json"] { XCTAssertTrue(sent.contains("glasses-studio/\(f)"), f) }
     let listed = try XCTUnwrap(reqs.last { $0["path"]?.string == "/v1/files" })
     XCTAssertEqual(listed["query"]?.string, "?scope_id=sesn_fake")
     XCTAssertNotNil(reqs.last { $0["method"]?.string == "DELETE" && $0["path"]?.string == "/v1/files/file_deck" })
@@ -197,6 +201,52 @@ final class AgentEngineTests: XCTestCase {
     XCTAssertFalse(sawApproval)
     XCTAssertTrue(notes.contains { $0.hasPrefix("Auto mode allowed") })
     await run.dismiss()
+  }
+}
+
+final class StudioTests: XCTestCase {
+  private func engine(key: String = "sk-test", setup: AgentSetup? = nil, saved: LockedBox<AgentSetup?>) throws -> AgentEngine {
+    AgentEngine(config: ClaudeConfig(apiKey: key, baseURL: try FakeAPI.url()), settings: AgentSettings(deleteWhenDismissed: false),
+                setup: setup, saveSetup: { saved.value = $0 })
+  }
+
+  func testADeckIsReviewedAndImproved() async throws {
+    let run = try await engine(saved: .init(nil)).make(
+      makePrompt(.slides, request: "a deck", notes: nil, inCowork: false), rubric: try XCTUnwrap(makeRubric(.slides)))
+    var labels: [String] = []
+    var feed = Feed()
+    for await e in run.events {
+      feed.apply(e)
+      if case .phase(_, let l) = e { labels.append(l) }
+      if case .files = e { break }
+    }
+    XCTAssertEqual(labels.filter { $0 == "Checking the work" }.count, 2)
+    XCTAssertTrue(labels.contains("Making it better"))
+    XCTAssertEqual(feed.text, "Your deck is ready.")
+    await run.dismiss()
+    // The job goes out as an outcome with a rubric, and not also as a message.
+    let sent = try await FakeAPI.requests().compactMap { $0["body"]?["events"]?[0] }
+    let job = try XCTUnwrap(sent.last { $0["type"]?.string == "user.define_outcome" })
+    XCTAssertEqual(job["rubric"]?["type"]?.string, "text")
+    XCTAssertTrue(job["description"]?.string?.contains("glasses-studio") == true)
+  }
+
+  func testAnUpdateKeepsTheSameSkill() async throws {
+    let saved = LockedBox<AgentSetup?>(nil)
+    let old = AgentSetup(agentId: "a", environmentId: "e", webAccess: false, model: "claude-opus-5-5", revision: 1, studioId: "skill_old")
+    let now = try await engine(setup: old, saved: saved).prepare()
+    XCTAssertEqual(now.studioId, "skill_old")
+    XCTAssertEqual(now.agentId, "agent_fake")
+  }
+
+  func testWithoutCustomSkillsAgentsStillWork() async throws {
+    let now = try await engine(key: "sk-no-skills", saved: .init(nil)).prepare()
+    XCTAssertNil(now.studioId)
+    XCTAssertEqual(now.agentId, "agent_fake")
+  }
+
+  func testOnlyFinishedFilesAreReviewed() {
+    for k in Handoff.allCases { XCTAssertEqual(makeRubric(k) != nil, [.slides, .document, .design].contains(k)) }
   }
 }
 

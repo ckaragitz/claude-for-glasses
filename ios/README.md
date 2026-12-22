@@ -6,7 +6,7 @@ API directly with your own key. No server is needed.
 
 | Folder | What it is |
 | --- | --- |
-| `ClaudeKit/` | Swift package: Claude Messages streaming (thinking, web search, fallbacks, photos), Managed Agents (approvals, auto mode, session deletion), demo mode and the Markdown layout used on the glasses. Pure Foundation and tested. |
+| `ClaudeKit/` | Swift package: Claude Messages streaming (thinking, web search, fallbacks, photos), Managed Agents (approvals, auto mode, reviewed deliverables, session deletion), the design kit agents use for slides, documents and flyers (`Studio/`), demo mode and the Markdown layout used on the glasses. Pure Foundation and tested. |
 | `ClaudeGlasses/` | The app: glasses screens (Display DSL), the DAT connection (display, speech, inputs, camera, "Hey Meta" launch) and the SwiftUI phone app. |
 | `GlassesSim/` | Renders the app's real glasses screens to PNGs on any machine, for design review. |
 

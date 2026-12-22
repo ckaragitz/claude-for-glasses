@@ -88,7 +88,8 @@ export async function startFakeAnthropic(): Promise<FakeAnthropic> {
     // Google's sign-in sends a form, everything else sends JSON.
     let raw = "";
     if (path === "/google/token") for await (const chunk of req) raw += chunk;
-    const b = req.method === "POST" && !path.startsWith("/google/") ? await body(req) : undefined;
+    if (path.startsWith("/v1/skills")) for await (const chunk of req) raw += chunk;
+    const b = path.startsWith("/v1/skills") ? { files: [...raw.matchAll(/name="files\[\]"; filename="([^"]+)"/g)].map((m) => m[1]) } : req.method === "POST" && !path.startsWith("/google/") ? await body(req) : undefined;
     if (path === "/__requests") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(requests));
@@ -124,6 +125,13 @@ export async function startFakeAnthropic(): Promise<FakeAnthropic> {
     if (path === "/v1/environments" && req.method === "POST") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ id: "env_fake", type: "environment", name: b.name }));
+      return;
+    }
+
+    if (path === "/v1/skills" || path === "/v1/skills/skill_old/versions") {
+      const ok = req.headers["x-api-key"] !== "sk-no-skills";
+      res.writeHead(ok ? 200 : 403, { "content-type": "application/json" });
+      res.end(JSON.stringify(ok ? { id: path === "/v1/skills" ? "skill_studio" : "skillver_2" } : { error: { type: "permission_error", message: "no" } }));
       return;
     }
 
@@ -245,7 +253,20 @@ export async function startFakeAnthropic(): Promise<FakeAnthropic> {
       res.end(JSON.stringify({ data: [] }));
       const ev = b.events?.[0];
       const now = new Date().toISOString();
-      if (ev?.type === "user.message") {
+      if (ev?.type === "user.define_outcome") {
+        void (async () => {
+          const push = (e: any) => pushSessionEvent?.({ processed_at: now, ...e });
+          await new Promise((r) => setTimeout(r, 30));
+          push({ type: "session.status_running", id: "o1" });
+          push({ type: "span.outcome_evaluation_start", id: "o2", iteration: 0 });
+          push({ type: "span.outcome_evaluation_ongoing", id: "o3" });
+          push({ type: "span.outcome_evaluation_end", id: "o4", outcome_evaluation_start_id: "o2", iteration: 0, result: "needs_revision", explanation: "Slide 3 is crowded" });
+          push({ type: "span.outcome_evaluation_start", id: "o5", iteration: 1 });
+          push({ type: "span.outcome_evaluation_end", id: "o6", outcome_evaluation_start_id: "o5", iteration: 1, result: "satisfied", explanation: "ok" });
+          push({ type: "agent.message", id: "o7", content: [{ type: "text", text: "Your deck is ready." }] });
+          push({ type: "session.status_idle", id: "o8", stop_reason: { type: "end_turn" } });
+        })();
+      } else if (ev?.type === "user.message") {
         void (async () => {
           const push = (e: any) => pushSessionEvent?.(e);
           await new Promise((r) => setTimeout(r, 30));

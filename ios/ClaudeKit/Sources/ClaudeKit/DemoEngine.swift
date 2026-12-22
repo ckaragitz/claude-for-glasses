@@ -151,11 +151,12 @@ final class DemoAgentRun: AgentRunning, @unchecked Sendable {
         Step(icon: .pencil, label: "Designing the slides", detail: "3 of 6", ms: 1900),
       ], "**Your deck is ready.** Six slides, open on your Mac.\n\n- Leads with the October ship date\n- Slide 4 needs your pricing numbers\n\nTell me what to change.")
     }
-    if t.hasPrefix("make a presentation") || t.hasPrefix("write a document") {
+    if t.hasPrefix("make a presentation") || t.hasPrefix("write a document") || t.hasPrefix("make a one-page design") {
       return ([
         Step(icon: .file, label: "Reading your notes", detail: "Fall launch", ms: 1000),
         Step(icon: .pencil, label: "Outlining", detail: "Story first", ms: 1300),
-        Step(icon: .pencil, label: "Writing a file", detail: "Fall launch", ms: 1700),
+        Step(icon: .pencil, label: "Designing it", detail: "Fall launch", ms: 1700),
+        Step(icon: .search, label: "Checking the work", detail: "Every page", ms: 1400),
       ], "**It's ready.** It leads with the October ship date.\n\n- Pricing still needs your numbers\n\nTell me what to change.")
     }
     if script == .code {
