@@ -460,6 +460,16 @@ public struct CodeServerClient: Sendable {
     }
   }
 
+  /// A quick look at whether the computer is awake, so nobody waits a minute to find out it isn't.
+  public func awake() async -> Bool {
+    guard var req = try? request("GET", "/v1/health") else { return false }
+    req.timeoutInterval = 4
+    let probe = req
+    return await withCheckedContinuation { c in
+      URLSession.shared.dataTask(with: probe) { _, r, _ in c.resume(returning: (r as? HTTPURLResponse)?.statusCode == 200) }.resume()
+    }
+  }
+
   public func health() async -> Bool {
     (try? await send("GET", "/v1/sessions")) != nil
   }

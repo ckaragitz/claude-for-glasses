@@ -24,7 +24,7 @@ public struct EdgeInsets: Sendable {
 func esc(_ s: String) -> String { s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;") }
 func align(_ a: Alignment) -> String { switch a { case .start: "flex-start"; case .center: "center"; case .end: "flex-end"; case .stretch: "stretch" } }
 let glyph: [IconName: String] = [.arrowRight: "→", .checkmark: "✓", .checkmarkCircle: "✓", .code: "&lt;/&gt;", .exclamationTriangle: "!", .eye: "◉",
-  .globeWesternHemisphere: "◍", .magicWand: "✦", .pencil: "✎", .speechBubble: "❝", .starCircleTriangleAi: "✳", .twoArrowsClockwise: "↻", .x: "✕"]
+  .globeWesternHemisphere: "◍", .magicWand: "✦", .pencil: "✎", .speechBubble: "<svg width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.4' stroke-linejoin='round' style='display:block'><path d='M4 4h16v12h-9l-5 4v-4H4z'/></svg>", .starCircleTriangleAi: "✳", .twoArrowsClockwise: "↻", .x: "✕"]
 
 public struct Button: Sendable, ViewComponent {
   let label: String; let style: ButtonStyle; let icon: IconName?; var primary = false

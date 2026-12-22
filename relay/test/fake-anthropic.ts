@@ -85,7 +85,10 @@ export async function startFakeAnthropic(): Promise<FakeAnthropic> {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://fake");
     const path = url.pathname;
-    const b = req.method === "POST" ? await body(req) : undefined;
+    // Google's sign-in sends a form, everything else sends JSON.
+    let raw = "";
+    if (path === "/google/token") for await (const chunk of req) raw += chunk;
+    const b = req.method === "POST" && !path.startsWith("/google/") ? await body(req) : undefined;
     if (path === "/__requests") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify(requests));
@@ -146,6 +149,35 @@ export async function startFakeAnthropic(): Promise<FakeAnthropic> {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ id: path.split("/")[3], type: "vault_deleted" }));
       return;
+    }
+
+    if (path === "/v1/files" && req.method === "GET") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ data: [
+        { id: "file_deck", filename: "Fall launch.pptx", downloadable: true },
+        { id: "file_mounted", filename: "input.csv", downloadable: false },
+      ] }));
+      return;
+    }
+    if (path === "/v1/files/file_deck/content") { res.writeHead(200); res.end("a deck"); return; }
+    if (path === "/v1/files/file_deck" && req.method === "DELETE") { res.writeHead(200); res.end("{}"); return; }
+
+    // Google's side of saving to Drive.
+    if (path === "/google/token") {
+      const f = new URLSearchParams(raw);
+      const ok = f.get("code") === "good/code" || f.get("refresh_token") === "refresh+1";
+      res.writeHead(ok ? 200 : 400, { "content-type": "application/json" });
+      res.end(JSON.stringify(ok ? { access_token: "access", refresh_token: "refresh+1", scope: "https://www.googleapis.com/auth/drive.file" } : { error: "invalid_grant" }));
+      return;
+    }
+    if (path === "/google/files" || path === "/google/files/drive_old") {
+      const ok = req.headers.authorization === "Bearer access";
+      res.writeHead(ok ? 200 : 401, { location: `http://${req.headers.host}/google/put` }); res.end(); return;
+    }
+    if (path === "/google/files/drive_gone") { res.writeHead(404); res.end("{}"); return; }
+    if (path === "/google/put") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ id: "drive_1", webViewLink: "https://drive.google.com/file/d/drive_1/view" })); return;
     }
 
     if (path === "/v1/sessions/sesn_fake" && req.method === "DELETE") {

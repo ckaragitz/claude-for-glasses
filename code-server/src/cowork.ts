@@ -22,6 +22,8 @@ export interface Cowork {
   /** Opens the session. `running` is false when the app had to launch first. */
   open(message: string, footer?: string): Promise<{ running: boolean }>;
   send(running: boolean): Promise<Sent>;
+  /** A locked Mac can open Cowork but not send. */
+  locked(): Promise<boolean>;
   /** Whether the Claude app has the connector that lets Cowork answer. */
   linked(): boolean;
 }
@@ -58,6 +60,11 @@ export class ClaudeDesktop implements Cowork {
 
   linked() { return isLinked(); }
 
+  async locked() {
+    const io = await this.exec("/usr/sbin/ioreg", ["-n", "Root", "-d", "1"]).catch(() => "");
+    return /"CGSSessionScreenIsLocked"\s*=\s*Yes/.test(io);
+  }
+
   async open(message: string, footer = "") {
     const running = (await this.exec("/usr/bin/lsappinfo", ["info", "-only", "pid", "-app", CLAUDE]).catch(() => "")).includes("pid");
     await this.exec("/usr/bin/open", ["-b", CLAUDE, coworkLink(message, footer).url]);
@@ -68,8 +75,7 @@ export class ClaudeDesktop implements Cowork {
     // Give the new session time to appear, so Return lands in its message box.
     await this.pause(running ? 3000 : 10_000);
     // Never type at a lock screen.
-    const io = await this.exec("/usr/sbin/ioreg", ["-n", "Root", "-d", "1"]).catch(() => "");
-    if (/"CGSSessionScreenIsLocked"\s*=\s*Yes/.test(io)) return "locked";
+    if (await this.locked()) return "locked";
     try {
       return (await this.exec("/usr/bin/osascript", ["-e", PRESS])).trim() === "sent" ? "sent" : "not-in-front";
     } catch {

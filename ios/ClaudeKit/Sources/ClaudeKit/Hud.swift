@@ -54,8 +54,16 @@ public enum HudEvent: Sendable, Equatable {
   case resolved(id: String, label: String)
   case sources([Source])
   case note(String)
+  /// Files the agent finished, ready to download.
+  case files([MadeFile])
   case done(stopReason: String, elapsedMs: Int)
   case error(String, retryable: Bool)
+}
+
+public struct MadeFile: Sendable, Equatable, Identifiable {
+  public let id: String
+  public let name: String
+  public init(id: String, name: String) { self.id = id; self.name = name }
 }
 
 public struct Step: Sendable, Equatable, Identifiable {
@@ -135,6 +143,7 @@ public struct Feed: Sendable, Equatable {
       sources = items
     case .note(let text):
       note = text
+    case .files: break
     case .done(_, let ms):
       done = true
       elapsedMs = ms

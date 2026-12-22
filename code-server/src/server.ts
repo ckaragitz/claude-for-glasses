@@ -40,7 +40,7 @@ export function makeSessions(extra: Partial<Config> = {}) {
     awayAfterS: Number(env.AWAY_AFTER_S ?? 45),
     ...(mock ? {
       listExisting: async () => demoSessions,
-      cowork: { linked: () => false, open: async () => ({ running: true }), send: async () => "sent" as const },
+      cowork: { locked: async () => false, linked: () => false, open: async () => ({ running: true }), send: async () => "sent" as const },
     } : { idleSeconds, cloud: new ClaudeCloud(env.CLAUDE_BIN), ...(process.platform === "darwin" ? { cowork: new ClaudeDesktop() } : {}) }),
     ...extra,
   });
@@ -142,7 +142,7 @@ export function makeServer(sessions = makeSessions()) {
         const prompt = str(b.prompt);
         if (!prompt) throw new HttpError(400, "Say what to do");
         if (b.where === "cloud") return send(res, 201, await sessions.createInCloud(prompt, str(b.project)));
-        if (b.where === "cowork") return send(res, 201, sessions.createInCowork(prompt));
+        if (b.where === "cowork") return send(res, 201, await sessions.createInCowork(prompt));
         return send(res, 201, await sessions.create(prompt, str(b.project), b.auto === true));
       }
       if (!id) throw new HttpError(405, "Method not allowed");

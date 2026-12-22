@@ -18,6 +18,8 @@ API directly with your own key. No server is needed.
 - **Look** (opt-in): one photo, then your question about it.
 - **Assistant**: a live board while you talk, suggestions, photo capture, finished notes, a memory map, and hand-offs to a
   document, a deck or an agent.
+- **Files**: a deck or document an agent makes is downloaded, previewed and shared from its card, and saved to Google Drive if
+  connected.
 - **Agents**: Managed Agents, built-in or your own (**Agents → Connect**), with approvals and questions on the glasses.
 - **Code** (optional): any number of destinations, one active. A coding agent, your Mac or a VM through
   [`code-server`](../code-server/README.md).
@@ -47,7 +49,7 @@ You need Xcode 26.4+ (Swift 6.3+), an iPhone with the Meta AI app, and the glass
    `META_APP_ID` and `CLIENT_TOKEN`. Then open `ClaudeGlasses.xcodeproj` and run
    it on the iPhone.
 4. In the app, tap **Connect glasses**. This opens the Meta AI app to approve.
-   Then add a Claude API key from console.anthropic.com (Settings → Claude API key).
+   Then add a Claude API key from console.anthropic.com (Settings → My Claude → Claude API key).
    Without a key it runs in demo mode.
 
 No glasses yet? Turn on **Settings → Use simulated glasses** to use Meta's
@@ -57,7 +59,7 @@ simulated Ray-Ban Display and its display preview.
 
 | Data | Where it goes |
 | --- | --- |
-| Questions, answers, Look photos | iPhone → `api.anthropic.com` with your key. Nothing else. |
+| Questions, answers, Look photos | iPhone → `api.anthropic.com` with your key. |
 | API key | iPhone Keychain, this device only (`…AfterFirstUnlockThisDeviceOnly`), never iCloud. |
 | Voice | Transcribed by the DAT speech capability. Only the text reaches the app. With hands-free on, text that doesn't start with "Claude" is dropped on the phone, unless Assistant is on. |
 | Assistant | What it hears goes to `api.anthropic.com` to keep the board. The transcript lives in memory and is dropped at the end. |
@@ -67,6 +69,8 @@ simulated Ray-Ban Display and its display preview.
 | Chat history | In memory only. Resets after 15 quiet minutes or "Start a fresh conversation". |
 | Agent sessions | Kept on your Anthropic account until dismissed. Dismissing deletes them by default. |
 | Web search | Optional for answers (on) and agents (off). Queries go through Anthropic's search tool. |
+| Files agents make | Downloaded to the iPhone (Files → On My iPhone), left out of backups. The copy on Anthropic is deleted with the session. |
+| Google Drive (optional) | Files go iPhone → `googleapis.com` with the `drive.file` permission, which only covers files this app made. The sign-in is kept in the Keychain and revoked when you disconnect. |
 | GitHub token (Code mode, coding agent) | iPhone Keychain, this device only. Stored in an Anthropic vault for GitHub's MCP server and passed to Anthropic's git proxy for the repo mount. The agent's sandbox doesn't see it. Removed when you turn Code mode off. |
 | Code server pairing token (Code mode, your Claude Code) | iPhone Keychain, this device only. Sent only to your own server. Your Claude sign-in stays on that machine. |
 

@@ -1,5 +1,6 @@
 import ClaudeKit
 import PhotosUI
+import QuickLook
 import SwiftUI
 
 struct HomeView: View {
@@ -387,6 +388,7 @@ struct RunCard: View {
   @Environment(AppModel.self) private var model
   var run: RunModel
   @State private var reply = ""
+  @State private var preview: URL?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
@@ -414,6 +416,16 @@ struct RunCard: View {
         StreamingText(text: run.feed.text, writing: run.feed.phase == .writing && !run.feed.done, size: 15)
       }
       if let note = run.feed.note { SwiftUI.Text(note).font(.caption).foregroundStyle(Theme.secondary) }
+      ForEach(run.files) { f in
+        HStack(spacing: 12) {
+          Button { preview = f.url } label: { Label(f.name, systemImage: "doc.richtext").font(.subheadline.weight(.semibold)).lineLimit(1) }
+          Spacer()
+          if let link = f.driveLink { Link("Drive", destination: link).font(.footnote) }
+          ShareLink(item: f.url) { SwiftUI.Image(systemName: "square.and.arrow.up") }
+        }
+        .tint(Theme.color(run.mode)).padding(12)
+        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12))
+      }
       if let error = run.feed.error { SwiftUI.Text(error).font(.caption).foregroundStyle(.red) }
       if let a = run.feed.approval {
         VStack(alignment: .leading, spacing: 8) {
@@ -460,6 +472,7 @@ struct RunCard: View {
     .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.color(run.mode).opacity(0.25)))
     .attentionPulse(run.feed.needsYou)
+    .quickLookPreview($preview)
     .animation(.spring(duration: 0.45, bounce: 0.3), value: run.feed.approval?.id)
     .animation(.spring(duration: 0.4), value: run.feed.steps.count)
     .animation(.easeInOut, value: run.feed.done)

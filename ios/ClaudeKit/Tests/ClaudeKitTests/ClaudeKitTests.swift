@@ -148,7 +148,13 @@ final class AgentEngineTests: XCTestCase {
         XCTAssertEqual(a.action, "Run a command")
         await run.decide(a.id, allow: true)
       }
-      if case .done = e { break }
+      if case .files(let made) = e {
+        // Only what the agent made, not what it was given.
+        XCTAssertEqual(made, [MadeFile(id: "file_deck", name: "Fall launch.pptx")])
+        let bytes = try await run.download(made[0])
+        XCTAssertEqual(bytes, Data("a deck".utf8))
+        break
+      }
     }
     XCTAssertTrue(approved)
     XCTAssertEqual(feed.text, "All tests pass.")
@@ -166,6 +172,10 @@ final class AgentEngineTests: XCTestCase {
     XCTAssertEqual(confirm["body"]?["events"]?[0]?["result"]?.string, "allow")
     let stream = try XCTUnwrap(reqs.last { $0["path"]?.string == "/v1/sessions/sesn_fake/events/stream" })
     XCTAssertEqual(stream["query"]?.string, "?event_deltas%5B%5D=agent.message")
+    XCTAssertEqual(agent["body"]?["skills"]?.array?.compactMap { $0["skill_id"]?.string }, ["pptx", "docx", "xlsx", "pdf"])
+    let listed = try XCTUnwrap(reqs.last { $0["path"]?.string == "/v1/files" })
+    XCTAssertEqual(listed["query"]?.string, "?scope_id=sesn_fake")
+    XCTAssertNotNil(reqs.last { $0["method"]?.string == "DELETE" && $0["path"]?.string == "/v1/files/file_deck" })
     // Dismissing deletes the session on Anthropic's side.
     XCTAssertNotNil(reqs.last { $0["method"]?.string == "DELETE" && $0["path"]?.string == "/v1/sessions/sesn_fake" })
   }

@@ -3,16 +3,17 @@ import Security
 
 /// Secrets live only in this iPhone's Keychain, never in iCloud: the Claude API key,
 /// the GitHub token for the coding agent (handed to Anthropic's vault and git proxy, never to
-/// the sandbox), and a pairing token for each Mac or VM running Claude Code.
+/// the sandbox), the Google Drive sign-in, and a pairing token for each Mac or VM running Claude Code.
 enum KeyStore {
   enum Account {
-    case claude, github
+    case claude, github, google
     case codeServer(String)
 
     var key: String {
       switch self {
       case .claude: "api-key"
       case .github: "github-token"
+      case .google: "google-drive-token"
       // The first one keeps the name it had when there could only be one.
       case .codeServer(let id): id == "first" ? "code-server-token" : "code-server-token.\(id)"
       }

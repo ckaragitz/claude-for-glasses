@@ -4,30 +4,27 @@ import SwiftUI
 struct SettingsView: View {
   @Environment(AppModel.self) private var model
   @Environment(\.dismiss) private var dismiss
-  @State private var keyDraft = ""
 
   var body: some View {
     @Bindable var model = model
     NavigationStack {
       Form {
         Section {
-          if model.hasKey {
-            Label("Key saved in this iPhone's Keychain", systemImage: "key.fill").foregroundStyle(Theme.accent)
-            Button("Remove key", role: .destructive) { model.removeKey() }
-          } else {
-            SecureField("sk-ant-…", text: $keyDraft)
-              .textInputAutocapitalization(.never)
-              .autocorrectionDisabled()
-            Button("Save key") {
-              model.saveKey(keyDraft)
-              keyDraft = ""
-            }
-            .disabled(keyDraft.isEmpty)
+          NavigationLink { KeySetupView() } label: { iconRow("key.fill", Theme.accent, "Claude API key", model.hasKey ? "Saved on this iPhone" : "Needed to leave demo mode") }
+          NavigationLink { MacSetupView() } label: { iconRow("laptopcomputer", Theme.ice, "My Mac", macStatus) }
+          NavigationLink { DriveSetupView() } label: {
+            iconRow("externaldrive.fill", Theme.green, "Google Drive", model.driveConnected ? "Finished files are saved there" : "Optional. Finished files stay on this iPhone")
           }
+          NavigationLink { AgentsSetupView() } label: {
+            setupRow(.agents, "My agents", model.settings.agents.isEmpty ? "Connect the ones you've built" : model.settings.agents.map(\.name).joined(separator: ", "))
+          }
+          NavigationLink { CodeSetupView() } label: { setupRow(.code, "Where code runs", codeStatus) }
+          NavigationLink { MemoryView() } label: {
+            setupRow(.assistant, "Memory", model.library.memory.nodes.isEmpty ? "Nothing yet" : "\(model.library.memory.nodes.count) things, on this iPhone")
+          }
+          Toggle(isOn: $model.settings.memory) { Label("Remember people and projects", systemImage: "point.3.connected.trianglepath.dotted") }
         } header: {
-          SwiftUI.Text("Claude API key")
-        } footer: {
-          SwiftUI.Text("Create one at console.anthropic.com. It stays on this phone (never iCloud) and is only sent to api.anthropic.com.")
+          SwiftUI.Text("My Claude")
         }
 
         Section {
@@ -85,19 +82,6 @@ struct SettingsView: View {
             : "Agents ask on the glasses before risky steps like running commands.")
         }
 
-        Section {
-          NavigationLink { AgentsSetupView() } label: {
-            setupRow(.agents, "Your agents", model.settings.agents.isEmpty ? "Connect the ones you've built" : model.settings.agents.map(\.name).joined(separator: ", "))
-          }
-          NavigationLink { CodeSetupView() } label: { setupRow(.code, "Code mode", codeStatus) }
-          NavigationLink { MemoryView() } label: {
-            setupRow(.assistant, "Memory", model.library.memory.nodes.isEmpty ? "Nothing yet" : "\(model.library.memory.nodes.count) things, on this iPhone")
-          }
-          Toggle(isOn: $model.settings.memory) { Label("Remember people and projects", systemImage: "point.3.connected.trianglepath.dotted") }
-        } header: {
-          SwiftUI.Text("Make it yours")
-        }
-
         Section("What leaves this phone") {
           PrivacyRow(icon: "lock.shield", title: "Your questions and Look photos",
                      detail: "Go straight from this iPhone to Anthropic with your key. Anthropic doesn't train on API data by default.")
@@ -106,7 +90,9 @@ struct SettingsView: View {
           PrivacyRow(icon: "note.text", title: "Notes and memory",
                      detail: "Saved only on this iPhone, encrypted, and left out of backups. The parts that relate to a question go to Claude with it.")
           PrivacyRow(icon: "laptopcomputer", title: "Your own computer",
-                     detail: "If you connect one, what you send there goes over your private network, and Claude Code there uses your Claude account.")
+                     detail: "If you connect one, what you send there goes over your private network, and Cowork and Claude Code there use your Claude account.")
+          PrivacyRow(icon: "externaldrive", title: "Files agents make",
+                     detail: "Saved on this iPhone. They go to your Google Drive only if you connect it, and this app can only see files it put there.")
           PrivacyRow(icon: "chart.bar.xaxis", title: "Meta toolkit analytics",
                      detail: "Turned off in this app (no usage or crash reports from the toolkit).")
           PrivacyRow(icon: "eyeglasses", title: "Your glasses themselves",
@@ -134,6 +120,21 @@ extension SettingsView {
     let names = model.settings.code.targets.map(\.name)
     if names.isEmpty { return "Optional. Send coding work to an agent or your own computer" }
     return model.codeReady ? "On \(model.codeLabel)" + (names.count > 1 ? " · \(names.count) set up" : "") : "Needs setup"
+  }
+
+  var macStatus: String {
+    let macs = model.settings.code.targets.filter { $0.backend == .server }
+    return macs.isEmpty ? "Slides and docs in Cowork, and Claude Code" : macs.map(\.name).joined(separator: ", ")
+  }
+
+  func iconRow(_ icon: String, _ color: Color, _ title: String, _ detail: String) -> some View {
+    HStack(spacing: 12) {
+      SwiftUI.Image(systemName: icon).foregroundStyle(color).frame(width: 28)
+      VStack(alignment: .leading, spacing: 2) {
+        SwiftUI.Text(title).font(.body.weight(.semibold))
+        SwiftUI.Text(detail).font(.footnote).foregroundStyle(Theme.secondary).lineLimit(1)
+      }
+    }
   }
 
   func setupRow(_ mode: Mode, _ title: String, _ detail: String) -> some View {

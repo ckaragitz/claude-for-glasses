@@ -44,7 +44,7 @@ card(430, 342, 290, "Agents", "built-in, and the ones you connect", color=SKY)
 card(430, 410, 290, "Code", "several places to run, one active", color=GREEN)
 card(430, 478, 290, "Alerts", "glasses cards and iPhone notifications,", "with Allow, Deny and Reply")
 card(430, 566, 290, "Screens", "one design for the display and its mirror")
-card(430, 634, 290, "Keychain (this phone only)", "Claude key, GitHub token, pairing tokens")
+card(430, 634, 290, "Keychain (this phone only)", "Claude key, and tokens you add")
 card(430, 702, 290, "Encrypted file (this phone only)", "notes and the memory graph")
 text(575, 800, "No server of ours. No analytics.", 13, anchor="middle", op=.65)
 text(575, 822, "Demo mode runs all of this offline.", 13, anchor="middle", op=.65)
@@ -52,7 +52,7 @@ text(575, 822, "Demo mode runs all of this offline.", 13, anchor="middle", op=.6
 # Anthropic
 box(890, 40, 320, 330, ORANGE, "Anthropic", "your account, your API key")
 card(910, 118, 280, "Messages API", "POST /v1/messages, streamed", "Chat and Assistant", color=ORANGE)
-card(910, 206, 280, "Managed Agents", "/v1/agents, /v1/sessions, live events", "each runs in its own cloud sandbox", color=SKY)
+card(910, 206, 280, "Managed Agents", "/v1/agents, /v1/sessions, live events", "decks and docs when the Mac is asleep", color=SKY)
 card(910, 294, 280, "Vaults and git proxy", "GitHub access the sandbox never sees")
 
 # Computer

@@ -125,5 +125,10 @@ var deckEvents: [HudEvent] = []
 for await e in deck.events { deckEvents.append(e); if case .done = e { break } }
 write("28-deck-working", "“Let's make a presentation”", snap(.run("d"), runs: [RunSummary(id: "d", title: "Fall launch deck", feed: feed(deckEvents) { if case .step(_, .start, _, "Designing the slides", _) = $0 { return true }; return false }, mode: .assistant)]))
 write("29-deck-done", "The deck, made in Cowork on your Mac", snap(.run("d"), runs: [RunSummary(id: "d", title: "Fall launch deck", feed: feed(deckEvents), mode: .assistant)]))
+let away = try! await DemoAgents(speed: 200).start(makePrompt(.slides, request: "Make the Fall launch deck", notes: nil, inCowork: false))
+var awayEvents: [HudEvent] = []
+for await e in away.events { awayEvents.append(e); if case .done = e { break } }
+awayEvents.append(.note("In your Google Drive: Fall launch.pptx"))
+write("33-deck-by-agent", "Mac asleep: an agent makes it", snap(.run("d"), runs: [RunSummary(id: "d", title: "Fall launch deck", feed: feed(awayEvents), mode: .assistant)]))
 try! scenes.map { "\($0.0)\t\($0.1)" }.joined(separator: "\n").write(toFile: "\(out)/scenes.tsv", atomically: true, encoding: .utf8)
 print("wrote \(scenes.count) scenes")

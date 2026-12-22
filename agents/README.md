@@ -46,7 +46,7 @@ jq -n '{display_name: "GitHub", auth: {type: "static_bearer", mcp_server_url: "h
   | ant beta:vaults:credentials create --vault-id "$(jq -r '.resources["./agents/glasses-developer/vault.yaml"].id' claude-lock.json)"
 ```
 
-In the app, open **Settings → Code mode → Claude coding agent** and choose **glasses-developer** under **Agent**. The app reads your
+In the app, open **Settings → My Claude → Where code runs → Claude coding agent** and choose **glasses-developer** under **Agent**. The app reads your
 account's list, so there are no IDs to copy, and it matches the environment and vault with the same name. This agent uses its own
 vault for GitHub. To have the repo cloned before it starts, also save a GitHub token and repos in the app: Anthropic's git proxy uses
 them to clone and push, and the token never enters the agent's sandbox.

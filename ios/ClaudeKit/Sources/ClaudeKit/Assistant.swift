@@ -288,7 +288,7 @@ public func makePrompt(_ kind: Handoff, request: String, notes: String?, inCowor
   return """
     \(task) They're talking to you through their smart glasses, so their words come from speech recognition and they'll keep asking for changes.
 
-    They said: "\(request)"\(source)\(kind == .agent ? "" : "\n\nSave the finished file in /mnt/session/outputs/ and say its name.")
+    They said: "\(request)"\(source)\(kind == .agent ? "" : "\n\nSave it as a \(kind == .slides ? "PowerPoint (.pptx)" : "Word (.docx)") file in /mnt/session/outputs/, named after the topic. Keep that name when you change it. The app picks it up from there.")
 
     Get a good first version up quickly, then report back in one or two short sentences with the one thing you most need from them.
     """

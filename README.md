@@ -89,7 +89,9 @@ Finished notes stay on your iPhone. People, projects and decisions go into a
 **Slides and docs happen in Cowork.** *"Turn these ideas into a slide deck."* The glasses ask
 first. Say *"send"* and a new Cowork session starts in the Claude app on your Mac, with your
 notes. Its progress and questions come to your glasses, and you just say what to change.
-No Mac connected? An agent makes the file.
+
+**Mac asleep or locked?** A Claude agent makes a real PowerPoint or Word file instead. It
+lands on your iPhone, ready to open or share, and in your Google Drive if you connect it.
 
 </td>
 <td width="50%"><img src="docs/media/assistant.gif" alt="Assistant: a live board, a suggestion of what to say, notes, then a deck"></td>
@@ -233,6 +235,7 @@ between.
 | **Chat** | Claude's Messages API, called from the iPhone | Your Claude API key |
 | **Assistant** | The same Messages API. The board is updated when people pause. | Nothing more |
 | **Slides and docs** | Cowork, in the Claude app on your Mac. The glasses start it. A small local connector lets it report back. | Your Mac, unlocked, with the Claude app |
+| **…when the Mac is asleep, locked or missing** | A Claude Managed Agent with Anthropic's PowerPoint, Word, Excel and PDF skills. The iPhone downloads the file and can upload it to Drive. | Nothing more. Google Drive is optional. |
 | **Agents** | Claude Managed Agents, each in its own cloud sandbox | Nothing more. Connect your own if you have them. |
 | **Code** | Whichever you pick: a Managed Agent, your Mac, or a VM | A GitHub token, or scan a QR code |
 
@@ -335,6 +338,7 @@ wants Claude rather than Meta's AI.
 | | The promise |
 | --- | --- |
 | 🔒 **One destination** | Questions, answers and photos go from your iPhone straight to Anthropic, encrypted. This app sends nothing to us or to Meta. |
+| 📁 **Files are yours** | What agents make is saved on your iPhone. It goes to your Google Drive only if you connect it, straight from the phone, and the app can only see files it put there. |
 | 🎙️ **It listens for its name** | With hands-free on, the app gets the text of what the glasses hear, and throws away anything that doesn't start with "Claude", right on the phone. Assistant is the exception: while it's on, what it hears goes to Claude. You can turn hands-free off. |
 | 🧠 **Your memory stays home** | Notes and the memory map are one encrypted file on your iPhone, left out of backups. Transcripts are never saved. Only the parts that relate to a question go to Claude with it. |
 | 🔑 **Your key stays put** | It's saved in the iPhone Keychain and locked to **this phone**. It never syncs to iCloud. |
@@ -376,8 +380,8 @@ program, pair the glasses, and add an Anthropic API key (it starts in demo mode)
 
 | Checked for real | Not yet |
 | --- | --- |
-| The engine: chat, agents, Assistant, voice routing, memory (27 tests against a fake Claude API) | The iPhone app in Xcode, and anything on the glasses |
-| Every glasses screen, rendered from the app's own code | Calls to the live Claude API |
+| The engine: chat, agents, Assistant, voice routing, memory saving files to Drive (31 tests against stand-ins for Claude and Google) | The iPhone app in Xcode, and anything on the glasses |
+| Every glasses screen, rendered from the app's own code | Calls to the live Claude API and Google Drive |
 | The Mac link with real Claude Code: an open terminal, approvals, questions, alerts | Claude Code cloud sessions, and Cowork in the Claude app |
 
 Meta's speech feature is experimental for now. It works for your own glasses in developer
@@ -405,7 +409,7 @@ Web app:      glasses ──HTTPS──▶ relay ──▶ api.anthropic.com
 See [`ios/README.md`](ios/README.md). In short, the setup is
 `brew install xcodegen && cd ios/ClaudeGlasses && xcodegen`, then open it in
 Xcode, set your team and Meta app ID, and run it on the iPhone. It starts in
-demo mode. Add the API key in Settings.
+demo mode. Add the API key in **Settings → My Claude**, where your Mac, Google Drive and agents are set up too.
 
 ### Connect a Mac or a VM (optional)
 
@@ -432,6 +436,12 @@ npm run cowork
 For an always-on Google Cloud VM, use `code-server/deploy/gcp/`.
 Talking to an open terminal uses Claude Code *channels*, a research preview that an Owner has to turn on for Team and
 Enterprise plans.
+
+### Save files to Google Drive (optional)
+
+In **Settings → My Claude → Google Drive**, paste a Google client ID and sign in. The screen walks through making one. It's
+a one-time step in Google Cloud: turn on the Drive API, make an iOS client with this app's bundle ID, and publish it, because Google signs you
+out weekly while it's in testing.
 
 ### Deploy your own agents (optional)
 

@@ -49,19 +49,26 @@ extension AppModel {
   /// Whether one of the wearer's computers could open Cowork sessions.
   var hasComputer: Bool { settings.code.targets.contains { $0.backend == .server } }
 
-  /// Opens a Cowork session on the first of their computers that can. Nil when none of them is a Mac
-  /// with the Claude app (a cloud VM isn't).
-  func startCowork(_ message: String) async throws -> (any AgentRunning)? {
+  enum Cowork {
+    case started(any AgentRunning)
+    /// Why not, in words for the wearer. Nil when they have no Mac connected.
+    case unavailable(String?)
+  }
+
+  /// Opens a Cowork session on the first of their computers that can right now.
+  func startCowork(_ message: String) async -> Cowork {
     let own = settings.code.targets.filter { $0.backend == .server }
-    var asleep = false
+    var why: String?
     for t in own.filter({ $0.id == settings.code.active?.id }) + own.filter({ $0.id != settings.code.active?.id }) {
       guard let e = engine(for: t) else { continue }
-      do { return try await e.start(message, at: .cowork) } catch let error as CodeModeError {
-        if !error.description.hasPrefix("Cowork needs") { asleep = true }
+      if let c = client(for: t), !(await c.awake()) { why = "Your Mac is asleep"; continue }
+      do { return .started(try await e.start(message, at: .cowork)) } catch {
+        let said = (error as? CodeModeError)?.description ?? ""
+        // A cloud VM has no Claude app. That's not a problem with the Mac.
+        if !said.hasPrefix("Cowork needs") { why = said.contains("locked") ? "Your Mac is locked" : "Your Mac isn't answering" }
       }
     }
-    if asleep { throw CodeModeError("Your Mac isn't answering, so Cowork can't open. Wake it up and ask again.") }
-    return nil
+    return .unavailable(why)
   }
 
   var codePanel: CodePanel? {

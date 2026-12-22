@@ -37,7 +37,7 @@ public struct AgentSetup: Sendable, Equatable, Codable {
   public var model: String
   /// Which version of the built-in agent this is; an older one is replaced.
   public var revision: Int?
-  public static let currentRevision = 2
+  public static let currentRevision = 3
   public init(agentId: String, environmentId: String, webAccess: Bool, model: String, revision: Int? = AgentSetup.currentRevision) {
     self.agentId = agentId
     self.environmentId = environmentId
@@ -57,6 +57,11 @@ public protocol AgentRunning: AnyObject, Sendable {
   func interrupt() async
   func send(_ text: String) async
   func dismiss() async
+  func download(_ file: MadeFile) async throws -> Data
+}
+
+extension AgentRunning {
+  public func download(_ file: MadeFile) async throws -> Data { throw CodeModeError("There's nothing to download") }
 }
 
 public protocol AgentStarting: Sendable {
@@ -113,6 +118,8 @@ public actor AgentEngine: AgentStarting {
             ["name": "web_search", "enabled": .bool(web)],
           ],
         ], askWearerTool],
+        // Anthropic's own skills for real PowerPoint, Word, Excel and PDF files.
+        "skills": .array(["pptx", "docx", "xlsx", "pdf"].map { ["type": "anthropic", "skill_id": .string($0)] }),
       ],
       betas: agentsBeta)
     guard let envId = env["id"]?.string, let agentId = agent["id"]?.string else {
@@ -127,12 +134,12 @@ public actor AgentEngine: AgentStarting {
   public func start(_ task: String, with agent: ConnectedAgent?) async throws -> any AgentRunning {
     if let agent {
       let extras: [String: JSON] = agent.vaultIds.isEmpty ? [:] : ["vault_ids": .array(agent.vaultIds.map { .string($0) })]
-      let run = AgentRun(http: http, title: "\(agent.name): \(titleFor(task))", settings: settings, sessionExtras: extras)
+      let run = AgentRun(http: http, title: "\(agent.name): \(titleFor(task))", settings: settings, sessionExtras: extras, collectsFiles: true)
       try await run.begin(task, setup: AgentSetup(agentId: agent.id, environmentId: agent.environmentId, webAccess: false, model: ""))
       return run
     }
     let s = try await prepare()
-    let run = AgentRun(http: http, title: titleFor(task), settings: settings)
+    let run = AgentRun(http: http, title: titleFor(task), settings: settings, collectsFiles: true)
     try await run.begin(task, setup: s)
     return run
   }
@@ -156,13 +163,15 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
   private let http: ClaudeHTTP
   private let settings: AgentSettings
   private let sessionExtras: [String: JSON]
+  private let collectsFiles: Bool
   private let state = RunState()
 
-  init(http: ClaudeHTTP, title: String, settings: AgentSettings, sessionExtras: [String: JSON] = [:]) {
+  init(http: ClaudeHTTP, title: String, settings: AgentSettings, sessionExtras: [String: JSON] = [:], collectsFiles: Bool = false) {
     self.http = http
     self.title = title
     self.settings = settings
     self.sessionExtras = sessionExtras
+    self.collectsFiles = collectsFiles
     (events, continuation) = AsyncStream.makeStream(bufferingPolicy: .unbounded)
   }
 
@@ -320,8 +329,29 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
       let ms = await state.elapsedMs
       if phase { emit(.phase(.done, stopReason == "end_turn" ? "Done" : stopReason)) }
       emit(.done(stopReason: stopReason, elapsedMs: ms))
+      if collectsFiles, stopReason == "end_turn" { await collectFiles() }
     }
   }
+
+  /// What the agent saved in /mnt/session/outputs/. Files can take a few seconds to be listed.
+  private func collectFiles() async {
+    for wait in [1, 2, 3] as [UInt64] {
+      try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
+      var fresh: [MadeFile] = []
+      for f in (try? await madeFiles()) ?? [] where await state.firstSighting("file:\(f.id)", processed: true) { fresh.append(f) }
+      if !fresh.isEmpty { emit(.files(fresh)) }
+    }
+  }
+
+  private func madeFiles() async throws -> [MadeFile] {
+    let body = try await http.send("GET", "/v1/files", betas: agentsBeta, query: [URLQueryItem(name: "scope_id", value: await state.sessionId)])
+    return (body["data"]?.array ?? []).compactMap { f in
+      guard f["downloadable"]?.bool == true, let id = f["id"]?.string, let name = f["filename"]?.string else { return nil }
+      return MadeFile(id: id, name: name)
+    }
+  }
+
+  public func download(_ file: MadeFile) async throws -> Data { try await http.data("/v1/files/\(file.id)/content") }
 
   private func beginText() async {
     if await state.markWrote() { emit(.text("\n\n")) } else { emit(.phase(.writing, "Reporting back")) }
@@ -396,6 +426,7 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
     continuation.finish()
     guard settings.deleteWhenDismissed, !sid.isEmpty else { return }
     _ = try? await http.send("POST", "/v1/sessions/\(sid)/events", body: ["events": [["type": "user.interrupt"]]], betas: agentsBeta)
+    if collectsFiles { for f in (try? await madeFiles()) ?? [] { _ = try? await http.send("DELETE", "/v1/files/\(f.id)") } }
     _ = try? await http.send("DELETE", "/v1/sessions/\(sid)", betas: agentsBeta)
   }
 }

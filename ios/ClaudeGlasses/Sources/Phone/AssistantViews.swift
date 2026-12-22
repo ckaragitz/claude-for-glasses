@@ -99,8 +99,8 @@ struct NoteView: View {
         if model.hasComputer { handoff(.cowork, "Open in Cowork", "macwindow", "Help me work on this: \(note.title)") }
         handoff(.agent, "Give it to an agent", "wand.and.stars", "Take care of the to-dos in these notes: \(note.title)")
         SwiftUI.Text(!model.hasComputer
-          ? "Connect your Mac in Settings, Code mode to make these in Cowork with your own Claude account. Until then, an agent makes the file."
-          : "Slides and docs start a Cowork session in the Claude app on your Mac. Your glasses ask before it's sent.")
+          ? "An agent makes the file. To use Cowork with your own Claude account, connect your Mac in Settings, My Mac."
+          : "Slides and docs start a Cowork session in the Claude app on your Mac. Your glasses ask before it's sent. If the Mac is asleep or locked, an agent makes the file.")
           .font(.footnote).foregroundStyle(Theme.secondary)
       }
       .padding(20)

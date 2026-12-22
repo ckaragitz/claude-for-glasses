@@ -133,7 +133,8 @@ extension AppModel {
   // MARK: Making things together
 
   /// Slides, documents and anything "in Cowork" open a Cowork session in the Claude app on the wearer's
-  /// Mac, and stay open for changes. An agent does the rest, and stands in when no Mac is connected.
+  /// Mac, and stay open for changes. An agent does the rest, and stands in when
+  /// the Mac is asleep, locked or not connected.
   func make(_ kind: Handoff, _ request: String, from note: SavedNote? = nil) {
     let live = assisting
     let source = note ?? lastNote.flatMap { Date().timeIntervalSince($0.date) < 900 ? $0 : nil }
@@ -145,15 +146,21 @@ extension AppModel {
       let notes: String?
       if let source { notes = source.text } else { notes = await live?.context() }
       do {
-        let run: any AgentRunning
-        if kind != .agent, let cowork = try await startCowork(makePrompt(kind, request: request, notes: notes, inCowork: true)) {
-          run = cowork
-        } else if kind == .cowork {
-          throw CodeModeError("Cowork needs your Mac. Connect it in Settings, Code mode.")
-        } else {
-          run = try await agents.start(makePrompt(kind, request: request, notes: notes, inCowork: false))
+        var run: (any AgentRunning)?
+        var why: String?
+        if kind != .agent {
+          switch await startCowork(makePrompt(kind, request: request, notes: notes, inCowork: true)) {
+          case .started(let r): run = r
+          case .unavailable(let reason): why = reason
+          }
         }
+        if run == nil, kind == .cowork {
+          throw CodeModeError(why.map { "\($0), so Cowork can't open. Ask for slides or a document and an agent will make it now." } ?? "Cowork needs your Mac. Connect it in Settings, My Mac.")
+        }
+        if run == nil { run = try await agents.start(makePrompt(kind, request: request, notes: notes, inCowork: false)) }
+        guard let run else { return }
         let m = RunModel(run: run, mode: kind == .agent ? .agents : .assistant, title: title)
+        if let why { m.feed.apply(.note("\(why), so an agent is making this")) }
         runs.insert(m, at: 0)
         if kind != .agent { draftId = m.id }
         if live == nil { screen = .run(m.id) }

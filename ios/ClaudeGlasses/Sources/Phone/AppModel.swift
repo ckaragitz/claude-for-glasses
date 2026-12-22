@@ -27,6 +27,8 @@ struct AppSettings: Codable, Equatable {
   var agents: [ConnectedAgent] = []
   /// Code mode (optional): everywhere code can run, and which one is active.
   var code = CodeSettings()
+  /// The wearer's own Google client ID, for saving files to their Drive. Not a secret.
+  var googleClientId = ""
 
   init() {}
 
@@ -45,6 +47,7 @@ struct AppSettings: Codable, Equatable {
     memory = try c.decodeIfPresent(Bool.self, forKey: .memory) ?? d.memory
     agents = try c.decodeIfPresent([ConnectedAgent].self, forKey: .agents) ?? d.agents
     code = try c.decodeIfPresent(CodeSettings.self, forKey: .code) ?? d.code
+    googleClientId = try c.decodeIfPresent(String.self, forKey: .googleClientId) ?? d.googleClientId
   }
 }
 
@@ -65,6 +68,9 @@ final class RunModel: Identifiable {
   var isCode: Bool { mode == .code }
   let started = Date()
   var feed: Feed
+  /// What the agent made, once it's on this iPhone.
+  var files: [RunFile] = []
+  @ObservationIgnored var saving: Task<Void, Never>?
 
   init(run: any AgentRunning, mode: Mode = .agents, title: String? = nil) {
     self.run = run
@@ -163,6 +169,7 @@ final class AppModel {
   var introPlayed = false
 
   var chatEngine: any ChatAnswering = DemoChat()
+  var driveConnected = KeyStore.load(.google) != nil
   var agentEngine: any AgentStarting = DemoAgents()
   /// Nil until Code mode is set up (it's optional).
   var codeEngine: (any CodeStarting)?
@@ -546,6 +553,7 @@ final class AppModel {
         guard let self else { continue }
         switch e {
         case .approval, .question: self.raise(model)
+        case .files(let made): self.save(made, from: model)
         case .resolved:
           self.notifier.clear(kind: "run", id: model.id)
           if self.screen == .approval(model.id) || self.screen == .question(model.id) { self.screen = .run(model.id) }
@@ -613,7 +621,8 @@ final class AppModel {
   func dismiss(runId: String) {
     guard let i = runs.firstIndex(where: { $0.id == runId }) else { return }
     let r = runs.remove(at: i)
-    Task { await r.run.dismiss() }
+    // Dismissing deletes the agent's copy, so finish saving first.
+    Task { await r.saving?.value; await r.run.dismiss() }
     if draftId == runId { draftId = nil }
     if [.run(runId), .approval(runId), .question(runId)].contains(screen) { screen = r.isCode ? .code : .agents }
   }

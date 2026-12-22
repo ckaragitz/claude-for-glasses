@@ -31,7 +31,8 @@ stays on the machine running Claude Code.
 
 ## Slides, docs and Cowork
 
-This part doesn't use Claude Code, and works without it installed. When you ask for slides or a doc, or say *"in Cowork"*, the
+This part doesn't use Claude Code, and works without it installed. When the Mac is asleep or locked, the app has an agent make the
+file instead. When you ask for slides or a doc, or say *"in Cowork"*, the
 glasses ask first. On *"send"*, the Mac opens a new Cowork session in the Claude app with your notes, using Claude's
 [official link](https://support.claude.com/en/articles/14729294-open-claude-desktop-with-a-link), and then presses Return.
 

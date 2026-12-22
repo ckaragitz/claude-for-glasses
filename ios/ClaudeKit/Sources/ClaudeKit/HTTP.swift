@@ -98,6 +98,13 @@ public struct ClaudeHTTP: Sendable {
     return data.isEmpty ? .null : try JSON.parse(data)
   }
 
+  /// Download a file's bytes.
+  public func data(_ path: String) async throws -> Data {
+    let (data, status) = try await perform(try request("GET", path))
+    guard (200..<300).contains(status) else { throw ClaudeAPIError.from(status: status, body: data) }
+    return data
+  }
+
   private func perform(_ req: URLRequest) async throws -> (Data, Int) {
     try await withCheckedThrowingContinuation { cont in
       let task = URLSession.shared.dataTask(with: req) { data, response, error in

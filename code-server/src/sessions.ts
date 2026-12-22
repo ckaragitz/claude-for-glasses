@@ -201,9 +201,10 @@ export class Sessions {
   }
 
   /** Starts a Cowork session in the Claude app on this Mac, once the wearer says to send it. */
-  createInCowork(message: string): SessionSummary {
+  async createInCowork(message: string): Promise<SessionSummary> {
     const app = this.cfg.cowork;
     if (!app) throw new HttpError(400, "Cowork needs the Claude app on a Mac");
+    if (await app.locked()) throw new HttpError(409, "Your Mac is locked");
     const l = new Live(randomUUID(), titleFor(message), homedir(), "cowork", true);
     this.live.set(l.id, l);
     l.emit({ type: "session", id: l.id, title: l.title });

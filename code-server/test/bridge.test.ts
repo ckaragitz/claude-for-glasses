@@ -25,6 +25,7 @@ let pressed = 0;
 let connector = false;
 let code = "";
 let outcome: "sent" | "locked" = "sent";
+let locked = false;
 let server: Server;
 let base = "";
 const phone = { authorization: "Bearer test-token-1234567890", "content-type": "application/json" };
@@ -41,7 +42,7 @@ printf 'Created cloud session\\n\\033[1mhttps://claude.ai/code/session_01ABCdef\
 chmodSync(fakeClaude, 0o755);
 
 before(async () => {
-  server = makeServer(makeSessions({ idleSeconds: async () => idle, awayPollMs: 20, linkTimeoutMs: 150, cloud: new ClaudeCloud(fakeClaude, 5000), cowork: { linked: () => connector, open: async (m, tail) => { opened.push(m); code = /session code (\w+)/.exec(tail ?? "")?.[1] ?? ""; return { running: true }; }, send: async () => { pressed++; return outcome; } }, coworkQuietMs: 400, coworkWaitMs: 60 }));
+  server = makeServer(makeSessions({ idleSeconds: async () => idle, awayPollMs: 20, linkTimeoutMs: 150, cloud: new ClaudeCloud(fakeClaude, 5000), cowork: { locked: async () => locked, linked: () => connector, open: async (m, tail) => { opened.push(m); code = /session code (\w+)/.exec(tail ?? "")?.[1] ?? ""; return { running: true }; }, send: async () => { pressed++; return outcome; } }, coworkQuietMs: 400, coworkWaitMs: 60 }));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -244,6 +245,16 @@ test("only a clear yes sends to Cowork", () => {
   for (const a of ["Send", "send it", "Start.", "yes, go ahead", "Okay, start"]) assert.equal(choice(a), "send", a);
   for (const a of ["Just open it", "open it"]) assert.equal(choice(a), "open", a);
   for (const a of ["Not now", "don't send it", "", "sending is scary", "wait"]) assert.equal(choice(a), "no", a);
+});
+
+test("a locked Mac says so right away, so an agent can take it", async () => {
+  locked = true;
+  const before = opened.length;
+  const { status, json } = await call("POST", "/v1/sessions", { prompt: "make a deck", where: "cowork" });
+  locked = false;
+  assert.equal(status, 409);
+  assert.match(json.error, /locked/);
+  assert.equal(opened.length, before);
 });
 
 test("Return is pressed only with Claude in front and the Mac unlocked", async () => {

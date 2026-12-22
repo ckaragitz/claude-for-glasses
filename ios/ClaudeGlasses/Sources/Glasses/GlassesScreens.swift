@@ -511,7 +511,7 @@ enum GlassesScreens {
           Button(label: "Allow", iconName: .checkmark) { Task { @MainActor in act.alert(true) } }.actionRole(.primary)
           Button(label: "Deny", style: .outline, iconName: .x) { Task { @MainActor in act.alert(false) } }
         } else {
-          Button(label: a.kind == .finished ? "Follow up" : "Answer", iconName: .speechBubble) { Task { @MainActor in act.alert(nil) } }.actionRole(.primary)
+          Button(label: a.kind == .finished ? "Follow up" : "Answer") { Task { @MainActor in act.alert(nil) } }.actionRole(.primary)
         }
         Button(label: "Later", style: .secondary) { Task { @MainActor in act.show(s.assistant == nil ? .home : .assistant) } }
       }
@@ -545,7 +545,7 @@ enum GlassesScreens {
         if feed.isBusy {
           Button(label: "Stop", style: .outline, iconName: .x) { Task { @MainActor in act.stopRun(r.id) } }
         } else {
-          Button(label: "Follow up", iconName: .speechBubble) { Task { @MainActor in act.listen(.followUp(runId: r.id)) } }.actionRole(.primary)
+          Button(label: "Follow up") { Task { @MainActor in act.listen(.followUp(runId: r.id)) } }.actionRole(.primary)
         }
         if feed.needsYou {
           Button(label: "Answer", iconName: .exclamationTriangle) { Task { @MainActor in act.show(screen(for: r)) } }.actionRole(.primary)

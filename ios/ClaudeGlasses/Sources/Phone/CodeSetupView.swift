@@ -39,15 +39,15 @@ struct CodeSetupView: View {
         NavigationLink {
           TargetEditor(target: CodeTarget(id: newId, name: "My Mac", backend: .server), isNew: true)
         } label: {
-          BackendCard(icon: "terminal.fill", title: "My Claude Code", badge: nil,
-                      detail: "Your Mac or an always-on cloud VM, on your own Claude plan. Talk to the terminal you left open, and get its questions on the glasses.")
+          BackendCard(icon: "terminal.fill", title: "My Mac or cloud VM", badge: nil,
+                      detail: "Claude Code on your own computer and Claude plan. Talk to the terminal you left open, and get its questions on the glasses.")
         }
       } header: { SwiftUI.Text(model.settings.code.targets.isEmpty ? "Where should code run?" : "Add another") } footer: {
         SwiftUI.Text("You can have all of them and switch whenever you like.")
       }
     }
     .scrollContentBackground(.hidden).background(Theme.background)
-    .navigationTitle("Code mode").navigationBarTitleDisplayMode(.inline)
+    .navigationTitle("Where code runs").navigationBarTitleDisplayMode(.inline)
   }
 
   private var newId: String { UUID().uuidString }
@@ -81,7 +81,7 @@ struct TargetEditor: View {
       } footer: { SwiftUI.Text("Tokens are saved only in this iPhone's Keychain (never iCloud).") }
     }
     .scrollContentBackground(.hidden).background(Theme.background)
-    .navigationTitle(target.backend == .agent ? "Coding agent" : "My Claude Code").navigationBarTitleDisplayMode(.inline)
+    .navigationTitle(target.backend == .agent ? "Coding agent" : "My Mac").navigationBarTitleDisplayMode(.inline)
     .task { if target.backend == .agent { await account.load() } }
     .sheet(item: $choosing) { a in ConnectAgentSheet(agent: a, account: account) { target.ownAgent = $0 } }
   }
@@ -141,7 +141,8 @@ struct TargetEditor: View {
         Label("Scan to connect", systemImage: "qrcode.viewfinder").font(.headline).foregroundStyle(Theme.green)
         SwiftUI.Text("On the Mac or VM, run the installer from this project's code-server folder, then:").font(.footnote).foregroundStyle(Theme.secondary)
         PromptLine(text: "npm run pair")
-        SwiftUI.Text("Point the iPhone's Camera at the code it shows. That's it.").font(.footnote).foregroundStyle(Theme.secondary)
+        SwiftUI.Text("Point the iPhone's Camera at the code it shows. For slides and docs in Cowork, run this too and reopen the Claude app:").font(.footnote).foregroundStyle(Theme.secondary)
+        PromptLine(text: "npm run cowork")
       }
       .padding(.vertical, 4)
     }
@@ -155,7 +156,7 @@ struct TargetEditor: View {
           testing = true
           testResult = await model.testCodeServer(target, token: serverToken)
           testOK = testResult == nil
-          if testOK { testResult = "Connected. Claude Code is ready." }
+          if testOK { testResult = "Connected." }
           testing = false
         }
       } label: {
@@ -178,10 +179,10 @@ struct TargetEditor: View {
     }
 
     Section("What you get") {
-      PrivacyRow(icon: "figure.walk", title: "Walked away from your desk?",
-                 detail: "Start Claude Code with claude-glasses. What you say lands in that terminal, and its questions come to your glasses.")
       PrivacyRow(icon: "rectangle.on.rectangle", title: "Slides and docs in Cowork",
-                 detail: "On a Mac, “Claude, let's make a presentation” starts a Cowork session in the Claude app. This part doesn't use Claude Code.")
+                 detail: "On a Mac, “Claude, let's make a presentation” starts a Cowork session in the Claude app. No Claude Code needed. Mac asleep or locked? An agent makes the file.")
+      PrivacyRow(icon: "figure.walk", title: "Use Claude Code? Walk away from it",
+                 detail: "Start Claude Code with claude-glasses. What you say lands in that terminal, and its questions come to your glasses.")
       PrivacyRow(icon: "moon.zzz", title: "Laptop closed?",
                  detail: "You'll see it's asleep and can switch in one tap. A cloud VM never sleeps.")
       PrivacyRow(icon: "checkmark.shield", title: "Same rules as your terminal",
