@@ -9,6 +9,8 @@ export type Decide = (req: { id: string; tool: string; input: Record<string, unk
 export interface TurnRequest {
   prompt: string;
   cwd: string;
+  /** Someone else's repo, never opened here. Its settings can run commands without asking, so they stay off. */
+  untrusted?: boolean;
   /** Claude Code session to continue. Without it, a new session starts with `sessionId`. */
   resume?: string;
   sessionId: string;
@@ -68,8 +70,8 @@ export class ClaudeCodeRunner implements Runner {
         permissionMode: "default",
         includePartialMessages: true,
         // Load the project's CLAUDE.md and settings, the same as `claude` in that folder.
-        settingSources: ["user", "project", "local"],
-        systemPrompt: { type: "preset", preset: "claude_code", append: GLASSES_APPEND },
+        settingSources: req.untrusted ? ["user"] : ["user", "project", "local"],
+        systemPrompt: { type: "preset", preset: "claude_code", append: GLASSES_APPEND + (req.untrusted ? "- This project's CLAUDE.md wasn't loaded. Read it first if there is one.\n" : "") },
         ...(this.opts.model ? { model: this.opts.model } : {}),
       },
     });
@@ -152,6 +154,10 @@ export class TurnMapper {
         return;
       }
       case "result": {
+        if (m.subtype === "success" && m.is_error) {
+          this.emit({ type: "error", message: m.result || "Claude Code hit an error.", retryable: true });
+          return "error";
+        }
         if (m.subtype === "success") return "end_turn";
         this.emit({ type: "error", message: errorText(m.subtype), retryable: m.subtype !== "error_max_budget_usd" });
         return m.subtype;

@@ -111,11 +111,15 @@ public enum VoiceRouter {
   public static func addressed(_ text: String) -> String? {
     let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
     // "cloud" is a real word, so it only counts with a greeting or a pause after it.
-    let pattern = #"^(?:(?:um|uh|so|oh|well|excuse me)[,.]?\s+)?(?:(?:hey|hi|hello)[,.!]?\s+(?:claude|claud|clawed|clod|cloud)|(?:ok|okay|yo)[,.!]?\s+(?:claude|claud|clawed|clod|cloud(?=$|[,.!?]))|claude|claud|(?:clod|clawed)(?=$|[,.!?])|cloud(?=[,.!?]))(?=$|[\s,.!?:])[\s,.!?:]*"#
+    let pattern = #"^(?:(?:(?:um|uh|so|oh|well|now|and|yes|yeah|no|alright|all right|please|excuse me)[,.]?\s+){1,3}(?=(?:(?:hey|hi|hello|ok|okay)[,.!]?\s+)?claud))?(?:(?:um|uh|so|oh|well|excuse me)[,.]?\s+)?(?:(?:hey|hi|hello)[,.!]?\s+(?:claude|claud|clawed|clod|cloud)|(?:ok|okay|yo)[,.!]?\s+(?:claude|claud|clawed|clod|cloud(?=$|[,.!?]))|claude|claud|(?:clod|clawed)(?=$|[,.!?])|cloud(?=[,.!?]|\s+(?:what's|what is|who's|who is|remind me|set (?:a|an)|take notes|wrap up|never mind|stop$|undo|brief me)\b))(?=$|[\s,.!?:])[\s,.!?:]*"#
     guard let r = t.range(of: pattern, options: [.regularExpression, .caseInsensitive]) else { return nil }
     let rest = String(t[r.upperBound...])
+    // "Claude, has the market closed?" is to Claude: they paused, or asked.
+    if t[r].contains(where: { ",.!?:".contains($0) }) && t[r].last?.isLetter != true && t[r].trimmingCharacters(in: .whitespaces).last?.isLetter != true || t.hasSuffix("?") {
+      return rest.range(of: #"^(said|says|told|thinks|and i)\b"#, options: [.regularExpression, .caseInsensitive]) == nil ? rest : nil
+    }
     // About Claude (or someone called Claude), not to Claude.
-    let about = #"^(and i|said|says|told|thinks|wants|was|has|had|monet|is (a|an|coming|going|done|not|in|on|at|really|great|good)|code is)\b"#
+    let about = #"^(and (i|he|she|we|they|chat ?gpt|gemini|copilot)|or (chat ?gpt|gemini|copilot)|said|says|told|thinks|wants|was|has|had|monet|is (a|an|coming|going|done|not|in|on|at|really|great|good|pretty|so|just|probably|also|what|better|cheaper|faster|slower)|(can|could|will|would|might|may) (be|do|write|handle|make|also|probably|just)|did (that|this|it) (for|on|in|by)|does (it|that) (automatically|for)|wrote|helped|gave|made|might|costs?|seems?|works|already|just|code is)\b"#
     return rest.range(of: about, options: [.regularExpression, .caseInsensitive]) == nil ? rest : nil
   }
 
@@ -136,7 +140,7 @@ public enum VoiceRouter {
       let asking = text.hasSuffix("?") || said.range(of: #"^(can|could|would|should|do(?! not| it)|does|is|are|will|may|what|why|how|who|if)\b"#, options: .regularExpression) != nil
       if !asking {
         let yes = #"^(yes|yeah|yep)( please)?$|^(yes |yeah |yep |okay |ok |sure )?(please )?(allow|approve)( it| this| that)?( please)?$|^approved$|^(yes |yeah |okay |ok )?(do it|go ahead)( please)?$"#
-        let no = #"^(no|nope|deny|reject|don't|dont|do not|not now|not yet|never|wait|hold on)( |$)"#
+        let no = #"^(no|nope|deny|reject|don't|dont|do not|not now|not yet|never|wait|hold on|hang on|nah|decline|refuse|block it|skip it|cancel it|absolutely not|not that one|i don't think so|(oh|well|actually|please) (no|don't))( |$)"#
         if said.range(of: yes, options: .regularExpression) != nil {
           if ctx.assistantOn || ctx.approvalChanged { return .confirmByTap }
           return ctx.approvalUnread ? .readFirst : .approve(true)
@@ -167,6 +171,9 @@ public enum VoiceRouter {
     if ["stop", "stop it", "cancel", "never mind", "nevermind", "forget it", "forget about it", "never mind that", "stop talking", "stop that", "stop working", "stop doing that", "no stop", "never mind stop", "cancel that", "hold on", "pause", "that's enough"].contains(t) {
       return t == "pause" && (!ctx.runUp || ctx.runDone) ? .quiet : .stop
     }
+    // "Stop stop stop", "wait, stop", "stop everything": never a message to the job they want stopped.
+    if t.range(of: #"^((no|wait|whoa|ah|oh|hang on|hold on|i said|you know what) )*(stop|cancel|abort|never mind|nevermind)( (stop|it|that|this|now|right now|everything|running|working|claude|what you're doing|the (agent|task|job|whole thing)))*$"#, options: .regularExpression) != nil
+        || ctx.options == nil && t.range(of: #"^hang on$|^wait( wait)*$"#, options: .regularExpression) != nil { return .stop }
     // Keeping it to themselves. In a meeting this pauses the notes instead of ending them.
     if ["be quiet", "go quiet", "quiet", "hide", "hide everything", "clear the screen", "mute", "pause listening", "stop recording", "stop recording this", "don't record this",
         "go off the record", "off the record", "this is off the record", "privacy", "privacy please", "some privacy please"].contains(t)
@@ -191,6 +198,8 @@ public enum VoiceRouter {
 
     if let options = ctx.options { return isNewQuestion(t) ? .ask(text) : ctx.assistantOn ? .confirmByTap : .answer(match(text, options)) }
 
+    let asks = text.contains("?") || t.range(of: #" (what|who|when|where|which|how) (was|is|did|directed|should|do|can)\b| can you | tell me "#, options: .regularExpression) != nil
+      || text.range(of: #"[,.] (what|who|where|when|how|any|should|can|is|are)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
     // Assistant
     if ctx.assistantOn {
       if let r = after(t, ["wrap up", "wrap it up", "wrap this up", "we're done", "we're done here", "that's a wrap", "stop listening", "stop taking notes", "end assistant", "end the meeting", "end meeting", "the meeting's over", "meeting's over"]),
@@ -208,7 +217,7 @@ public enum VoiceRouter {
     if let r = after(t, ["start assistant", "assistant mode", "assistant", "take notes", "start taking notes", "listen in", "listen to this meeting",
                          "record this meeting", "help me with this meeting", "sit in on this", "work with me", "let's think", "let's work", "i'm working"]) {
       // "I'm working late" and "assistant coach" aren't asking it to listen in.
-      if let about = Optional(r), about.isEmpty || !["assistant", "i'm working", "let's work", "let's think", "work with me"].contains(where: { t.hasPrefix($0 + " ") })
+      if let about = Optional(r), !(asks && ["i'm working", "let's work", "let's think", "work with me"].contains { t.hasPrefix($0) }), about.isEmpty || !["assistant", "i'm working", "let's work", "let's think", "work with me"].contains(where: { t.hasPrefix($0 + " ") })
           || about.range(of: "^(on|through|about|with|mode)\\b", options: .regularExpression) != nil {
       let about = strip(r, ["on ", "through ", "about ", "in ", "for "])
       return .assistant(about: about.isEmpty ? nil : original(about, in: text))
@@ -225,11 +234,14 @@ public enum VoiceRouter {
       if let timed = Reminder.parse("remind me to " + original(r, in: text), now: now), timed.at != nil { return .remind(timed) }
       return .todo(original(r, in: text))
     }
-    let asks = text.contains("?") || t.range(of: #" (what|who|when|where|which|how) (was|is|did|directed|should|do|can)\b| can you | tell me "#, options: .regularExpression) != nil
     if let r = after(t, ["remember that", "remember", "make a note that", "note that", "keep in mind that", "keep in mind"]), !r.isEmpty, !asks, !["me", "what", "down"].contains(r), !r.hasPrefix("when ") {
       return .remember(original(r, in: text).trimmingCharacters(in: CharacterSet(charactersIn: ". ")))
     }
-    if let r = after(t, ["don't let me forget to", "don't let me forget", "don't forget to", "add to my list", "add to my to do list", "put on my list"]), !r.isEmpty { return .todo(original(strip(r, ["to "]), in: text)) }
+    if let r = after(t, ["don't let me forget to", "don't let me forget", "don't forget to", "add to my list", "add to my to do list", "put on my list"]), !r.isEmpty {
+      let what = original(strip(r, ["to "]), in: text)
+      if let timed = Reminder.parse("remind me to " + what, now: now), timed.at != nil { return .remind(timed) }
+      return .todo(what)
+    }
     let list = #" (to|on|onto) (my|the) (list|to[- ]?do list|to[- ]?dos?)$"#
     if let verb = after(t, ["add", "put"]), let end = verb.range(of: list, options: .regularExpression), end.lowerBound > verb.startIndex {
       return .todo(theirWords(String(verb[..<end.lowerBound]), in: text))
@@ -278,11 +290,12 @@ public enum VoiceRouter {
     let bare = ["look", "look at this", "look at that", "take a look", "see this"].contains(t)
     let time = "(week|weekend|month|year|morning|afternoon|evening|season|quarter|time)"
     // Asked about the answer they're reading, "that" is the answer, and "this" needs a thing after it.
+    let talk = "(\\w+ )?(deal|objection|meeting|call|question|problem|issue|situation|project|good time|supposed|going to|in (dollars|euros|celsius|miles))\\b"
     let that = ctx.answerUp ? "(this|these)(?= \\w)" : "(this|that|these|those)", this = ctx.answerUp ? "(this|these)(?= \\w)" : "(this|these)"
     if ctx.lookOn {
       if bare { return .look(nil) }
-      if t.range(of: "^(how do i|can i|should i|how does|how should i)( \\w+){0,4} \(this)\\b(?! (\(time)|again|way|one time))|^how (big|heavy|far|tall) (is|are) (this|that)\\b|^translate (this|that) \\w+", options: .regularExpression) != nil { return .look(text) }
-      if t.range(of: "^(what|who|which|where)('s| is| are| was)? (\(that)|i looking|am i looking)\\b(?! (\(time)|(thing |stuff )?(i hear|called)|\\w+ (\\w+ mentioned|from|with|who|that)))|^what (does|do) (this|these)( \\w+){0,2} (say|mean|do)\\b|^(what kind of|what type of|how much|how old|is|are)( \\w+){0,3} (this|these)\\b(?! (\(time)|true|right|correct|idea|a good idea|because))", options: .regularExpression) != nil
+      if t.range(of: "^(how do i|can i|should i|how does|how should i)( \\w+){0,4} \(this)\\b(?! (\(time)|\(talk)|again|way|one time))|^how (big|heavy|far|tall) (is|are) (this|that)\\b|^translate (this|that) \\w+", options: .regularExpression) != nil { return .look(text) }
+      if t.range(of: "^(what|who|which|where)('s| is| are| was)? (\(that)|i looking|am i looking)\\b(?! (\(time)|\(talk)|(thing |stuff )?(i hear|called)|\\w+ (\\w+ mentioned|from|with|who|that)))|^what (does|do) (this|these)( \\w+){0,2} (say|mean|do)\\b|^(what kind of|what type of|how much|how old|is|are)( \\w+){0,3} (this|these)\\b(?! (\(time)|\(talk)|true|right|correct|idea|a good idea|because))", options: .regularExpression) != nil
           || t.hasPrefix("read this") || t.hasPrefix("translate this") {
         return .look(text)
       }
@@ -322,9 +335,9 @@ public enum VoiceRouter {
   /// "I'm in Rome this week". Only when speech recognition heard a name, so "I'm in a meeting" is nothing.
   static func visiting(_ said: String) -> String? {
     let s = said.replacingOccurrences(of: "’", with: "'").trimmingCharacters(in: CharacterSet(charactersIn: " .!"))
-    guard let m = s.wholeMatch(of: /I'm (?:in|visiting|staying in|traveling in) ((?:[A-Z][\p{L}'.-]+)(?:,? [A-Z][\p{L}'.-]+){0,3})(?: (?:this|until|till|for|right now|now|today|tonight|through|with)\b.*)?/) else { return nil }
+    guard let m = s.wholeMatch(of: /I'm (?:in|visiting|staying in|traveling in) ((?:[A-Z][\p{L}'.-]+)(?:,? [A-Z][\p{L}'.-]+){0,3})(?: (?:this|until|till|for|right now|now|today|tonight|through|with)\b[^,.?]*)?/) else { return nil }
     let not: Set<String> = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
-                            "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "Zoom", "Teams", "Code", "Claude", "Assistant", "Slack", "I"]
+                            "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "Zoom", "Teams", "Code", "Claude", "Assistant", "Slack", "I", "Sales", "HubSpot", "Outlook", "Excel", "PowerPoint", "Word", "Google", "HubSpot"]
     let place = String(m.1)
     return not.contains(place.split(separator: " ").first.map(String.init) ?? place) ? nil : place
   }
@@ -390,7 +403,7 @@ public enum VoiceRouter {
 
   private static func making(_ t: String) -> Handoff? {
     // "Open this in Cowork", "make a slide deck in Cowork". A question about Cowork is just a question.
-    if t.range(of: #"^(let's |lets |i want to |i need to |help me )?(open|start|make|turn|create|build|draft|write|do|put|send|take|move|continue|finish|work on|spin up|use)\b.*"# + cowork,
+    if t.range(of: #"^(let's |lets |i want to |i need to |help me )?(open|start|make|turn|create|build|draft|write|do(?! (i|you|we|they)\b)|put|send|take|move|continue|finish|work on|spin up|use)\b.*"# + cowork,
                options: .regularExpression) != nil { return .cowork }
     // "Turn these ideas into a slide deck"
     if let r = t.range(of: #"^(let's |lets |i want to |i need to |help me )?(turn|make) .+ into (a |an |some )?([a-z]+ ){0,2}(deck|slides|presentation|doc|document|\#(designs))($| (for|about|with|on|and|that)\b)"#,
@@ -404,6 +417,8 @@ public enum VoiceRouter {
 
   private static func looksLikeCode(_ t: String) -> Bool {
     let sure = "(bug|code|codebase|middleware|endpoint|api|repo|pull request|pr|component|database|migration|auth|lint)"
+    // "Write an email to Sam about the API" is writing, not code.
+    if t.range(of: #"^write (me )?(a |an |the )?([a-z]+ ){0,2}(email|e-mail|note|message|letter|text|follow[- ]?up|statement|press release|proposal|post)\b"#, options: .regularExpression) != nil { return false }
     let maybe = "(function|tests?|branch|commit|build|module|login|crash|script|app)"
     // Words like "app" and "tests" are everyday words too, so they need a verb only code has, or nothing after them.
     return t.range(of: #"^(fix|refactor|debug|implement|look into|investigate|review|add|remove|update|run|rename|clean up|write)\b.*\b\#(sure)\b"#, options: .regularExpression) != nil

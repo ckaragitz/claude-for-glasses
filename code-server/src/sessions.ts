@@ -3,8 +3,8 @@
 // from the glasses, which this server runs and streams.
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import { existsSync, readdirSync, statSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { listSessions } from "@anthropic-ai/claude-agent-sdk";
@@ -71,6 +71,23 @@ const SENT: Record<Sent, string> = {
 /** How a card ends when it couldn't show everything. Nobody can allow what they can't read. */
 export const NOT_SHOWN = "not shown";
 
+const ELIDED = /⋯ [\d,.]+ code points elided ⋯/;
+
+/** Whether a relayed preview could be of this input: the same text, but for spacing and what was left out. */
+function relays(preview: string, input: Record<string, unknown>) {
+  const squeeze = (v: string) => v.replace(/\\[nrt]|\s+/g, "");
+  const parts = squeeze(preview.replace(/(…|\.\.\.)\s*$/, "")).split(/⋯[\d,.]+codepointselided⋯/);
+  const all = squeeze(JSON.stringify(input));
+  let at = parts[0]!.length;
+  if (!all.startsWith(parts[0]!)) return false;
+  for (const part of parts.slice(1)) {
+    const i = all.indexOf(part, at);
+    if (i < 0) return false;
+    at = i + part.length;
+  }
+  return true;
+}
+
 type Seq = Wire & { seq: number };
 
 /** What the server sends to the channel inside a terminal session. */
@@ -92,6 +109,8 @@ class Terminal {
   /** Set while we wait to see the terminal react to a message. */
   unanswered?: NodeJS.Timeout;
   gone?: NodeJS.Timeout;
+  /** Answers given while the link was down. */
+  held: Inbox[] = [];
   /** Steps that have started and not finished, with everything they were given. */
   steps = new Map<string, { tool: string; input: Record<string, unknown> }>();
   /** Open approvals, and the step each one is about when we know. */
@@ -358,6 +377,7 @@ export class Sessions {
       .turn({
         prompt,
         cwd: l.cwd,
+        untrusted: this.untrusted(l.cwd),
         sessionId: l.id,
         ...(resume ? { resume } : {}),
         signal: controller.signal,
@@ -378,7 +398,7 @@ export class Sessions {
         l.status = "idle";
         l.controller = undefined;
         const next = l.queue.splice(0);
-        if (next.length && !controller.signal.aborted && this.live.get(l.id) === l) this.turn(l, next.map((n) => n.text).join("\n\n"), next.every((n) => n.auto));
+        if (next.length && this.live.get(l.id) === l) this.turn(l, next.map((n) => n.text).join("\n\n"), next.every((n) => n.auto));
       });
   }
 
@@ -401,6 +421,7 @@ export class Sessions {
         l.settled.set(req.id, allow);
         this.clear(l.id, req.id);
         l.cards.delete(req.id);
+        l.emit({ type: "resolved", id: req.id, label: allow === undefined ? "No answer, so it was skipped" : allow ? "Approved" : "Denied" });
         if (!quietly) this.next(l, allow === undefined ? "No answer, so it was skipped" : allow ? "Approved" : "Denied");
         resolve(allow);
       };
@@ -434,7 +455,10 @@ export class Sessions {
     if (!l || !settle) throw new HttpError(404, "No such approval");
     const card = l.cards.get(approvalId);
     if (allow && card?.type === "approval" && card.code?.endsWith(NOT_SHOWN)) throw new HttpError(409, "It's too long to show here. Allow it on your computer.");
-    settle(allow);
+    try { settle(allow); } catch (err) {
+      if (card) l.emit(card); // the phone already took it down
+      throw err;
+    }
     return {};
   }
 
@@ -447,6 +471,7 @@ export class Sessions {
         if (!l.questions.delete(id)) return;
         this.clear(l.id, id);
         l.cards.delete(id);
+        l.emit({ type: "resolved", id, label: "Got it" });
         if (!quietly) this.next(l, "Got it");
         resolve(answer);
       };
@@ -481,6 +506,7 @@ export class Sessions {
     const t = l.terminal!;
     clearTimeout(t.gone);
     t.push = push;
+    for (const m of t.held.splice(0)) push(m);
     return () => {
       if (t.push !== push) return;
       t.push = undefined;
@@ -529,12 +555,11 @@ export class Sessions {
     const l = this.terminal(id);
     const t = l.terminal!;
     const verdict = (allow: boolean) => t.push?.({ type: "verdict", id: p.request_id, allow });
-    // Claude Code shortens long ones here, but it told us everything when the step started.
-    const squeeze = (v: string) => v.replace(/\s+/g, "");
-    const seen = squeeze(p.input_preview.replace(/(…|\.\.\.)\s*$/, ""));
-    const matches = [...t.steps].filter(([step, s]) => s.tool === p.tool_name && squeeze(JSON.stringify(s.input)).startsWith(seen) && ![...t.approvals.values()].some((a) => a.step === step));
-    const match = matches.length === 1 ? matches[0] : undefined;
-    const input = parsePreview(p.input_preview) ?? match?.[1].input;
+    // What's relayed here has its line breaks folded and the middle of long values left out. The hook had it all.
+    const matches = [...t.steps].filter(([step, x]) => x.tool === p.tool_name && relays(p.input_preview, x.input) && ![...t.approvals.values()].some((a) => a.step === step));
+    const same = new Set(matches.map(([, x]) => JSON.stringify(x.input))).size === 1;
+    const match = same ? matches[0] : undefined;
+    const input = match?.[1].input ?? (ELIDED.test(p.input_preview) ? undefined : parsePreview(p.input_preview));
     const code = input ? exactTarget(p.tool_name, input) ?? p.input_preview : `${p.input_preview}\n… and more ${NOT_SHOWN}`;
     if (t.auto) {
       l.emit({ type: "note", text: `Auto mode allowed: ${p.description}` });
@@ -542,6 +567,8 @@ export class Sessions {
     }
     t.approvals.set(p.request_id, { tool: p.tool_name, ...(match ? { step: match[0] } : {}) });
     l.pending.set(p.request_id, (allow) => {
+      if (allow && !t.push) throw new HttpError(409, "That terminal isn't connected right now. Try again in a moment.");
+      if (!allow && match) t.steps.delete(match[0]); // it won't run, so it never finishes
       l.settled.set(p.request_id, allow);
       this.resolved(l, t, p.request_id, allow ? "Approved" : "Denied");
       verdict(allow);
@@ -567,7 +594,10 @@ export class Sessions {
   /** ask_glasses, called by Claude in the terminal. */
   askFromTerminal(id: string, q: { id: string; question: string; options: string[] }) {
     const l = this.terminal(id);
-    void this.question(l, q.id, q).then((answer) => l.terminal?.push?.({ type: "answer", id: q.id, answer }));
+    void this.question(l, q.id, q).then((answer) => {
+      const m: Inbox = { type: "answer", id: q.id, answer };
+      if (l.terminal?.push) l.terminal.push(m); else l.terminal?.held.push(m);
+    });
   }
 
   /** Claude Code's hooks: how the glasses follow along with a terminal session. */
@@ -578,10 +608,19 @@ export class Sessions {
     if (typeof h.session_id === "string") t.claudeId = h.session_id;
     if (typeof h.cwd === "string" && event === "SessionStart") l.cwd = h.cwd;
     clearTimeout(t.unanswered);
-    if (h.agent_id) return {}; // helpers' own steps stay off the glasses
     const tool = String(h.tool_name ?? "");
     const input = (h.tool_input ?? {}) as Record<string, unknown>;
     const stepId = String(h.tool_use_id ?? randomUUID());
+    if (h.agent_id) {
+      // Helpers' own steps stay off the glasses, but their approvals need the whole request.
+      if (event === "PreToolUse") t.steps.set(stepId, { tool, input });
+      if (event === "PostToolUse" || event === "PostToolUseFailure") {
+        t.steps.delete(stepId);
+        const done = [...t.approvals].find(([, a]) => a.step === stepId);
+        if (done) this.resolved(l, t, done[0], "Answered in the terminal");
+      }
+      return {};
+    }
 
     switch (event) {
       case "UserPromptSubmit": {
@@ -680,8 +719,9 @@ export class Sessions {
     if (!l.terminal || l.terminal.fromGlasses) return this.raise(a);
     // Otherwise only if they've left the desk. "Finished" is stale news by the time they do.
     void this.away().then((away) => {
+      if (requestId && !l.pending.has(requestId) && !l.questions.has(requestId)) return; // settled meanwhile
       if (away) return this.raise(a);
-      if (kind === "finished" || (requestId && !l.pending.has(requestId) && !l.questions.has(requestId))) return;
+      if (kind === "finished") return;
       this.held.set(a.id, a);
       this.poll ??= setInterval(() => void this.release(), this.cfg.awayPollMs ?? 5000).unref();
     });
@@ -779,7 +819,27 @@ export class Sessions {
     return resolve(fallback);
   }
 
-  private async clone(slug: string): Promise<string> {
+  /** A repo cloned from the glasses that nobody has opened in Claude Code here and said they trust. */
+  private untrusted(cwd: string): boolean {
+    const [repo] = relative(resolve(this.cfg.reposDir), resolve(cwd)).split("/");
+    if (!repo || repo === ".." || !repo.includes("--")) return false;
+    try {
+      const known = JSON.parse(readFileSync(join(homedir(), ".claude.json"), "utf8")).projects ?? {};
+      for (let d = resolve(cwd); d !== dirname(d); d = dirname(d)) if (known[d]?.hasTrustDialogAccepted) return false;
+    } catch { /* nothing is trusted yet */ }
+    return true;
+  }
+
+  private cloning = new Map<string, Promise<string>>();
+  /** One at a time per repo, so nobody starts in a half-finished copy. */
+  private clone(slug: string): Promise<string> {
+    const key = slug.toLowerCase();
+    const p = this.cloning.get(key) ?? this.fetchRepo(slug).finally(() => this.cloning.delete(key));
+    this.cloning.set(key, p);
+    return p;
+  }
+
+  private async fetchRepo(slug: string): Promise<string> {
     // One that's already here, if it really is that repo.
     const name = slug.split("/")[1]!;
     for (const p of this.projects().filter((p) => p.name.toLowerCase() === name.toLowerCase())) {
@@ -791,7 +851,13 @@ export class Sessions {
       await run("git", ["-C", dir, "pull", "--ff-only"], { env: this.gitEnv() }).catch(() => undefined);
       return dir;
     }
-    await run("git", ["clone", "--depth", "50", `https://github.com/${slug}.git`, dir], { env: this.gitEnv() });
+    // Somewhere else first, so a clone that's cut off never looks like a project.
+    mkdirSync(this.cfg.reposDir, { recursive: true });
+    const part = join(this.cfg.reposDir, `.cloning-${randomUUID()}`);
+    try {
+      await run("git", ["clone", "--depth", "50", `https://github.com/${slug}.git`, part], { env: this.gitEnv() });
+      renameSync(part, dir);
+    } finally { rmSync(part, { recursive: true, force: true }); }
     return dir;
   }
 

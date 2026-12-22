@@ -732,7 +732,13 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
   }
 
   public func decide(_ approvalId: String, allow: Bool) async {
-    do { try await client.send("POST", "/v1/sessions/\(id)/decisions", body: ["approvalId": .string(approvalId), "allow": .bool(allow)]) } catch {
+    do {
+      let r = try await client.send("POST", "/v1/sessions/\(id)/decisions", body: ["approvalId": .string(approvalId), "allow": .bool(allow)])
+      // Settled before this got there, and not the way they just said.
+      if r["already"]?.bool == true, let was = r["allowed"]?.bool, was != allow { emit(.note(was ? "That had already been allowed." : "Too late: that was already skipped.")) }
+    } catch let error as CodeModeError where error.status == 409 {
+      emit(.note(error.description))
+    } catch {
       // It may have arrived all the same, so don't say what happened. Say where to look.
       emit(.note((error as? CodeModeError)?.status == 404 ? "That one was already settled on your computer." : "Couldn't confirm your answer. Check it on your computer."))
     }

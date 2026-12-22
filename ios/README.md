@@ -118,7 +118,7 @@ On the iPhone:
 
 Each mode's mark (`mark-code-*`, `mark-assistant-*`) is composited from the real starburst by `Clips/make-marks.mjs`.
 
-Regenerate the clips with `CHROMIUM_PATH=/opt/pw-browsers/chromium node ios/ClaudeGlasses/Clips/make-clips.mjs`. This needs ffmpeg and `npm install` in `glasses-app/`.
+Regenerate the clips with `node ios/ClaudeGlasses/Clips/make-clips.mjs`. This needs ffmpeg, and `npm install && npx playwright install chromium` in `glasses-app/`.
 
 ## Develop
 

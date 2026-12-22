@@ -69,7 +69,7 @@ test("keeps Claude Code warm for a follow-up, and only sends what's new", async 
   const two = await post(url, ask({ question: "and hard boiled", history: [{ q: "how long do I boil an egg", a: "Answer 1" }] }));
   assert.equal(text(two.events), "Answer 2");
   assert.equal(f.started.length, 1);
-  assert.deepEqual(f.started[0]!.said[1], [{ type: "text", text: "and hard boiled" }]);
+  assert.deepEqual(f.started[0]!.said[1], [{ type: "text", text: "and hard boiled" }, { type: "text", text: "(Answer the wearer's question above.)" }]);
 });
 
 test("starts over with the conversation when it missed some of it", async () => {
@@ -87,7 +87,7 @@ test("a question on its own leaves the conversation alone", async () => {
   const url = await serve(new Chats({ start: f.start }));
   await post(url, ask());
   await post(url, ask({ chat: "other", once: true, question: "describe this" }));
-  await post(url, ask({ history: [{ q: "x", a: "y" }] }));
+  await post(url, ask({ history: [{ q: "how long do I boil an egg", a: "y" }] }));
   assert.equal(f.started.length, 2);
   assert.ok(f.started[1]!.closed && !f.started[0]!.closed);
 });
@@ -100,6 +100,56 @@ test("a plan limit or missing sign-in is a failure, never an answer", async () =
     assert.equal(r.events.at(-1).type, "failed");
     assert.match(r.events.at(-1).message, says);
   }
+});
+
+test("a declined question is an answer, so it isn't asked again somewhere paid", async () => {
+  const f = fake(() => [{ type: "assistant", error: "invalid_request", parent_tool_use_id: null, message: { id: "m", stop_reason: "refusal", content: [{ type: "text", text: "raw" }] } }]);
+  const r = await post(await serve(new Chats({ start: f.start })), ask());
+  assert.match(text(r.events), /^I can't help/);
+  assert.equal(r.events.at(-1).stopReason, "refusal");
+});
+
+test("won't answer with an account that's billed by use", async () => {
+  const f = fake(() => [{ type: "system", subtype: "init", apiKeySource: "/login managed key" }, ...reply("hi")]);
+  const r = await post(await serve(new Chats({ start: f.start })), ask());
+  assert.equal(text(r.events), "");
+  assert.match(r.events.at(-1).message, /not a Claude plan/);
+});
+
+test("two phones don't cut each other off, and only a few stay warm", async () => {
+  const f = fake();
+  const url = await serve(new Chats({ start: f.start }));
+  for (const chat of ["a", "b"]) await post(url, ask({ chat }));
+  for (const chat of ["a", "b"]) assert.equal(text((await post(url, ask({ chat, question: "more", history: [{ q: ask().question, a: "x" }] }))).events), "Answer 2");
+  assert.equal(f.started.length, 2);
+  for (const chat of ["c", "d", "e"]) await post(url, ask({ chat }));
+  assert.deepEqual(f.started.map((s) => s.closed), [true, true, false, false, false]);
+});
+
+test("the same number of questions isn't the same conversation", async () => {
+  const f = fake();
+  const url = await serve(new Chats({ start: f.start }));
+  await post(url, ask());
+  await post(url, ask({ question: "why", history: [{ q: "something else", a: "b" }] }));
+  assert.equal(f.started.length, 2);
+});
+
+test("a warm one that died is replaced without the wearer noticing", async () => {
+  const f = fake((_, n) => { if (n === 2) throw new Error("terminated by signal SIGKILL"); return reply("Answer " + n); });
+  const url = await serve(new Chats({ start: f.start }));
+  await post(url, ask());
+  const r = await post(url, ask({ question: "why", history: [{ q: ask().question, a: "x" }] }));
+  assert.equal(text(r.events), "Answer 1");
+  assert.equal(r.events.at(-1).type, "done");
+});
+
+test("a photo to remember doesn't keep the conversation's process forever", async () => {
+  const f = fake();
+  const url = await serve(new Chats({ start: f.start, idleMs: 60 }));
+  await post(url, ask());
+  await post(url, ask({ chat: "z", once: true }));
+  await new Promise((r) => setTimeout(r, 150));
+  assert.ok(f.started.every((s) => s.closed));
 });
 
 test("hanging up stops Claude Code", async () => {
@@ -123,5 +173,6 @@ test("it can only answer and search, on the plan and not a key", async () => {
   assert.equal(on.permissionMode, "dontAsk");
   const env = planEnv({ PATH: "/bin", ANTHROPIC_API_KEY: "x", ANTHROPIC_AUTH_TOKEN: "y" });
   assert.equal(env.PATH, "/bin");
+  assert.ok(!("CLAUDE_CODE_USE_BEDROCK" in planEnv({ CLAUDE_CODE_USE_BEDROCK: "1" })));
   assert.ok(!("ANTHROPIC_API_KEY" in env) && !("ANTHROPIC_AUTH_TOKEN" in env));
 });

@@ -199,6 +199,7 @@ extension AppModel {
     guard let target, let engine = engine(for: target) else {
       return failed(task, "Set up Code mode in the app first.", again: nil)
     }
+    if target.backend == .agent, let over = overToday { return tell(task, over) }
     if online[target.id] == false {
       // Don't lose the request: it goes out as soon as they pick somewhere else.
       show(settings.code.targets.count > 1 ? .destinations : .code)
@@ -288,7 +289,7 @@ extension AppModel {
       let notice = x.kind == .approval ? approvalNotice(x.text) : (text: x.text, whole: true)
       notifier.post(kind: "alert", id: x.id, request: x.requestId ?? "", category: x.kind == .approval ? (notice.whole ? "approval" : "approval-long") : urgent ? "question" : "done",
                     title: x.headline, subtitle: [x.project, x.title].filter { !$0.isEmpty }.joined(separator: ": "), body: notice.text)
-      if canInterrupt, alerts.first?.id == x.id, urgent || screen != .chat { beforeCard = screen; screen = .alert }
+      if canInterrupt, alerts.first?.id == x.id, urgent || screen != .chat, screen != .quiet { beforeCard = screen; screen = .alert }
     }
   }
 
@@ -342,14 +343,20 @@ extension AppModel {
       case "assistant": self.show(self.assisting == nil ? .home : .assistant)
       case "answer": self.showLast()
       case "alert":
-        if let item = self.alerts.first(where: { $0.id == id }) { self.reply(reply, to: item) } else { self.pendingReplies[id] = (reply, Date()) }
+        if let item = self.alerts.first(where: { $0.id == id }) { self.reply(reply, to: item) } else { await self.hold(reply, for: id) }
       case "run":
         guard let run = self.runs.first(where: { $0.id == id }) else { return }
         // iOS may have closed the app since. The job is coming back, but what it asked for isn't here yet.
-        if !request.isEmpty, !run.feed.needsYou, !run.feed.done { self.pendingReplies[request] = (reply, Date()) } else { self.reply(reply, to: run, request: request) }
+        if !request.isEmpty, !run.feed.needsYou, !run.feed.done { await self.hold(reply, for: request) } else { self.reply(reply, to: run, request: request) }
       default: break
       }
     }
+  }
+
+  /// Waits for what it's about to come back. iOS may pause the app as soon as this returns.
+  private func hold(_ reply: Notifier.Reply, for key: String) async {
+    pendingReplies[key] = (reply, Date())
+    for _ in 0..<50 where pendingReplies[key] != nil { try? await Task.sleep(for: .milliseconds(500)) }
   }
 
   private func reply(_ r: Notifier.Reply, to item: AlertItem) {

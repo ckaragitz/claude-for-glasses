@@ -27,6 +27,9 @@ public actor MacChat: ChatAnswering {
   private var lastAsk = Date.distantPast
   private var chat = UUID().uuidString
   private var planOnly = false
+  /// The computer that answered last goes first, so one that's asleep doesn't slow every question.
+  private var lastGood = 0
+  private static let asleep = "Your computer isn't answering. It may be asleep."
 
   /// `key` answers when no computer does. `patience` is how long to wait for a first sign of an answer.
   public init(computers: [CodeServerClient], key: (any ChatAnswering)?, web: Bool = true, idleReset: TimeInterval = 15 * 60, patience: Double = 15, probe: Double = 1.5) {
@@ -78,24 +81,29 @@ public actor MacChat: ChatAnswering {
     let mine = chat
     emit(.phase(.thinking, photo == nil ? "Thinking" : "Looking"))
 
-    var why = "Your computer isn't answering. It may be asleep."
-    if let mac = await awake() {
+    var why: String?
+    let up = probes()
+    for i in order where await up[i].value {
+      if Task.isCancelled { return }
+      let mac = computers[i]
       let body = question(text, photo: photo, context: context, system: glassesSystemPrompt, history: said, chat: chat, once: false)
-      switch await stream(mac, body, emit: emit) {
+      switch await stream(mac, body, photo: photo, emit: emit) {
       case .answered(let a, let stop):
+        lastGood = i
         // A declined question stays out of the conversation, as it does with the key.
         if stop != "refusal", mine == chat { said.append((text, a)) }
         emit(.note("Answered on your Claude plan"))
         emit(.phase(.done, "Done"))
         emit(.done(stopReason: stop, elapsedMs: Int(Date().timeIntervalSince(started) * 1000)))
         return
-      case .unanswered(let reason): why = reason
+      case .unanswered(let reason): why = why ?? reason
       case .cutOff: return emit(.error("The connection to your computer dropped. Try again.", retryable: true))
       case .cancelled: return
       }
     }
     if Task.isCancelled { return }
     guard let key, !planOnly else {
+      let why = why ?? Self.asleep
       return emit(.error(planOnly ? "\(why) You've also reached the most you set for a day, so your key won't be used." : why, retryable: true))
     }
 
@@ -117,17 +125,21 @@ public actor MacChat: ChatAnswering {
   }
 
   public func describe(_ photo: Data, about: String) async throws -> (text: String, cost: Double) {
-    var why = "Your computer isn't answering. It may be asleep."
-    if let mac = await awake() {
+    var why: String?
+    let up = probes()
+    for i in order where await up[i].value {
       let body = question("Remember \(about.isEmpty ? "this" : about).", photo: photo, context: nil, system: describePrompt, history: [], chat: UUID().uuidString, once: true)
-      switch await stream(mac, body, emit: { _ in }) {
-      case .answered(let a, let stop) where stop != "refusal": return (a.trimmingCharacters(in: .whitespacesAndNewlines), 0)
-      case .unanswered(let reason): why = reason
-      default: break
+      switch await stream(computers[i], body, photo: photo, emit: { _ in }) {
+      case .answered(_, stop: "refusal"): throw CodeModeError("Claude can't help with that one.")
+      case .answered(let a, _):
+        lastGood = i
+        return (a.trimmingCharacters(in: .whitespacesAndNewlines), 0)
+      case .unanswered(let reason): why = why ?? reason
+      case .cutOff, .cancelled: break
       }
     }
     try Task.checkCancellation()
-    guard let key, !planOnly else { throw CodeModeError(why) }
+    guard let key, !planOnly else { throw CodeModeError(why ?? Self.asleep) }
     return try await key.describe(photo, about: about)
   }
 
@@ -141,19 +153,16 @@ public actor MacChat: ChatAnswering {
     return .object(b)
   }
 
-  /// The first computer that's awake, in the order they were set up. They're all asked at once.
-  private func awake() async -> CodeServerClient? {
+  private var order: [Int] { computers.indices.sorted { ($0 == lastGood ? -1 : $0) < ($1 == lastGood ? -1 : $1) } }
+
+  /// Asks every computer at once whether it's awake.
+  private func probes() -> [Task<Bool, Never>] {
     let wait = probe
-    return await withTaskGroup(of: (Int, Bool).self) { group in
-      for (i, c) in computers.enumerated() { group.addTask { (i, await c.awake(within: wait)) } }
-      var up = Set<Int>()
-      for await (i, on) in group where on { up.insert(i) }
-      return up.min().map { computers[$0] }
-    }
+    return computers.map { c in Task { await c.awake(within: wait) } }
   }
 
   /// Passes one answer along as it arrives. Gives up when nothing has come for a while.
-  private func stream(_ mac: CodeServerClient, _ body: JSON, emit: @escaping @Sendable (HudEvent) -> Void) async -> Outcome {
+  private func stream(_ mac: CodeServerClient, _ body: JSON, photo: Data?, emit: @escaping @Sendable (HudEvent) -> Void) async -> Outcome {
     let pulse = Pulse()
     let pump = Task { () -> Outcome in
       var answer = "", failure: String?, running: [String: StepIcon] = [:]
@@ -181,11 +190,13 @@ public actor MacChat: ChatAnswering {
       return .unanswered(failure ?? "Your computer stopped answering.")
     }
     let patience = patience
+    // A photo takes a while to send on a slow signal.
+    let upload = Double(photo?.count ?? 0) / 50_000
     let watch = Task {
       while !Task.isCancelled {
         try await Task.sleep(nanoseconds: 100_000_000)
         // Once it's under way, a search can keep it quiet for a while.
-        if pulse.quiet > (pulse.beats > 1 ? patience * 3 : patience) { pump.cancel(); return }
+        if pulse.quiet > (pulse.beats > 1 ? patience * 3 : pulse.beats == 1 ? patience : patience + upload) { pump.cancel(); return }
       }
     }
     defer { watch.cancel() }

@@ -74,27 +74,51 @@ public func paginate(_ blocks: [MDBlock], budget: Int = 340, fit: CodeFit = .reg
   var pages: [[MDBlock]] = []
   var cur: [MDBlock] = []
   var used = 0
+  // Heights in display points: what overflows is lines, not letters.
+  let large = fit == .large, line = large ? 40 : 31, across = large ? 30 : 40
+  let room = large ? 330 : budget * 21 / 20
+  func rows(_ s: String, _ across: Int) -> Int { max(1, (s.reduce(0) { $0 + columns($1) } + across - 1) / across) }
   func size(_ b: MDBlock) -> Int {
     switch b {
-    case .paragraph(let s), .heading(let s): return s.count + 30
-    case .bullet(let s), .numbered(_, let s): return s.count + 14
-    case .code(let s, let lang, _): return codeLines(s, lang: lang, columns: fit.columns).count * (budget / 14) + 30
+    case .paragraph(let s): return rows(s, across) * line + 10
+    case .heading(let s): return rows(s, 30) * 40 + 10
+    case .bullet(let s), .numbered(_, let s): return rows(s, across - 2) * line + 10
+    case .code(let s, let lang, _): return codeLines(s, lang: lang, columns: fit.columns).count * (large ? 40 : 31) + 70
     }
   }
   for b in blocks.flatMap({ split($0, fit) }) {
     var block = b
     // A paragraph longer than a page is split where a sentence ends, or failing that between words.
-    if case .paragraph(let s) = b, s.count > budget {
+    let words: String? = switch b { case .paragraph(let s), .bullet(let s), .numbered(_, let s): s; default: nil }
+    if let s = words, size(b) > room {
       if used > 0 { pages.append(cur); cur = []; used = 0 }
-      var chunk = ""
-      for piece in sentences(s, upTo: budget) {
-        if chunk.count + piece.count > budget, !chunk.isEmpty { pages.append([.paragraph(chunk)]); chunk = "" }
+      var chunk = "", first = true, open = false
+      func made(_ t: String) -> MDBlock {
+        defer { first = false }
+        // Bold that runs over the page is closed here and opened again there.
+        var t = open ? "**" + t : t
+        open = (t.components(separatedBy: "**").count - 1) % 2 == 1
+        if open { t += "**" }
+        t = t.replacingOccurrences(of: "****", with: "")
+        guard first else { return .paragraph(t) }
+        return switch b { case .bullet: .bullet(t); case .numbered(let n, _): .numbered(n, t); default: .paragraph(t) }
+      }
+      let most = s.contains { columns($0) == 2 } ? budget / 2 : budget
+      for piece in sentences(s, upTo: most) {
+        if chunk.count + piece.count > most, !chunk.isEmpty { pages.append([made(chunk)]); chunk = "" }
         chunk += (chunk.isEmpty || wide(chunk.last) ? "" : " ") + piece
       }
-      block = .paragraph(chunk)
+      block = made(chunk)
     }
     let n = size(block)
-    if used + n > budget, !cur.isEmpty { pages.append(cur); cur = []; used = 0 }
+    if used + n > room, !cur.isEmpty {
+      // A heading goes with what's under it.
+      var next: [MDBlock] = []
+      if cur.count > 1, case .heading = cur[cur.count - 1] { next = [cur.removeLast()] }
+      pages.append(cur)
+      cur = next
+      used = next.reduce(0) { $0 + size($1) }
+    }
     cur.append(block)
     used += n
   }

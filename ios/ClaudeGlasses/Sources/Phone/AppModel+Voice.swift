@@ -62,15 +62,17 @@ extension AppModel {
   }
 
   func callChanged(_ on: Bool) {
-    guard on != onCall else { return }
+    callEnding?.cancel()
     if on {
+      guard !onCall else { return }
       onCall = true
       if screen == .listening { cancelListening() }
       checkIn(.call)
       updateMicrophone()
-    } else {
-      Task { @MainActor in
+    } else if onCall {
+      callEnding = Task { @MainActor in
         try? await Task.sleep(for: .seconds(2))
+        guard !Task.isCancelled else { return }
         onCall = false
         if assistant?.checkingIn == true, assistant?.pause == .call { keepGoing(quietly: true) }
         updateMicrophone()

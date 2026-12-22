@@ -58,6 +58,9 @@ final class GlassesController {
   private var retry: Task<Void, Never>?
   private var tries = 0
 
+  /// Finds the glasses on its own, a moment after it's made. One made while connecting is still empty, and connecting fails.
+  private var selector: AutoDeviceSelector?
+
   // Rendering is coalesced: the latest view wins, one at a time, at `pace`.
   private var pendingView: FlexBox?
   private var sending = false
@@ -83,6 +86,8 @@ final class GlassesController {
     }
     let w = Wearables.shared
     wearables = w
+    let picker = AutoDeviceSelector(wearables: w) { $0.supportsDisplay() }
+    selector = picker
     tasks.append(Task { [weak self] in
       for await state in w.registrationStateStream() {
         guard let self else { return }
@@ -96,9 +101,9 @@ final class GlassesController {
       }
     })
     tasks.append(Task { [weak self] in
-      for await devices in w.devicesStream() {
+      for await device in picker.activeDeviceStream() {
         guard let self else { return }
-        if !devices.isEmpty, self.session == nil { self.connect() }
+        if device != nil, self.session == nil { self.connect() }
       }
     })
   }
@@ -124,6 +129,7 @@ final class GlassesController {
     do {
       let g = try kit.pairGlasses(model: .metaRayBanDisplay)
       g.powerOn()
+      g.unfold()
       g.don()
       mock = g
     } catch {
@@ -178,10 +184,14 @@ final class GlassesController {
   }
 
   private func connect() {
-    guard let w = wearables, session == nil else { return }
+    guard let w = wearables, let selector, session == nil else { return }
+    // Out of reach or in their case. activeDeviceStream() comes back here when they turn up.
+    guard selector.activeDevice != nil else {
+      status = .waitingForGlasses
+      return reconnectLater()
+    }
     status = .connecting
     do {
-      let selector = AutoDeviceSelector(wearables: w) { $0.supportsDisplay() }
       let s = try w.createSession(deviceSelector: selector)
       session = s
       tasks.append(Task { [weak self] in

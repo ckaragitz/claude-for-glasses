@@ -523,7 +523,7 @@ and add an Anthropic API key (without one, it runs as a demo).
 
 | Checked for real | Not yet |
 | --- | --- |
-| The engine: chat, agents, Assistant, voice routing, memory, reminders, heads-ups, spending limits, saving files to Drive (91 tests against stand-ins for Claude and Google) | The iPhone app in Xcode, and anything on the glasses. Its code has been type-checked against stand-ins for Apple's frameworks. |
+| The engine: chat, agents, Assistant, voice routing, memory, reminders, heads-ups, spending limits, saving files to Drive (100 tests against stand-ins for Claude and Google) | The iPhone app in Xcode, and anything on the glasses. Its code has been type-checked against stand-ins for Apple's frameworks. |
 | Every glasses screen, rendered from the app's own code | Calls to the live Claude API and Google Drive |
 | The design kit: sample decks, a document and a flyer, built and looked at. The Office files pass a format check. | A deck made start to finish by a live agent, and the files in Microsoft Office itself |
 | The Mac link with real Claude Code: an open terminal, approvals, questions, alerts | Claude Code cloud sessions, and Cowork in the Claude app |

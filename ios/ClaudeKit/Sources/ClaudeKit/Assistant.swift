@@ -226,10 +226,7 @@ public actor AssistantEngine: Assisting {
         failures = 0
         declined = 0
         out.yield(.board(current))
-        if let budget, spent >= budget {
-          overBudget = true
-          out.yield(.behind("Live notes have used \(Spend.dollars(budget)), so they've stopped updating. Wrap up and you'll get the full notes."))
-        }
+        atLimit()
       }
     } catch where ended {
       return
@@ -245,12 +242,20 @@ public actor AssistantEngine: Assisting {
         // Asking again won't change these. It carries on when the wearer says so, and keeps what's said till then.
         paused = true
       }
-      out.yield(.behind(e?.description ?? "Can't reach Claude."))
+      // One that failed can still have cost something.
+      if !atLimit() { out.yield(.behind(e?.description ?? "Can't reach Claude.")) }
     }
     lastUpdate = Date()
     updating = false
     out.yield(.thinking(false))
     if covered < lines.count, !ended { schedule() }
+  }
+
+  @discardableResult private func atLimit() -> Bool {
+    guard let budget, spent >= budget else { return false }
+    overBudget = true
+    out.yield(.behind("Live notes have used \(Spend.dollars(budget)), so they've stopped updating. Wrap up and you'll get the full notes."))
+    return true
   }
 
   public func notesSoFar() -> String { current.markdown }

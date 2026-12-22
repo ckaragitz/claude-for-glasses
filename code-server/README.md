@@ -124,7 +124,7 @@ sudo -u claude bash -c 'cd ~/claude-for-glasses/code-server && npm run pair'
 | --- | --- | --- |
 | `CODE_SERVER_TOKEN` | required | The pairing token the app sends. Use 24+ random bytes. |
 | `CODE_ROOTS` | `~/code` | Comma-separated folders whose sub-folders are your projects. |
-| `REPOS_DIR` | `~/glasses-repos` | Where `owner/repo` projects get cloned. |
+| `REPOS_DIR` | `~/glasses-repos` | Where `owner/repo` projects get cloned. A repo's own settings and hooks can run commands without asking, so they stay off until you open it in Claude Code on this computer and trust it. |
 | `GITHUB_TOKEN` | none | Lets it clone private repos. Sent as a header, never written to `.git/config`, and Claude Code doesn't get it. |
 | `CLAUDE_MODEL` | Claude Code's default | Model override. |
 | `APPROVAL_TIMEOUT_S` | `180` | Seconds to wait for Allow / Deny before it's skipped. Claude is told you didn't answer, not that you said no. |

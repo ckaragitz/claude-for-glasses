@@ -73,7 +73,7 @@ struct HomeView: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
           if m == .chat {
-            if model.isDemo { demoBanner }
+            if model.isDemo, model.macChat == nil { demoBanner }
             if !model.microphoneAllowed, model.glassesStatus == .connected { voiceBanner }
           }
           if model.screen == .listening, !showsLens, m == mode { listening }
@@ -401,7 +401,10 @@ struct HomeView: View {
     draft = ""
     attached = nil
     typing = false
+    keyboardUp = false
     if let photo { model.submit(text.isEmpty ? "What's in this photo?" : text, intent: .ask, photo: photo) } else { model.submit(text, intent: .command) }
+    // The answer may be on another tab.
+    if model.screen != .home { mode = model.snapshot.mode }
   }
 
   // MARK: Agents

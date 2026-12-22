@@ -30,10 +30,10 @@ export interface Chatting {
   close(): void;
 }
 
-/** Your plan pays, so a key lying around in the environment must not be used instead. */
+/** Your plan pays, so a key or another provider set up in the environment must not be used instead. */
+const PAID = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"];
 export function planEnv(from: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const { ANTHROPIC_API_KEY: _, ANTHROPIC_AUTH_TOKEN: __, ...env } = from;
-  return { ...env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
+  return { ...Object.fromEntries(Object.entries(from).filter(([k]) => !PAID.includes(k))), CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
 }
 
 export function chatOptions(a: Pick<Ask, "system" | "web">, model: string, cwd: string): Options {
@@ -61,6 +61,8 @@ export function content(a: Ask, replay: boolean) {
   if (a.context) parts.push({ type: "text", text: `<context>\n${a.context}\n</context>` });
   if (a.photo) parts.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: a.photo } });
   parts.push({ type: "text", text: a.question });
+  // Claude Code opens files named with @ and runs /commands in the last thing said. That must never be the question.
+  parts.push({ type: "text", text: "(Answer the wearer's question above.)" });
   return parts;
 }
 
@@ -69,7 +71,9 @@ type Start = (prompt: AsyncIterable<SDKUserMessage>, options: Options) => Query;
 /** One Claude Code process, kept warm so a follow-up starts answering in about half a second. */
 class Live {
   readonly key: string;
-  turns = 0;
+  /** The questions it has been part of, or was told about. */
+  heard: string[] = [];
+  idle?: NodeJS.Timeout;
   busy = false;
   closed = false;
   private waiting: SDKUserMessage[] = [];
@@ -103,81 +107,116 @@ class Live {
   close() {
     if (this.closed) return;
     this.closed = true;
+    clearTimeout(this.idle);
     this.wake?.();
     try { this.q.close(); } catch { /* already gone */ }
   }
 }
 
+/** How many conversations stay warm at once: one a phone, and a spare. */
+const WARM = 3;
+/** Where Claude Code says it got a key that's billed by use. A plan sign-in isn't a key. */
+const KEYED = ["/login managed key", "ANTHROPIC_API_KEY", "apiKeyHelper"];
+
+/** Something the wearer can be told in these words. */
+class Reason extends Error {}
+
 export class Chats implements Chatting {
-  private live?: Live;
-  private idle?: NodeJS.Timeout;
+  /** By conversation, least recently used first. */
+  private warm = new Map<string, Live>();
 
   constructor(private opts: { model?: string; idleMs?: number; start?: Start } = {}) {}
 
   close() {
-    clearTimeout(this.idle);
-    this.live?.close();
-    this.live = undefined;
+    for (const l of this.warm.values()) l.close();
+    this.warm.clear();
+  }
+
+  private drop(chat: string, live: Live) {
+    live.close();
+    if (this.warm.get(chat) === live) this.warm.delete(chat);
   }
 
   async ask(a: Ask, emit: (e: ChatWire) => void, signal: AbortSignal): Promise<void> {
     const started = Date.now();
+    const done = (stopReason: string) => emit({ type: "done", stopReason, elapsedMs: Date.now() - started });
     emit({ type: "phase", phase: "thinking", label: a.photo ? "Looking" : "Thinking" });
-    const key = JSON.stringify([a.chat, a.web, a.system]);
-    let live = a.once ? undefined : this.live;
+    const key = JSON.stringify([a.web, a.system]);
+    let old = a.once ? undefined : this.warm.get(a.chat);
     // Only carry on when it has heard exactly what the phone has. Otherwise start over and tell it.
-    const fits = live && !live.busy && !live.closed && live.key === key && live.turns === a.history.length;
-    if (!live || !fits) {
-      if (!a.once) this.close();
-      const cwd = join(tmpdir(), "claude-glasses-chat");
-      mkdirSync(cwd, { recursive: true, mode: 0o700 });
-      live = new Live(this.opts.start ?? ((prompt, options) => query({ prompt, options })), key, chatOptions(a, this.opts.model ?? "sonnet", cwd));
-      live.turns = a.history.length;
-      if (!a.once) this.live = live;
-    }
-    clearTimeout(this.idle);
-    live.busy = true;
-    const mine = live;
-    const stop = () => mine.close();
-    if (signal.aborted) stop();
-    signal.addEventListener("abort", stop, { once: true });
+    const same = old?.heard.length === a.history.length && a.history.every((t, i) => t.q.trim() === old!.heard[i]);
+    if (old && (old.busy || old.closed || old.key !== key || !same)) { this.drop(a.chat, old); old = undefined; }
 
-    let wrote = false;
-    let ended = false;
-    const map = new TurnMapper((e) => { if (e.type === "text") wrote = true; emit(e); });
-    try {
-      for await (const m of live.say(content(a, !fits))) {
-        if (m.type === "system") continue; // "Starting Claude Code" means nothing here
-        // A limit, a missing sign-in or a refused request comes as an assistant message with an error on it.
-        if (m.type === "assistant" && m.error) throw new Error(reason(m.error));
-        if (m.type === "result") {
-          ended = true;
-          if (m.subtype !== "success" || m.is_error) throw new Error(reason(""));
-          if (m.stop_reason === "refusal") {
-            emit({ type: "text", text: wrote ? "\n\nI can't help with that one." : "I can't help with that one." });
-            mine.close();
-            return emit({ type: "done", stopReason: "refusal", elapsedMs: Date.now() - started });
-          }
-          if (!wrote) throw new Error(reason(""));
-          break;
-        }
-        map.handle(m);
+    // One that was left waiting may have died since. If it hasn't said anything yet, a new one can answer.
+    for (const reused of old ? [old, undefined] : [undefined]) {
+      const live = reused ?? this.start(a, key);
+      if (!a.once) {
+        this.warm.delete(a.chat);
+        this.warm.set(a.chat, live);
+        for (const [chat, l] of this.warm) { if (this.warm.size > WARM && !l.busy && l !== live) this.drop(chat, l); }
       }
-      if (!ended) throw new Error("Claude Code stopped before it finished.");
-      mine.turns += 1;
-      mine.busy = false;
-      emit({ type: "done", stopReason: "end_turn", elapsedMs: Date.now() - started });
-    } catch (err) {
-      mine.close();
-      if (!signal.aborted) emit({ type: "failed", message: err instanceof Error ? err.message : reason("") });
-    } finally {
-      signal.removeEventListener("abort", stop);
-      if (a.once) mine.close();
-      else if (this.live === mine) {
-        if (mine.closed) this.live = undefined;
-        else (this.idle = setTimeout(() => this.close(), this.opts.idleMs ?? 15 * 60_000)).unref();
+      clearTimeout(live.idle);
+      live.busy = true;
+      const stop = () => live.close();
+      if (signal.aborted) stop();
+      signal.addEventListener("abort", stop, { once: true });
+      const said = { text: false };
+      try {
+        const stopReason = await this.answer(live, a, !reused, said, emit);
+        if (stopReason === "refusal") this.drop(a.chat, live);
+        else live.heard.push(a.question.trim());
+        return done(stopReason);
+      } catch (err) {
+        this.drop(a.chat, live);
+        if (signal.aborted) return;
+        if (reused && !said.text && !(err instanceof Reason)) continue;
+        if (!(err instanceof Reason)) console.error("chat:", err);
+        return emit({ type: "failed", message: err instanceof Reason ? err.message : reason("") });
+      } finally {
+        signal.removeEventListener("abort", stop);
+        live.busy = false;
+        if (a.once) live.close();
+        else if (!live.closed) (live.idle = setTimeout(() => this.drop(a.chat, live), this.opts.idleMs ?? 15 * 60_000)).unref();
       }
     }
+  }
+
+  private start(a: Ask, key: string): Live {
+    const cwd = join(tmpdir(), "claude-glasses-chat");
+    mkdirSync(cwd, { recursive: true, mode: 0o700 });
+    const live = new Live(this.opts.start ?? ((prompt, options) => query({ prompt, options })), key, chatOptions(a, this.opts.model ?? "sonnet", cwd));
+    live.heard = a.history.map((t) => t.q.trim());
+    return live;
+  }
+
+  /** Passes one answer along. Resolves to why it stopped, or throws when there's no whole answer. */
+  private async answer(live: Live, a: Ask, fresh: boolean, said: { text: boolean }, emit: (e: ChatWire) => void): Promise<string> {
+    const map = new TurnMapper((e) => { if (e.type === "text") said.text = true; emit(e); });
+    const refused = () => {
+      emit({ type: "text", text: said.text ? "\n\nI can't help with that one." : "I can't help with that one." });
+      return "refusal";
+    };
+    for await (const m of live.say(content(a, fresh))) {
+      if (m.type === "system") {
+        // The wearer is told this is on their plan and costs nothing more, so it has to be.
+        if (m.subtype === "init" && KEYED.includes(m.apiKeySource)) {
+          throw new Reason("Claude Code on your computer is signed in with an API account, not a Claude plan.");
+        }
+        continue;
+      }
+      if (m.type === "assistant" && m.error) {
+        // Declining isn't failing. Asking again somewhere else would only cost money.
+        if (m.message.stop_reason === "refusal") return refused();
+        throw new Reason(reason(m.error));
+      }
+      if (m.type === "result") {
+        if (m.subtype === "success" && m.stop_reason === "refusal") return refused();
+        if (m.subtype !== "success" || m.is_error || !said.text) throw new Reason(reason(""));
+        return "end_turn";
+      }
+      map.handle(m);
+    }
+    throw new Error("Claude Code stopped before it finished.");
   }
 }
 

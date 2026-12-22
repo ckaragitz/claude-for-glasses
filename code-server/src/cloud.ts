@@ -26,7 +26,8 @@ export class ClaudeCloud implements Cloud {
       ? ["-q", "/dev/null", this.bin, "--cloud", task]
       : ["-qec", [this.bin, "--cloud", task].map(quote).join(" "), "/dev/null"];
     return new Promise((resolve, reject) => {
-      const p = spawn("script", args, { cwd, stdio: ["pipe", "pipe", "pipe"], detached: true });
+      // Node's own pipes are sockets, and macOS's `script` won't start on one. `cat` gives it a real pipe that stays open.
+      const p = spawn("/bin/sh", ["-c", 'cat | { script "$@"; kill 0; }', "sh", ...args], { cwd, stdio: ["pipe", "pipe", "pipe"], detached: true });
       let out = "";
       let settled = false;
       const stop = () => { try { process.kill(-p.pid!, "SIGTERM"); } catch { /* already gone */ } };

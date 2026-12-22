@@ -155,6 +155,8 @@ public actor AgentEngine: AgentStarting {
   private let http: ClaudeHTTP
   private let settings: AgentSettings
   private var setup: AgentSetup?
+  /// Two jobs at once wait for the same setup.
+  private var preparing: Task<AgentSetup, Error>?
   /// Reads a brand's files. Templates are big, so only when a job needs one.
   private let brandKit: @Sendable (String) -> BrandKit?
   private let saveSetup: @Sendable (AgentSetup) -> Void
@@ -169,6 +171,14 @@ public actor AgentEngine: AgentStarting {
 
   /// Creates the environment and agent the first time (or when web access changes).
   public func prepare() async throws -> AgentSetup {
+    if let preparing { return try await preparing.value }
+    let task = Task { try await self.setUp() }
+    preparing = task
+    defer { preparing = nil }
+    return try await task.value
+  }
+
+  private func setUp() async throws -> AgentSetup {
     let model = http.config.workModel
     let old = setup
     if let s = setup, s.webAccess == settings.webAccess, s.model == model, s.revision == AgentSetup.currentRevision { return s }
@@ -177,11 +187,15 @@ public actor AgentEngine: AgentStarting {
       ? ["type": "unrestricted"]
       : ["type": "limited", "allow_package_managers": true, "allow_mcp_servers": false]
     let studio = try await studioSkill()
+    // If the rest fails, what was made for it goes too. Trying again makes its own.
+    var made = studio.flatMap { $0 == old?.studioId ? nil : [RemoteItem(.skill, $0)] } ?? []
+    do {
     let env = try await http.send(
       "POST", "/v1/environments",
       body: ["name": .string("claude-for-glasses-\(web ? "web" : "offline")"),
              "config": ["type": "cloud", "networking": networking]],
       betas: agentsBeta)
+    if let id = env["id"]?.string { made.append(RemoteItem(.environment, id)) }
     let agent = try await http.send(
       "POST", "/v1/agents",
       body: [
@@ -214,6 +228,10 @@ public actor AgentEngine: AgentStarting {
       _ = try? await http.send("POST", "/v1/environments/\(old.environmentId)/archive", betas: agentsBeta)
     }
     return s
+    } catch {
+      _ = await AccountCleanup(http: http).remove(made)
+      throw error
+    }
   }
 
   private static func skills(_ studio: String?) -> JSON {
@@ -393,6 +411,18 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
     return false
   }
 
+  /// Whether a message that got no reply is in the session after all.
+  private func landed(_ text: String) async -> Bool {
+    let sid = await state.sessionId
+    for wait in [1, 3] as [UInt64] {
+      try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
+      guard let all = try? await history(sid) else { continue }
+      guard let last = all.last(where: { $0["type"]?.string == "user.message" }), last["content"]?.array?.first?["text"]?.string == text else { return false }
+      return await !state.hasSeen(last["id"]?.string ?? "")
+    }
+    return false
+  }
+
   private static func budget(_ cents: Int) -> JSON { ["type": "limit", "max_list_cost": ["amount": .string(String(cents)), "currency": "USD"]] }
 
   private static func message(_ text: String) -> JSON { ["type": "user.message", "content": [["type": "text", "text": .string(text)]]] }
@@ -407,13 +437,17 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
       for e in try await history(sid) { if let id = e["id"]?.string { _ = await state.firstSighting(id, processed: true) } }
       await state.pastKnown()
     }
+    await state.sending(true)
     await state.beginTurn()
     // Stream-first: open the stream before sending so no early event is missed.
     let stream = try http.events("GET", "/v1/sessions/\(sid)/events/stream", betas: agentsBeta, query: streamQuery)
-    try await http.send(
-      "POST", "/v1/sessions/\(sid)/events",
-      body: ["events": [event]],
-      betas: agentsBeta)
+    do {
+      try await http.send("POST", "/v1/sessions/\(sid)/events", body: ["events": [event]], betas: agentsBeta, timeout: 30)
+    } catch {
+      await state.sending(false)
+      throw error
+    }
+    await state.sending(false)
     if await state.claimFollower() {
       Task { await self.follow(first: stream) }
     }
@@ -433,6 +467,11 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
         if await state.turnOver { break }
         for try await e in live {
           gap = 1
+          if e["type"]?.string == "session.status_idle", await state.justSent {
+            // This may be the end of what came before the message, not of the message. The history says which.
+            for _ in 0..<60 where await state.isSending { try? await Task.sleep(nanoseconds: 500_000_000) }
+            if try await catchUp(sid, has: e["id"]?.string) { continue }
+          }
           await handle(e)
           if await state.turnOver { break }
         }
@@ -452,7 +491,8 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
 
   /// Goes over what's been missed. Only what still matters counts: not a question that has its answer,
   /// or a pause that's over.
-  private func catchUp(_ sid: String) async throws {
+  /// Says whether `id` was in it.
+  @discardableResult private func catchUp(_ sid: String, has id: String? = nil) async throws -> Bool {
     let all = try await history(sid)
     await state.settle(all.compactMap {
       switch $0["type"]?.string {
@@ -477,6 +517,7 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
       }
       await handle(e)
     }
+    return id.map { id in all.contains { $0["id"]?.string == id } } ?? false
   }
 
   private func history(_ sid: String) async throws -> [JSON] {
@@ -630,6 +671,11 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
     do {
       try await http.send("POST", "/v1/sessions/\(await state.sessionId)", body: ["budget": Self.budget(cap)], betas: agentsBeta)
       await state.setCap(cap)
+      let held = await state.takeHeld()
+      guard await state.turnOver || held != nil else { return }
+      // Nobody was following any more, and what they asked for still has to be sent.
+      if await state.turnOver { await state.beginTurn() }
+      if let held { await send(held) } else if await state.claimFollower() { Task { await self.follow(first: nil) } }
     } catch {
       await state.ask(q)
       emit(.question(q))
@@ -695,7 +741,7 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
     try await http.send(
       "POST", "/v1/sessions/\(sid)/events",
       body: ["events": [["type": "user.tool_confirmation", "tool_use_id": .string(id), "result": allow ? "allow" : "deny"]]],
-      betas: agentsBeta)
+      betas: agentsBeta, timeout: 30)
   }
 
   public func decide(_ approvalId: String, allow: Bool) async {
@@ -708,7 +754,7 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
       "POST", "/v1/sessions/\(sid)/events",
       body: ["events": [["type": "user.custom_tool_result", "custom_tool_use_id": .string(id),
                          "content": [["type": "text", "text": .string(text)]], "is_error": .bool(isError)]]],
-      betas: agentsBeta)
+      betas: agentsBeta, timeout: 30)
   }
 
   public func answer(_ questionId: String, with text: String) async {
@@ -735,9 +781,14 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
 
   public func send(_ text: String) async {
     do { try await take(Self.message(text)) } catch let e as ClaudeAPIError where e.status == 400 && e.message.lowercased().contains("budget") {
+      await state.hold(text)
       await askForMore()
-      emit(.note("Add to the limit first, then ask again"))
     } catch {
+      // No answer isn't a no: it may have arrived, and be under way.
+      if (error as? ClaudeAPIError)?.status ?? 0 == 0, await landed(text) {
+        if await state.claimFollower() { Task { await self.follow(first: nil) } }
+        return
+      }
       emit(.error((error as? ClaudeAPIError)?.description ?? error.localizedDescription, retryable: true))
     }
   }
@@ -747,13 +798,14 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
     let sid = await state.sessionId
     let busy = await !state.turnOver
     await state.endTurn()
-    continuation.finish()
+    defer { continuation.finish() }
     guard !sid.isEmpty else { return true }
-    guard settings.deleteWhenDismissed else {
-      // Kept, but it mustn't go on working and spending with nobody watching.
-      if busy { _ = try? await http.send("POST", "/v1/sessions/\(sid)/events", body: ["events": [["type": "user.interrupt"]]], betas: agentsBeta) }
-      return true
+    if busy {
+      // It mustn't go on working with nobody watching. What it cost so far still counts.
+      _ = try? await http.send("POST", "/v1/sessions/\(sid)/events", body: ["events": [["type": "user.interrupt"]]], betas: agentsBeta, timeout: 15)
+      if let s = try? await http.send("GET", "/v1/sessions/\(sid)", betas: agentsBeta, timeout: 15) { await spent(s["usage"] ?? .null) }
     }
+    guard settings.deleteWhenDismissed else { return true }
     return await AccountCleanup(http: http).remove([RemoteItem(.session, sid)]).isEmpty
   }
 }
@@ -784,6 +836,14 @@ actor RunState {
     needsPast = true
     turnOver = p.finished
   }
+  /// A follow-up that didn't fit in the limit, to send once there's more.
+  private var held: String?
+  func hold(_ text: String) { held = text }
+  func takeHeld() -> String? { defer { held = nil }; return held }
+  private(set) var isSending = false
+  private var sentAt = Date.distantPast
+  func sending(_ on: Bool) { isSending = on; sentAt = Date() }
+  var justSent: Bool { isSending || Date().timeIntervalSince(sentAt) < 20 }
   func pastKnown() { needsPast = false }
   func settle(_ ids: [String]) { settled.formUnion(ids) }
   func isSettled(_ id: String) -> Bool { settled.contains(id) }
@@ -806,7 +866,9 @@ actor RunState {
   }
   func isOver() -> Bool { turnOver }
   func hasSeen(_ id: String) -> Bool { seen.contains(id) }
-  func cancelDecision(_ id: String) { if let c = pending.removeValue(forKey: id) { resolved.insert(id); c.resume(returning: nil) } }
+  /// One clock for each card, so an old one never settles a new one.
+  private var clocks: [String: Task<Void, Never>] = [:]
+  func cancelDecision(_ id: String) { clocks.removeValue(forKey: id)?.cancel(); if let c = pending.removeValue(forKey: id) { resolved.insert(id); c.resume(returning: nil) } }
   func reopenDecision(_ id: String) -> Bool { resolved.remove(id); return !turnOver }
   func claimFollower() -> Bool { if following { return false }; following = true; return true }
   func releaseFollower() { following = false }
@@ -823,15 +885,17 @@ actor RunState {
 
   func waitForDecision(_ id: String, timeout: Double) async -> Bool? {
     if let v = early.removeValue(forKey: id) { resolved.insert(id); return v }
-    Task { [weak self] in
+    clocks[id]?.cancel()
+    clocks[id] = Task { [weak self] in
       try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-      await self?.decide(id, allow: false)
+      if !Task.isCancelled { await self?.decide(id, allow: false) }
     }
     return await withCheckedContinuation { pending[id] = $0 }
   }
 
   func decide(_ id: String, allow: Bool) {
     guard !resolved.contains(id) else { return }
+    clocks.removeValue(forKey: id)?.cancel()
     if let c = pending.removeValue(forKey: id) {
       resolved.insert(id)
       c.resume(returning: allow)

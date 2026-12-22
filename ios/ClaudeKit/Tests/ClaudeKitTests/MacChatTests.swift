@@ -104,6 +104,19 @@ final class MacChatTests: XCTestCase {
     XCTAssertEqual(key.asked.value.count, 1)
   }
 
+  func testOneThatCantAnswerDoesntHideOneThatCan() async throws {
+    let key = KeyChat()
+    let c = MacChat(computers: [try mac(token: "not-the-right-token-000"), asleep, try mac()], key: key)
+    let r = await ask(c, "hello")
+    XCTAssertTrue(r.feed.text.hasPrefix("From your Mac"))
+    XCTAssertNil(r.feed.error)
+    // From then on it goes straight to the one that worked.
+    let started = Date()
+    _ = await ask(c, "again")
+    XCTAssertLessThan(Date().timeIntervalSince(started), 0.9)
+    XCTAssertTrue(key.asked.value.isEmpty)
+  }
+
   func testRememberingAPhoto() async throws {
     let key = KeyChat()
     let seen = try await MacChat(computers: [try mac()], key: key).describe(Data([1]), about: "my parking spot")

@@ -52,32 +52,32 @@ struct AppSettings: Codable, Equatable {
 
   init() {}
 
-  // Missing keys keep their defaults, so adding a setting never resets the others.
+  // Missing or unreadable ones keep their defaults, so one of them never resets the others.
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     let d = AppSettings()
-    lookEnabled = try c.decodeIfPresent(Bool.self, forKey: .lookEnabled) ?? d.lookEnabled
-    chatWebSearch = try c.decodeIfPresent(Bool.self, forKey: .chatWebSearch) ?? d.chatWebSearch
+    lookEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .lookEnabled)) ?? d.lookEnabled
+    chatWebSearch = (try? c.decodeIfPresent(Bool.self, forKey: .chatWebSearch)) ?? d.chatWebSearch
     chatRoute = (try? c.decodeIfPresent(ChatRoute.self, forKey: .chatRoute)) ?? d.chatRoute
-    agentWebAccess = try c.decodeIfPresent(Bool.self, forKey: .agentWebAccess) ?? d.agentWebAccess
-    autoApprove = try c.decodeIfPresent(Bool.self, forKey: .autoApprove) ?? d.autoApprove
-    autoApproveComputer = try c.decodeIfPresent(Bool.self, forKey: .autoApproveComputer) ?? d.autoApproveComputer
-    budgetCents = try c.decodeIfPresent(Int.self, forKey: .budgetCents) ?? d.budgetCents
-    dailyCents = try c.decodeIfPresent(Int.self, forKey: .dailyCents) ?? d.dailyCents
-    headsUps = try c.decodeIfPresent(Bool.self, forKey: .headsUps) ?? d.headsUps
-    situation = try c.decodeIfPresent(Situation.self, forKey: .situation) ?? d.situation
-    calendar = try c.decodeIfPresent(Bool.self, forKey: .calendar) ?? d.calendar
-    largeText = try c.decodeIfPresent(Bool.self, forKey: .largeText) ?? d.largeText
-    deleteAgentSessions = try c.decodeIfPresent(Bool.self, forKey: .deleteAgentSessions) ?? d.deleteAgentSessions
-    simulatedGlasses = try c.decodeIfPresent(Bool.self, forKey: .simulatedGlasses) ?? d.simulatedGlasses
-    glassesAnimations = try c.decodeIfPresent(Bool.self, forKey: .glassesAnimations) ?? d.glassesAnimations
-    handsFree = try c.decodeIfPresent(Bool.self, forKey: .handsFree) ?? d.handsFree
-    memory = try c.decodeIfPresent(Bool.self, forKey: .memory) ?? d.memory
-    agents = try c.decodeIfPresent([ConnectedAgent].self, forKey: .agents) ?? d.agents
-    code = try c.decodeIfPresent(CodeSettings.self, forKey: .code) ?? d.code
-    googleClientId = try c.decodeIfPresent(String.self, forKey: .googleClientId) ?? d.googleClientId
-    brands = try c.decodeIfPresent([Brand].self, forKey: .brands)
-      ?? decoder.container(keyedBy: OldKeys.self).decodeIfPresent(Brand.self, forKey: .workBrand).map { [$0] } ?? d.brands
+    agentWebAccess = (try? c.decodeIfPresent(Bool.self, forKey: .agentWebAccess)) ?? d.agentWebAccess
+    autoApprove = (try? c.decodeIfPresent(Bool.self, forKey: .autoApprove)) ?? d.autoApprove
+    autoApproveComputer = (try? c.decodeIfPresent(Bool.self, forKey: .autoApproveComputer)) ?? d.autoApproveComputer
+    budgetCents = (try? c.decodeIfPresent(Int.self, forKey: .budgetCents)) ?? d.budgetCents
+    dailyCents = (try? c.decodeIfPresent(Int.self, forKey: .dailyCents)) ?? d.dailyCents
+    headsUps = (try? c.decodeIfPresent(Bool.self, forKey: .headsUps)) ?? d.headsUps
+    situation = (try? c.decodeIfPresent(Situation.self, forKey: .situation)) ?? d.situation
+    calendar = (try? c.decodeIfPresent(Bool.self, forKey: .calendar)) ?? d.calendar
+    largeText = (try? c.decodeIfPresent(Bool.self, forKey: .largeText)) ?? d.largeText
+    deleteAgentSessions = (try? c.decodeIfPresent(Bool.self, forKey: .deleteAgentSessions)) ?? d.deleteAgentSessions
+    simulatedGlasses = (try? c.decodeIfPresent(Bool.self, forKey: .simulatedGlasses)) ?? d.simulatedGlasses
+    glassesAnimations = (try? c.decodeIfPresent(Bool.self, forKey: .glassesAnimations)) ?? d.glassesAnimations
+    handsFree = (try? c.decodeIfPresent(Bool.self, forKey: .handsFree)) ?? d.handsFree
+    memory = (try? c.decodeIfPresent(Bool.self, forKey: .memory)) ?? d.memory
+    agents = (try? c.decodeIfPresent([ConnectedAgent].self, forKey: .agents)) ?? d.agents
+    code = (try? c.decodeIfPresent(CodeSettings.self, forKey: .code)) ?? d.code
+    googleClientId = (try? c.decodeIfPresent(String.self, forKey: .googleClientId)) ?? d.googleClientId
+    let old = (try? decoder.container(keyedBy: OldKeys.self).decodeIfPresent(Brand.self, forKey: .workBrand)).map { [$0] }
+    brands = (try? c.decodeIfPresent([Brand].self, forKey: .brands)) ?? old ?? d.brands
   }
 }
 
@@ -93,6 +93,8 @@ struct ChatTurn: Identifiable {
 final class RunModel: Identifiable {
   let id: String
   let title: String
+  /// On its way out, and only its last bill is awaited.
+  var leaving = false
   let run: any AgentRunning
   let mode: Mode
   var isCode: Bool { mode == .code }
@@ -222,6 +224,7 @@ final class AppModel {
   /// They asked for quiet. Only the button ends it.
   var quiet = false
   var onCall = false
+  var callEnding: Task<Void, Never>?
   /// The recognizer hasn't settled on whether they're talking to Claude or about Claude.
   var calledByName = false
   /// The words since the last finished phrase, so a stop halfway doesn't lose them.
@@ -290,12 +293,7 @@ final class AppModel {
 
   init() {
     KeyStore.wipeIfNewInstall()
-    if let data = UserDefaults.standard.data(forKey: "settings"),
-       let s = try? JSONDecoder().decode(AppSettings.self, from: data) {
-      settings = s
-    } else {
-      settings = AppSettings()
-    }
+    settings = Self.savedSettings() ?? AppSettings()
     rebuildEngines()
     wireGlasses()
     wireNotifications()
@@ -338,7 +336,13 @@ final class AppModel {
   }
 
   /// Takes the key off this iPhone. What agents made in the account stays there (see `eraseEverything`).
+  static func savedSettings() -> AppSettings? {
+    UserDefaults.standard.data(forKey: "settings").flatMap { try? JSONDecoder().decode(AppSettings.self, from: $0) }
+  }
+
   func removeKey() {
+    // Nothing keeps listening on a key they've taken away. What's on the board is kept as notes.
+    if assisting != nil, !(assisting is DemoAssistant) { saveAsIs() }
     KeyStore.delete()
     settings.agents = []
     rebuildEngines()
@@ -669,6 +673,7 @@ final class AppModel {
       guard !text.isEmpty, let r = runs.first(where: { $0.id == id }) else { screen = .run(id); return }
       // It's waiting on an answer, and this isn't one.
       if r.feed.needsYou { screen = r.feed.approval != nil ? .approval(id) : .question(id); return }
+      if let over = overToday, usesKey(r) { return tell(text, over) }
       r.feed = Feed(phase: .thinking, phaseLabel: "Sending")
       screen = .run(id)
       finishing {
@@ -734,7 +739,7 @@ final class AppModel {
 
   /// The last answer, wherever they've been since.
   func showLast() {
-    if chat.text.isEmpty, chat.error == nil {
+    if chat.text.isEmpty, chat.error == nil, !chat.isBusy {
       guard let last = turns.first else { return tell(nil, "There's no answer to show yet.") }
       turns.removeFirst()
       prompt = last.prompt
@@ -743,6 +748,11 @@ final class AppModel {
     }
     page = 0
     screen = .chat
+  }
+
+  /// Whether a job is paid for with the key, rather than the plan on their own computer.
+  func usesKey(_ r: RunModel) -> Bool {
+    r.place == .agent || settings.code.targets.contains { r.place == .target($0.id) && $0.backend == .agent }
   }
 
   func stopChat() {
@@ -822,6 +832,8 @@ final class AppModel {
   }
 
   func newConversation() {
+    waitingQuestion = nil
+    draftId = nil
     putAwayTurn()
     prompt = nil
     photo = nil
@@ -845,12 +857,14 @@ final class AppModel {
       // It can take a while. If they've asked something else or gone home by then, it's dropped.
       do {
         let data = try await glasses.capturePhoto()
-        guard !Task.isCancelled, screen == .chat else { return }
+        guard !Task.isCancelled else { return }
+        guard screen == .chat else { chat = Feed(); return }
         guard let image = UIImage(data: data) else { throw GlassesController.LookError.failed("Unreadable photo") }
         photo = image
-        if let question { ask(question, photo: image) } else { listen(.look) }
+        if let question { ask(question, photo: image) } else { chat = Feed(); screen = .home; listen(.look) }
       } catch {
-        guard !Task.isCancelled, screen == .chat else { return }
+        guard !Task.isCancelled else { return }
+        guard screen == .chat else { chat = Feed(); return }
         chat.apply(.error(error.localizedDescription, retryable: true))
       }
     }
@@ -868,7 +882,10 @@ final class AppModel {
     let maxSide: CGFloat = 1280
     let scale = min(1, maxSide / max(image.size.width, image.size.height))
     let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
-    let renderer = UIGraphicsImageRenderer(size: size)
+    // Pixels, not points: the default would make it three times as big.
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let renderer = UIGraphicsImageRenderer(size: size, format: format)
     let resized = renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
     return resized.jpegData(compressionQuality: 0.8)
   }
@@ -914,7 +931,13 @@ final class AppModel {
     Task { @MainActor [weak self] in
       for await e in model.run.events {
         // Its session was opened again, and that one is being followed now.
-        guard let self, self.runs.contains(where: { $0 === model }) else { return }
+        guard let self else { return }
+        guard self.runs.contains(where: { $0 === model }) else {
+          // Dismissed: all that still matters is what it cost.
+          guard model.leaving else { return }
+          if case .spent(let d) = e { self.library.spend.add(d); self.library.save() }
+          continue
+        }
         let waited = model.feed.needsYou
         model.feed.apply(e)
         // It answered itself, or ran out of time. Its notification can't do anything any more.
@@ -967,7 +990,7 @@ final class AppModel {
       }
       approvalsRaised += 1
       Self.haptic(.warning)
-      let free = canInterrupt || screen == .run(model.id)
+      let free = canInterrupt && screen != .quiet || screen == .run(model.id)
       if free { beforeCard = screen }
       if let a = model.feed.approval {
         if free { screen = .approval(model.id) }

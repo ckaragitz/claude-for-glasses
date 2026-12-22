@@ -110,6 +110,7 @@ public actor ChatEngine: ChatAnswering {
     if owed > 0 { emit(.spent(owed)); owed = 0 }
     var stopReason = "end_turn"
     var container: String?
+    var wrote = false
     do {
       // A server tool (web search) can return `pause_turn`; resend to let it continue.
       for _ in 0..<4 {
@@ -155,11 +156,16 @@ public actor ChatEngine: ChatAnswering {
           } catch let e as ClaudeAPIError where e.retryable && tries < 2 && turn.blocks.isEmpty && (e.status != 0 || Date().timeIntervalSince(sent) < 5) {
             // Nothing has been shown yet, so a quick second try is invisible.
             tries += 1
+            owed += Spend.cost(of: turn.usage, model: turn.model)
+            turn = MessageAccumulator()
             try await Task.sleep(nanoseconds: UInt64(tries) * retryPause)
           }
         }
-        emit(.spent(Spend.cost(of: turn.usage, model: turn.model)))
+        // With what a first try that was cut off cost.
+        emit(.spent(Spend.cost(of: turn.usage, model: turn.model) + owed))
+        owed = 0
         stopReason = turn.stopReason ?? "end_turn"
+        wrote = wrote || turn.wroteText
         container = turn.container ?? container
         // Append the full content: thinking, tool and fallback blocks included.
         messages.append(["role": "assistant", "content": .array(turn.blocks)])
@@ -179,6 +185,8 @@ public actor ChatEngine: ChatAnswering {
       return
     }
 
+    // A blank screen isn't an answer, and it isn't something to build on.
+    if !wrote, stopReason != "refusal" { return emit(.error("No answer came back. Try again.", retryable: true)) }
     // A declined question stays out of the conversation, or it could get the next one declined too.
     if stopReason != "refusal", mine == chapter { history = messages }
     if stopReason == "max_tokens" || stopReason == "model_context_window_exceeded" { emit(.text("\n\nThat's as much as fits. Ask for the rest.")) }

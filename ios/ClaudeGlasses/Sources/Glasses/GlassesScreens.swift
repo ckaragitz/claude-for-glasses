@@ -146,7 +146,7 @@ enum GlassesScreens {
   static func warning(_ text: String) -> any ViewComponent {
     FlexBox(direction: .row, spacing: 10, crossAlignment: .center) {
       Icon(name: .exclamationTriangle)
-      Text(text, style: .body).flexShrink(1)
+      Text(head(text, 200), style: .body).flexShrink(1)
     }
   }
 
@@ -176,7 +176,7 @@ enum GlassesScreens {
     for (i, b) in blocks.enumerated() {
       switch b {
       case .paragraph(let p):
-        if i == 0, leadWithKeyFact, p.hasPrefix("**"), let fact = keyFact(p) {
+        if i == 0, leadWithKeyFact, p.hasPrefix("**"), let fact = keyFact(p).map(plainInline) {
           out.append(Text(fact, style: .heading))
           let rest = plainInline(p).dropFirst(fact.count).trimmingCharacters(in: .whitespaces)
           if !rest.isEmpty { out.append(Text(rest, style: bodyStyle)) }
@@ -230,7 +230,7 @@ enum GlassesScreens {
         mark(starburst)
         FlexBox(direction: .column, spacing: 2) {
           Text(title, style: .heading)
-          Text(line, style: s.greeting == nil || s.hint != nil ? .meta : .body, color: .secondary)
+          Text(head(line, s.greeting == nil || s.hint != nil ? 90 : 60), style: s.greeting == nil || s.hint != nil ? .meta : .body, color: .secondary)
         }.flexShrink(1)
       }
       if s.waiting == nil, s.alert != nil {
@@ -249,7 +249,7 @@ enum GlassesScreens {
       tile(.assistant, s.assistant == nil ? "Assistant" : "Assistant is on", s.assistant == nil ? "Think out loud, or bring me to a meeting" : "Back to your board", s.tick) {
         if s.assistant == nil { act.startAssistant() } else { act.show(.assistant) }
       }
-      tile(.agents, "Agents", s.agentNames.isEmpty ? "Hand off a job" : s.agentNames.prefix(3).joined(separator: " · "), s.tick) { act.show(.agents) }
+      tile(.agents, "Agents", s.agentNames.isEmpty ? "Hand off a job" : head(s.agentNames.prefix(3).joined(separator: " · "), 42), s.tick) { act.show(.agents) }
       if let code = s.code {
         tile(.code, "Code", code.offline ? "\(code.label) is asleep" : "On \(code.label)", s.tick) { act.show(.code) }
       }
@@ -284,7 +284,7 @@ enum GlassesScreens {
           }.flexGrow(1)
         }
       } else {
-        if !about.isEmpty { Text(about, style: choices.isEmpty ? .meta : .body, color: .secondary) }
+        if !about.isEmpty { Text(head(about, 120), style: choices.isEmpty ? .meta : .body, color: .secondary) }
         if !choices.isEmpty { Text(choices, style: .meta, color: .secondary) }
         Text(said, style: .heading)
       }
@@ -325,6 +325,8 @@ enum GlassesScreens {
     lines += b.decisions.suffix(1).map { (.checkmarkCircle, $0) }
     lines += b.todos.suffix(2).map { (.arrowRight, $0.owner.isEmpty ? $0.text : "\($0.owner): \($0.text)") }
     if s.largeText { lines = Array(lines.suffix(2)) } else if b.suggestion.isEmpty { lines += b.points.prefix(max(0, 3 - lines.count)).map { (.pencil, $0) } }
+    // Something else to show takes a line's place, so the way out stays in view.
+    if !b.suggestion.isEmpty || p.problem != nil || s.waiting != nil || s.alert != nil { lines = Array(lines.suffix(s.largeText ? 1 : 2)) }
     return FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
       header(p.thinking ? "Thinking along" : "Listening", trailing: "\(p.minutes) min", image: mark(for: .assistant, p.thinking ? s.tick : 0))
       Text(b.now.isEmpty ? (b.title.isEmpty ? "I'm with you. Just talk." : b.title) : b.now, style: .heading)
@@ -332,7 +334,7 @@ enum GlassesScreens {
       for (icon, line) in lines {
         FlexBox(direction: .row, spacing: 10, crossAlignment: .center) {
           Icon(name: icon, style: .outline)
-          Text(line, style: s.largeText ? .heading : .body).flexShrink(1)
+          Text(head(line, s.largeText ? 50 : 66), style: s.largeText ? .heading : .body).flexShrink(1)
         }
       }
       if s.waiting != nil || s.alert?.kind == .approval || s.alert?.kind == .question {
@@ -340,13 +342,13 @@ enum GlassesScreens {
       } else if !b.suggestion.isEmpty {
         FlexBox(direction: .column, spacing: 4) {
           Text("YOU COULD SAY", style: .meta, color: .secondary)
-          Text(b.suggestion, style: .body)
+          Text(head(b.suggestion, 100), style: .body)
         }
         .padding(14).background(.card).alignSelf(.stretch)
       }
       if let problem = p.problem {
         Text(problem.contains("disconnected") ? problem : "\(problem) I'm still listening.", style: .meta, color: .secondary)
-      } else if !p.hearing.isEmpty {
+      } else if !p.hearing.isEmpty, b.suggestion.isEmpty {
         Text("“\(tail(p.hearing, 60))”", style: .meta, color: .secondary)
       }
       ButtonGroup(alignment: .start) {
@@ -665,7 +667,7 @@ enum GlassesScreens {
           FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
             Icon(name: .code, style: row.live ? .filled : .outline)
             FlexBox(direction: .column, spacing: 2) {
-              Text(row.title, style: .body)
+              Text(head(row.title, 40), style: .body)
               Text(row.detail, style: .meta, color: .secondary)
             }.flexShrink(1)
           }
@@ -698,8 +700,8 @@ enum GlassesScreens {
         FlexBox(direction: .row, spacing: 16, crossAlignment: .center) {
           mark(picture(t.kind))
           FlexBox(direction: .column, spacing: 2) {
-            Text(t.name, style: .body)
-            Text(t.detail, style: .meta, color: .secondary)
+            Text(head(t.name, 26), style: .body)
+            Text(head(t.detail, 40), style: .meta, color: .secondary)
           }.flexGrow(1).flexShrink(1)
           if t.active { Icon(name: .checkmark) }
         }
@@ -832,7 +834,7 @@ enum GlassesScreens {
     guard let q = r.feed.question else { return run(r, act) }
     return FlexBox(direction: .column, spacing: 10, padding: EdgeInsets(all: 24)) {
       header(head(r.title, 40), image: mark(for: r.mode, tick))
-      Text(q.text, style: q.text.count > 110 ? .body : .heading)
+      Text(head(q.text, q.options.count > 3 ? 110 : 240), style: q.text.count > 80 ? .body : .heading)
       for o in q.options.prefix(4) {
         FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
           Icon(name: .arrowRight, style: .outline)

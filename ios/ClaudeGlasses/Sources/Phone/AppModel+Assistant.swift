@@ -192,6 +192,7 @@ extension AppModel {
         lastNote = note
         assistant?.board.title = note.title
         assistant?.result = r.notes
+        if screen == .assistant { screen = .wrapUp }
         assistant?.writing = false
         assistant?.handoffs = [.slides, .document]
         if !saved { assistant?.problem = "The notes couldn't be saved on this iPhone. Copy them from the app." }
@@ -349,6 +350,7 @@ extension AppModel {
   }
 
   func forget(_ id: String) {
+    undo = nil // it could bring this back
     library.memory.forget(id)
     library.save()
   }

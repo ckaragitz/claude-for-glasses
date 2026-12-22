@@ -48,14 +48,16 @@ extension AppModel {
 
   func remember(_ said: String, _ fact: String) {
     guard needsMemory(said) else { return }
+    let had = Set(library.memory.nodes.map(\.id))
     let n = library.memory.remember(fact)
-    keep(said, "I'll remember: \(n.note)", undoing: { m in m.memory.forget(n.id); return "Forgotten." })
+    keep(said, "I'll remember: \(n.note)", undoing: { m in if had.contains(n.id) { return "I knew that already, so I kept it." }; m.memory.forget(n.id); return "Forgotten." })
   }
 
   func addTodo(_ said: String, _ what: String, _ answer: String? = nil) {
     guard needsMemory(said) else { return }
+    let had = Set(library.memory.nodes.map(\.id))
     let n = library.memory.remember(what, kind: .todo)
-    keep(said, answer ?? "On your list: \(n.note)", undoing: { m in m.memory.forget(n.id); return "Taken off your list." })
+    keep(said, answer ?? "On your list: \(n.note)", undoing: { m in if had.contains(n.id) { return "It was already on your list, so I left it." }; m.memory.forget(n.id); return "Taken off your list." })
   }
 
   func forget(_ said: String, _ what: String) {
@@ -95,6 +97,13 @@ extension AppModel {
   // MARK: Reminders and timers
 
   func remind(_ said: String, _ p: Reminder.Parsed) {
+    var p = p
+    // "Remind me in an hour", with one ringing, is about that one.
+    if let r = ringing, screen == .reminder || before == .reminder, p.at != nil, ["", "again", "reminder"].contains(p.text.lowercased()) {
+      p.text = r.text
+      p.timer = r.isTimer
+      settle(r.id, again: false)
+    }
     guard let at = p.at else {
       if p.timer { return tell(said, "For how long? Say something like “set a timer for ten minutes”.") }
       if p.text.isEmpty { return tell(said, "What should I remind you about, and when? Try “remind me at five to call Sam”.") }
@@ -153,6 +162,8 @@ extension AppModel {
   /// Waits for the next one, then puts it on the glasses. iOS rings the phone itself, even with the app closed.
   func watchReminders() {
     reminderClock?.cancel()
+    // iOS rang these at the time. A timer from days ago is no use now.
+    library.reminders.removeAll { $0.isTimer && $0.every == nil && $0.at < Date().addingTimeInterval(-3600) }
     guard let next = library.reminders.min(by: { $0.at < $1.at }) else { return }
     reminderClock = Task { @MainActor [weak self] in
       try? await Task.sleep(for: .seconds(max(0, next.at.timeIntervalSinceNow)))
@@ -325,7 +336,9 @@ extension AppModel {
     chatTask = Task { @MainActor in
       do {
         let data = try await glasses.capturePhoto()
-        guard !Task.isCancelled, screen == .chat, let image = UIImage(data: data), let jpeg = Self.jpeg(image) else { return }
+        guard !Task.isCancelled else { return }
+        guard screen == .chat else { chat = Feed(); return }
+        guard let image = UIImage(data: data), let jpeg = Self.jpeg(image) else { throw GlassesController.LookError.failed("Unreadable photo") }
         photo = image
         chat = Feed(phase: .thinking, phaseLabel: "Looking")
         await (engine as? MacChat)?.setPlanOnly(over != nil)
@@ -336,8 +349,9 @@ extension AppModel {
         keep(said, "I'll remember: \(n.note)\n\nSay “undo that” if I got it wrong.", undoing: { m in m.memory.forget(n.id); return "Forgotten." })
         photo = image
       } catch {
-        guard !Task.isCancelled, screen == .chat else { return }
-        failed(said, "I couldn't make that out. Try again, or tell me what it is and I'll remember it.") { [weak self] in self?.rememberSeen(said, what) }
+        guard !Task.isCancelled else { return }
+        guard screen == .chat else { chat = Feed(); return }
+        failed(said, (error as? CodeModeError)?.description ?? "I couldn't make that out. Try again, or tell me what it is and I'll remember it.") { [weak self] in self?.rememberSeen(said, what) }
       }
     }
   }
@@ -414,6 +428,7 @@ extension AppModel {
 
   /// Puts a job away and deletes its copy. If that can't be done now, it's tried again later.
   func putAway(_ m: RunModel) {
+    m.leaving = true
     Task { @MainActor in
       // Dismissing deletes the agent's copy, so finish saving first.
       await m.saving?.value
@@ -530,6 +545,10 @@ extension AppModel {
   func becameActive() {
     if library.locked {
       library = Library.load()
+      // Nothing could be read before the first unlock, the key and settings included.
+      if let s = Self.savedSettings() { settings = s }
+      rebuildEngines()
+      followAlerts()
       recoverDraft()
       reopenRuns()
       watchReminders()
