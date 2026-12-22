@@ -28,6 +28,7 @@ struct OnboardingView: View {
   @State private var page = 0
   @State private var key = ""
   @State private var appeared = false
+  @State private var voiceOn = false
 
   var body: some View {
     VStack(spacing: 0) {
@@ -80,7 +81,7 @@ struct OnboardingView: View {
         .font(Theme.title(34)).multilineTextAlignment(.center)
         .opacity(appeared ? 1 : 0).offset(y: appeared ? 0 : 16)
         .animation(.easeOut(duration: 0.6).delay(0.75), value: appeared)
-      SwiftUI.Text("Ask anything by voice. Watch Claude think, search and answer right in your view. Point and ask about what you see. Send agents off to do real work.")
+      SwiftUI.Text("Say “Claude” and ask, build, or think out loud. Answers land in your view, agents do the work, and your terminal can find you anywhere.")
         .multilineTextAlignment(.center).foregroundStyle(Theme.secondary)
         .opacity(appeared ? 1 : 0).offset(y: appeared ? 0 : 16)
         .animation(.easeOut(duration: 0.6).delay(0.95), value: appeared)
@@ -108,7 +109,7 @@ struct OnboardingView: View {
   private var connect: some View {
     VStack(alignment: .leading, spacing: 18) {
       Spacer()
-      SwiftUI.Text("Two quick steps").font(Theme.title(30))
+      SwiftUI.Text("Three quick steps").font(Theme.title(30))
       VStack(alignment: .leading, spacing: 8) {
         SwiftUI.Text("1. Connect your glasses").font(.headline)
         SwiftUI.Text("Opens the Meta AI app to allow Claude to use the display.").font(.footnote).foregroundStyle(Theme.secondary)
@@ -116,7 +117,19 @@ struct OnboardingView: View {
           .buttonStyle(.bordered).tint(Theme.accent)
       }
       VStack(alignment: .leading, spacing: 8) {
-        SwiftUI.Text("2. Add your Claude API key").font(.headline)
+        SwiftUI.Text("2. Turn on voice and alerts").font(.headline)
+        SwiftUI.Text("So “Claude, …” just works, and you hear about it when Claude needs you. Anything you don't say to Claude is thrown away on this phone.")
+          .font(.footnote).foregroundStyle(Theme.secondary)
+        Button(voiceOn ? "On" : "Turn on") {
+          Task {
+            _ = await model.notifier.requestPermission()
+            voiceOn = await model.allowMicrophone()
+          }
+        }
+        .buttonStyle(.bordered).tint(Theme.accent).disabled(voiceOn)
+      }
+      VStack(alignment: .leading, spacing: 8) {
+        SwiftUI.Text("3. Add your Claude API key").font(.headline)
         SwiftUI.Text("From console.anthropic.com. Skip it to try the demo first.").font(.footnote).foregroundStyle(Theme.secondary)
         SecureField("sk-ant-…", text: $key)
           .textInputAutocapitalization(.never).autocorrectionDisabled()

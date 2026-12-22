@@ -22,7 +22,7 @@ body > .fb { width: 600px; height: 600px; }
 .icon { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 16px; flex: none; }
 .icon.filled { background: #fff; color: #000; font-weight: 800; }
 .icon.outline { border: 2px solid rgba(255,255,255,0.8); }
-.img.icon { width: 48px; height: 48px; flex: none; object-fit: contain; image-rendering: pixelated; }
+.img.icon { width: 48px; height: 48px; flex: none; object-fit: contain; border-radius: 0; }
 .img.fill { width: 100%; min-height: 0; max-height: 210px; object-fit: cover; }
 .r-medium { border-radius: 18px; } .r-small { border-radius: 10px; }
 .bg { display: flex; gap: 12px; margin-top: auto; }

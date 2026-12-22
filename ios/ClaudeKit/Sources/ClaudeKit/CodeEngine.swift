@@ -100,7 +100,8 @@ public struct CodeSettings: Sendable, Equatable, Codable {
 
 /// The address and pairing token a Mac or VM shows as a QR code: `claudeglasses://pair?url=…&token=…&name=…`.
 /// The app always asks before it connects, because any web page can open a link like this.
-public struct PairingLink: Sendable, Equatable {
+public struct PairingLink: Sendable, Equatable, Identifiable {
+  public var id: String { url }
   public let url: String
   public let token: String
   public let name: String
@@ -180,13 +181,28 @@ public func pickProject(_ task: String, from projects: [String], explicit: Strin
   if let explicit, let hit = projects.first(where: { $0.caseInsensitiveCompare(explicit) == .orderedSame || shortName($0).caseInsensitiveCompare(explicit) == .orderedSame }) {
     return hit
   }
+  return namedProject(task, from: projects) ?? projects.first
+}
+
+/// The project whose name appears in the task (longest match), or nil when none is named.
+func namedProject(_ task: String, from projects: [String]) -> String? {
   let t = task.lowercased()
   let spoken = t.replacingOccurrences(of: " ", with: "")
   let named = projects.filter {
     let n = shortName($0).lowercased()
     return n.count > 2 && (t.contains(n) || spoken.contains(n.replacingOccurrences(of: "-", with: "")) || t.contains(n.replacingOccurrences(of: "-", with: " ")))
   }
-  return named.max { shortName($0).count < shortName($1).count } ?? projects.first
+  return named.max { shortName($0).count < shortName($1).count }
+}
+
+/// The open terminal a spoken request belongs to, if there's one. Asking for a new session, or naming
+/// another project, means it doesn't.
+public func openTerminal(for task: String, in sessions: [CodeSession]) -> CodeSession? {
+  let t = task.lowercased()
+  guard t.range(of: #"\b(new|fresh|separate) (session|task|terminal)\b"#, options: .regularExpression) == nil else { return nil }
+  let open = sessions.filter { $0.origin == .terminal }
+  if let named = namedProject(task, from: Array(Set(sessions.map(\.project)))) { return open.first { $0.project == named } }
+  return open.count == 1 ? open[0] : nil
 }
 
 public func shortName(_ repo: String) -> String { repo.split(separator: "/").last.map(String.init) ?? repo }
@@ -405,7 +421,7 @@ public struct CodeServerClient: Sendable {
       let task = Task {
         var delay: UInt64 = 2_000_000_000
         while !Task.isCancelled {
-          if let s = try? open(request("GET", "/v1/events")) {
+          if await health(), let s = try? open(request("GET", "/v1/events")) {
             do {
               c.yield(.online(true))
               for try await e in s {

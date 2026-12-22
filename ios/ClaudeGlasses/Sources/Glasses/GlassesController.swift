@@ -11,7 +11,7 @@ import UIKit
 ///
 /// Privacy: this talks to the glasses over Bluetooth on the phone. Speech is
 /// transcribed on the glasses/phone by the toolkit. The camera is only opened for a single photo
-/// when the wearer presses Look, and is closed right after. Analytics are opted out in Info.plist.
+/// when the wearer asks for one, and is closed right after. Analytics are opted out in Info.plist.
 @MainActor
 final class GlassesController {
   enum Status: Equatable {
@@ -40,6 +40,8 @@ final class GlassesController {
   var onStatus: ((Status) -> Void)?
   var onInput: ((GlassesInput) -> Void)?
   var onTranscript: ((_ text: String, _ isFinal: Bool) -> Void)?
+  /// The microphone stopped on its own (a call came in, the glasses came off).
+  var onSpeechStopped: (() -> Void)?
   var onVoiceLaunch: (() -> Void)?
   /// Called when the display is ready, so the app can draw the current screen.
   var onDisplayReady: (() -> Void)?
@@ -205,6 +207,10 @@ final class GlassesController {
       sp.transcriptionPublisher.listen { [weak self] r in
         Task { @MainActor in self?.onTranscript?(r.text, r.isFinal) }
       }.store(in: bag)
+      sp.statePublisher.listen { [weak self] state in
+        guard state == .stopped else { return }
+        Task { @MainActor in self?.onSpeechStopped?() }
+      }.store(in: bag)
     }
 
     if let w = wearables, let v = try? VoiceInvocationsStream(wearables: w) {
@@ -233,6 +239,7 @@ final class GlassesController {
       @unknown default: nil
       }
     case .capture(let press, _, _): press == .shortPress ? .capture : nil
+    case .button: .action
     default: nil
     }
   }
@@ -278,49 +285,50 @@ final class GlassesController {
 
   enum Clip: String { case intro, done }
   private var playingClip = false
-  private var clipEnded: CheckedContinuation<Void, Never>?
 
-  /// Plays a short full-screen animation (bundled MP4; black is see-through), then lets the
-  /// latest screen draw again. If the glasses can't play it, nothing is shown and the UI just continues.
+  /// Steps through a short full-screen animation (black is see-through), then lets the latest screen
+  /// draw again. Frames are sent as images because the display's video player only takes web addresses.
   func play(_ clip: Clip) async {
-    guard displayReady, !playingClip, let d = display,
-          let url = Bundle.main.url(forResource: clip.rawValue, withExtension: "mp4") else { return }
+    guard displayReady, !playingClip, let d = display else { return }
     playingClip = true
-    d.onPlaybackEvent = { [weak self] event in
-      switch event.type {
-      case .ended, .stopped, .error: Task { @MainActor in self?.finishClip() }
-      default: break
-      }
+    var i = 0
+    while displayReady, let frame = UIImage(named: "\(clip.rawValue)-\(i).jpg") {
+      let began = ContinuousClock.now
+      do {
+        try await d.send(FlexBox(alignment: .center, crossAlignment: .center) { Image(image: frame, sizePreset: .fill) })
+      } catch { break }
+      // A slow link skips frames instead of dragging the moment out.
+      let step = Duration.milliseconds(167)
+      let took = ContinuousClock.now - began
+      if took < step { try? await Task.sleep(for: step - took) }
+      i += max(1, Int((took / step).rounded()))
     }
-    do {
-      try await d.send(VideoPlayer(provider: .uri(url.absoluteString), codec: .mp4) { [weak self] _ in
-        Task { @MainActor in self?.finishClip() }
-      })
-      // Never hold the UI hostage: give up after a few seconds whatever the player says.
-      Task { [weak self] in
-        try? await Task.sleep(for: .seconds(4))
-        self?.finishClip()
-      }
-      await withCheckedContinuation { clipEnded = $0 }
-    } catch {
-      clipEnded = nil
-    }
-    d.onPlaybackEvent = nil
     playingClip = false
     if let next = pendingView { render(next) }
   }
 
-  private func finishClip() {
-    guard let c = clipEnded else { return }
-    clipEnded = nil
-    Task { await display?.sendVideoStop() }
-    c.resume()
-  }
-
   // MARK: Speech
 
-  func startListening() { speech?.start() }
-  func stopListening() { speech?.stop() }
+  func startListening() {
+    guard let speech, speech.state == .stopped else { return }
+    speech.start()
+  }
+  func stopListening() {
+    guard let speech, speech.state != .stopped else { return }
+    speech.stop()
+  }
+
+  func microphoneAllowed() async -> Bool {
+    guard let w = wearables else { return false }
+    return (try? await w.checkPermissionStatus(.microphone)) == .granted
+  }
+
+  /// Opens the Meta AI app to ask, so it's only called after the wearer taps or presses something.
+  func requestMicrophonePermission() async -> Bool {
+    if await microphoneAllowed() { return true }
+    guard let w = wearables else { return false }
+    return (try? await w.requestPermission(.microphone)) == .granted
+  }
   var canListen: Bool { speech != nil }
 
   // MARK: Camera (Look)

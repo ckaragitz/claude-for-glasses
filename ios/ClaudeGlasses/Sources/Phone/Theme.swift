@@ -9,6 +9,20 @@ enum Theme {
   static let hairline = Color.white.opacity(0.08)
   static let secondary = Color.white.opacity(0.6)
 
+  static let sky = Color(red: 0x6A / 255, green: 0x9B / 255, blue: 0xCC / 255)
+  static let green = Color(red: 0xA6 / 255, green: 0xC6 / 255, blue: 0x86 / 255)
+  static let ice = Color(red: 0xBF / 255, green: 0xD4 / 255, blue: 0xE8 / 255)
+
+  /// Each mode has its own light: orange for Claude, sky for agents, terminal green for code, ice for Assistant.
+  static func color(_ mode: Mode) -> Color {
+    switch mode {
+    case .chat: accent
+    case .assistant: ice
+    case .agents: sky
+    case .code: green
+    }
+  }
+
   static func title(_ size: CGFloat = 28) -> Font { .system(size: size, weight: .semibold, design: .serif) }
 }
 
@@ -105,9 +119,36 @@ struct StarburstView: View {
   }
 }
 
+/// A mode's mark: the starburst, the starburst in turning rings, Clawd, or the starburst in a terminal window.
+struct ModeMark: View {
+  var mode: Mode
+  var active = false
+  var size: CGFloat = 26
+  var mood: ClawdView.Mood?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    switch mode {
+    case .chat: StarburstView(active: active, size: size)
+    case .agents: ClawdView(mood: mood ?? (active ? .working : .idle), size: size)
+    case .code: frames("mark-code", count: 2, every: 0.53)
+    case .assistant: frames("mark-assistant", count: 4, every: active ? 0.16 : 0.6)
+    }
+  }
+
+  private func frames(_ name: String, count: Int, every: Double) -> some View {
+    TimelineView(.periodic(from: .now, by: reduceMotion ? 3600 : every)) { ctx in
+      SwiftUI.Image("\(name)-\(Int(ctx.date.timeIntervalSinceReferenceDate / every) % count)")
+        .resizable().aspectRatio(contentMode: .fit).frame(width: size, height: size)
+    }
+    .shadow(color: Theme.color(mode).opacity(active ? 0.6 : 0), radius: active ? size * 0.3 : 0)
+    .accessibilityHidden(true)
+  }
+}
+
 extension Feed {
   var mood: ClawdView.Mood {
-    if approval != nil { return .asking }
+    if needsYou { return .asking }
     if done { return .happy }
     return isBusy ? .working : .idle
   }

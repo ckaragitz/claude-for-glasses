@@ -27,13 +27,14 @@ struct GlowStyle: Equatable {
   }
 }
 
-/// A ring of Claude-orange light that travels around a rounded shape. The hero effect
+/// A ring of light, in the mode's color, that travels around a rounded shape. The hero effect
 /// around the glasses mirror: slow while idle, racing while searching, breathing while listening.
 struct PhaseGlow: ViewModifier {
   var style: GlowStyle
   var cornerRadius: CGFloat
   /// Bump to flash the ring (an answer just landed).
   var flash: Int
+  var tint: Color
   @State private var flashLevel = 0.0
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -45,7 +46,7 @@ struct PhaseGlow: ViewModifier {
         let level = min(1, style.intensity * breath + flashLevel)
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let ring = AngularGradient(
-          colors: [Theme.accent, Theme.accent.opacity(0.05), Color(red: 1, green: 0.75, blue: 0.6), Theme.accent.opacity(0.05), Theme.accent],
+          colors: [tint, tint.opacity(0.05), Theme.accent, tint.opacity(0.05), tint],
           center: .center, angle: .degrees((t * style.speed).truncatingRemainder(dividingBy: 360)))
         ZStack {
           shape.strokeBorder(ring, lineWidth: 6).blur(radius: 18).opacity(level * 0.9)
@@ -63,8 +64,8 @@ struct PhaseGlow: ViewModifier {
 }
 
 extension View {
-  func phaseGlow(_ style: GlowStyle, cornerRadius: CGFloat = 28, flash: Int = 0) -> some View {
-    modifier(PhaseGlow(style: style, cornerRadius: cornerRadius, flash: flash))
+  func phaseGlow(_ style: GlowStyle, cornerRadius: CGFloat = 28, flash: Int = 0, tint: Color = Theme.accent) -> some View {
+    modifier(PhaseGlow(style: style, cornerRadius: cornerRadius, flash: flash, tint: tint))
   }
 
   /// A light sweep across the content, for text that's still being worked out.
@@ -189,6 +190,8 @@ struct Celebration: View {
 /// A slow, warm aurora behind the app that brightens while Claude works.
 struct AmbientBackdrop: View {
   var energy: Double   // 0…1
+  /// The current mode's light.
+  var tint: Color = Theme.accent
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
@@ -198,13 +201,14 @@ struct AmbientBackdrop: View {
         let w = geo.size.width, h = geo.size.height
         ZStack {
           Theme.background
-          blob(Theme.accent, x: w * (0.25 + 0.15 * sin(t)), y: h * (0.12 + 0.05 * cos(t * 1.3)), r: w * 0.9, a: 0.16 + 0.18 * energy)
+          blob(tint, x: w * (0.25 + 0.15 * sin(t)), y: h * (0.12 + 0.05 * cos(t * 1.3)), r: w * 0.9, a: 0.16 + 0.18 * energy)
           blob(Color(red: 0.55, green: 0.32, blue: 0.75), x: w * (0.85 + 0.1 * cos(t * 0.8)), y: h * (0.35 + 0.08 * sin(t * 0.7)), r: w * 0.8, a: 0.07 + 0.06 * energy)
           blob(Color(red: 1, green: 0.62, blue: 0.4), x: w * (0.5 + 0.2 * sin(t * 0.6)), y: h * (0.95 + 0.04 * sin(t)), r: w, a: 0.06 + 0.08 * energy)
         }
       }
     }
     .animation(.easeInOut(duration: 1.2), value: energy)
+    .animation(.easeInOut(duration: 0.8), value: tint)
     .ignoresSafeArea()
   }
 

@@ -1,0 +1,53 @@
+// Composites each mode's mark from the real brand SVGs, as a few still frames the glasses step through.
+//   code: the starburst inside a little terminal window, with a blinking cursor
+//   assistant: the starburst inside slowly turning rings
+//   node ios/ClaudeGlasses/Clips/make-marks.mjs      (needs `npm install` in glasses-app/)
+import { createRequire } from "node:module";
+import fs from "node:fs";
+import { join } from "node:path";
+
+const require = createRequire(new URL("../../../glasses-app/package.json", import.meta.url));
+const { chromium } = require("playwright");
+const brand = new URL("../../../glasses-app/src/assets/brand/", import.meta.url).pathname;
+const assets = new URL("../Resources/Assets.xcassets/", import.meta.url).pathname;
+const burst = `data:image/svg+xml;base64,${fs.readFileSync(join(brand, "claude-starburst.svg")).toString("base64")}`;
+
+const GREEN = "#A6C686", ICE = "#BFD4E8", SKY = "#6A9BCC";
+const code = (cursor) => `
+  <rect x="3" y="9" width="90" height="78" rx="13" fill="#10140d" stroke="${GREEN}" stroke-width="5"/>
+  <path d="M3 28h90" stroke="${GREEN}" stroke-width="4"/>
+  <circle cx="15" cy="19" r="3.4" fill="${GREEN}"/><circle cx="26" cy="19" r="3.4" fill="${GREEN}" opacity=".7"/><circle cx="37" cy="19" r="3.4" fill="${GREEN}" opacity=".45"/>
+  <image href="${burst}" x="17" y="35" width="44" height="44"/>
+  ${cursor ? `<rect x="69" y="61" width="13" height="16" fill="${GREEN}"/>` : ""}`;
+const arc = (r, a, sweep, w, color, o = 1) => {
+  const p = (d) => [48 + r * Math.cos((d * Math.PI) / 180), 48 + r * Math.sin((d * Math.PI) / 180)].map((n) => n.toFixed(2)).join(" ");
+  return `<path d="M${p(a)}A${r} ${r} 0 ${sweep > 180 ? 1 : 0} 1 ${p(a + sweep)}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" opacity="${o}"/>`;
+};
+const assistant = (i) => {
+  const t = i * 30;
+  return [0, 120, 240].map((a) => arc(44, a + t, 78, 5, ICE)).join("") + [0, 180].map((a) => arc(34, a - t * 1.5, 110, 3, SKY, 0.9)).join("")
+    + `<image href="${burst}" x="26" y="26" width="44" height="44"/>`;
+};
+
+const marks = {
+  "mark-code-0": code(true), "mark-code-1": code(false),
+  "mark-assistant-0": assistant(0), "mark-assistant-1": assistant(1), "mark-assistant-2": assistant(2), "mark-assistant-3": assistant(3),
+};
+
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
+const page = await browser.newPage({ viewport: { width: 600, height: 600 } });
+for (const [name, art] of Object.entries(marks)) {
+  const dir = join(assets, `${name}.imageset`);
+  fs.mkdirSync(dir, { recursive: true });
+  const images = [];
+  for (const scale of [1, 2, 3]) {
+    const size = 64 * scale;
+    const filename = `${name}@${scale}x.png`;
+    await page.setContent(`<body style="margin:0;background:transparent"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="${size}" height="${size}" style="display:block">${art}</svg>`);
+    await page.screenshot({ path: join(dir, filename), omitBackground: true, clip: { x: 0, y: 0, width: size, height: size } });
+    images.push({ idiom: "universal", filename, scale: `${scale}x` });
+  }
+  fs.writeFileSync(join(dir, "Contents.json"), JSON.stringify({ images, info: { author: "xcode", version: 1 } }, null, 2) + "\n");
+}
+await browser.close();
+console.log(`${Object.keys(marks).length} marks`);

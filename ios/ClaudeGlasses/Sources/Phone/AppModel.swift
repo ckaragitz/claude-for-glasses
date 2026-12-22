@@ -18,7 +18,14 @@ struct AppSettings: Codable, Equatable {
   var simulatedGlasses = false
   /// Full-screen intro and celebration animations on the glasses.
   var glassesAnimations = true
-  /// Code mode (optional): the coding agent, or your own Claude Code.
+  /// Saying "Claude, …" works without pressing anything while the glasses are connected.
+  /// Anything not said to Claude is dropped on the phone.
+  var handsFree = true
+  /// Assistant remembers people, projects and decisions (on this phone only).
+  var memory = true
+  /// The wearer's own Managed Agents, connected from their Anthropic account.
+  var agents: [ConnectedAgent] = []
+  /// Code mode (optional): everywhere code can run, and which one is active.
   var code = CodeSettings()
 
   init() {}
@@ -34,6 +41,9 @@ struct AppSettings: Codable, Equatable {
     deleteAgentSessions = try c.decodeIfPresent(Bool.self, forKey: .deleteAgentSessions) ?? d.deleteAgentSessions
     simulatedGlasses = try c.decodeIfPresent(Bool.self, forKey: .simulatedGlasses) ?? d.simulatedGlasses
     glassesAnimations = try c.decodeIfPresent(Bool.self, forKey: .glassesAnimations) ?? d.glassesAnimations
+    handsFree = try c.decodeIfPresent(Bool.self, forKey: .handsFree) ?? d.handsFree
+    memory = try c.decodeIfPresent(Bool.self, forKey: .memory) ?? d.memory
+    agents = try c.decodeIfPresent([ConnectedAgent].self, forKey: .agents) ?? d.agents
     code = try c.decodeIfPresent(CodeSettings.self, forKey: .code) ?? d.code
   }
 }
@@ -51,19 +61,28 @@ final class RunModel: Identifiable {
   let id: String
   let title: String
   let run: any AgentRunning
-  let isCode: Bool
+  let mode: Mode
+  var isCode: Bool { mode == .code }
   let started = Date()
   var feed: Feed
 
-  init(run: any AgentRunning, isCode: Bool = false) {
+  init(run: any AgentRunning, mode: Mode = .agents, title: String? = nil) {
     self.run = run
     self.id = run.id
-    self.title = run.title
-    self.isCode = isCode
-    self.feed = Feed(phase: .thinking, phaseLabel: isCode ? "Starting Claude Code" : "Starting agent")
+    self.title = title ?? run.title
+    self.mode = mode
+    self.feed = Feed(phase: .thinking, phaseLabel: mode == .code ? "Starting Claude Code" : mode == .assistant ? "Getting started" : "Starting agent")
   }
 }
 
+/// Something a terminal or background session wants, and which computer it's on.
+struct AlertItem: Identifiable, Equatable {
+  var targetId: String
+  var attention: Attention
+  var id: String { attention.id }
+}
+
+/// The whole app's state. Voice, Assistant and Code live in their own files next to this one.
 @MainActor
 @Observable
 final class AppModel {
@@ -73,47 +92,83 @@ final class AppModel {
       guard settings != oldValue else { return }
       UserDefaults.standard.set(try? JSONEncoder().encode(settings), forKey: "settings")
       if settings.simulatedGlasses, !oldValue.simulatedGlasses { glasses.useSimulatedGlasses() }
-      rebuildEngines()
+      // A new engine forgets the conversation, so only rebuild for settings an engine uses.
+      if settings.chatWebSearch != oldValue.chatWebSearch || settings.agentWebAccess != oldValue.agentWebAccess
+          || settings.autoApprove != oldValue.autoApprove || settings.deleteAgentSessions != oldValue.deleteAgentSessions
+          || settings.code != oldValue.code { rebuildEngines() }
+      if settings.code.targets != oldValue.code.targets { followAlerts() }
+      updateMicrophone()
       scheduleRender()
     }
   }
-  private(set) var hasKey = false
+  var hasKey = false
   var isDemo: Bool { !hasKey }
 
   // Glasses
   let glasses = GlassesController()
-  private(set) var glassesStatus: GlassesController.Status = .starting
+  var glassesStatus: GlassesController.Status = .starting
 
   // What's on the glasses
   var screen: GlassesScreen = .home { didSet { scheduleRender() } }
-  private(set) var listenIntent: ListenIntent = .ask
-  private(set) var partial = "" { didSet { scheduleRender() } }
-  private(set) var prompt: String?
-  private(set) var photo: UIImage?
-  private(set) var chat = Feed() { didSet { scheduleRender() } }
-  private(set) var page = 0 { didSet { scheduleRender() } }
-  private(set) var turns: [ChatTurn] = []
-  private(set) var runs: [RunModel] = []
+  var listenIntent: ListenIntent = .ask
+  var partial = "" { didSet { scheduleRender() } }
+  var prompt: String?
+  var photo: UIImage?
+  var chat = Feed() { didSet { scheduleRender() } }
+  var page = 0 { didSet { scheduleRender() } }
+  var turns: [ChatTurn] = []
+  var runs: [RunModel] = []
+  // Voice
+  /// The microphone may be used. Asked once, from a tap.
+  var microphoneAllowed = false
+  /// The screen to go back to when listening ends.
+  var before: GlassesScreen = .home
+  /// A phrase that was acted on before the recognizer finished with it, so it isn't acted on twice.
+  var settledAt: Date?
+  /// A short explanation on the glasses, like why something needs a tap.
+  var hint: String? { didSet { scheduleRender() } }
+
+  // Assistant
+  var assistant: AssistantPanel? { didSet { scheduleRender() } }
+  var assisting: (any Assisting)?
+  var assistantClock: Task<Void, Never>?
+  var library = Library.load()
+  /// What a new document or deck should be based on, once Assistant is done.
+  var lastNote: SavedNote?
+  /// The document or deck Claude is working on with the wearer.
+  var draftId: String?
+
+  // Code
+  var alerts: [AlertItem] = [] { didSet { scheduleRender() } }
+  /// Which computers are answering. Missing means not known yet.
+  var online: [String: Bool] = [:] { didSet { scheduleRender() } }
+  var alertTasks: [String: Task<Void, Never>] = [:]
+  /// A task that couldn't be sent because the computer is asleep. It goes out after a switch.
+  var waitingTask: String?
+  /// A Mac or VM asking to be connected (from its QR code).
+  var pairing: PairingLink?
+  let notifier = Notifier()
+
   /// Sessions from your own Claude Code that the glasses can pick up.
-  private(set) var codeSessions: [CodeSession] = [] { didSet { scheduleRender() } }
+  var codeSessions: [CodeSession] = [] { didSet { scheduleRender() } }
 
   // Moments the phone UI animates on (each bump triggers its animation once).
-  private(set) var answerLanded = 0
-  private(set) var celebrations = 0
-  private(set) var approvalsRaised = 0
+  var answerLanded = 0
+  var celebrations = 0
+  var approvalsRaised = 0
 
   /// Animation frame for the glasses, advanced only while something is in progress.
-  private(set) var tick = 0
-  private var ticker: Task<Void, Never>?
-  private var introPlayed = false
+  var tick = 0
+  var ticker: Task<Void, Never>?
+  var introPlayed = false
 
-  private var chatEngine: any ChatAnswering = DemoChat()
-  private var agentEngine: any AgentStarting = DemoAgents()
+  var chatEngine: any ChatAnswering = DemoChat()
+  var agentEngine: any AgentStarting = DemoAgents()
   /// Nil until Code mode is set up (it's optional).
-  private var codeEngine: (any CodeStarting)?
-  private var chatTask: Task<Void, Never>?
-  private var listenDeadline: Task<Void, Never>?
-  private var renderQueued = false
+  var codeEngine: (any CodeStarting)?
+  var chatTask: Task<Void, Never>?
+  var listenDeadline: Task<Void, Never>?
+  var renderQueued = false
 
   init() {
     if let data = UserDefaults.standard.data(forKey: "settings"),
@@ -124,6 +179,8 @@ final class AppModel {
     }
     rebuildEngines()
     wireGlasses()
+    wireNotifications()
+    followAlerts()
   }
 
   // MARK: Key and engines
@@ -138,17 +195,18 @@ final class AppModel {
   func removeKey() {
     KeyStore.delete()
     UserDefaults.standard.removeObject(forKey: "agentSetup")
-    UserDefaults.standard.removeObject(forKey: "codeSetup")
+    for t in settings.code.targets { UserDefaults.standard.removeObject(forKey: Self.setupKey(t.id)) }
+    settings.agents = []
     rebuildEngines()
     scheduleRender()
   }
 
-  private var agentSettings: AgentSettings {
+  var agentSettings: AgentSettings {
     AgentSettings(webAccess: settings.agentWebAccess, autoApprove: settings.autoApprove,
                   deleteWhenDismissed: settings.deleteAgentSessions)
   }
 
-  private func rebuildEngines() {
+  func rebuildEngines() {
     if let key = KeyStore.load() {
       hasKey = true
       let config = ClaudeConfig(apiKey: key, webSearch: settings.chatWebSearch)
@@ -162,84 +220,27 @@ final class AppModel {
       chatEngine = DemoChat()
       agentEngine = DemoAgents(autoApprove: settings.autoApprove)
     }
-    codeEngine = makeCodeEngine()
-  }
-
-  // MARK: Code mode setup
-
-  /// Whether Code mode is on and has what it needs.
-  var codeReady: Bool { codeEngine != nil }
-
-  var codeLabel: String {
-    settings.code.backend == .agent ? "Coding agent" : "Your Claude Code"
-  }
-
-  private func makeCodeEngine() -> (any CodeStarting)? {
-    let code = settings.code
-    guard code.enabled else { return nil }
-    switch code.backend {
-    case .agent:
-      guard let key = KeyStore.load() else { return DemoCode(autoApprove: settings.autoApprove, backend: .agent) }
-      guard let gh = KeyStore.load(.github), !code.repos.isEmpty else { return nil }
-      let saved = UserDefaults.standard.data(forKey: "codeSetup").flatMap { try? JSONDecoder().decode(CodeSetup.self, from: $0) }
-      return CodeAgentEngine(
-        config: ClaudeConfig(apiKey: key), settings: agentSettings, code: code, githubToken: gh, setup: saved
-      ) { setup in UserDefaults.standard.set(try? JSONEncoder().encode(setup), forKey: "codeSetup") }
-    case .server:
-      // Your own Claude Code: runs on your Claude plan, no API key needed here.
-      if code.serverURL == "demo" { return DemoCode(autoApprove: settings.autoApprove, backend: .server) }
-      guard let token = KeyStore.load(.codeServer), let client = CodeServerClient(url: code.serverURL, token: token) else { return nil }
-      return CodeServerEngine(client: client, autoApprove: settings.autoApprove)
-    }
-  }
-
-  /// Saves Code mode's setup from the phone. Tokens go to the Keychain; nil leaves a saved token as it is.
-  func saveCodeSetup(_ code: CodeSettings, githubToken: String?, serverToken: String?) {
-    if let gh = githubToken?.trimmingCharacters(in: .whitespacesAndNewlines), !gh.isEmpty { KeyStore.save(gh, .github) }
-    if let t = serverToken?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { KeyStore.save(t, .codeServer) }
-    settings.code = code
-    rebuildEngines()
-    refreshCodeSessions()
-    scheduleRender()
-  }
-
-  /// Turns Code mode off and forgets its tokens.
-  func removeCodeSetup() {
-    KeyStore.delete(.github)
-    KeyStore.delete(.codeServer)
-    UserDefaults.standard.removeObject(forKey: "codeSetup")
-    settings.code = CodeSettings()
-    codeSessions = []
-    rebuildEngines()
-    if screen == .code { screen = .home }
-  }
-
-  var hasGitHubToken: Bool { KeyStore.load(.github) != nil }
-  var hasCodeServerToken: Bool { KeyStore.load(.codeServer) != nil }
-
-  /// Checks the Claude Code server before saving. Returns nil on success, or what went wrong.
-  func testCodeServer(url: String, token: String?) async -> String? {
-    guard let t = (token?.isEmpty == false ? token : KeyStore.load(.codeServer)),
-          let client = CodeServerClient(url: url, token: t) else { return "Enter the server address and pairing token." }
-    do {
-      _ = try await CodeServerEngine(client: client, autoApprove: false).sessions()
-      return nil
-    } catch {
-      return String(describing: error)
-    }
-  }
-
-  func refreshCodeSessions() {
-    guard let engine = codeEngine else { codeSessions = []; return }
-    Task { @MainActor in
-      codeSessions = (try? await engine.sessions()) ?? []
-    }
+    codeEngine = settings.code.active.flatMap(engine(for:))
   }
 
   // MARK: Glasses wiring
 
-  private func wireGlasses() {
-    glasses.onStatus = { [weak self] s in self?.glassesStatus = s }
+  func wireGlasses() {
+    glasses.onStatus = { [weak self] s in
+      guard let self else { return }
+      self.glassesStatus = s
+      guard s == .connected else { return }
+      Task { @MainActor in
+        self.microphoneAllowed = self.settings.simulatedGlasses ? true : await self.glasses.microphoneAllowed()
+        self.updateMicrophone()
+      }
+    }
+    glasses.onSpeechStopped = { [weak self] in
+      Task { @MainActor in
+        try? await Task.sleep(for: .seconds(1))
+        self?.updateMicrophone()
+      }
+    }
     glasses.onDisplayReady = { [weak self] in
       guard let self else { return }
       self.renderNow()
@@ -253,7 +254,7 @@ final class AppModel {
       guard let self else { return }
       Task { @MainActor in
         if self.settings.glassesAnimations { await self.glasses.play(.intro) }
-        self.listen(.ask)
+        self.listen(.command)
       }
     }
     glasses.onInput = { [weak self] input in self?.handle(input) }
@@ -261,15 +262,31 @@ final class AppModel {
     if settings.simulatedGlasses { glasses.useSimulatedGlasses() }
   }
 
-  func handleURL(_ url: URL) { Task { await glasses.handle(url: url) } }
+  func handleURL(_ url: URL) {
+    // Any web page can open a link, so a pairing link only ever shows a question.
+    if let link = PairingLink(url) { pairing = link } else { Task { await glasses.handle(url: url) } }
+  }
 
-  /// On-display buttons handle select; the capture button is Look (when on).
-  private func handle(_ input: GlassesInput) {
+  /// On-display buttons handle select. The action button talks to Claude; the capture button takes a photo.
+  func handle(_ input: GlassesInput) {
     switch input {
-    case .capture where settings.lookEnabled: look()
-    case .left where screen == .chat: turnPage(-1)
-    case .right where screen == .chat: turnPage(1)
+    case .action: screen == .listening ? finishListening(partial) : listen(.command)
+    case .capture where !settings.lookEnabled: hint = "Turn on Look in the app to use the camera"
+    case .capture where assistant?.result == nil && assistant != nil: capture()
+    case .capture: look()
+    case .left where screen == .chat || screen == .wrapUp: turnPage(-1)
+    case .right where screen == .chat || screen == .wrapUp: turnPage(1)
+    case .back: goBack()
     default: break
+    }
+  }
+
+  func goBack() {
+    switch screen {
+    case .listening: cancelListening(); screen = before
+    case .chat, .run, .approval, .question, .alert, .agents, .code: show(assistant?.result == nil && assistant != nil ? .assistant : .home)
+    case .destinations: show(.code)
+    default: show(.home)
     }
   }
 
@@ -279,18 +296,27 @@ final class AppModel {
       look: { [weak self] in self?.look() },
       show: { [weak self] in self?.show($0) },
       decide: { [weak self] run, approval, allow in self?.decide(runId: run, approvalId: approval, allow: allow) },
+      answer: { [weak self] run, question, answer in self?.answer(runId: run, questionId: question, with: answer) },
       stopRun: { [weak self] in self?.stop(runId: $0) },
-      page: { [weak self] in self?.turnPage($0) })
+      page: { [weak self] in self?.turnPage($0) },
+      useTarget: { [weak self] in self?.useTarget($0) },
+      startAssistant: { [weak self] in self?.startAssistant() },
+      capture: { [weak self] in self?.capture() },
+      wrapUp: { [weak self] in self?.wrapUp($0) },
+      alert: { [weak self] in self?.settleAlert(allow: $0) })
   }
 
   var snapshot: GlassesSnapshot {
-    GlassesSnapshot(
+    var s = GlassesSnapshot(
       screen: screen, listenIntent: listenIntent, partialTranscript: partial, prompt: prompt, photo: photo,
-      chat: chat, page: page, runs: runs.map { RunSummary(id: $0.id, title: $0.title, feed: $0.feed, isCode: $0.isCode) },
-      visionEnabled: settings.lookEnabled, demo: isDemo, tick: tick,
-      code: codeReady ? CodePanel(label: codeLabel, pickUp: codeSessions.filter { !$0.busy }.map {
-        CodeRow(id: $0.id, title: $0.title, detail: [$0.project, Self.ago($0.lastModified)].filter { !$0.isEmpty }.joined(separator: " · "))
-      }) : nil)
+      chat: chat, page: page, runs: runs.map { RunSummary(id: $0.id, title: $0.title, feed: $0.feed, mode: $0.mode) },
+      visionEnabled: settings.lookEnabled, demo: isDemo, tick: tick, code: codePanel)
+    s.assistant = assistant
+    s.alert = alerts.first?.attention
+    s.agentNames = settings.agents.map(\.name)
+    s.handsFree = handsFreeOn
+    s.hint = hint
+    return s
   }
 
   static func ago(_ date: Date) -> String {
@@ -310,22 +336,24 @@ final class AppModel {
     }
   }
 
-  private func renderNow() {
+  func renderNow() {
     glasses.show(snapshot, actions)
     updateTicker()
   }
 
-  private var somethingMoving: Bool {
+  var somethingMoving: Bool {
     switch screen {
     case .listening: true
     case .chat: chat.isBusy
+    case .assistant: true
+    case .wrapUp: assistant?.writing ?? false
     case .run(let id): runs.first { $0.id == id }?.feed.isBusy ?? false
     default: false
     }
   }
 
   /// Runs a slow animation clock (about 2 frames a second over Bluetooth) only while busy.
-  private func updateTicker() {
+  func updateTicker() {
     if somethingMoving, ticker == nil {
       ticker = Task { @MainActor [weak self] in
         while !Task.isCancelled {
@@ -339,12 +367,12 @@ final class AppModel {
     }
   }
 
-  private func playMoment(_ clip: GlassesController.Clip) {
+  func playMoment(_ clip: GlassesController.Clip) {
     guard settings.glassesAnimations else { return }
     Task { await glasses.play(clip) }
   }
 
-  private static func haptic(_ kind: UINotificationFeedbackGenerator.FeedbackType) {
+  static func haptic(_ kind: UINotificationFeedbackGenerator.FeedbackType) {
     UINotificationFeedbackGenerator().notificationOccurred(kind)
   }
 
@@ -353,63 +381,33 @@ final class AppModel {
   func show(_ s: GlassesScreen) {
     if screen == .listening { cancelListening() }
     if s == .code { refreshCodeSessions() }
+    hint = nil
+    // Finished notes are saved, so moving on puts them away.
+    if assistant?.result != nil, s != .wrapUp { assistant = nil }
     screen = s
   }
 
   func turnPage(_ delta: Int) {
-    let pages = max(paginate(parseMarkdown(chat.text)).count, 1)
+    let blocks = parseMarkdown(screen == .wrapUp ? assistant?.result ?? "" : chat.text)
+    let pages = max((screen == .wrapUp ? paginate(blocks, budget: 300) : paginate(blocks)).count, 1)
     page = min(max(page + delta, 0), pages - 1)
   }
 
-  // MARK: Listening
-
-  /// Start listening on the glasses for a spoken request.
-  func listen(_ intent: ListenIntent) {
-    listenIntent = intent
-    partial = ""
-    if intent != .look { photo = nil }
-    screen = .listening
-    glasses.startListening()
-    armListenDeadline(seconds: 12)
-  }
-
-  private func armListenDeadline(seconds: Double) {
-    listenDeadline?.cancel()
-    listenDeadline = Task { @MainActor [weak self] in
-      try? await Task.sleep(for: .seconds(seconds))
-      guard let self, !Task.isCancelled, self.screen == .listening else { return }
-      if !self.partial.isEmpty || self.listenIntent == .look {
-        self.finishListening(self.partial)
-      } else {
-        self.cancelListening()
-        self.screen = .home
-      }
-    }
-  }
-
-  private func heard(_ text: String, isFinal: Bool) {
-    guard screen == .listening else { return }
-    partial = text
-    if isFinal { finishListening(text) } else { armListenDeadline(seconds: 3) }
-  }
-
-  private func cancelListening() {
-    listenDeadline?.cancel()
-    glasses.stopListening()
-  }
-
-  private func finishListening(_ text: String) {
-    cancelListening()
-    submit(text, intent: listenIntent)
-  }
+  // MARK: Requests
 
   /// A request from the glasses (spoken) or the phone (typed).
   func submit(_ raw: String, intent: ListenIntent, photo phonePhoto: UIImage? = nil) {
     let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     switch intent {
+    case .command:
+      guard !text.isEmpty else { screen = before; return }
+      command(text)
+    case .answer(let run, let question):
+      guard !text.isEmpty else { screen = .question(run); return }
+      answer(runId: run, questionId: question, with: text)
     case .ask, .look:
       let image = phonePhoto ?? (intent == .look ? photo : nil)
-      guard !text.isEmpty || image != nil else { screen = .home; return }
+      guard !text.isEmpty || image != nil else { screen = before; return }
       ask(text.isEmpty ? "What am I looking at?" : text, photo: image)
     case .agentTask:
       guard !text.isEmpty else { screen = .agents; return }
@@ -442,8 +440,13 @@ final class AppModel {
     screen = .chat
     let jpeg = image.flatMap { Self.jpeg($0) }
     let engine = chatEngine
+    let live = assistant?.result == nil ? assisting : nil
+    // What Claude remembers about this goes along with the question.
+    let known = settings.memory ? library.memory.context(for: text) : nil
     chatTask = Task { @MainActor [weak self] in
-      for await e in engine.ask(text, photo: jpeg) {
+      let sofar = await live?.context()
+      let context = [known, sofar].compactMap { $0 }.joined(separator: "\n\n")
+      for await e in engine.ask(text, photo: jpeg, context: context.isEmpty ? nil : context) {
         guard let self, !Task.isCancelled else { return }
         let wasEmpty = self.chat.text.isEmpty
         self.chat.apply(e)
@@ -464,13 +467,13 @@ final class AppModel {
     chat = Feed()
     let engine = chatEngine
     Task { await engine.reset() }
-    screen = .home
+    show(.home)
   }
 
   // MARK: Look
 
-  /// Takes one photo with the glasses, then listens for the question.
-  func look() {
+  /// Takes one photo with the glasses, then listens for the question (unless it was already asked).
+  func look(question: String? = nil) {
     guard settings.lookEnabled else { return }
     chatTask?.cancel()
     prompt = nil
@@ -481,7 +484,7 @@ final class AppModel {
         let data = try await glasses.capturePhoto()
         guard let image = UIImage(data: data) else { throw GlassesController.LookError.failed("Unreadable photo") }
         photo = image
-        listen(.look)
+        if let question { ask(question, photo: image) } else { listen(.look) }
       } catch {
         chat.apply(.error(error.localizedDescription, retryable: true))
       }
@@ -510,13 +513,13 @@ final class AppModel {
 
   // MARK: Agents
 
-  func startAgent(_ task: String) {
+  func startAgent(_ task: String, with agent: ConnectedAgent? = nil) {
     let engine = agentEngine
     screen = .agents
     Task { @MainActor in
       do {
-        let run = try await engine.start(task)
-        let model = RunModel(run: run)
+        let run = try await engine.start(task, with: agent)
+        let model = RunModel(run: run, title: agent.map { "\($0.name): \(titleFor(task))" })
         runs.insert(model, at: 0)
         screen = .run(model.id)
         follow(model)
@@ -529,72 +532,58 @@ final class AppModel {
     }
   }
 
-  // MARK: Code
-
-  func startCode(_ task: String, project: String? = nil) {
-    guard let engine = codeEngine else { return }
-    screen = .code
-    Task { @MainActor in
-      do {
-        let model = RunModel(run: try await engine.start(task, project: project), isCode: true)
-        runs.insert(model, at: 0)
-        screen = .run(model.id)
-        follow(model)
-      } catch {
-        codeFailed(task, error)
-      }
-    }
+  /// Whether a card may take over the glasses right now. In the middle of a sentence, an answer
+  /// or a meeting it waits as a line on the screen instead.
+  var canInterrupt: Bool {
+    if screen == .listening || chat.isBusy && screen == .chat { return false }
+    return assistant == nil || assistant?.result != nil && screen != .wrapUp
   }
 
-  /// Sends a message into one of your existing Claude Code sessions.
-  func pickUp(_ session: CodeSession, with text: String) {
-    guard let engine = codeEngine else { return }
-    screen = .code
-    Task { @MainActor in
-      do {
-        let model = RunModel(run: try await engine.resume(session, with: text), isCode: true)
-        runs.insert(model, at: 0)
-        screen = .run(model.id)
-        follow(model)
-        refreshCodeSessions()
-      } catch {
-        codeFailed(text, error)
-      }
-    }
-  }
-
-  private func codeFailed(_ task: String, _ error: Error) {
-    chat = Feed()
-    prompt = task
-    let why = (error as? ClaudeAPIError)?.description ?? String(describing: error)
-    chat.apply(.error("Couldn't start Claude Code: \(why)", retryable: true))
-    screen = .chat
-  }
-
-  private func follow(_ model: RunModel) {
+  func follow(_ model: RunModel) {
     Task { @MainActor [weak self] in
       for await e in model.run.events {
         model.feed.apply(e)
         guard let self else { continue }
-        if case .approval = e, self.screen != .listening {
-          // An agent needs an OK: bring the card up right away.
-          self.screen = .approval(model.id)
-          self.approvalsRaised += 1
-          Self.haptic(.warning)
-        }
-        if case .done(let reason, _) = e {
-          if self.screen == .approval(model.id) { self.screen = .run(model.id) }
-          if reason == "end_turn" {
+        switch e {
+        case .approval, .question: self.raise(model)
+        case .resolved:
+          self.notifier.clear(kind: "run", id: model.id)
+          if self.screen == .approval(model.id) || self.screen == .question(model.id) { self.screen = .run(model.id) }
+        case .done(let reason, _):
+          if self.screen == .approval(model.id) || self.screen == .question(model.id) { self.screen = .run(model.id) }
+          // Opening an older session replays its past, which isn't news.
+          if reason == "end_turn", Date().timeIntervalSince(model.started) > 1 {
             self.celebrations += 1
             Self.haptic(.success)
+            self.notifier.post(kind: "run", id: model.id, category: "done", title: "Done", subtitle: model.title, body: model.feed.text)
             // Celebrate on the glasses unless the wearer is in the middle of something.
-            if self.screen != .listening, !self.chat.isBusy {
+            if self.canInterrupt {
               self.playMoment(.done)
               self.screen = .run(model.id)
             }
           }
+        default: break
         }
         self.scheduleRender()
+      }
+    }
+  }
+
+  /// Brings up what a run needs, if it still needs it a moment later (an older session replays
+  /// approvals that were settled long ago).
+  func raise(_ model: RunModel) {
+    Task { @MainActor in
+      let asked = model.feed.approval?.id ?? model.feed.question?.id
+      try? await Task.sleep(for: .milliseconds(350))
+      guard asked != nil, asked == model.feed.approval?.id ?? model.feed.question?.id, runs.contains(where: { $0.id == model.id }) else { return }
+      approvalsRaised += 1
+      Self.haptic(.warning)
+      if let a = model.feed.approval {
+        if canInterrupt { screen = .approval(model.id) }
+        notifier.post(kind: "run", id: model.id, request: a.id, category: "approval", title: a.action, subtitle: model.title, body: a.code ?? a.summary)
+      } else if let q = model.feed.question {
+        if canInterrupt { screen = .question(model.id) }
+        notifier.post(kind: "run", id: model.id, request: q.id, category: "question", title: "Claude has a question", subtitle: model.title, body: q.text)
       }
     }
   }
@@ -602,8 +591,18 @@ final class AppModel {
   func decide(runId: String, approvalId: String, allow: Bool) {
     guard let r = runs.first(where: { $0.id == runId }) else { return }
     r.feed.approval = nil
-    screen = .run(runId)
+    hint = nil
+    notifier.clear(kind: "run", id: runId)
+    show(assisting == nil ? .run(runId) : .assistant)
     Task { await r.run.decide(approvalId, allow: allow) }
+  }
+
+  func answer(runId: String, questionId: String, with text: String) {
+    guard let r = runs.first(where: { $0.id == runId }) else { return }
+    r.feed.question = nil
+    notifier.clear(kind: "run", id: runId)
+    show(assisting == nil ? .run(runId) : .assistant)
+    Task { await r.run.answer(questionId, with: text) }
   }
 
   func stop(runId: String) {
@@ -615,6 +614,7 @@ final class AppModel {
     guard let i = runs.firstIndex(where: { $0.id == runId }) else { return }
     let r = runs.remove(at: i)
     Task { await r.run.dismiss() }
-    if screen == .run(runId) || screen == .approval(runId) { screen = r.isCode ? .code : .agents }
+    if draftId == runId { draftId = nil }
+    if [.run(runId), .approval(runId), .question(runId)].contains(screen) { screen = r.isCode ? .code : .agents }
   }
 }

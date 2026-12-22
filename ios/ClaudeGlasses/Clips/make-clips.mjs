@@ -1,5 +1,6 @@
 // Renders the full-screen glasses moments (intro, agent done) from the real brand SVGs,
-// frame by frame, then encodes 600x600 H.264 MP4s with ffmpeg. Black is see-through on the display.
+// frame by frame, then encodes them with ffmpeg: a 600x600 MP4 here (for the README),
+// and 6 stills a second in Resources/Clips, which the app steps through on the glasses. Black is see-through on the display.
 //   node ios/ClaudeGlasses/Clips/make-clips.mjs      (needs ffmpeg and `npm install` in glasses-app/)
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
@@ -10,7 +11,8 @@ import { join } from "node:path";
 const require = createRequire(new URL("../../../glasses-app/package.json", import.meta.url));
 const { chromium } = require("playwright");
 const brand = new URL("../../../glasses-app/src/assets/brand/", import.meta.url).pathname;
-const outDir = new URL("../Resources/Clips/", import.meta.url).pathname;
+const outDir = new URL("./", import.meta.url).pathname;
+const stills = new URL("../Resources/Clips/", import.meta.url).pathname;
 const clawd = fs.readFileSync(join(brand, "clawd.svg"), "utf8");
 const burst = fs.readFileSync(join(brand, "claude-starburst.svg"), "utf8");
 const FPS = 30;
@@ -95,7 +97,7 @@ const scenes = {
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
 const page = await browser.newPage({ viewport: { width: 600, height: 600 } });
-fs.mkdirSync(outDir, { recursive: true });
+fs.mkdirSync(stills, { recursive: true });
 for (const [name, scene] of Object.entries(scenes)) {
   await page.setContent(PAGE);
   await page.evaluate(HELPERS);
@@ -104,10 +106,11 @@ for (const [name, scene] of Object.entries(scenes)) {
   for (let i = 0; i < frames; i++) {
     await page.evaluate(`(${scene.frame})(${i / FPS})`);
     await page.screenshot({ path: join(tmp, `${String(i).padStart(3, "0")}.png`) });
-    if (i === Math.round(frames * 0.7)) fs.copyFileSync(join(tmp, `${String(i).padStart(3, "0")}.png`), join(outDir, `${name}-poster.png`));
   }
   execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-framerate", String(FPS), "-i", join(tmp, "%03d.png"),
     "-c:v", "libx264", "-profile:v", "main", "-pix_fmt", "yuv420p", "-crf", "20", "-movflags", "+faststart", join(outDir, `${name}.mp4`)]);
+  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", join(outDir, `${name}.mp4`), "-vf", "fps=6,scale=480:-1",
+    "-start_number", "0", "-q:v", "4", join(stills, `${name}-%d.jpg`)]);
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(`${name}.mp4  ${frames} frames`);
 }

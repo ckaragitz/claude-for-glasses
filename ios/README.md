@@ -12,21 +12,18 @@ API directly with your own key. No server is needed.
 
 ## What it does
 
-- **Ask**: say "Hey Meta, open Claude", or pinch Ask, then just talk. The display
-  shows Claude's live thinking summary, web searches and the answer. Long answers
-  are paged, the key fact is shown big and code comes in a card.
-- **Look** (opt-in): press Look, or the capture button. The glasses take one photo,
-  then you ask about it ("what plant is this?"). The photo goes only to Claude.
-- **Agents**: give Claude a task ("research the best carry-on bag", "fix the
-  failing tests"). It runs in an Anthropic cloud sandbox while you go about your
-  day. Risky steps pop up as an Allow / Deny card on the glasses, unless auto
-  mode is on.
-- **Code** (optional, set up in Settings → Code mode): coding tasks that end in a
-  pull request. Choose the **Claude coding agent** (a Managed Agent working in your
-  GitHub repos) or **My Claude Code** (your own Claude Code through
-  [`code-server`](../code-server/README.md), on your Mac or a cloud VM). With your
-  own Claude Code, recent sessions from your terminal show up on the glasses so you
-  can pick one up by voice.
+- **Voice**: say "Claude, …" while the glasses are connected, press the action button, or use "Hey Meta, open Claude".
+  `VoiceRouter` in ClaudeKit turns the words into an action on the phone, with no model call.
+- **Chat**: live thinking summary, web searches and the answer. Long answers are paged, the key fact is shown big.
+- **Look** (opt-in): one photo, then your question about it.
+- **Assistant**: a live board while you talk, suggestions, photo capture, finished notes, a memory map, and hand-offs to a
+  document, a deck or an agent.
+- **Agents**: Managed Agents, built-in or your own (**Agents → Connect**), with approvals and questions on the glasses.
+- **Code** (optional): any number of destinations, one active. A coding agent, your Mac or a VM through
+  [`code-server`](../code-server/README.md).
+- **Alerts**: cards on the glasses and local iPhone notifications with Allow, Deny and Reply. They're made on the phone, so they
+  arrive while iOS keeps the app running, which it does while the glasses are connected. Reaching you after iOS has
+  closed the app would need a push server, which this project doesn't have.
 - **Phone**: a live mirror of the glasses, a composer (type, or ask about a photo
   from your library), agent cards with approvals and follow-ups, and Settings.
 
@@ -62,8 +59,10 @@ simulated Ray-Ban Display and its display preview.
 | --- | --- |
 | Questions, answers, Look photos | iPhone → `api.anthropic.com` with your key. Nothing else. |
 | API key | iPhone Keychain, this device only (`…AfterFirstUnlockThisDeviceOnly`), never iCloud. |
-| Voice | Transcribed by the DAT speech capability. Only the text reaches the app. |
-| Camera | Closed unless Look is on *and* you press it. Opened for one photo, then closed. Camera permission is asked only when you turn Look on. |
+| Voice | Transcribed by the DAT speech capability. Only the text reaches the app. With hands-free on, text that doesn't start with "Claude" is dropped on the phone, unless Assistant is on. |
+| Assistant | What it hears goes to `api.anthropic.com` to keep the board. The transcript lives in memory and is dropped at the end. |
+| Notes and memory | One protected file on the iPhone, excluded from backups. Entries related to a question are sent with it. |
+| Camera | Closed unless Look is on *and* you ask for a photo. Opened for one photo, then closed. Camera permission is asked only when you turn Look on. |
 | DAT analytics / crash reports | Opted out in `Info.plist` (`MWDAT > Analytics > OptOut = YES`). |
 | Chat history | In memory only. Resets after 15 quiet minutes or "Start a fresh conversation". |
 | Agent sessions | Kept on your Anthropic account until dismissed. Dismissing deletes them by default. |
@@ -80,9 +79,9 @@ over Meta AI, use "Hey Meta, open Claude" and keep using Claude from there.
 ## Motion
 
 On the glasses:
-- A 2-second intro plays when the glasses connect or when you open Claude by voice. A short "agent finished" moment plays when an agent completes. Both are full-screen MP4s in `Resources/Clips/`, made from the real brand assets. You can turn them off in Settings → Glasses.
+- A 2-second intro plays when the glasses connect or when you open Claude by voice. A short "agent finished" moment plays when an agent completes. Both are stepped through as still frames (`Resources/Clips/`, 6 a second), made from the real brand assets, because the display's video player only accepts web addresses. You can turn them off in Settings → Glasses.
 - While you're on a screen, it animates live: a dot meter while listening, dots after "Thinking" and "Answering", a blinking cursor while the answer streams, and a progress ellipsis on the running agent step.
-- If a clip can't play, the app goes straight back to the normal screen.
+- If a frame can't be sent, the app goes straight back to the normal screen.
 
 On the iPhone:
 - Clawd is a sprite with moods: idle bob, working scuttle, asking tilt, happy hop, sleepy Zzz.
@@ -91,6 +90,8 @@ On the iPhone:
 - Thinking text shimmers, answers stream with a cursor, and a starburst confetti burst plays when an agent finishes.
 - The backdrop drifts, approvals pulse, and there are haptics for the first word, the answer, approvals and finished agents.
 - Everything respects Reduce Motion.
+
+Each mode's mark (`mark-code-*`, `mark-assistant-*`) is composited from the real starburst by `Clips/make-marks.mjs`.
 
 Regenerate the clips with `CHROMIUM_PATH=/opt/pw-browsers/chromium node ios/ClaudeGlasses/Clips/make-clips.mjs`. This needs ffmpeg and `npm install` in `glasses-app/`.
 
@@ -112,5 +113,6 @@ preview in the app.
 
 **Not yet verified on a device:** the app target (the SwiftUI UI and the DAT
 calls in `GlassesController.swift`) was written against the DAT 1.2.0 Swift
-interfaces but hasn't been compiled in Xcode yet. ClaudeKit and the glasses
-screens compile and run on Linux with Swift 6.1.
+interfaces but hasn't been compiled in Xcode yet. ClaudeKit, the glasses
+screens and the app's logic (`AppModel*.swift`, against stand-ins for Meta's toolkit) compile on Linux with Swift 6. The SwiftUI
+views have only been checked for syntax.

@@ -5,8 +5,7 @@ import SwiftUI
 struct HomeView: View {
   @Environment(AppModel.self) private var model
   @State private var draft = ""
-  @State private var agentDraft = ""
-  @State private var codeDraft = ""
+  @State private var mode: Mode = .chat
   @State private var showSettings = false
   @State private var pickedPhoto: PhotosPickerItem?
   @FocusState private var typing: Bool
@@ -25,23 +24,33 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 22) {
           topBar
           if model.isDemo { demoBanner }
+          if !model.microphoneAllowed, model.glassesStatus == .connected { voiceBanner }
           HudMirror(snap: model.snapshot, act: model.actions, flash: model.answerLanded)
             .padding(.vertical, 6)
-          composer
-          if model.chat.done && !model.chat.text.isEmpty { answerActions }
-          agentsSection
-          if model.codeReady { codeSection }
-          if !model.turns.isEmpty { earlier }
+          ModePicker(mode: $mode, live: live)
+          ForEach(model.alerts) { AlertCard(item: $0) }
+          switch mode {
+          case .chat: chatSection
+          case .assistant: AssistantSection()
+          case .agents: agentsSection
+          case .code: codeSection
+          }
+          if mode == .chat, !model.turns.isEmpty { earlier }
         }
         .padding(.horizontal, 18)
         .padding(.bottom, 40)
       }
       .scrollDismissesKeyboard(.interactively)
-      .background(AmbientBackdrop(energy: energy))
+      .background(AmbientBackdrop(energy: energy, tint: Theme.color(mode)))
       .overlay { Celebration(trigger: model.celebrations).ignoresSafeArea() }
       .animation(.spring(duration: 0.5, bounce: 0.2), value: model.runs.map(\.id))
       .animation(.spring(duration: 0.4), value: model.turns.count)
+      .animation(.spring(duration: 0.4), value: model.alerts)
+      .animation(.easeInOut(duration: 0.25), value: mode)
       .sheet(isPresented: $showSettings) { SettingsView() }
+      .sheet(item: Binding(get: { model.pairing }, set: { model.pairing = $0 })) { PairingSheet(link: $0) }
+      // The phone follows whatever the glasses are doing.
+      .onChange(of: model.snapshot.mode) { _, now in if model.screen != .home { mode = now } }
       .onChange(of: pickedPhoto) { _, item in
         guard let item else { return }
         Task {
@@ -57,7 +66,7 @@ struct HomeView: View {
 
   /// How much is going on, for the backdrop.
   private var energy: Double {
-    if model.runs.contains(where: { $0.feed.approval != nil }) { return 1 }
+    if model.runs.contains(where: { $0.feed.needsYou }) || !model.alerts.isEmpty { return 1 }
     if model.chat.isBusy || model.screen == .listening { return 0.8 }
     return model.runs.contains { $0.feed.isBusy } ? 0.5 : 0.1
   }
@@ -108,6 +117,39 @@ struct HomeView: View {
     .buttonStyle(.plain)
   }
 
+  private var voiceBanner: some View {
+    Button { Task { await model.allowMicrophone() } } label: {
+      HStack(spacing: 12) {
+        SwiftUI.Image(systemName: "waveform").font(.title2).foregroundStyle(Theme.accent)
+        VStack(alignment: .leading, spacing: 2) {
+          SwiftUI.Text("Turn on voice").font(.subheadline.weight(.semibold))
+          SwiftUI.Text("Then just say “Claude, …”. The Meta AI app will ask you to allow it.").font(.caption).foregroundStyle(Theme.secondary)
+        }
+        Spacer()
+        SwiftUI.Image(systemName: "chevron.right").foregroundStyle(Theme.secondary)
+      }
+      .padding(14)
+      .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+    .buttonStyle(.plain)
+  }
+
+  /// Modes with something going on, for the dot on the picker.
+  private var live: Set<Mode> {
+    var s = Set(model.runs.filter { $0.feed.isBusy || $0.feed.needsYou }.map(\.mode))
+    if model.assisting != nil { s.insert(.assistant) }
+    if model.chat.isBusy { s.insert(.chat) }
+    if !model.alerts.isEmpty { s.insert(.code) }
+    return s
+  }
+
+  private var chatSection: some View {
+    VStack(alignment: .leading, spacing: 22) {
+      composer
+      if model.chat.done && !model.chat.text.isEmpty { answerActions }
+    }
+  }
+
   private var composer: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack(spacing: 10) {
@@ -121,7 +163,7 @@ struct HomeView: View {
         }
         .accessibilityLabel("Ask about a photo")
         if draft.isEmpty {
-          Button { model.listen(.ask) } label: {
+          Button { model.listen(.command) } label: {
             SwiftUI.Image(systemName: "eyeglasses").font(.title3.weight(.semibold))
               .symbolEffect(.pulse, isActive: model.screen == .listening)
               .foregroundStyle(.black).padding(9).background(Theme.accent, in: Circle())
@@ -179,7 +221,7 @@ struct HomeView: View {
     let text = draft
     draft = ""
     typing = false
-    model.submit(text, intent: .ask)
+    model.submit(text, intent: .command)
   }
 
   // MARK: Agents
@@ -189,99 +231,134 @@ struct HomeView: View {
       HStack {
         SwiftUI.Text("Agents").font(Theme.title(22))
         Spacer()
-        if model.settings.autoApprove { Pill(text: "Auto mode", color: Theme.accent) }
+        if model.settings.autoApprove { Pill(text: "Auto mode", color: Theme.sky) }
+        NavigationLink { AgentsSetupView() } label: { Label("Connect", systemImage: "plus") }
+          .font(.footnote.weight(.semibold)).tint(Theme.sky)
       }
-      HStack(spacing: 10) {
-        TextField("Give an agent a task…", text: $agentDraft)
-          .submitLabel(.go)
-          .onSubmit(startAgent)
-        Button(action: startAgent) {
-          SwiftUI.Image(systemName: "wand.and.stars").foregroundStyle(agentDraft.isEmpty ? Theme.secondary : Theme.accent)
+      if !model.settings.agents.isEmpty {
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 8) {
+            agentChip(nil, "Claude")
+            ForEach(model.settings.agents) { agentChip($0, $0.name) }
+          }
         }
-        .disabled(agentDraft.isEmpty)
       }
-      .padding(14)
-      .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-
-      if !model.runs.contains(where: { !$0.isCode }) {
-        SwiftUI.Text("Agents work in a cloud sandbox on your Anthropic account: research, write files, run code. Long jobs keep going while you do.")
+      TaskField(placeholder: chosen.map { "Hand \($0.name) a job…" } ?? "Hand off a job…", icon: "arrow.up", tint: Theme.sky) {
+        model.startAgent($0, with: chosen)
+      }
+      if !model.runs.contains(where: { $0.mode == .agents }) {
+        SwiftUI.Text("Agents work in the cloud on your Anthropic account and keep going while you do other things. Connect the ones you've built and call them by name.")
           .font(.footnote).foregroundStyle(Theme.secondary)
       }
-      ForEach(model.runs.filter { !$0.isCode }) { run in
-        RunCard(run: run)
-          .transition(.asymmetric(insertion: .scale(scale: 0.92).combined(with: .opacity).combined(with: .offset(y: 20)),
-                                  removal: .opacity.combined(with: .scale(scale: 0.95))))
+      runs(.agents)
+    }
+  }
+
+  @State private var chosenId: String?
+  private var chosen: ConnectedAgent? { model.settings.agents.first { $0.id == chosenId } }
+
+  private func agentChip(_ a: ConnectedAgent?, _ name: String) -> some View {
+    let on = a?.id == chosen?.id
+    return Button { chosenId = a?.id } label: {
+      HStack(spacing: 6) {
+        ClawdView(mood: on ? .happy : .idle, size: 18)
+        SwiftUI.Text(name).font(.footnote.weight(.semibold))
       }
+      .padding(.horizontal, 12).padding(.vertical, 8)
+      .background(on ? Theme.sky.opacity(0.25) : Theme.surface, in: Capsule())
+      .overlay(Capsule().strokeBorder(on ? Theme.sky : Theme.hairline))
+    }
+    .buttonStyle(.plain)
+  }
+
+  private func runs(_ mode: Mode) -> some View {
+    ForEach(model.runs.filter { $0.mode == mode }) { run in
+      RunCard(run: run)
+        .transition(.asymmetric(insertion: .scale(scale: 0.92).combined(with: .opacity).combined(with: .offset(y: 20)),
+                                removal: .opacity.combined(with: .scale(scale: 0.95))))
     }
   }
 
   // MARK: Code (optional)
 
-  private var codeSection: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      HStack {
-        SwiftUI.Text("Code").font(Theme.title(22))
-        Spacer()
-        Pill(text: model.codeLabel, color: Theme.accent)
-      }
-      HStack(spacing: 10) {
-        TextField("Build or fix something…", text: $codeDraft)
-          .submitLabel(.go)
-          .onSubmit(startCode)
-        Button(action: startCode) {
-          SwiftUI.Image(systemName: "chevron.left.forwardslash.chevron.right")
-            .foregroundStyle(codeDraft.isEmpty ? Theme.secondary : Theme.accent)
+  @ViewBuilder private var codeSection: some View {
+    if !model.codeReady {
+      VStack(alignment: .leading, spacing: 14) {
+        PromptLine(text: "claude", cursor: true)
+        SwiftUI.Text("Ship code by talking").font(Theme.title(22))
+        SwiftUI.Text("Connect your Mac to talk to the Claude Code session you left open, or use a coding agent that works in your GitHub repos. Set up as many as you like and switch any time.")
+          .font(.footnote).foregroundStyle(Theme.secondary)
+        NavigationLink { CodeSetupView() } label: {
+          SwiftUI.Text("Set up Code mode").font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity).padding(.vertical, 14)
+            .background(Theme.green, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .disabled(codeDraft.isEmpty)
       }
-      .padding(14)
-      .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-
-      let pickUp = model.codeSessions.filter { s in !s.busy && !model.runs.contains { $0.id == s.id } }
-      if !pickUp.isEmpty {
-        SwiftUI.Text("PICK UP WHERE YOU LEFT OFF").font(.caption2.weight(.bold)).tracking(1).foregroundStyle(Theme.secondary)
-        ForEach(pickUp.prefix(4)) { session in
-          Button {
-            model.listen(.codePickup(sessionId: session.id))
-          } label: {
-            HStack(spacing: 12) {
-              SwiftUI.Image(systemName: session.origin == .keyboard ? "laptopcomputer" : "eyeglasses")
-                .foregroundStyle(Theme.accent).frame(width: 26)
-              VStack(alignment: .leading, spacing: 2) {
-                SwiftUI.Text(session.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                SwiftUI.Text([session.project, AppModel.ago(session.lastModified)].filter { !$0.isEmpty }.joined(separator: " · "))
-                  .font(.caption).foregroundStyle(Theme.secondary)
+      .padding(16)
+      .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    } else {
+      VStack(alignment: .leading, spacing: 12) {
+        HStack {
+          SwiftUI.Text("Code").font(Theme.title(22))
+          Spacer()
+          destinationMenu
+        }
+        TaskField(placeholder: "build or fix something", icon: "return", tint: Theme.green, terminal: true) { model.startCode($0) }
+        let pickUp = model.codeSessions.filter { s in !s.busy && !model.runs.contains { $0.id == s.id } }
+        if !pickUp.isEmpty {
+          SwiftUI.Text("PICK UP WHERE YOU LEFT OFF").font(.caption2.weight(.bold)).tracking(1).foregroundStyle(Theme.secondary)
+          ForEach(pickUp.prefix(4)) { session in
+            Button { model.listen(.codePickup(sessionId: session.id)) } label: {
+              HStack(spacing: 12) {
+                SwiftUI.Image(systemName: icon(session.origin)).foregroundStyle(Theme.green).frame(width: 26)
+                VStack(alignment: .leading, spacing: 2) {
+                  SwiftUI.Text(session.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                  SwiftUI.Text([session.project, session.origin == .terminal ? "open in your terminal" : AppModel.ago(session.lastModified)]
+                    .filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.system(.caption, design: .monospaced)).foregroundStyle(Theme.secondary)
+                }
+                Spacer()
+                SwiftUI.Image(systemName: "mic.fill").foregroundStyle(Theme.secondary)
               }
-              Spacer()
-              SwiftUI.Image(systemName: "mic.fill").foregroundStyle(Theme.secondary)
+              .padding(12)
+              .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
-            .padding(12)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .buttonStyle(.plain)
           }
-          .buttonStyle(.plain)
+        }
+        runs(.code)
+      }
+      .onAppear { model.refreshCodeSessions() }
+    }
+  }
+
+  private func icon(_ o: CodeSession.Origin) -> String {
+    switch o {
+    case .terminal: "terminal.fill"
+    case .keyboard: "laptopcomputer"
+    case .glasses: "eyeglasses"
+    case .cloud: "cloud"
+    }
+  }
+
+  /// Where code runs, one tap to change.
+  private var destinationMenu: some View {
+    Menu {
+      ForEach(model.settings.code.targets) { t in
+        Button { model.useTarget(t.id) } label: {
+          Label("\(t.name): \(model.detail(of: t))", systemImage: t.id == model.settings.code.active?.id ? "checkmark" : t.backend == .agent ? "sparkles" : "laptopcomputer")
         }
       }
-      ForEach(model.runs.filter(\.isCode)) { run in
-        RunCard(run: run)
-          .transition(.asymmetric(insertion: .scale(scale: 0.92).combined(with: .opacity).combined(with: .offset(y: 20)),
-                                  removal: .opacity.combined(with: .scale(scale: 0.95))))
+    } label: {
+      HStack(spacing: 6) {
+        Circle().fill(model.codePanel?.offline == true ? Color.orange : Theme.green).frame(width: 7, height: 7)
+        SwiftUI.Text(model.codeLabel).font(.system(.caption, design: .monospaced).weight(.semibold))
+        SwiftUI.Image(systemName: "chevron.up.chevron.down").font(.caption2)
       }
+      .foregroundStyle(Theme.green)
+      .padding(.horizontal, 10).padding(.vertical, 6)
+      .background(Theme.green.opacity(0.12), in: Capsule())
     }
-    .onAppear { model.refreshCodeSessions() }
-  }
-
-  private func startCode() {
-    let t = codeDraft.trimmingCharacters(in: .whitespaces)
-    guard !t.isEmpty else { return }
-    codeDraft = ""
-    model.startCode(t)
-  }
-
-  private func startAgent() {
-    let t = agentDraft.trimmingCharacters(in: .whitespaces)
-    guard !t.isEmpty else { return }
-    agentDraft = ""
-    model.startAgent(t)
+    .accessibilityLabel("Send code to")
   }
 
   private var earlier: some View {
@@ -313,10 +390,10 @@ struct RunCard: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 10) {
-        ClawdView(mood: run.feed.mood, size: 30)
+        ModeMark(mode: run.mode, active: run.feed.isBusy, size: 30, mood: run.feed.mood)
         VStack(alignment: .leading, spacing: 2) {
           SwiftUI.Text(run.title).font(.headline)
-          SwiftUI.Text(run.feed.phaseLabel).font(.caption).foregroundStyle(Theme.accent)
+          SwiftUI.Text(GlassesScreens.label(run.feed)).font(.caption).foregroundStyle(Theme.color(run.mode))
         }
         Spacer()
         Menu {
@@ -355,6 +432,21 @@ struct RunCard: View {
         .transition(.asymmetric(insertion: .scale(scale: 0.85, anchor: .top).combined(with: .opacity),
                                 removal: .scale(scale: 0.9).combined(with: .opacity)))
       }
+      if let q = run.feed.question {
+        VStack(alignment: .leading, spacing: 8) {
+          SwiftUI.Text(q.text).font(.subheadline.weight(.semibold))
+          ForEach(q.options, id: \.self) { o in
+            Button(o) { model.answer(runId: run.id, questionId: q.id, with: o) }.buttonStyle(.bordered).tint(Theme.color(run.mode))
+          }
+          TextField("Or type an answer…", text: $reply).submitLabel(.send).onSubmit {
+            let t = reply
+            reply = ""
+            if !t.isEmpty { model.answer(runId: run.id, questionId: q.id, with: t) }
+          }
+        }
+        .padding(12)
+        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12))
+      }
       if run.feed.done {
         HStack {
           TextField("Follow up…", text: $reply).submitLabel(.send).onSubmit(followUp)
@@ -365,8 +457,8 @@ struct RunCard: View {
     }
     .padding(14)
     .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.hairline))
-    .attentionPulse(run.feed.approval != nil)
+    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.color(run.mode).opacity(0.25)))
+    .attentionPulse(run.feed.needsYou)
     .animation(.spring(duration: 0.45, bounce: 0.3), value: run.feed.approval?.id)
     .animation(.spring(duration: 0.4), value: run.feed.steps.count)
     .animation(.easeInOut, value: run.feed.done)
@@ -376,5 +468,150 @@ struct RunCard: View {
     let t = reply
     reply = ""
     model.submit(t, intent: .followUp(runId: run.id))
+  }
+}
+
+/// The four modes, each with its own mark and light.
+struct ModePicker: View {
+  @Binding var mode: Mode
+  var live: Set<Mode>
+  @Namespace private var space
+
+  private func name(_ m: Mode) -> String {
+    switch m {
+    case .chat: "Chat"
+    case .assistant: "Assistant"
+    case .agents: "Agents"
+    case .code: "Code"
+    }
+  }
+
+  var body: some View {
+    HStack(spacing: 6) {
+      ForEach(Mode.allCases, id: \.self) { m in
+        Button { withAnimation(.spring(duration: 0.4, bounce: 0.25)) { mode = m } } label: {
+          VStack(spacing: 6) {
+            ModeMark(mode: m, active: live.contains(m), size: 28)
+              .overlay(alignment: .topTrailing) {
+                if live.contains(m) { Circle().fill(Theme.color(m)).frame(width: 7, height: 7).offset(x: 5, y: -3) }
+              }
+            SwiftUI.Text(name(m)).font(.caption2.weight(.semibold)).foregroundStyle(m == mode ? Color.white : Theme.secondary)
+          }
+          .frame(maxWidth: .infinity).padding(.vertical, 10)
+          .background {
+            if m == mode {
+              RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.color(m).opacity(0.16))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.color(m).opacity(0.5)))
+                .matchedGeometryEffect(id: "mode", in: space)
+            }
+          }
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(m == mode ? .isSelected : [])
+      }
+    }
+    .padding(6)
+    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    .sensoryFeedback(.selection, trigger: mode)
+  }
+}
+
+struct TaskField: View {
+  var placeholder: String
+  var icon: String
+  var tint: Color
+  var terminal = false
+  var send: (String) -> Void
+  @State private var text = ""
+
+  var body: some View {
+    HStack(spacing: 10) {
+      if terminal { SwiftUI.Text(">").font(.system(.body, design: .monospaced).bold()).foregroundStyle(tint) }
+      TextField(placeholder, text: $text, axis: .vertical)
+        .font(terminal ? .system(.body, design: .monospaced) : .body)
+        .lineLimit(1...4).submitLabel(.go).onSubmit(go)
+      Button(action: go) { SwiftUI.Image(systemName: icon).font(.body.weight(.bold)).foregroundStyle(text.isEmpty ? Theme.secondary : tint) }
+        .disabled(text.isEmpty).accessibilityLabel("Send")
+    }
+    .padding(14)
+    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(tint.opacity(0.25)))
+  }
+
+  private func go() {
+    let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !t.isEmpty else { return }
+    text = ""
+    send(t)
+  }
+}
+
+/// A terminal or background session that wants an answer.
+struct AlertCard: View {
+  @Environment(AppModel.self) private var model
+  var item: AlertItem
+
+  var body: some View {
+    let a = item.attention
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 10) {
+        ModeMark(mode: .code, active: true, size: 30)
+        VStack(alignment: .leading, spacing: 2) {
+          SwiftUI.Text(a.headline).font(.headline)
+          SwiftUI.Text([a.project, a.title].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption).foregroundStyle(Theme.green).lineLimit(1)
+        }
+        Spacer()
+      }
+      if !a.text.isEmpty { PromptLine(text: a.text) }
+      HStack {
+        if a.kind == .approval {
+          Button("Allow") { model.settle(item, allow: true) }.buttonStyle(.borderedProminent).tint(Theme.green).foregroundStyle(.black)
+          Button("Deny") { model.settle(item, allow: false) }.buttonStyle(.bordered)
+        } else {
+          Button("Open") { model.settle(item, allow: nil) }.buttonStyle(.borderedProminent).tint(Theme.green).foregroundStyle(.black)
+          Button("Dismiss") { model.alerts.removeAll { $0.id == item.id } }.buttonStyle(.bordered)
+        }
+      }
+    }
+    .padding(14)
+    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    .attentionPulse(a.kind != .finished)
+    .transition(.move(edge: .top).combined(with: .opacity))
+  }
+}
+
+/// Asks before connecting to the computer whose QR code was scanned.
+struct PairingSheet: View {
+  @Environment(AppModel.self) private var model
+  var link: PairingLink
+  @State private var working = false
+  @State private var problem: String?
+
+  var body: some View {
+    VStack(spacing: 18) {
+      ModeMark(mode: .code, active: true, size: 84).padding(.top, 30)
+      SwiftUI.Text("Connect \(link.name)?").font(Theme.title(28))
+      SwiftUI.Text(link.host).font(.system(.footnote, design: .monospaced)).foregroundStyle(Theme.green)
+      SwiftUI.Text("What you ask Code mode to do will run on this computer. Only continue if you just scanned the code on its screen.")
+        .font(.subheadline).foregroundStyle(Theme.secondary).multilineTextAlignment(.center)
+      if let problem { SwiftUI.Text(problem).font(.footnote).foregroundStyle(.orange).multilineTextAlignment(.center) }
+      Spacer()
+      Button {
+        working = true
+        Task {
+          problem = await model.acceptPairing(link)
+          working = false
+        }
+      } label: {
+        Group { if working { ProgressView() } else { SwiftUI.Text("Connect").font(.headline) } }
+          .foregroundStyle(.black).frame(maxWidth: .infinity).padding(.vertical, 16)
+          .background(Theme.green, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+      }
+      .disabled(working)
+      Button("Not now") { model.pairing = nil }.tint(Theme.secondary)
+    }
+    .padding(24)
+    .presentationDetents([.medium, .large])
   }
 }

@@ -11,9 +11,11 @@ func feed(_ evs: [HudEvent], until stop: (HudEvent) -> Bool = { _ in false }) ->
   var f = Feed(); for e in evs { f.apply(e); if stop(e) { break } }; return f
 }
 func snap(_ screen: GlassesScreen, intent: ListenIntent = .ask, partial: String = "", prompt: String? = nil, chat: Feed = Feed(),
-          page: Int = 0, runs: [RunSummary] = [], photo: UIImage? = nil, tick: Int = 2, code: CodePanel? = nil) -> GlassesSnapshot {
+          page: Int = 0, runs: [RunSummary] = [], photo: UIImage? = nil, tick: Int = 2, code: CodePanel? = nil,
+          assistant: AssistantPanel? = nil, alert: Attention? = nil) -> GlassesSnapshot {
   GlassesSnapshot(screen: screen, listenIntent: intent, partialTranscript: partial, prompt: prompt, photo: photo, chat: chat,
-                  page: page, runs: runs, visionEnabled: true, demo: false, tick: tick, code: code)
+                  page: page, runs: runs, visionEnabled: true, demo: false, tick: tick, code: code,
+                  assistant: assistant, alert: alert, agentNames: ["Research", "Bookkeeper"], handsFree: true)
 }
 var scenes: [(String, String)] = []
 @MainActor func write(_ name: String, _ caption: String, _ s: GlassesSnapshot) {
@@ -43,7 +45,7 @@ write("08-long-p2", "Long answer, page 2", snap(.chat, prompt: "Explain how a he
 let lookPhoto = UIImage(path: ProcessInfo.processInfo.environment["PHOTO"] ?? "")
 write("09-look-listen", "Look: photo, then ask", snap(.listening, intent: .look, partial: "what plant is this", photo: lookPhoto))
 write("10-look-answer", "Look: answer", snap(.chat, prompt: "What plant is this?", chat: feed(look)))
-write("11-agents-empty", "Agents (none yet)", snap(.agents))
+write("11-agents-empty", "Agents", snap(.agents))
 
 // An agent run, captured at a few moments.
 let run = try! await DemoAgents(speed: 200).start("fix the date bug in my app")
@@ -68,14 +70,23 @@ write("15-agents-list", "Agents list", snap(.agents, runs: [
 ]))
 _ = research
 
-// Code mode (optional): your own Claude Code, picked up from the glasses.
-let panel = CodePanel(label: "Your Claude Code", pickUp: [
-  CodeRow(id: "k1", title: "Add motion to the glasses app", detail: "claude-for-glasses · 6m ago"),
+// Code mode (optional): several places to run, one active.
+let panel = CodePanel(label: "My Mac", pickUp: [
+  CodeRow(id: "k1", title: "Add motion to the glasses app", detail: "claude-for-glasses · open in your terminal", live: true),
   CodeRow(id: "k2", title: "Speed up the photo upload", detail: "family-photos · 3h ago"),
+], targets: [
+  TargetRow(id: "t1", name: "My Mac", detail: "Claude Code in your terminal", active: true),
+  TargetRow(id: "t2", name: "Coding agent", detail: "family-photos, claude-for-glasses", active: false),
+  TargetRow(id: "t3", name: "Cloud box", detail: "Claude Code, always on", active: false),
 ])
+var asleep = panel
+asleep.offline = true
+asleep.pickUp = []
 write("17-home-code", "Home with Code mode on", snap(.home, code: panel))
-write("18-code-pickup", "Code: pick up a desk session", snap(.code, code: panel))
-write("19-code-listen", "Code: say what to look into", snap(.listening, intent: .codePickup(sessionId: "k1"), partial: "why does the intro clip stutter", code: panel))
+write("18-code-pickup", "Code: your terminal is right there", snap(.code, code: panel))
+write("18b-code-switch", "Code: send it somewhere else", snap(.destinations, code: panel))
+write("18c-code-offline", "Laptop closed? Switch", snap(.code, code: asleep))
+write("19-code-listen", "Say it, and it lands in your terminal", snap(.listening, intent: .codePickup(sessionId: "k1"), partial: "can you look into this middleware for auth", tick: 1, code: panel))
 let codeRun = try! await DemoCode(speed: 200).start("fix the intro clip stutter in claude-for-glasses", project: nil)
 var codeEvents: [HudEvent] = []
 for await e in codeRun.events {
@@ -87,8 +98,32 @@ let codeTitle = "claude-for-glasses: Fix the intro clip stutter"
 let codeWorking = feed(codeEvents) { if case .step(_, .start, _, "Editing a file", _) = $0 { return true }; return false }
 let codeAsking = feed(codeEvents) { if case .approval = $0 { return true }; return false }
 let codeDone = feed(codeEvents)
-write("20-code-working", "Claude Code working", snap(.run("c1"), runs: [RunSummary(id: "c1", title: codeTitle, feed: codeWorking, isCode: true)], code: panel))
-write("21-code-approval", "Claude Code asks first", snap(.approval("c1"), runs: [RunSummary(id: "c1", title: codeTitle, feed: codeAsking, isCode: true)], code: panel))
-write("22-code-done", "PR opened", snap(.run("c1"), runs: [RunSummary(id: "c1", title: codeTitle, feed: codeDone, isCode: true)], code: panel))
+write("20-code-working", "Claude Code working", snap(.run("c1"), runs: [RunSummary(id: "c1", title: codeTitle, feed: codeWorking, mode: .code)], code: panel))
+write("21-code-approval", "Claude Code asks first", snap(.approval("c1"), runs: [RunSummary(id: "c1", title: codeTitle, feed: codeAsking, mode: .code)], code: panel))
+write("22-code-done", "PR opened", snap(.run("c1"), runs: [RunSummary(id: "c1", title: codeTitle, feed: codeDone, mode: .code)], code: panel))
+// Away from the desk: the terminal wants you.
+write("23-alert", "You walked away. It needs an OK", snap(.alert, code: panel, alert: Attention(
+  id: "a", kind: .approval, sessionId: "k1", title: "Look into the auth middleware", project: "shop-api", text: "npm test -- auth", requestId: "r")))
+var asked = codeWorking
+asked.apply(.question(Question(id: "q", text: "Expired tokens: refresh them, or sign the user out?", options: ["Refresh them", "Sign out"])))
+write("24-question", "Claude asks, you pick", snap(.question("c1"), runs: [RunSummary(id: "c1", title: "Look into the auth middleware", feed: asked, mode: .code)], code: panel))
+
+// Assistant
+var live = AssistantPanel(board: DemoAssistant.boards[0], hearing: "Sam says testing needs two more weeks", minutes: 4)
+write("25-assistant", "Assistant: a live board", snap(.assistant, tick: 0, code: panel, assistant: live))
+live.board = DemoAssistant.boards[1]
+live.hearing = "okay let's go with October fourteenth"
+live.minutes = 12
+write("26-assistant-nudge", "Assistant: something worth saying", snap(.assistant, tick: 1, code: panel, assistant: live))
+let wrapped = await DemoAssistant(about: nil).finish()
+live.result = "**Ship October 14.** Beta is done and Sam gets two more weeks of testing.\n\n- **Priya:** book the venue\n- Open: who signs off on pricing"
+live.board.title = wrapped.title
+live.handoffs = [.slides, .document]
+write("27-assistant-wrap", "Assistant: wrap up, then hand it off", snap(.wrapUp, tick: 2, code: panel, assistant: live))
+let deck = try! await DemoCode(speed: 200).start("Make the Fall launch deck", at: .desk)
+var deckEvents: [HudEvent] = []
+for await e in deck.events { deckEvents.append(e); if case .done = e { break } }
+write("28-deck-working", "“Let's make a presentation”", snap(.run("d"), runs: [RunSummary(id: "d", title: "Fall launch deck", feed: feed(deckEvents) { if case .step(_, .start, _, "Designing the slides", _) = $0 { return true }; return false }, mode: .assistant)]))
+write("29-deck-done", "The deck, open on your Mac", snap(.run("d"), runs: [RunSummary(id: "d", title: "Fall launch deck", feed: feed(deckEvents), mode: .assistant)]))
 try! scenes.map { "\($0.0)\t\($0.1)" }.joined(separator: "\n").write(toFile: "\(out)/scenes.tsv", atomically: true, encoding: .utf8)
 print("wrote \(scenes.count) scenes")

@@ -1,15 +1,22 @@
 import Foundation
 import Security
 
-/// Secrets, kept only in this iPhone's Keychain and never synced to iCloud:
-/// the Claude API key (sent only to api.anthropic.com), and for Code mode a
-/// GitHub token (handed to Anthropic's vault and git proxy, never to the agent's
-/// sandbox) or the pairing token for your own Claude Code server.
+/// Secrets live only in this iPhone's Keychain, never in iCloud: the Claude API key,
+/// the GitHub token for the coding agent (handed to Anthropic's vault and git proxy, never to
+/// the sandbox), and a pairing token for each Mac or VM running Claude Code.
 enum KeyStore {
-  enum Account: String {
-    case claude = "api-key"
-    case github = "github-token"
-    case codeServer = "code-server-token"
+  enum Account {
+    case claude, github
+    case codeServer(String)
+
+    var key: String {
+      switch self {
+      case .claude: "api-key"
+      case .github: "github-token"
+      // The first one keeps the name it had when there could only be one.
+      case .codeServer(let id): id == "first" ? "code-server-token" : "code-server-token.\(id)"
+      }
+    }
   }
 
   private static let service = "com.claudeforglasses.anthropic"
@@ -17,7 +24,7 @@ enum KeyStore {
   private static func query(_ account: Account) -> [String: Any] {
     [kSecClass as String: kSecClassGenericPassword,
      kSecAttrService as String: service,
-     kSecAttrAccount as String: account.rawValue]
+     kSecAttrAccount as String: account.key]
   }
 
   static func load(_ account: Account = .claude) -> String? {

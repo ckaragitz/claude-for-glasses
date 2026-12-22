@@ -4,62 +4,118 @@ import UIKit
 // Plain state shared by the glasses display and the phone UI.
 // (No SwiftUI or Display DSL imports here, so both sides can use it.)
 
+/// Each mode has its own look on the glasses and the phone.
+enum Mode: String, Equatable, Sendable, CaseIterable {
+  case chat, assistant, agents, code
+}
+
 enum GlassesScreen: Equatable, Sendable {
   case home
   case listening
   case chat
+  case assistant
+  /// Assistant's finished notes, and where to send them.
+  case wrapUp
   case agents
   case code
+  /// Pick where code runs.
+  case destinations
   case run(String)
   case approval(String)
+  case question(String)
+  /// Something from a session that isn't open here yet, like a terminal you walked away from.
+  case alert
 }
 
 /// What a spoken request is for.
 enum ListenIntent: Equatable, Sendable {
+  /// Anything: Claude works out what it is.
+  case command
   case ask
   case look
   case agentTask
   case followUp(runId: String)
   case codeTask
   case codePickup(sessionId: String)
+  case answer(runId: String, questionId: String)
 
   var prompt: String {
     switch self {
+    case .command: "I'm listening"
     case .ask: "Ask me anything"
     case .look: "What do you want to know?"
     case .agentTask: "What should the agent do?"
-    case .followUp: "Tell the agent"
+    case .followUp: "What should change?"
     case .codeTask: "What should Claude Code build or fix?"
     case .codePickup: "What should it look into?"
+    case .answer: "What's your answer?"
+    }
+  }
+
+  var mode: Mode {
+    switch self {
+    case .agentTask: .agents
+    case .codeTask, .codePickup: .code
+    default: .chat
     }
   }
 }
 
 /// A button press, tap or swipe from the glasses or Neural Band.
 enum GlassesInput: Sendable {
-  case select, back, left, right, up, down, capture
+  case select, back, left, right, up, down
+  /// The capture button takes a photo; the action button talks to Claude.
+  case capture, action
 }
 
 struct RunSummary: Equatable, Sendable, Identifiable {
   var id: String
   var title: String
   var feed: Feed
-  /// A Code mode run (the coding agent or your own Claude Code).
-  var isCode = false
+  /// Which mode started it: an agent, code, or a document made with Assistant.
+  var mode: Mode = .agents
+  var isCode: Bool { mode == .code }
 }
 
 /// Code mode on the glasses: shown only once it's set up on the phone.
 struct CodePanel: Equatable, Sendable {
-  /// Which Code mode is wired up ("Coding agent", "Your Claude Code").
+  /// Where code runs right now ("My Mac").
   var label: String
   /// Sessions you can pick up (from your own Claude Code).
   var pickUp: [CodeRow]
+  var targets: [TargetRow] = []
+  /// The active computer isn't answering (laptop closed, for example).
+  var offline = false
 }
 
 struct CodeRow: Equatable, Sendable, Identifiable {
   var id: String
   var title: String
   var detail: String
+  /// Open in a terminal right now.
+  var live = false
+}
+
+struct TargetRow: Equatable, Sendable, Identifiable {
+  var id: String
+  var name: String
+  var detail: String
+  var active: Bool
+}
+
+struct AssistantPanel: Equatable, Sendable {
+  var board = AssistantBoard()
+  /// The last thing heard, so it's plain that it's listening and to what.
+  var hearing = ""
+  var thinking = false
+  var minutes = 0
+  /// Set when Claude can't be reached. Nothing said is lost.
+  var problem: String?
+  /// The finished notes.
+  var result: String?
+  var writing = false
+  /// Where the notes can go from here.
+  var handoffs: [Handoff] = []
 }
 
 /// Everything a glasses screen needs to draw itself.
@@ -78,11 +134,34 @@ struct GlassesSnapshot: Sendable {
   var tick: Int = 0
   /// Code mode, when it's set up.
   var code: CodePanel? = nil
+  /// Assistant, while it's on or its notes are up.
+  var assistant: AssistantPanel? = nil
+  var alert: Attention? = nil
+  /// Names of the wearer's own connected agents.
+  var agentNames: [String] = []
+  /// Saying "Claude, …" works right now.
+  var handsFree = false
+  /// A short explanation, like why something needs a tap.
+  var hint: String? = nil
 
-  var agentRuns: [RunSummary] { runs.filter { !$0.isCode } }
+  /// Something is waiting for the wearer while they're busy with something else.
+  var waiting: RunSummary? { runs.first { $0.feed.needsYou } }
+
+  var agentRuns: [RunSummary] { runs.filter { $0.mode != .code } }
   var codeRuns: [RunSummary] { runs.filter(\.isCode) }
 
   func run(_ id: String) -> RunSummary? { runs.first { $0.id == id } }
+
+  var mode: Mode {
+    switch screen {
+    case .home, .chat: .chat
+    case .listening: listenIntent == .command && assistant != nil ? .assistant : listenIntent.mode
+    case .assistant, .wrapUp: .assistant
+    case .agents: .agents
+    case .code, .destinations, .alert: .code
+    case .run(let id), .approval(let id), .question(let id): run(id)?.mode ?? .agents
+    }
+  }
 }
 
 /// What the glasses can ask the app to do (from on-display buttons).
@@ -91,6 +170,14 @@ struct GlassesActions: Sendable {
   var look: @Sendable @MainActor () -> Void
   var show: @Sendable @MainActor (GlassesScreen) -> Void
   var decide: @Sendable @MainActor (_ runId: String, _ approvalId: String, _ allow: Bool) -> Void
+  var answer: @Sendable @MainActor (_ runId: String, _ questionId: String, _ answer: String) -> Void = { _, _, _ in }
   var stopRun: @Sendable @MainActor (String) -> Void
   var page: @Sendable @MainActor (Int) -> Void
+  var useTarget: @Sendable @MainActor (String) -> Void = { _ in }
+  var startAssistant: @Sendable @MainActor () -> Void = {}
+  var capture: @Sendable @MainActor () -> Void = {}
+  /// Writes up the notes, and sends them somewhere if a place is given.
+  var wrapUp: @Sendable @MainActor (Handoff?) -> Void = { _ in }
+  /// Opens the session an alert is about, or answers it on the spot.
+  var alert: @Sendable @MainActor (_ allow: Bool?) -> Void = { _ in }
 }

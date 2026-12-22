@@ -31,6 +31,21 @@ struct SettingsView: View {
         }
 
         Section {
+          if model.microphoneAllowed {
+            Toggle(isOn: $model.settings.handsFree) { Label("“Claude, …” hands-free", systemImage: "waveform") }
+          } else {
+            Button { Task { await model.allowMicrophone() } } label: { Label("Turn on voice", systemImage: "waveform") }
+          }
+          Button { Task { _ = await model.notifier.requestPermission() } } label: { Label("Allow notifications", systemImage: "bell.badge") }
+        } header: {
+          SwiftUI.Text("Voice and alerts")
+        } footer: {
+          SwiftUI.Text(model.settings.handsFree
+            ? "The glasses' microphone stays on while they're connected to this app, which uses more battery. Anything that doesn't start with “Claude” is thrown away on this phone."
+            : "The microphone is off until you press the action button or tap Talk.")
+        }
+
+        Section {
           LabeledContent("Status", value: model.glassesStatus.label)
           if model.glassesStatus == .needsRegistration {
             Button("Connect glasses") { Task { await model.glasses.register() } }
@@ -41,7 +56,7 @@ struct SettingsView: View {
             SimulatedGlassesPreview(controller: model.glasses)
               .frame(height: 320)
               .listRowInsets(EdgeInsets())
-            Button("Simulate saying “what's the weather”") { model.listen(.ask); model.glasses.simulateSpeech("what's the weather today") }
+            Button("Simulate saying “what's the weather”") { model.glasses.simulateSpeech("Claude, what's the weather today") }
           }
         } header: {
           SwiftUI.Text("Glasses")
@@ -71,29 +86,27 @@ struct SettingsView: View {
         }
 
         Section {
-          NavigationLink {
-            CodeSetupView()
-          } label: {
-            HStack(spacing: 12) {
-              SwiftUI.Image(systemName: "chevron.left.forwardslash.chevron.right")
-                .foregroundStyle(Theme.accent).frame(width: 24)
-              VStack(alignment: .leading, spacing: 2) {
-                SwiftUI.Text(model.settings.code.enabled ? model.codeLabel : "Set up Code mode").font(.body.weight(.semibold))
-                SwiftUI.Text(codeStatus).font(.footnote).foregroundStyle(Theme.secondary)
-              }
-            }
+          NavigationLink { AgentsSetupView() } label: {
+            setupRow(.agents, "Your agents", model.settings.agents.isEmpty ? "Connect the ones you've built" : model.settings.agents.map(\.name).joined(separator: ", "))
           }
+          NavigationLink { CodeSetupView() } label: { setupRow(.code, "Code mode", codeStatus) }
+          NavigationLink { MemoryView() } label: {
+            setupRow(.assistant, "Memory", model.library.memory.nodes.isEmpty ? "Nothing yet" : "\(model.library.memory.nodes.count) things, on this iPhone")
+          }
+          Toggle(isOn: $model.settings.memory) { Label("Remember people and projects", systemImage: "point.3.connected.trianglepath.dotted") }
         } header: {
-          SwiftUI.Text("Code mode (optional)")
-        } footer: {
-          SwiftUI.Text("Adds a Code button on the glasses: hand Claude a coding task in your GitHub repos, or pick up your own Claude Code sessions.")
+          SwiftUI.Text("Make it yours")
         }
 
         Section("What leaves this phone") {
           PrivacyRow(icon: "lock.shield", title: "Your questions and Look photos",
                      detail: "Go straight from this iPhone to Anthropic with your key. Anthropic doesn't train on API data by default.")
           PrivacyRow(icon: "waveform", title: "Your voice",
-                     detail: "Turned into text by Meta's speech feature on the glasses side. This app only receives the text, and sends it only to Claude.")
+                     detail: "Turned into text by Meta's speech feature on the glasses side. This app only gets the text. What you say to Claude goes to Claude, and so does what Assistant hears while it's on. Everything else is thrown away on this phone.")
+          PrivacyRow(icon: "note.text", title: "Notes and memory",
+                     detail: "Saved only on this iPhone, encrypted, and left out of backups. The parts that relate to a question go to Claude with it.")
+          PrivacyRow(icon: "laptopcomputer", title: "Your own computer",
+                     detail: "If you connect one, what you send there goes over your private network, and Claude Code there uses your Claude account.")
           PrivacyRow(icon: "chart.bar.xaxis", title: "Meta toolkit analytics",
                      detail: "Turned off in this app (no usage or crash reports from the toolkit).")
           PrivacyRow(icon: "eyeglasses", title: "Your glasses themselves",
@@ -103,7 +116,7 @@ struct SettingsView: View {
         Section {
           Button("Start a fresh conversation") { model.newConversation() }
         } footer: {
-          SwiftUI.Text("Conversations are kept only in this app's memory and reset after 15 quiet minutes.")
+          SwiftUI.Text("Chats are kept only while the app is running and reset after 15 quiet minutes.")
         }
       }
       .scrollContentBackground(.hidden)
@@ -118,12 +131,18 @@ struct SettingsView: View {
 
 extension SettingsView {
   var codeStatus: String {
-    let c = model.settings.code
-    guard c.enabled else { return "Off" }
-    if !model.codeReady { return "Needs setup" }
-    switch c.backend {
-    case .agent: return c.repos.map { shortName($0) }.prefix(3).joined(separator: ", ")
-    case .server: return URL(string: c.serverURL)?.host ?? c.serverURL
+    let names = model.settings.code.targets.map(\.name)
+    if names.isEmpty { return "Optional. Send coding work to an agent or your own computer" }
+    return model.codeReady ? "On \(model.codeLabel)" + (names.count > 1 ? " · \(names.count) set up" : "") : "Needs setup"
+  }
+
+  func setupRow(_ mode: Mode, _ title: String, _ detail: String) -> some View {
+    HStack(spacing: 12) {
+      ModeMark(mode: mode, size: 28)
+      VStack(alignment: .leading, spacing: 2) {
+        SwiftUI.Text(title).font(.body.weight(.semibold))
+        SwiftUI.Text(detail).font(.footnote).foregroundStyle(Theme.secondary).lineLimit(1)
+      }
     }
   }
 }
