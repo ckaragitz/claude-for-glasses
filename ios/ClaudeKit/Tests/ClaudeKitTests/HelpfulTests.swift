@@ -17,7 +17,7 @@ final class HelpfulTests: XCTestCase {
       ("what did I miss?", .missed), ("I'm in Rome this week", .away("Rome")), ("I'm in New York until Friday", .away("New York")), ("I'm home", .away(nil)),
       ("I'm in a meeting", .ask("I'm in a meeting")), ("I'm in Zoom right now", .ask("I'm in Zoom right now")),
       ("remember this wine", .rememberSeen("wine")), ("remember where I parked", .rememberSeen("where I parked")), ("remember this", .rememberSeen("")),
-      ("remember this is the good entrance", .remember("this is the good entrance")), ("save that", .saveAnswer),
+      ("remember this is the good entrance", .remember("this is the good entrance")), ("save that", .saveAnswer), ("go quiet", .quiet),
     ]
     for (said, want) in plain { XCTAssertEqual(VoiceRouter.route(said, c), want, said) }
 
