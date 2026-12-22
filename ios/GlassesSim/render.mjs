@@ -2,12 +2,17 @@
 // them additively over a blurred room, the way an additive display reads through the lens.
 import { createRequire } from "node:module";
 import fs from "node:fs";
+import os from "node:os";
 import { join, resolve } from "node:path";
 // Reuse the glasses web app's Playwright and sharp (run `npm install` in glasses-app/ first).
 const require = createRequire(new URL("../../glasses-app/package.json", import.meta.url));
 const { chromium } = require("playwright");
 const sharp = require("sharp");
 const dir = resolve(process.argv[2]);
+// Meta's real icons, from their web toolkit. A few come in one style only.
+const icons = new URL("../../glasses-app/node_modules/@wearables-ui-toolkit/icons/dist/svg/", import.meta.url).pathname;
+const icon = (name) => fs.readFileSync([name, name.replace("filled", "outline")].map((n) => join(icons, `${n}.svg`)).find(fs.existsSync), "utf8").replaceAll('"white"', '"currentColor"');
+const screen = (frag) => `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</style></head><body>${frag.replace(/<i data-icon='(.*?)'><\/i>/g, (_, n) => icon(n))}</body></html>`;
 const CSS = `
 * { box-sizing: border-box; }
 html, body { margin: 0; width: 600px; height: 600px; background: #000; color: #fff; overflow: hidden;
@@ -19,9 +24,8 @@ body > .fb { width: 600px; height: 600px; }
 .t.meta { font-size: 19px; font-weight: 500; }
 .t.secondary { color: rgba(255,255,255,0.62); }
 .card { background: rgba(255,255,255,0.13); border-radius: 22px; }
-.icon { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-size: 16px; flex: none; }
-.icon.filled { background: #fff; color: #000; font-weight: 800; }
-.icon.outline { border: 2px solid rgba(255,255,255,0.8); }
+.icon svg { display: block; width: 32px; height: 32px; } .icon { flex: none; }
+.btn svg { display: block; width: 24px; height: 24px; }
 .img.icon { width: 48px; height: 48px; flex: none; object-fit: contain; border-radius: 0; }
 .img.fill { width: 100%; min-height: 0; max-height: 300px; object-fit: cover; }
 .r-medium { border-radius: 18px; } .r-small { border-radius: 10px; }
@@ -31,7 +35,6 @@ body > .fb { width: 600px; height: 600px; }
 .btn.secondary { background: rgba(255,255,255,0.16); }
 .btn.outline { border: 2px solid rgba(255,255,255,0.55); }
 .btn.focus { outline: 3px solid rgba(255,255,255,0.9); outline-offset: 3px; }
-.g { font-size: 18px; }
 `;
 const room = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600"><defs>
   <linearGradient id="r" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a4250"/><stop offset="0.6" stop-color="#4b4a4c"/><stop offset="1" stop-color="#2b2724"/></linearGradient>
@@ -46,11 +49,11 @@ const page = await browser.newPage({ viewport: { width: 600, height: 600 } });
 // The README's animation frames, several at a time.
 const frames = join(dir, "frames");
 const todo = fs.readdirSync(frames).filter((f) => f.endsWith(".frag.html"));
-await Promise.all([...Array(4)].map(async () => {
+await Promise.all([...Array(Math.max(4, os.cpus().length))].map(async () => {
   const p = await browser.newPage({ viewport: { width: 600, height: 600 } });
   for (let f; (f = todo.pop()); ) {
     const file = join(frames, f.replace(".frag", ""));
-    fs.writeFileSync(file, `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</style></head><body>${fs.readFileSync(join(frames, f), "utf8")}</body></html>`);
+    fs.writeFileSync(file, screen(fs.readFileSync(join(frames, f), "utf8")));
     await p.goto("file://" + file);
     await sharp(bg).composite([{ input: await p.screenshot({ timeout: 15000 }), blend: "screen" }]).png().toFile(file.replace(".html", ".png"));
   }
@@ -58,7 +61,7 @@ await Promise.all([...Array(4)].map(async () => {
 for (const [name] of scenes) {
   const frag = fs.readFileSync(join(dir, `${name}.frag.html`), "utf8");
   const file = join(dir, `${name}.html`);
-  fs.writeFileSync(file, `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</style></head><body>${frag}</body></html>`);
+  fs.writeFileSync(file, screen(frag));
   await page.goto("file://" + file);
   await page.waitForLoadState("load");
   const png = join(dir, `${name}.png`);

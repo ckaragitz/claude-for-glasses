@@ -396,21 +396,21 @@ public actor DemoAssistant: Assisting {
   private var current: AssistantBoard
 
   public init(about: String?) {
-    current = AssistantBoard(title: about ?? "Fall launch")
+    current = AssistantBoard(title: about ?? "Acme renewal")
     (updates, out) = AsyncStream.makeStream(bufferingPolicy: .unbounded)
   }
 
   public static let boards: [AssistantBoard] = {
-    var a = AssistantBoard(title: "Fall launch")
-    a.now = "When the beta can ship"
-    a.points = ["Beta is feature complete", "Sam wants two more weeks of testing"]
-    a.people = [.init(name: "Sam", about: "runs testing")]
+    var a = AssistantBoard(title: "Acme renewal")
+    a.now = "What Acme needs to renew"
+    a.points = ["Support tickets are down 40%", "Sam wants a security review first"]
+    a.people = [.init(name: "Sam", about: "runs IT")]
     var b = a
-    b.now = "Picking the ship date"
-    b.decisions = ["Ship October 14"]
-    b.todos = [.init(text: "Book the venue", owner: "Priya")]
-    b.people.append(.init(name: "Priya", about: "events"))
-    b.suggestion = "Who signs off on pricing? Nobody has it yet."
+    b.now = "Picking a signing date"
+    b.decisions = ["Sign by October 14"]
+    b.todos = [.init(text: "Set up a call with finance", owner: "Priya")]
+    b.people.append(.init(name: "Priya", about: "runs operations"))
+    b.suggestion = "Who signs off on the budget? Nobody has said yet."
     return [a, b]
   }()
 
@@ -419,7 +419,7 @@ public actor DemoAssistant: Assisting {
     await refresh()
   }
   public func see(_ jpeg: Data) async {
-    current.points.append("Whiteboard: launch checklist, 6 items")
+    current.points.append("Whiteboard: rollout plan, 6 steps")
     out.yield(.board(current))
   }
   public func refresh() async {
@@ -432,9 +432,9 @@ public actor DemoAssistant: Assisting {
     out.finish()
     let b = Self.boards.last!
     return AssistantResult(title: b.title, notes: b.markdown, memory: MemoryDelta(
-      entries: [.init(kind: .project, name: "Fall launch", note: "Ships October 14"), .init(kind: .person, name: "Priya", note: "Runs events, booking the venue"),
-                .init(kind: .person, name: "Sam", note: "Runs testing")],
-      ties: [.init(from: "Priya", to: "Fall launch", label: "works on"), .init(from: "Sam", to: "Fall launch", label: "works on")]))
+      entries: [.init(kind: .project, name: "Acme renewal", note: "Signing by October 14"), .init(kind: .person, name: "Priya", note: "Runs operations at Acme, setting up a call with finance"),
+                .init(kind: .person, name: "Sam", note: "Runs IT at Acme")],
+      ties: [.init(from: "Priya", to: "Acme renewal", label: "works on"), .init(from: "Sam", to: "Acme renewal", label: "works on")]))
   }
   public func discard() { out.finish() }
 }

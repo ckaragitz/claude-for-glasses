@@ -1,6 +1,6 @@
 // Renders the full-screen glasses moments (intro, agent done) from the real brand SVGs,
 // frame by frame, then encodes them with ffmpeg: a 600x600 MP4 here (for the README),
-// and 6 stills a second in Resources/Clips, which the app steps through on the glasses. Black is see-through on the display.
+// and 12 stills a second in Resources/Clips, which the app steps through on the glasses. Black is see-through on the display.
 //   node ios/ClaudeGlasses/Clips/make-clips.mjs      (needs ffmpeg and `npm install` in glasses-app/)
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
@@ -71,8 +71,8 @@ const scenes = {
       place('burst', 300 - 170 * slide, 270, 0.15 + 0.85 * b, (1 - clamp(t / 0.9)) * -220, clamp(t / 0.2));
       place('word', 340 + 50 * slide - 20 * slide, 270, 1, 0, ease((t - 0.7) / 0.35));
       place('sub', 300, 360, 1, 0, ease((t - 1.05) / 0.35));
-      // Clawd hops up from the bottom edge in pixel steps.
-      const h = clamp((t - 1.0) / 0.5), hop = Math.round(Math.sin(h * Math.PI) * 4) * 12;
+      // Clawd hops up from the bottom edge.
+      const h = clamp((t - 1.0) / 0.5), hop = Math.sin(h * Math.PI) * 48;
       place('clawd', 300, 470 + (1 - ease(h)) * 160 - hop, 0.75, 0, h > 0 ? 1 : 0);
     }`,
   },
@@ -82,10 +82,10 @@ const scenes = {
       document.getElementById('word').textContent = '';
       document.getElementById('sub').textContent = 'Agent finished';
       place('glow', 300, 260, 0.5 + 0.9 * ease(t / 0.5), 0, 0.9 * (1 - clamp((t - 0.6) / 1.2)));
-      // Two happy hops, quantised to pixel steps like the sprite.
+      // Two happy hops, squashing a little as he lands.
       const hop = Math.abs(Math.sin(clamp(t / 1.1) * Math.PI * 2));
-      const squash = t < 1.1 && hop < 0.15 ? 0.06 : 0;
-      place('clawd', 300, 270 - Math.round(hop * 5) * 14, 1.1 * back(t / 0.35), 0, 1);
+      const squash = t < 1.1 ? 0.08 * (1 - clamp(hop / 0.3)) : 0;
+      place('clawd', 300, 270 - hop * 70, 1.1 * back(t / 0.35), 0, 1);
       document.getElementById('clawd').style.transform += ' scaleY(' + (1 - squash) + ') scaleX(' + (1 + squash) + ')';
       sparks(10, (t - 0.25) / 1.2, 300, 260);
       place('burst', 300, 120, 0.001, 0, 0);
@@ -109,7 +109,7 @@ for (const [name, scene] of Object.entries(scenes)) {
   }
   execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-framerate", String(FPS), "-i", join(tmp, "%03d.png"),
     "-c:v", "libx264", "-profile:v", "main", "-pix_fmt", "yuv420p", "-crf", "20", "-movflags", "+faststart", join(outDir, `${name}.mp4`)]);
-  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", join(outDir, `${name}.mp4`), "-vf", "fps=6,scale=480:-1",
+  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", join(outDir, `${name}.mp4`), "-vf", "fps=12.5,scale=480:-1",
     "-start_number", "0", "-q:v", "4", join(stills, `${name}-%d.jpg`)]);
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log(`${name}.mp4  ${frames} frames`);

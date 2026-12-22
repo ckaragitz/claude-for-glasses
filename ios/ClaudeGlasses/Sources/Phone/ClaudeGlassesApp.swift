@@ -66,7 +66,7 @@ struct OnboardingView: View {
       .disabled(checking)
       .padding(24)
     }
-    .background(AmbientBackdrop(energy: page == 0 ? 0.7 : 0.3))
+    .background(Theme.background)
     .sheet(item: Binding(get: { model.pairing }, set: { model.pairing = $0 })) { PairingSheet(link: $0) }
     .onAppear {
       withAnimation(.spring(duration: 1.1, bounce: 0.35).delay(0.1)) { appeared = true }
@@ -79,17 +79,12 @@ struct OnboardingView: View {
     VStack(spacing: 22) {
       Spacer()
       ZStack {
-        Circle()
-          .fill(RadialGradient(colors: [Theme.accent.opacity(0.55), .clear], center: .center, startRadius: 0, endRadius: 130))
-          .frame(width: 260, height: 260)
-          .scaleEffect(appeared ? 1 : 0.3)
-          .opacity(appeared ? 1 : 0)
         StarburstView(active: true, size: 96)
-          .rotationEffect(.degrees(appeared ? 0 : -200))
-          .scaleEffect(appeared ? 1 : 0.1)
+          .scaleEffect(appeared ? 1 : 0.6)
+          .opacity(appeared ? 1 : 0)
           .offset(y: -36)
         ClawdView(mood: .happy, size: 70)
-          .offset(y: appeared ? 78 : 220)
+          .offset(y: appeared ? 78 : 120)
           .opacity(appeared ? 1 : 0)
           .animation(.spring(duration: 0.9, bounce: 0.45).delay(0.55), value: appeared)
       }

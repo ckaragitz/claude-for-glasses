@@ -17,18 +17,18 @@ struct AssistantSection: View {
           Spacer()
           if !model.library.memory.nodes.isEmpty {
             NavigationLink { MemoryView() } label: { Label("Memory", systemImage: "point.3.connected.trianglepath.dotted") }
-              .font(.footnote.weight(.semibold)).tint(Theme.ice)
+              .font(.footnote.weight(.semibold)).tint(Theme.accent)
           }
         }
         ForEach(model.library.notes.prefix(5)) { note in
           NavigationLink { NoteView(note: note) } label: {
-            NoteRow(note: note).padding(14).background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            NoteRow(note: note).padding(14).card(16)
           }
           .buttonStyle(.plain)
         }
         if model.library.notes.count > 5 {
           NavigationLink { NotesView() } label: { SwiftUI.Text("All notes (\(model.library.notes.count))").hitTarget() }
-            .font(.footnote.weight(.semibold)).tint(Theme.ice)
+            .font(.footnote.weight(.semibold)).tint(Theme.accent)
         }
       }
     }
@@ -39,7 +39,6 @@ struct AssistantSection: View {
       HStack(spacing: 16) {
         ModeMark(mode: .assistant, size: 64)
         VStack(alignment: .leading, spacing: 4) {
-          SwiftUI.Text("Think out loud").font(Theme.title(22))
           SwiftUI.Text("I'll follow along, keep the notes, and nudge you when there's something worth saying.")
             .font(.footnote).foregroundStyle(Theme.secondary)
         }
@@ -48,7 +47,7 @@ struct AssistantSection: View {
         .padding(12).background(Theme.raised, in: RoundedRectangle(cornerRadius: 12))
       Button { model.startAssistant(about: about.wrappedValue.isEmpty ? nil : about.wrappedValue); about.wrappedValue = "" } label: {
         SwiftUI.Text("Start").font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity).padding(.vertical, 14)
-          .background(model.deaf ? Theme.raised : Theme.ice, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+          .background(model.deaf ? Theme.raised : Theme.accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
       }
       .disabled(model.deaf)
       if model.deaf { Label("Put your glasses on first. Assistant listens through them.", systemImage: "eyeglasses").font(.footnote).foregroundStyle(.orange) }
@@ -56,7 +55,7 @@ struct AssistantSection: View {
         .font(.caption).foregroundStyle(Theme.secondary)
     }
     .padding(16)
-    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    .card()
   }
 
   private var liveCard: some View {
@@ -65,7 +64,7 @@ struct AssistantSection: View {
       HStack {
         Label(p.checkingIn ? "Paused" : model.deaf ? "Can't hear. Glasses aren't connected" : "Listening",
               systemImage: p.checkingIn ? "pause.circle" : model.deaf ? "exclamationmark.triangle.fill" : "waveform")
-          .symbolEffect(.variableColor.iterative, isActive: !p.checkingIn && !model.deaf).foregroundStyle(model.deaf && !p.checkingIn ? .orange : Theme.ice)
+          .symbolEffect(.variableColor.iterative, isActive: !p.checkingIn && !model.deaf).foregroundStyle(model.deaf && !p.checkingIn ? .orange : Theme.accent)
         Spacer()
         SwiftUI.Text("\(p.minutes) min").foregroundStyle(Theme.secondary)
       }
@@ -78,9 +77,9 @@ struct AssistantSection: View {
       if p.checkingIn { SwiftUI.Text(GlassesScreens.paused(p).detail).font(.footnote).foregroundStyle(Theme.secondary) }
       if let problem = p.problem { SwiftUI.Text(problem).font(.caption).foregroundStyle(.orange) }
       HStack {
-        if p.checkingIn { Button("Resume") { model.keepGoing() }.buttonStyle(.borderedProminent).tint(Theme.ice).foregroundStyle(.black) }
+        if p.checkingIn { Button("Resume") { model.keepGoing() }.buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(.black) }
         else { Button { model.pauseAssistant() } label: { SwiftUI.Image(systemName: "pause.fill") }.buttonStyle(.bordered).accessibilityLabel("Pause") }
-        Button("Wrap up") { model.wrapUp() }.buttonStyle(.borderedProminent).tint(Theme.ice).foregroundStyle(.black).disabled(p.writing)
+        Button("Wrap up") { model.wrapUp() }.buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(.black).disabled(p.writing)
         Spacer()
         Button("Discard", role: .destructive) { confirming = true }.buttonStyle(.bordered)
           .confirmationDialog("Discard this session?", isPresented: $confirming, titleVisibility: .visible) {
@@ -89,8 +88,7 @@ struct AssistantSection: View {
       }
     }
     .padding(16)
-    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.ice.opacity(0.35)))
+    .card()
   }
 }
 

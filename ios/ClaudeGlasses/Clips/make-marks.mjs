@@ -1,4 +1,5 @@
-// Composites each mode's mark from the real brand SVGs, as a few still frames the glasses step through.
+// Composites each mode's mark from the real brand SVGs, as still frames the glasses step through:
+// two-second loops of 24.
 //   code: the starburst inside a little terminal window, with a blinking cursor
 //   assistant: the starburst inside slowly turning rings
 //   node ios/ClaudeGlasses/Clips/make-marks.mjs      (needs `npm install` in glasses-app/)
@@ -9,7 +10,8 @@ import { join } from "node:path";
 const require = createRequire(new URL("../../../glasses-app/package.json", import.meta.url));
 const { chromium } = require("playwright");
 const brand = new URL("../../../glasses-app/src/assets/brand/", import.meta.url).pathname;
-const assets = new URL("../Resources/Assets.xcassets/", import.meta.url).pathname;
+const out = new URL("../Resources/Marks/", import.meta.url).pathname;
+const LOOP = 24;
 const burst = `data:image/svg+xml;base64,${fs.readFileSync(join(brand, "claude-starburst.svg")).toString("base64")}`;
 
 const GREEN = "#A6C686", ICE = "#BFD4E8", SKY = "#6A9BCC";
@@ -24,7 +26,7 @@ const arc = (r, a, sweep, w, color, o = 1) => {
   return `<path d="M${p(a)}A${r} ${r} 0 ${sweep > 180 ? 1 : 0} 1 ${p(a + sweep)}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" opacity="${o}"/>`;
 };
 const assistant = (i) => {
-  const t = i * 15;
+  const t = (i / LOOP) * 120;
   return [0, 120, 240].map((a) => arc(44, a + t, 78, 5, ICE)).join("") + [0, 180].map((a) => arc(34, a - t * 1.5, 110, 3, SKY, 0.9)).join("")
     + `<image href="${burst}" x="26" y="26" width="44" height="44"/>`;
 };
@@ -37,15 +39,19 @@ const cloud = `<path d="M27 75a18 18 0 0 1-2-35.9A25 25 0 0 1 73 44a15.6 15.6 0 
 const range = (n) => [...Array(n).keys()];
 // The starburst breathes: it draws in and turns a little, then opens again.
 const breathing = (i) => {
-  const t = (i / 8) * 2 * Math.PI, k = 0.86 + 0.1 * Math.cos(t);
+  const t = (i / LOOP) * 2 * Math.PI, k = 0.86 + 0.1 * Math.cos(t);
   return `<g transform="translate(48 48) rotate(${(14 * Math.sin(t)).toFixed(2)}) scale(${k.toFixed(3)}) translate(-48 -48)"><image href="${burst}" x="0" y="0" width="96" height="96"/></g>`;
 };
-// Clawd hops in whole pixels of the sprite (24 across).
+// Clawd hops, squashes as he lands, and takes a breath.
 const crab = `data:image/svg+xml;base64,${Buffer.from(fs.readFileSync(join(brand, "clawd.svg"), "utf8").replace('height="1em"', 'height="96"').replace('width="1em"', 'width="96"')).toString("base64")}`;
-const hop = (i) => `<image href="${crab}" x="0" y="${[0, -6, -12, -6][i]}" width="96" height="96"/>`;
-// The listening wave: rounded bars, taller in the middle. Whole turns only, so frame 8 is frame 0.
+const hop = (i) => {
+  const t = i / 14, up = i < 14 ? 4 * t * (1 - t) : 0;
+  const s = i >= 14 && i < 20 ? 0.09 * Math.sin(((i - 14) / 6) * Math.PI) : 0;
+  return `<g transform="translate(48 76) scale(${(1 + s).toFixed(3)} ${(1 - s).toFixed(3)}) translate(-48 -76)"><image href="${crab}" x="0" y="${(-16 * up).toFixed(2)}" width="96" height="96"/></g>`;
+};
+// The listening wave: rounded bars, taller in the middle. Whole turns only, so the last frame meets the first.
 const wave = (i, live) => {
-  const n = 31, gap = 524 / n, t = (i / 8) * 2 * Math.PI;
+  const n = 31, gap = 524 / n, t = (i / LOOP) * 2 * Math.PI;
   return range(n).map((b) => {
     const x = b / (n - 1), hill = Math.sin(Math.PI * x) ** 1.4;
     const w = live ? 0.5 + 0.32 * Math.sin(b * 0.9 - t) + 0.18 * Math.sin(b * 1.7 + 2 * t) : 0.2 + 0.1 * Math.sin(b * 0.45 - t);
@@ -53,31 +59,23 @@ const wave = (i, live) => {
     return `<rect x="${(b * gap + (gap - 7) / 2).toFixed(1)}" y="${((64 - h) / 2).toFixed(1)}" width="7" height="${h.toFixed(1)}" rx="3.5" fill="#E58A68" opacity="${(0.45 + 0.55 * hill).toFixed(2)}"/>`;
   }).join("");
 };
-const waves = Object.fromEntries(["calm", "live"].flatMap((k) => range(8).map((i) => [`wave-${k}-${i}`, wave(i, k === "live")])));
+const waves = Object.fromEntries(["calm", "live"].flatMap((k) => range(LOOP).map((i) => [`wave-${k}-${i}`, wave(i, k === "live")])));
 
 const marks = {
   "place-computer": computer, "place-cloud": cloud,
   "mark-code-0": code(true), "mark-code-1": code(false),
-  ...Object.fromEntries(range(8).map((i) => [`mark-assistant-${i}`, assistant(i)])),
-  ...Object.fromEntries(range(8).map((i) => [`burst-${i}`, breathing(i)])),
-  ...Object.fromEntries(range(4).map((i) => [`hop-${i}`, hop(i)])),
+  ...Object.fromEntries(range(LOOP).map((i) => [`mark-assistant-${i}`, assistant(i)])),
+  ...Object.fromEntries(range(LOOP).map((i) => [`burst-${i}`, breathing(i)])),
+  ...Object.fromEntries(range(LOOP).map((i) => [`hop-${i}`, hop(i)])),
 };
 
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
 const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
+fs.mkdirSync(out, { recursive: true });
 for (const [name, art] of Object.entries({ ...marks, ...waves })) {
-  const wide = name in waves, [w, h] = wide ? [524, 64] : [96, 96];
-  const dir = join(assets, `${name}.imageset`);
-  fs.mkdirSync(dir, { recursive: true });
-  const images = [];
-  for (const scale of [1, 2, 3]) {
-    const width = wide ? w * scale / 2 : 64 * scale, height = wide ? h * scale / 2 : 64 * scale;
-    const filename = `${name}@${scale}x.png`;
-    await page.setContent(`<body style="margin:0;background:transparent"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${width}" height="${height}" style="display:block">${art}</svg>`);
-    await page.screenshot({ path: join(dir, filename), omitBackground: true, clip: { x: 0, y: 0, width, height } });
-    images.push({ idiom: "universal", filename, scale: `${scale}x` });
-  }
-  fs.writeFileSync(join(dir, "Contents.json"), JSON.stringify({ images, info: { author: "xcode", version: 1 } }, null, 2) + "\n");
+  const wide = name in waves, [w, h] = wide ? [524, 64] : [96, 96], [width, height] = wide ? [w, h] : [128, 128];
+  await page.setContent(`<body style="margin:0;background:transparent"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${width}" height="${height}" style="display:block">${art}</svg>`);
+  await page.screenshot({ path: join(out, `${name}@2x.png`), omitBackground: true, clip: { x: 0, y: 0, width, height } });
 }
 await browser.close();
 console.log(`${Object.keys(marks).length} marks, ${Object.keys(waves).length} wave frames`);

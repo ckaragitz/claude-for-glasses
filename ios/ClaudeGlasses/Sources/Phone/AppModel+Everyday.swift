@@ -239,6 +239,13 @@ extension AppModel {
     greeting = ("Good morning\(name)", DayPlan.morning(settings.calendar ? calendar.upcoming() ?? [] : [], todos: library.memory.openTodos, reminders: library.reminders, at: now))
   }
 
+  /// What's next today, for the phone's home, with what's open between them and whoever is coming.
+  func nextUp(at now: Date = Date()) -> (item: CalendarItem, line: String)? {
+    guard settings.calendar, let m = DayPlan.next(calendar.upcoming() ?? [], at: now), Calendar.current.isDate(m.start, inSameDayAs: now) else { return nil }
+    let open = settings.memory ? DayPlan.headsUp([m], memory: library.memory, at: now, within: 86_400)?.lines.first : nil
+    return (m, open ?? (m.people.isEmpty ? m.place : "With " + m.people.prefix(3).joined(separator: ", ")))
+  }
+
   /// What happened since the glasses were last on.
   private func news() -> [String] {
     let since = library.awaySince ?? .distantPast

@@ -57,7 +57,7 @@ struct AgentsSetupView: View {
                 ClawdView(mood: .happy, size: 28)
                 VStack(alignment: .leading, spacing: 2) {
                   SwiftUI.Text(a.name).font(.body.weight(.semibold))
-                  SwiftUI.Text("“Claude, ask \(a.name) to…”").font(.caption).foregroundStyle(Theme.sky)
+                  SwiftUI.Text("“Claude, ask \(a.name) to…”").font(.caption).foregroundStyle(Theme.accent)
                 }
               }
             }
@@ -78,7 +78,7 @@ struct AgentsSetupView: View {
                   if !a.detail.isEmpty { SwiftUI.Text(a.detail).font(.caption).foregroundStyle(Theme.secondary).lineLimit(2) }
                 }
                 Spacer()
-                SwiftUI.Image(systemName: "plus.circle.fill").font(.title3).foregroundStyle(Theme.sky)
+                SwiftUI.Image(systemName: "plus.circle.fill").font(.title3).foregroundStyle(Theme.accent)
               }
             }
             .buttonStyle(.plain)

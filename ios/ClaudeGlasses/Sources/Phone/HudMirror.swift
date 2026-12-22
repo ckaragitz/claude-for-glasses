@@ -6,15 +6,13 @@ import SwiftUI
 struct HudMirror: View {
   var snap: GlassesSnapshot
   var act: GlassesActions
-  /// Bumped when an answer lands, to flash the ring.
-  var flash: Int = 0
   @State private var voiceEnergy = 0.0
   @Environment(\.dynamicTypeSize) private var type
 
   var body: some View {
     ZStack(alignment: .topLeading) {
       RoundedRectangle(cornerRadius: 28, style: .continuous)
-        .fill(LinearGradient(colors: [Color(white: 0.09), .black], startPoint: .top, endPoint: .bottom))
+        .fill(Color.black)
       content
         .padding(22)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -24,7 +22,8 @@ struct HudMirror: View {
     }
     .aspectRatio(type.isAccessibilitySize ? 0.62 : type > .xLarge ? 0.8 : 1, contentMode: .fit)
     .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-    .phaseGlow(glow, flash: flash, tint: tint)
+    .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(Theme.hairline))
+    .attentionPulse(asking, cornerRadius: 28)
     .dynamicTypeSize(...DynamicTypeSize.accessibility2)
     .overlay(alignment: .topTrailing) {
       // The glasses have a gesture for this. The phone needs something to tap.
@@ -49,17 +48,11 @@ struct HudMirror: View {
 
   private var screenKey: String { String(describing: snap.screen) }
 
-  private var glow: GlowStyle {
+  /// It's waiting for an answer.
+  private var asking: Bool {
     switch snap.screen {
-    case .listening: .listening
-    case .approval, .question, .alert, .reminder, .headsUp: .asking
-    case .quiet: GlowStyle(intensity: 0, speed: 0, breathe: false)
-    case .assistant where snap.assistant?.checkingIn == true: .idle
-    case .assistant: snap.assistant?.thinking == true ? .thinking : GlowStyle(intensity: 0.6, speed: 0, breathe: true)
-    case .wrapUp: snap.assistant?.writing == true ? .writing : .idle
-    case .chat: .for(snap.chat)
-    case .run(let id): snap.run(id).map { .for($0.feed) } ?? .idle
-    default: .idle
+    case .approval, .question, .alert, .reminder, .headsUp: true
+    default: false
     }
   }
 
@@ -140,7 +133,7 @@ struct HudMirror: View {
   }
 
   /// Something is waiting, without covering what's on screen.
-  private var nudge: some View {
+  var nudge: some View {
     let run = snap.waiting
     return Button { act.show(run.map(GlassesScreens.screen(for:)) ?? .alert) } label: {
       HStack(spacing: 10) {

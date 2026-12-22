@@ -102,18 +102,18 @@ over Meta AI, use "Hey Meta, open Claude" and keep using Claude from there.
 ## Motion
 
 On the glasses:
-- A 2-second intro plays when the glasses connect or when you open Claude by voice. A short "agent finished" moment plays when an agent completes. Both are stepped through as still frames (`Resources/Clips/`, 6 a second), made from the real brand assets, because the display's video player only accepts web addresses. You can turn them off in Settings → Glasses.
+- A 2-second intro plays when the glasses connect or when you open Claude by voice. A short "agent finished" moment plays when an agent completes. Both are stepped through as still frames (`Resources/Clips/`, 12 a second), made from the real brand assets, because the display's video player only accepts web addresses. You can turn them off in Settings → Glasses.
 - One thing moves at a time, and words never do. While it listens there's a drawn wave, calm until you speak. While it works, the mode's mark moves: the starburst breathes, Clawd hops, the rings turn, the terminal's cursor blinks. Assistant holds still while it's only listening.
-- Everything is a short loop of still frames, four a second, made to have no jump at the seam (`Clips/make-marks.mjs`).
+- Everything is a two-second loop of 24 still frames, made to have no jump at the seam (`Clips/make-marks.mjs`). They go out up to 12 times a second. When the link to the glasses is slower, the app sends fewer and the motion keeps its speed.
 - Code is drawn as a picture (`CodePicture.swift`), because the display's text has no monospaced font: colored, broken before `&&` and `|`, with edits as a diff. The layout and colors are in ClaudeKit (`CodeBlock.swift`), and the iPhone uses the same ones.
 - If a frame can't be sent, the app goes straight back to the normal screen.
 
 On the iPhone:
-- Clawd is a sprite with moods: idle bob, working scuttle, asking tilt, happy hop, sleepy Zzz.
-- The starburst spins and breathes while Claude works.
-- The glasses mirror shows a live glow ring colored by phase, with a flash when an answer lands.
-- Thinking text shimmers, answers stream with a cursor, and a starburst confetti burst plays when an agent finishes.
-- The backdrop drifts, approvals pulse, and there are haptics for the first word, the answer, approvals and finished agents.
+- It uses the system's tab bar, large titles, type, colors and symbols, and Liquid Glass on the field when the iPhone has it.
+- Clawd has moods: idle bob, working scuttle, asking tilt, happy hop, sleepy Zzz.
+- The starburst turns and breathes while Claude works.
+- Thinking text shimmers, and answers stream with a cursor.
+- Approvals pulse softly, and there are haptics for the first word, the answer, approvals and finished agents.
 - Everything respects Reduce Motion, which stills the glasses too.
 
 Each mode's mark (`mark-code-*`, `mark-assistant-*`) is composited from the real starburst by `Clips/make-marks.mjs`.

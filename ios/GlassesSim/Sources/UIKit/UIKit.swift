@@ -4,7 +4,8 @@ public final class UIImage: @unchecked Sendable {
   public let path: String
   public init?(named: String) {
     let dir = ProcessInfo.processInfo.environment["ASSETS"] ?? ""
-    path = "\(dir)/\(named).imageset/\(named)@3x.png"
+    let mark = "\(dir)/../Marks/\(named)@2x.png"
+    path = FileManager.default.fileExists(atPath: mark) ? mark : "\(dir)/\(named).imageset/\(named)@3x.png"
     if !FileManager.default.fileExists(atPath: path) { return nil }
   }
   public init?(data: Data) { return nil }

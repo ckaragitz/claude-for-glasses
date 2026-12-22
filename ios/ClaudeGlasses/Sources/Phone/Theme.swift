@@ -3,11 +3,12 @@ import SwiftUI
 
 enum Theme {
   static let accent = Color(red: 0xD9 / 255, green: 0x77 / 255, blue: 0x57 / 255)
-  static let background = Color(red: 0.055, green: 0.051, blue: 0.047)
-  static let surface = Color(red: 0.10, green: 0.094, blue: 0.086)
-  static let raised = Color(red: 0.14, green: 0.13, blue: 0.12)
-  static let hairline = Color.white.opacity(0.08)
-  static let secondary = Color.white.opacity(0.6)
+  // The system's own colors, so it sits with the rest of the iPhone.
+  static let background = Color(uiColor: .systemGroupedBackground)
+  static let surface = Color(uiColor: .secondarySystemGroupedBackground)
+  static let raised = Color(uiColor: .tertiarySystemGroupedBackground)
+  static let hairline = Color(uiColor: .separator)
+  static let secondary = Color(uiColor: .secondaryLabel)
 
   static let sky = Color(red: 0x6A / 255, green: 0x9B / 255, blue: 0xCC / 255)
   static let green = Color(red: 0xA6 / 255, green: 0xC6 / 255, blue: 0x86 / 255)
@@ -25,7 +26,7 @@ enum Theme {
 
   /// Grows with the iPhone's text size.
   static func title(_ size: CGFloat = 28) -> Font {
-    .system(size: UIFontMetrics(forTextStyle: .title2).scaledValue(for: size), weight: .semibold, design: .serif)
+    .system(size: UIFontMetrics(forTextStyle: .title2).scaledValue(for: size), weight: .bold)
   }
 }
 
@@ -56,7 +57,7 @@ extension View {
   }
 }
 
-/// Clawd, the pixel crab. His poses are stepped at a low frame rate on purpose, like a sprite.
+/// Clawd, the pixel crab. He is pixels, but he moves smoothly.
 struct ClawdView: View {
   enum Mood { case idle, working, asking, happy, sleepy }
   var mood: Mood = .idle
@@ -64,7 +65,7 @@ struct ClawdView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
-    TimelineView(.animation(minimumInterval: 1.0 / 12, paused: reduceMotion)) { ctx in
+    TimelineView(.animation(paused: reduceMotion)) { ctx in
       let p = Pose.at(ctx.date.timeIntervalSinceReferenceDate, mood)
       SwiftUI.Image("clawd")
         .resizable()
@@ -85,25 +86,21 @@ struct ClawdView: View {
   struct Pose {
     var x = 0.0, y = 0.0, r = 0.0, sx = 1.0, sy = 1.0
 
-    /// Snap a value to a few levels so motion reads as pixel steps.
-    static func steps(_ v: Double, _ n: Double) -> Double { (v * n).rounded() / n }
-
     static func at(_ t: Double, _ mood: Mood) -> Pose {
       switch mood {
       case .idle:
-        return Pose(y: -0.04 * steps((sin(t * 2.2) + 1) / 2, 2))
+        return Pose(y: -0.02 * (sin(t * 2.2) + 1))
       case .working:
         // Scuttle side to side with little steps.
-        let beat = Int(t * 8) % 4
-        return Pose(x: [-0.06, 0, 0.06, 0][beat], y: beat % 2 == 0 ? -0.03 : 0)
+        return Pose(x: 0.07 * sin(t * 6), y: -0.04 * abs(sin(t * 12)), r: 3 * cos(t * 6))
       case .asking:
-        return Pose(r: [-9, 0, 9, 0][Int(t * 3) % 4])
+        return Pose(r: 9 * sin(t * 4.7))
       case .happy:
         let phase = (t * 1.5).truncatingRemainder(dividingBy: 1)
-        let landing = phase < 0.1
-        return Pose(y: -0.28 * steps(sin(phase * .pi), 5), sx: landing ? 1.12 : 1, sy: landing ? 0.86 : 1)
+        let up = sin(phase * .pi), squash = max(0, 1 - up * 3)
+        return Pose(y: -0.28 * up, sx: 1 + 0.1 * squash, sy: 1 - 0.12 * squash)
       case .sleepy:
-        return Pose(y: 0.03 * steps((sin(t * 0.9) + 1) / 2, 2))
+        return Pose(y: 0.015 * (sin(t * 0.9) + 1))
       }
     }
   }
@@ -127,7 +124,7 @@ struct Zzz: View {
   }
 }
 
-/// The Claude starburst. While Claude works it turns, breathes and glows.
+/// The Claude starburst. While Claude works it turns and breathes.
 struct StarburstView: View {
   var active = false
   var size: CGFloat = 22
@@ -141,9 +138,8 @@ struct StarburstView: View {
         .resizable()
         .aspectRatio(contentMode: .fit)
         .frame(width: size, height: size)
-        .rotationEffect(.degrees(turning.to(ctx.date, rate: active ? 75 : 0).truncatingRemainder(dividingBy: 360)))
-        .scaleEffect(active ? 1 + 0.07 * sin(t * 3.2) : 0.94)
-        .shadow(color: Theme.accent.opacity(active ? 0.75 : 0), radius: active ? size * 0.35 : 0)
+        .rotationEffect(.degrees(turning.to(ctx.date, rate: active ? 45 : 0).truncatingRemainder(dividingBy: 360)))
+        .scaleEffect(active ? 0.97 + 0.03 * sin(t * 2.6) : 0.94)
     }
     .animation(.easeOut(duration: 0.4), value: active)
     .accessibilityHidden(true)
@@ -162,17 +158,17 @@ struct ModeMark: View {
     switch mode {
     case .chat: StarburstView(active: active, size: size)
     case .agents: ClawdView(mood: mood ?? (active ? .working : .idle), size: size)
-    case .code: frames("mark-code", count: 2, every: 0.53)
-    case .assistant: frames("mark-assistant", count: active ? 8 : 1, every: active ? 0.25 : 60)
+    case .code: terminal
+    case .assistant: RingsView(active: active, size: size).accessibilityHidden(true)
     }
   }
 
-  private func frames(_ name: String, count: Int, every: Double) -> some View {
-    TimelineView(.periodic(from: .now, by: reduceMotion ? 3600 : every)) { ctx in
-      SwiftUI.Image("\(name)-\(Int(ctx.date.timeIntervalSinceReferenceDate / every) % count)")
+  private static let cursor = (0..<2).map { UIImage(named: "mark-code-\($0)") ?? UIImage() }
+  private var terminal: some View {
+    TimelineView(.periodic(from: .now, by: reduceMotion ? 3600 : 0.53)) { ctx in
+      SwiftUI.Image(uiImage: Self.cursor[Int(ctx.date.timeIntervalSinceReferenceDate / 0.53) % 2])
         .resizable().aspectRatio(contentMode: .fit).frame(width: size, height: size)
     }
-    .shadow(color: Theme.color(mode).opacity(active ? 0.6 : 0), radius: active ? size * 0.3 : 0)
     .accessibilityHidden(true)
   }
 }

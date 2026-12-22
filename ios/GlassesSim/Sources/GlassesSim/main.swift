@@ -25,13 +25,13 @@ var scenes: [(String, String)] = []
   shots[name] = s
 }
 
-// The README's animations: what the glasses are sent, four times a second, and nothing in between.
+// The README's animations: what the glasses are sent, twelve times a second.
 var shots: [String: GlassesSnapshot] = [:]
 var frames: [String: String] = [:]
 @MainActor func movie(_ name: String, _ cuts: [(GlassesSnapshot, Double)]) {
   var list = "", tick = 0
   for (shot, seconds) in cuts {
-    for _ in 0..<max(1, Int((seconds * 4).rounded())) {
+    for _ in 0..<max(1, Int((seconds * 12.5).rounded())) {
       var s = shot
       if !moves(s) { tick = 0 }
       s.tick = tick
@@ -39,7 +39,7 @@ var frames: [String: String] = [:]
       let html = GlassesScreens.view(s, noop).html
       let id = frames[html] ?? "f\(frames.count)"
       if frames[html] == nil { frames[html] = id; try! html.write(toFile: "\(out)/frames/\(id).frag.html", atomically: true, encoding: .utf8) }
-      list += "file '\(id).png'\nduration 0.25\n"
+      list += "file '\(id).png'\nduration 0.08\n"
     }
   }
   try! list.write(toFile: "\(out)/frames/\(name).txt", atomically: true, encoding: .utf8)
@@ -71,7 +71,7 @@ func moves(_ s: GlassesSnapshot) -> Bool {
     switch e {
     case .thinking: cuts.append((t, 1))
     case .step(_, .start, _, _, _): cuts.append((t, 2))
-    case .text where f.text.count - last > 14: last = f.text.count; cuts.append((t, 0.25))
+    case .text where f.text.count - last > 5: last = f.text.count; cuts.append((t, 0.08))
     case .done: cuts.append((t, 3))
     default: break
     }
@@ -173,31 +173,31 @@ var paused = feed(agentEvents) { if case .step(_, .start, _, "Editing a file", _
 paused.apply(.question(Question(id: "budget:500", text: "This has used its $5 limit. Spend up to $5 more?", options: ["Add $5", "Stop here"])))
 write("30-budget", "It stops at your limit", snap(.question("r1"), runs: [RunSummary(id: "r1", title: "Compare e-bikes under $2,000", feed: paused)]))
 write("31-help", "“Claude, what can I say?”", snap(.help, code: panel))
-var ring = snap(.reminder); ring.ringing = Reminder(text: "Call Sam about the venue", at: Date())
+var ring = snap(.reminder); ring.ringing = Reminder(text: "Call Sam about the security review", at: Date())
 write("32-reminder", "A reminder", ring)
-write("33-remind-set", "Set by voice", told("Remind me at five to call Sam about the venue", "I'll remind you at 5:00 PM: call Sam about the venue"))
-write("34-brief", "“Claude, brief me”", told("Brief me on my day", "**Launch review at 2:00 with Priya.**\n\n- You owe her the pricing sheet\n- She prefers October 14 for the date\n- Dentist at 4:30, so leave by 4:10"))
-write("35-promises", "It keeps track of what you said you'd do", told("What did I promise Priya?", "**The pricing sheet, by Friday.** You also said you'd confirm the venue."))
+write("33-remind-set", "Set by voice", told("Remind me at five to call Sam about the security review", "I'll remind you at 5:00 PM: call Sam about the security review"))
+write("34-brief", "“Claude, brief me”", told("Brief me on my day", "**Acme renewal at 2:00 with Priya.**\n\n- You owe her the pricing sheet\n- She wants to sign by October 14\n- Dentist at 4:30, so leave by 4:10"))
+write("35-promises", "It keeps track of what you said you'd do", told("What did I promise Priya?", "**The pricing sheet, by Friday.** You also said you'd bring Sam's security answers."))
 var still = AssistantPanel(); still.checkingIn = true; still.minutes = 61
 write("36-still-going", "Assistant never runs on unnoticed", snap(.assistant, assistant: still))
 var bigger = told("What's the weather this afternoon?", "**71° and clear until 7.** No coat needed. It gets windy after dark.")
 bigger.largeText = true
 // The app's own logic, on a made-up day.
 func at(_ h: Int, _ m: Int = 0) -> Date { Calendar.current.date(bySettingHour: h, minute: m, second: 0, of: Date())! }
-let review = CalendarItem(title: "Launch review", start: at(14), end: at(15), people: ["Priya Shah"])
+let review = CalendarItem(title: "Acme renewal", start: at(14), end: at(15), people: ["Priya Shah"])
 let day = [review, CalendarItem(title: "Dentist", start: at(16, 30), end: at(17))]
 var graph = MemoryGraph()
-graph.merge(MemoryDelta(entries: [.init(kind: .person, name: "Priya Shah", note: "Runs the launch"),
+graph.merge(MemoryDelta(entries: [.init(kind: .person, name: "Priya Shah", note: "Runs operations at Acme"),
                                   .init(kind: .todo, name: "Send the pricing sheet", note: "Promised on Monday", owner: "me", due: "today"),
-                                  .init(kind: .todo, name: "Book the venue", note: "For October 14", owner: "Priya Shah")],
-                        ties: [.init(from: "Send the pricing sheet", to: "Priya Shah", label: "for"), .init(from: "Book the venue", to: "Priya Shah", label: "owns")]))
+                                  .init(kind: .todo, name: "Set up a call with finance", note: "Before October 14", owner: "Priya Shah")],
+                        ties: [.init(from: "Send the pricing sheet", to: "Priya Shah", label: "for"), .init(from: "Set up a call with finance", to: "Priya Shah", label: "owns")]))
 var morning = snap(.home); morning.greeting = "Good morning, Alex"
 morning.greetingLine = DayPlan.morning(day, todos: graph.nodes.filter { $0.kind == .todo }, reminders: [], at: at(8))
 write("40-morning", "The first time you put them on", morning)
 var before = snap(.headsUp); before.headsUp = DayPlan.headsUp([CalendarItem(title: review.title, start: Date().addingTimeInterval(8 * 60 + 5), end: Date().addingTimeInterval(4000), people: review.people)], memory: graph)
 write("41-heads-up", "Ten minutes before you meet", before)
-var promised = live; promised.board = DemoAssistant.boards[1]; promised.board.title = "Launch planning"; promised.minutes = 24
-promised.result = "**Ship October 14.** Sam gets two more weeks of testing.\n\n- **You:** send Priya the pricing sheet by Friday"
+var promised = live; promised.board = DemoAssistant.boards[1]; promised.board.title = "Acme renewal"; promised.minutes = 24
+promised.result = "**Acme signs by October 14.** Sam gets a security review first.\n\n- **You:** send Priya the pricing sheet by Friday"
 promised.handoffs = [.slides, .document]
 var offered = snap(.wrapUp, assistant: promised); offered.offer = Offer(text: "Remind you Friday at 9 to send Priya the pricing sheet?", yes: "Remind me")
 write("42-offer", "You promised something. It noticed", offered)
@@ -217,30 +217,30 @@ asked.apply(.question(Question(id: "q", text: "Expired tokens: refresh them, or 
 write("24-question", "Claude asks, you pick", snap(.question("c1"), runs: [RunSummary(id: "c1", title: "Look into the auth middleware", feed: asked, mode: .code)], code: panel))
 
 // Assistant
-var live = AssistantPanel(board: DemoAssistant.boards[0], hearing: "Sam says testing needs two more weeks", minutes: 4)
+var live = AssistantPanel(board: DemoAssistant.boards[0], hearing: "Sam says security has to sign off", minutes: 4)
 write("25-assistant", "Assistant: a live board", snap(.assistant, tick: 0, code: panel, assistant: live))
 live.board = DemoAssistant.boards[1]
 live.hearing = "okay let's go with October fourteenth"
 live.minutes = 12
 write("26-assistant-nudge", "Assistant: something worth saying", snap(.assistant, tick: 1, code: panel, assistant: live))
 let wrapped = await DemoAssistant(about: nil).finish()
-live.result = "**Ship October 14.** Beta is done and Sam gets two more weeks of testing.\n\n- **Priya:** book the venue\n- Open: who signs off on pricing"
+live.result = "**Acme signs by October 14.** Sam gets a security review first.\n\n- **Priya:** set up a call with finance\n- Open: who signs off on the budget"
 live.board.title = wrapped.title
 live.handoffs = [.slides, .document]
 write("27-assistant-wrap", "Assistant: wrap up, then hand it off", snap(.wrapUp, tick: 2, code: panel, assistant: live))
-let deck = try! await DemoCode(speed: 200).start("Make the Fall launch deck", at: .cowork)
+let deck = try! await DemoCode(speed: 200).start("Make the Acme renewal deck", at: .cowork)
 var deckEvents: [HudEvent] = []
 for await e in deck.events { deckEvents.append(e); if case .done = e { break } }
 var workOrPersonal = Feed()
 workOrPersonal.apply(.question(Question(id: "first", text: "Is this for work or personal?", options: ["Work", "Personal"])))
-write("27b-work-or-personal", "Work or personal?", snap(.question("d"), runs: [RunSummary(id: "d", title: "Fall launch deck", feed: workOrPersonal, mode: .assistant)]))
-write("28-deck-working", "“Let's make a presentation”", snap(.run("d"), runs: [RunSummary(id: "d", title: "Fall launch deck", feed: feed(deckEvents) { if case .step(_, .start, _, "Designing the slides", _) = $0 { return true }; return false }, mode: .assistant)]))
-write("29-deck-done", "The deck, made in Cowork on your Mac", snap(.run("d"), runs: [RunSummary(id: "d", title: "Fall launch deck", feed: feed(deckEvents), mode: .assistant)]))
-let away = try! await DemoAgents(speed: 200).start(makePrompt(.slides, request: "Make the Fall launch deck", notes: nil, inCowork: false))
+write("27b-work-or-personal", "Work or personal?", snap(.question("d"), runs: [RunSummary(id: "d", title: "Acme renewal deck", feed: workOrPersonal, mode: .assistant)]))
+write("28-deck-working", "“Let's make a presentation”", snap(.run("d"), runs: [RunSummary(id: "d", title: "Acme renewal deck", feed: feed(deckEvents) { if case .step(_, .start, _, "Designing the slides", _) = $0 { return true }; return false }, mode: .assistant)]))
+write("29-deck-done", "The deck, made in Cowork on your Mac", snap(.run("d"), runs: [RunSummary(id: "d", title: "Acme renewal deck", feed: feed(deckEvents), mode: .assistant)]))
+let away = try! await DemoAgents(speed: 200).start(makePrompt(.slides, request: "Make the Acme renewal deck", notes: nil, inCowork: false))
 var awayEvents: [HudEvent] = []
 for await e in away.events { awayEvents.append(e); if case .done = e { break } }
-awayEvents.append(.note("In your Google Drive: Fall launch.pptx"))
-write("33-deck-by-agent", "Mac asleep: an agent makes it", snap(.run("d"), runs: [RunSummary(id: "d", title: "Fall launch deck", feed: feed(awayEvents), mode: .assistant)]))
+awayEvents.append(.note("In your Google Drive: Acme renewal.pptx"))
+write("33-deck-by-agent", "Mac asleep: an agent makes it", snap(.run("d"), runs: [RunSummary(id: "d", title: "Acme renewal deck", feed: feed(awayEvents), mode: .assistant)]))
 movie("ask", show("01-home", for: 1.25) + saying("what's the weather this afternoon", snap(.listening)) + arriving(weather, snap(.chat, prompt: "What's the weather this afternoon?"))
   + saying("a shell command to find big files", snap(.listening)) + arriving(code, snap(.chat, prompt: "A shell command to find big files")))
 movie("look", saying("what grass is this", snap(.listening, intent: .look, photo: lookPhoto)) + show("10-look-answer", for: 3))

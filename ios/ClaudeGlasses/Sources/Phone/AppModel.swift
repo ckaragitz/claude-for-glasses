@@ -267,7 +267,6 @@ final class AppModel {
 
   // Moments the phone UI animates on (each bump triggers its animation once).
   var answerLanded = 0
-  var celebrations = 0
   var approvalsRaised = 0
 
   /// Animation frame for the glasses, advanced only while something is in progress.
@@ -549,15 +548,18 @@ final class AppModel {
     }
   }
 
-  /// Runs a slow animation clock (4 frames a second over Bluetooth) only while busy.
+  /// Runs the glasses' animation clock, only while something is happening. It follows the time, so a slow
+  /// link skips frames and the motion keeps its speed.
   func updateTicker() {
     // Reduce Motion on the iPhone keeps the glasses still too.
     if somethingMoving, ticker == nil, !UIAccessibility.isReduceMotionEnabled {
       ticker = Task { @MainActor [weak self] in
+        let began = ContinuousClock.now
         while !Task.isCancelled {
-          try? await Task.sleep(for: .milliseconds(250))
+          guard let pace = self?.glasses.pace else { break }
+          try? await Task.sleep(for: pace)
           guard let self, self.somethingMoving else { break }
-          self.tick &+= 1
+          self.tick = Int((ContinuousClock.now - began) / GlassesController.smooth)
           self.scheduleRender()
         }
         self?.ticker = nil
@@ -913,7 +915,6 @@ final class AppModel {
           await self.record(model)
           if reason == "end_turn", model.resumed || Date().timeIntervalSince(model.opened) > 1 {
             model.resumed = false
-            self.celebrations += 1
             Self.haptic(.success)
             self.notifier.post(kind: "run", id: model.id, category: "done", title: "Done", subtitle: model.title, body: model.feed.text)
             // Celebrate on the glasses unless the wearer is in the middle of something.

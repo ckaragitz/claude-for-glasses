@@ -58,10 +58,12 @@ final class GlassesController {
   private var retry: Task<Void, Never>?
   private var tries = 0
 
-  // Rendering is coalesced: the latest view wins, sent at most every `minInterval`.
+  // Rendering is coalesced: the latest view wins, one at a time, at `pace`.
   private var pendingView: FlexBox?
   private var sending = false
-  private let minInterval: Duration = .milliseconds(180)
+  /// Twelve frames a second when the link keeps up. On a slower one it eases off, so frames never pile up.
+  private(set) var pace = GlassesController.smooth
+  static let smooth: Duration = .milliseconds(80)
   /// What should be on the display, to draw it again after a full-screen moment.
   private var lastView: FlexBox?
   /// The glasses need an update before they can connect. Kept until they do.
@@ -335,7 +337,9 @@ final class GlassesController {
         try? await self.display?.send(next)
         // The wait includes the time it took, so a slow link doesn't get slower.
         let took = ContinuousClock.now - began
-        if took < self.minInterval { try? await Task.sleep(for: self.minInterval - took) }
+        // At most two thirds of the time goes to sending, which leaves room for the microphone.
+        self.pace = min(max(Self.smooth, (self.pace + took * 1.5) / 2), .milliseconds(400))
+        if took < self.pace { try? await Task.sleep(for: self.pace - took) }
       }
       if let self, self.drawing == mine { self.sending = false }
     }
@@ -360,7 +364,7 @@ final class GlassesController {
         try await d.send(FlexBox(alignment: .center, crossAlignment: .center) { Image(image: frame, sizePreset: .fill) })
       } catch { break }
       // A slow link skips frames instead of dragging the moment out.
-      let step = Duration.milliseconds(167)
+      let step = Self.smooth
       let took = ContinuousClock.now - began
       if took < step { try? await Task.sleep(for: step - took) }
       i += max(1, Int((took / step).rounded()))

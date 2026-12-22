@@ -195,7 +195,6 @@ extension AppModel {
         assistant?.writing = false
         assistant?.handoffs = [.slides, .document]
         if !saved { assistant?.problem = "The notes couldn't be saved on this iPhone. Copy them from the app." }
-        celebrations += 1
         Self.haptic(.success)
         if let handoff { make(handoff, defaultRequest(handoff, note.title), from: note) } else if settings.headsUps, !demo { offerReminder(for: r.memory) }
       } catch {

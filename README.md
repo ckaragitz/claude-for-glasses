@@ -27,7 +27,7 @@ That's the whole interface. While the glasses are connected to the app, say
 | Say | And |
 | --- | --- |
 | *"Claude, what's the weather this afternoon?"* | You get the answer in your view |
-| *"Claude, take notes, I'm meeting the launch team"* | **Assistant** starts following along |
+| *"Claude, take notes, I'm meeting the Acme team"* | **Assistant** starts following along |
 | *"Claude, let's make a presentation from this"* | A deck starts taking shape, and you keep talking to change it |
 | *"Claude, ask Research to compare the top three"* | Your own agent gets the job |
 | *"Claude, look into this auth middleware"* | It lands in the terminal you left open |
@@ -45,9 +45,9 @@ Each mode has its own look, so you always know where you are:
 
 <p align="center">
   <img src="ios/ClaudeGlasses/Resources/Assets.xcassets/starburst.imageset/starburst@3x.png" width="72" alt="Chat: the Claude starburst">&nbsp;&nbsp;&nbsp;&nbsp;
-  <img src="ios/ClaudeGlasses/Resources/Assets.xcassets/mark-assistant-0.imageset/mark-assistant-0@3x.png" width="72" alt="Assistant: the starburst inside turning rings">&nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="ios/ClaudeGlasses/Resources/Marks/mark-assistant-0@2x.png" width="72" alt="Assistant: the starburst inside turning rings">&nbsp;&nbsp;&nbsp;&nbsp;
   <img src="ios/ClaudeGlasses/Resources/Assets.xcassets/clawd.imageset/clawd@3x.png" width="72" alt="Agents: Clawd">&nbsp;&nbsp;&nbsp;&nbsp;
-  <img src="ios/ClaudeGlasses/Resources/Assets.xcassets/mark-code-0.imageset/mark-code-0@3x.png" width="72" alt="Code: the starburst inside a terminal window"><br>
+  <img src="ios/ClaudeGlasses/Resources/Marks/mark-code-0@2x.png" width="72" alt="Code: the starburst inside a terminal window"><br>
   <sub><b>Chat</b> &nbsp;·&nbsp; <b>Assistant</b> &nbsp;·&nbsp; <b>Agents</b> &nbsp;·&nbsp; <b>Code</b></sub>
 </p>
 
@@ -62,7 +62,7 @@ Each mode has its own look, so you always know where you are:
   it, and what's still open. *"Prep me for my next meeting"* does it for one.
 - *"Claude, what did I promise Priya?"* It remembers who owes what, and by when.
 - *"Claude, remember that Priya likes oat milk."* *"Forget that."* *"Undo that."*
-- *"Claude, add the venue to my list."* *"Mark the venue as done."*
+- *"Claude, add the security review to my list."* *"Mark the security review as done."*
 - *"Claude, set a timer for ten minutes."* It rings your iPhone and shows in your view.
 - *"Claude, bigger text."* *"Claude, show me that again."*
 
@@ -286,14 +286,18 @@ glasses, and an iPhone notification with **Allow**, **Deny** or **Reply** built 
 </tr>
 </table>
 
-## 📱 The iPhone is the control room
+## 📱 The iPhone feels like an iPhone
 
-- A live mirror of your glasses, with a glow that changes color as Claude
-  listens, thinks, searches and writes.
+<img src="docs/media/iphone.png" alt="Four iPhone screens: a greeting with the next meeting, listening, an answer mirrored from the glasses, and two agents at work">
+
+<sub>A drawing of the design. The app itself hasn't run on an iPhone yet.</sub>
+
+- Four tabs, standard controls and one accent color. What you say goes in the field at
+  the bottom, in reach of your thumb.
+- Chat opens on what's next today, and what's still open with the people in it.
+- When there's something on your glasses, the phone shows it too, with buttons to tap.
 - Clawd the crab has moods (idle, busy, asking, happy, sleepy), and the starburst
-  spins while Claude thinks.
-- Four modes, each with its own light: orange for Chat, ice for Assistant, blue for
-  Agents, terminal green for Code.
+  turns while Claude thinks.
 - Type instead of talking, or ask about a photo from your camera roll.
 - Your notes and your memory map.
 - Agent cards show live steps, approvals and the final report. Confetti when they

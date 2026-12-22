@@ -14,8 +14,8 @@ final class ReadmePhrasesTests: XCTestCase {
 
   func testPhrases() throws {
     XCTAssertEqual(try route("Claude, what's the weather this afternoon?"), .ask("what's the weather this afternoon?"))
-    guard case .assistant(let about) = try route("Claude, take notes, I'm meeting the launch team") else { return XCTFail() }
-    XCTAssertEqual(about?.contains("launch team"), true)
+    guard case .assistant(let about) = try route("Claude, take notes, I'm meeting the Acme team") else { return XCTFail() }
+    XCTAssertEqual(about?.contains("Acme team"), true)
     guard case .make(.slides, _) = try route("Claude, let's make a presentation from this") else { return XCTFail() }
     for on in [true, false] {
       let said = "Claude, turn these ideas into a slide deck"
@@ -52,8 +52,8 @@ final class ReadmePhrasesTests: XCTestCase {
     XCTAssertEqual(try route("Claude, remember that Priya likes oat milk."), .remember("Priya likes oat milk"))
     XCTAssertEqual(try route("Claude, forget that."), .forget(""))
     XCTAssertEqual(try route("Claude, undo that."), .undo)
-    XCTAssertEqual(try route("Claude, add the venue to my list."), .todo("the venue"))
-    XCTAssertEqual(try route("Claude, mark the venue as done."), .finished("the venue"))
+    XCTAssertEqual(try route("Claude, add the security review to my list."), .todo("the security review"))
+    XCTAssertEqual(try route("Claude, mark the security review as done."), .finished("the security review"))
     guard case .remind(let r) = try route("Claude, remind me at five to call Sam"), r.text == "call Sam", r.at != nil else { return XCTFail() }
     guard case .remind(let t) = try route("Claude, set a timer for ten minutes."), t.timer, t.text.isEmpty, t.at != nil else { return XCTFail() }
     XCTAssertEqual(try route("Claude, bigger text."), .textSize(bigger: true))

@@ -8,12 +8,12 @@ clips="$here/../../ios/ClaudeGlasses/Clips"
 W=420
 
 gif_from_video() { # in out
-  ffmpeg -v error -y -i "$1" -vf "fps=20,scale=$W:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a" -loop 0 "$2"
+  ffmpeg -v error -y -i "$1" -vf "fps=25,scale=$W:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a" -loop 0 "$2"
 }
 
-# Plays the simulator's frames as they'd be sent: four a second, no fades.
+# Plays the simulator's frames as they'd be sent: up to twelve a second, no fades.
 play() {
-  (cd "$sim/frames" && ffmpeg -v error -y -f concat -i "$1.txt" -vf "fps=4,scale=$W:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle" -loop 0 "$here/$1.gif")
+  (cd "$sim/frames" && ffmpeg -v error -y -f concat -i "$1.txt" -vf "fps=12.5,scale=$W:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle" -loop 0 "$here/$1.gif")
 }
 
 gif_from_video "$clips/intro.mp4" "$here/intro.gif"

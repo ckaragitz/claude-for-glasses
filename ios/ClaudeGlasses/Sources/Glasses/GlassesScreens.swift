@@ -11,14 +11,14 @@ enum GlassesScreens {
   /// The starburst in a terminal window, with a blinking cursor.
   static let codeMarks = (0..<2).map { UIImage(named: "mark-code-\($0)") }
   /// The starburst in turning rings.
-  static let assistantMarks = (0..<8).map { UIImage(named: "mark-assistant-\($0)") }
+  static let assistantMarks = (0..<24).map { UIImage(named: "mark-assistant-\($0)") }
 
   /// The starburst breathing, and Clawd hopping. Both start on the still one.
-  static let bursts = (0..<8).map { UIImage(named: "burst-\($0)") }
-  static let hops = (0..<4).map { UIImage(named: "hop-\($0)") }
+  static let bursts = (0..<24).map { UIImage(named: "burst-\($0)") }
+  static let hops = (0..<24).map { UIImage(named: "hop-\($0)") }
   /// The listening wave: calm until there are words, then lively. Loops without a seam.
-  static let calmWave = (0..<8).map { UIImage(named: "wave-calm-\($0)") }
-  static let liveWave = (0..<8).map { UIImage(named: "wave-live-\($0)") }
+  static let calmWave = (0..<24).map { UIImage(named: "wave-calm-\($0)") }
+  static let liveWave = (0..<24).map { UIImage(named: "wave-live-\($0)") }
   static let computer = UIImage(named: "place-computer")
   static let cloud = UIImage(named: "place-cloud")
 
@@ -32,7 +32,7 @@ enum GlassesScreens {
     case .chat: bursts[tick % bursts.count]
     case .assistant: assistantMarks[tick % assistantMarks.count]
     case .agents: hops[tick % hops.count]
-    case .code: codeMarks[tick / 2 % codeMarks.count]
+    case .code: codeMarks[tick / 6 % codeMarks.count]
     }
   }
 
@@ -288,7 +288,7 @@ enum GlassesScreens {
         if !choices.isEmpty { Text(choices, style: .meta, color: .secondary) }
         Text(said, style: .heading)
       }
-      if let wave = (s.partialTranscript.isEmpty ? calmWave : liveWave)[s.tick % 8] { Image(image: wave, sizePreset: .fill) }
+      if let wave = (s.partialTranscript.isEmpty ? calmWave : liveWave)[s.tick % 24] { Image(image: wave, sizePreset: .fill) }
       ButtonGroup(alignment: .start) {
         Button(label: "Cancel", style: .outline, iconName: .x) { Task { @MainActor in act.back() } }
       }
