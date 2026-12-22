@@ -57,7 +57,7 @@ public struct DemoChat: ChatAnswering {
       answer: "Happy to help. I'm in **demo mode** right now, so this is a sample answer. Add your Claude API key on the phone and you'll get live answers right here.")
   }
 
-  public func ask(_ text: String, photo: Data?) -> AsyncStream<HudEvent> {
+  public func ask(_ text: String, photo: Data?, context: String?) -> AsyncStream<HudEvent> {
     let speed = self.speed
     return AsyncStream { c in
       let task = Task {
@@ -112,8 +112,8 @@ public struct DemoAgents: AgentStarting {
     self.speed = speed
     self.autoApprove = autoApprove
   }
-  public func start(_ task: String) async throws -> any AgentRunning {
-    let run = DemoAgentRun(title: titleFor(task), speed: speed, autoApprove: autoApprove)
+  public func start(_ task: String, with agent: ConnectedAgent?) async throws -> any AgentRunning {
+    let run = DemoAgentRun(title: (agent.map { "\($0.name): " } ?? "") + titleFor(task), speed: speed, autoApprove: autoApprove)
     run.go(task)
     return run
   }
@@ -126,24 +126,32 @@ final class DemoAgentRun: AgentRunning, @unchecked Sendable {
   private let c: AsyncStream<HudEvent>.Continuation
   private let speed: Double
   private let autoApprove: Bool
-  private let code: Bool
+  private let script: Script
   private let lock = NSLock()
   private var pending: (id: String, resume: CheckedContinuation<Bool, Never>)?
   private var task: Task<Void, Never>?
 
-  init(title: String, speed: Double, autoApprove: Bool, code: Bool = false) {
+  init(title: String, speed: Double, autoApprove: Bool, script: Script = .agent) {
     self.title = title
     self.speed = speed
     self.autoApprove = autoApprove
-    self.code = code
+    self.script = script
     (events, c) = AsyncStream.makeStream(bufferingPolicy: .unbounded)
   }
 
+  enum Script { case agent, code, desk }
   struct Step { var icon: StepIcon; var label: String; var detail: String; var ms: Double; var ask = false }
 
-  static func plan(_ task: String, code: Bool = false) -> ([Step], String) {
+  static func plan(_ task: String, script: Script = .agent) -> ([Step], String) {
     let t = task.lowercased()
-    if code {
+    if script == .desk {
+      return ([
+        Step(icon: .file, label: "Reading your notes", detail: "Fall launch", ms: 1000),
+        Step(icon: .pencil, label: "Outlining 6 slides", detail: "Story first", ms: 1500),
+        Step(icon: .pencil, label: "Designing the slides", detail: "3 of 6", ms: 1900),
+      ], "**Your deck is ready.** Six slides, open on your Mac.\n\n- Leads with the October ship date\n- Slide 4 needs your pricing numbers\n\nTell me what to change.")
+    }
+    if script == .code {
       return ([
         Step(icon: .search, label: "Searching the code", detail: "IntroClip", ms: 1100),
         Step(icon: .file, label: "Reading a file", detail: "GlassesController.swift", ms: 1200),
@@ -176,9 +184,9 @@ final class DemoAgentRun: AgentRunning, @unchecked Sendable {
     self.task = Task {
       func wait(_ ms: Double) async throws { try await Task.sleep(nanoseconds: UInt64(ms / speed * 1_000_000)) }
       let started = Date()
-      let (steps, report) = Self.plan(task, code: code)
+      let (steps, report) = Self.plan(task, script: script)
       do {
-        c.yield(.phase(.thinking, code ? "Starting Claude Code" : "Starting agent")); try await wait(900)
+        c.yield(.phase(.thinking, script == .agent ? "Starting agent" : "Starting Claude Code")); try await wait(900)
         c.yield(.phase(.thinking, "Planning")); try await wait(1100)
         for (i, step) in steps.enumerated() {
           let id = "demo_step_\(i)_\(UUID().uuidString.prefix(4))"
@@ -218,6 +226,10 @@ final class DemoAgentRun: AgentRunning, @unchecked Sendable {
       return p.resume
     }
     p?.resume(returning: allow)
+  }
+
+  func answer(_ questionId: String, with text: String) async {
+    c.yield(.resolved(id: questionId, label: "Going with \(text)"))
   }
 
   func interrupt() async {

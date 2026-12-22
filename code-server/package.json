@@ -8,7 +8,8 @@
     "dev": "tsx watch src/server.ts",
     "start": "tsx src/server.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test --test-timeout=30000 test/*.test.ts"
+    "test": "node --import tsx --test --test-timeout=30000 test/*.test.ts",
+    "pair": "tsx src/pair.ts"
   },
   "engines": {
     "node": ">=20"
@@ -16,11 +17,13 @@
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.354",
     "@modelcontextprotocol/sdk": "^1.32.3",
+    "qrcode-terminal": "^0.12.0",
     "tsx": "^4.23.16",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "@types/qrcode-terminal": "^0.12.2",
     "typescript": "^7.1.2"
   }
 }

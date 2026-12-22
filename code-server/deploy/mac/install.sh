@@ -16,7 +16,6 @@ if [ ! -f "$envfile" ]; then
   umask 077
   printf 'CODE_SERVER_TOKEN=%s\n' "$(openssl rand -hex 24)" > "$envfile"
 fi
-token="$(sed -n 's/^CODE_SERVER_TOKEN=//p' "$envfile")"
 
 mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
 cat > "$plist" <<PLIST
@@ -56,10 +55,9 @@ case ":$PATH:" in *":$bin:"*) ;; *) echo "Add $bin to your PATH to use claude-gl
 cat <<NEXT
 
 Claude Code server is running on this Mac (port 8787, local only).
-1. Share it privately with your phone:  tailscale serve --bg 8787
-2. In the iPhone app: Settings → Code mode → Add → My Claude Code
-   URL:   https://<this-mac>.<your-tailnet>.ts.net
-   Token: $token
+1. Share it privately with your phone (Tailscale on both):  tailscale serve --bg 8787
+2. Show the pairing code, then point your iPhone's camera at it:
+     cd "$here" && npm run pair
 3. Start Claude Code with \`claude-glasses\` instead of \`claude\`. What you say to the
    glasses then lands in that terminal, and its questions reach you when you walk away.
 NEXT

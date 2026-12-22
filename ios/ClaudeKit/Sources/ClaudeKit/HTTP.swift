@@ -91,8 +91,8 @@ public struct ClaudeHTTP: Sendable {
 
   /// Send a request and decode the JSON reply.
   @discardableResult
-  public func send(_ method: String, _ path: String, body: JSON? = nil, betas: [String] = []) async throws -> JSON {
-    let req = try request(method, path, body: body, betas: betas)
+  public func send(_ method: String, _ path: String, body: JSON? = nil, betas: [String] = [], query: [URLQueryItem] = []) async throws -> JSON {
+    let req = try request(method, path, body: body, betas: betas, query: query)
     let (data, status) = try await perform(req)
     guard (200..<300).contains(status) else { throw ClaudeAPIError.from(status: status, body: data) }
     return data.isEmpty ? .null : try JSON.parse(data)

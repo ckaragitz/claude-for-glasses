@@ -5,7 +5,7 @@ let agentsBeta = ["managed-agents-2026-04-01"]
 public let glassesAgentSystemPrompt = """
   You are a capable agent the wearer kicked off from their Meta Ray-Ban Display glasses.
   They will glance at your progress on a small heads-up display, so:
-  - Work autonomously; do not ask clarifying questions unless the task is impossible without an answer.
+  - Work autonomously. If only they can decide something that changes the result, use ask_wearer with two or three short options; otherwise make a sensible choice and say so.
   - Your final message is read on the glasses: lead with the outcome in 1-3 short sentences. Light Markdown is fine (**bold** for the key fact, short "-" bullets, fenced code only for code).
   - Save any long output (reports, code, data) to files in /mnt/session/outputs/ and mention the file name.
   """
@@ -35,11 +35,15 @@ public struct AgentSetup: Sendable, Equatable, Codable {
   public var environmentId: String
   public var webAccess: Bool
   public var model: String
-  public init(agentId: String, environmentId: String, webAccess: Bool, model: String) {
+  /// Which version of the built-in agent this is; an older one is replaced.
+  public var revision: Int?
+  public static let currentRevision = 2
+  public init(agentId: String, environmentId: String, webAccess: Bool, model: String, revision: Int? = AgentSetup.currentRevision) {
     self.agentId = agentId
     self.environmentId = environmentId
     self.webAccess = webAccess
     self.model = model
+    self.revision = revision
   }
 }
 
@@ -49,13 +53,19 @@ public protocol AgentRunning: AnyObject, Sendable {
   var title: String { get }
   var events: AsyncStream<HudEvent> { get }
   func decide(_ approvalId: String, allow: Bool) async
+  func answer(_ questionId: String, with text: String) async
   func interrupt() async
   func send(_ text: String) async
   func dismiss() async
 }
 
 public protocol AgentStarting: Sendable {
-  func start(_ task: String) async throws -> any AgentRunning
+  /// Starts a task with one of the wearer's own agents, or the built-in one when `agent` is nil.
+  func start(_ task: String, with agent: ConnectedAgent?) async throws -> any AgentRunning
+}
+
+extension AgentStarting {
+  public func start(_ task: String) async throws -> any AgentRunning { try await start(task, with: nil) }
 }
 
 /// Starts Claude Managed Agents sessions on the wearer's own account.
@@ -77,7 +87,7 @@ public actor AgentEngine: AgentStarting {
   /// Creates the environment and agent the first time (or when web access changes).
   public func prepare() async throws -> AgentSetup {
     let model = http.config.model
-    if let s = setup, s.webAccess == settings.webAccess, s.model == model { return s }
+    if let s = setup, s.webAccess == settings.webAccess, s.model == model, s.revision == AgentSetup.currentRevision { return s }
     let web = settings.webAccess
     let networking: JSON = web
       ? ["type": "unrestricted"]
@@ -102,7 +112,7 @@ public actor AgentEngine: AgentStarting {
             ["name": "web_fetch", "enabled": .bool(web)],
             ["name": "web_search", "enabled": .bool(web)],
           ],
-        ]],
+        ], askWearerTool],
       ],
       betas: agentsBeta)
     guard let envId = env["id"]?.string, let agentId = agent["id"]?.string else {
@@ -114,7 +124,13 @@ public actor AgentEngine: AgentStarting {
     return s
   }
 
-  public func start(_ task: String) async throws -> any AgentRunning {
+  public func start(_ task: String, with agent: ConnectedAgent?) async throws -> any AgentRunning {
+    if let agent {
+      let extras: [String: JSON] = agent.vaultIds.isEmpty ? [:] : ["vault_ids": .array(agent.vaultIds.map { .string($0) })]
+      let run = AgentRun(http: http, title: "\(agent.name): \(titleFor(task))", settings: settings, sessionExtras: extras)
+      try await run.begin(task, setup: AgentSetup(agentId: agent.id, environmentId: agent.environmentId, webAccess: false, model: ""))
+      return run
+    }
     let s = try await prepare()
     let run = AgentRun(http: http, title: titleFor(task), settings: settings)
     try await run.begin(task, setup: s)
@@ -261,6 +277,18 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
       if event["evaluated_permission"]?.string == "ask" {
         Task { await self.askWearer(id: tid, name: name, input: input) }
       }
+    case "agent.custom_tool_use":
+      let tid = event["id"]?.string ?? ""
+      if event["name"]?.string == "ask_wearer", let q = event["input"]?["question"]?.string {
+        let options = (event["input"]?["options"]?.array ?? []).compactMap(\.string)
+        await state.ask(tid)
+        emit(.question(Question(id: tid, text: q, options: Array(options.prefix(3)))))
+        emit(.phase(.waiting, "Has a question"))
+      } else {
+        // One of your agent's own tools, meant for another app. Say so instead of leaving it hanging.
+        try? await customResult(tid, "This tool isn't available on the glasses. Carry on without it.", isError: true)
+        emit(.note("Skipped \(event["name"]?.string ?? "a tool"): it isn't available on the glasses"))
+      }
     case "agent.tool_result", "agent.mcp_tool_result":
       let tid = event["tool_use_id"]?.string ?? event["mcp_tool_use_id"]?.string ?? ""
       let failed = event["is_error"]?.bool ?? false
@@ -327,6 +355,27 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
     await state.decide(approvalId, allow: allow)
   }
 
+  private func customResult(_ id: String, _ text: String, isError: Bool = false) async throws {
+    let sid = await state.sessionId
+    try await http.send(
+      "POST", "/v1/sessions/\(sid)/events",
+      body: ["events": [["type": "user.custom_tool_result", "custom_tool_use_id": .string(id),
+                         "content": [["type": "text", "text": .string(text)]], "is_error": .bool(isError)]]],
+      betas: agentsBeta)
+  }
+
+  public func answer(_ questionId: String, with text: String) async {
+    guard await state.answered(questionId) else { return }
+    do {
+      try await customResult(questionId, text)
+      emit(.resolved(id: questionId, label: "Going with \(text)"))
+      emit(.phase(.working, "Going with \(text)"))
+    } catch {
+      await state.ask(questionId)
+      emit(.note("Couldn't send your answer. Try again."))
+    }
+  }
+
   public func interrupt() async {
     let sid = await state.sessionId
     guard !sid.isEmpty else { return }
@@ -363,6 +412,11 @@ actor RunState {
   private var pending: [String: CheckedContinuation<Bool, Never>] = [:]
   private var early: [String: Bool] = [:]
   private var resolved = Set<String>()
+  private var questions = Set<String>()
+
+  func ask(_ id: String) { questions.insert(id) }
+  /// True once per question, so an answer is never sent twice.
+  func answered(_ id: String) -> Bool { questions.remove(id) != nil }
 
   var elapsedMs: Int { Int(Date().timeIntervalSince(started) * 1000) }
   func setSession(_ id: String) { sessionId = id }

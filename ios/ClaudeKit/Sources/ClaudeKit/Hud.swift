@@ -31,12 +31,27 @@ public struct Approval: Sendable, Equatable {
   public let code: String?
 }
 
+/// Something only the wearer can decide, with short answers to pick from.
+public struct Question: Sendable, Equatable {
+  public let id: String
+  public let text: String
+  public let options: [String]
+  public init(id: String, text: String, options: [String]) {
+    self.id = id
+    self.text = text
+    self.options = options
+  }
+}
+
 public enum HudEvent: Sendable, Equatable {
   case phase(Phase, String)
   case thinking(String)
   case text(String)
   case step(id: String, status: StepStatus, icon: StepIcon, label: String, detail: String?)
   case approval(Approval)
+  case question(Question)
+  /// An approval or question was settled, here or somewhere else (like the terminal).
+  case resolved(id: String, label: String)
   case sources([Source])
   case note(String)
   case done(stopReason: String, elapsedMs: Int)
@@ -62,6 +77,7 @@ public struct Feed: Sendable, Equatable {
   public var sources: [Source] = []
   public var note: String?
   public var approval: Approval?
+  public var question: Question?
   public var error: String?
   public var done = false
   public var elapsedMs: Int?
@@ -73,6 +89,9 @@ public struct Feed: Sendable, Equatable {
     self.phaseLabel = phaseLabel
   }
 
+  /// Waiting on an OK or an answer from the wearer.
+  public var needsYou: Bool { approval != nil || question != nil }
+
   public var isBusy: Bool {
     !done && error == nil && [.thinking, .searching, .working, .writing, .waiting].contains(phase)
   }
@@ -82,7 +101,7 @@ public struct Feed: Sendable, Equatable {
     case .phase(let p, let label):
       phase = p
       phaseLabel = label
-      if p != .waiting { approval = nil }
+      if p != .waiting { approval = nil; question = nil }
       if p != .done { done = false }
     case .thinking(let delta):
       thinking += delta
@@ -106,6 +125,12 @@ public struct Feed: Sendable, Equatable {
       pulse += 1
     case .approval(let a):
       approval = a
+    case .question(let q):
+      question = q
+    case .resolved(let id, let label):
+      if approval?.id == id { approval = nil }
+      if question?.id == id { question = nil }
+      phaseLabel = label
     case .sources(let items):
       sources = items
     case .note(let text):
@@ -114,6 +139,7 @@ public struct Feed: Sendable, Equatable {
       done = true
       elapsedMs = ms
       approval = nil
+      question = nil
     case .error(let message, _):
       error = message
       phase = .error

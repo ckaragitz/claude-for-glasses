@@ -2,7 +2,7 @@
 // keyboard (read from Claude Code's own transcripts) and the ones started
 // from the glasses, which this server runs and streams.
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -36,6 +36,8 @@ export interface Config {
   roots: string[];
   /** Where `owner/repo` projects get cloned. */
   reposDir: string;
+  /** Where documents and decks made from the glasses are saved. */
+  deskDir?: string;
   githubToken?: string;
   approvalTimeoutMs: number;
   /** Seconds since the wearer last touched this computer. Null: unknown, treated as away. */
@@ -148,7 +150,18 @@ export class Sessions {
 
   /** Starts a new Claude Code session in a project. */
   async create(prompt: string, project: string | undefined, auto: boolean): Promise<SessionSummary> {
-    const cwd = await this.resolveProject(project, prompt);
+    return this.begin(prompt, await this.resolveProject(project, prompt), auto);
+  }
+
+  /** Starts a session for documents and decks: your Claude account and its connectors, no code project. */
+  async createAtDesk(prompt: string, auto: boolean): Promise<SessionSummary> {
+    const cwd = this.cfg.deskDir;
+    if (!cwd) throw new HttpError(400, "This machine has no folder for documents");
+    mkdirSync(cwd, { recursive: true });
+    return this.begin(prompt, cwd, auto);
+  }
+
+  private begin(prompt: string, cwd: string, auto: boolean): SessionSummary {
     const l = new Live(randomUUID(), titleFor(prompt), cwd, "glasses", false);
     this.live.set(l.id, l);
     l.emit({ type: "session", id: l.id, title: l.title });

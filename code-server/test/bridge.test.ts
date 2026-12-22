@@ -15,6 +15,7 @@ const { makeServer, makeSessions } = await import("../src/server.ts");
 const { ClaudeCloud } = await import("../src/cloud.ts");
 const { parseIdle } = await import("../src/presence.ts");
 const { bridgeKey } = await import("../src/secrets.ts");
+const { pairingLink } = await import("../src/pair.ts");
 const { claudeArgs } = await import("../src/launch.ts");
 
 let idle: number | null = 600;
@@ -34,7 +35,7 @@ printf 'Created cloud session\\n\\033[1mhttps://claude.ai/code/session_01ABCdef\
 chmodSync(fakeClaude, 0o755);
 
 before(async () => {
-  server = makeServer(makeSessions({ idleSeconds: async () => idle, awayPollMs: 20, linkTimeoutMs: 150, cloud: new ClaudeCloud(fakeClaude, 5000) }));
+  server = makeServer(makeSessions({ idleSeconds: async () => idle, awayPollMs: 20, linkTimeoutMs: 150, deskDir: join(dir, "desk"), cloud: new ClaudeCloud(fakeClaude, 5000) }));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -196,4 +197,17 @@ test("starts a cloud session and follows up on it", async () => {
 test("reads the Mac's idle time", () => {
   assert.equal(parseIdle('  | "HIDIdleTime" = 92000000000\n'), 92);
   assert.equal(parseIdle("nothing"), null);
+});
+
+test("documents and decks get their own folder, away from code", async () => {
+  const { status, json } = await call("POST", "/v1/sessions", { prompt: "make a deck", where: "desk", auto: true });
+  assert.equal(status, 201);
+  assert.equal(json.project, "desk");
+});
+
+test("the pairing code opens the app with everything it needs", () => {
+  const link = new URL(pairingLink("https://mac.tail1.ts.net", "0123456789abcdef0123", "Studio Mac"));
+  assert.equal(link.protocol + link.host, "claudeglasses:pair");
+  assert.deepEqual(Object.fromEntries(link.searchParams), { url: "https://mac.tail1.ts.net", token: "0123456789abcdef0123", name: "Studio Mac" });
+  assert.ok(!link.href.includes("+"), "iOS doesn't read + as a space");
 });

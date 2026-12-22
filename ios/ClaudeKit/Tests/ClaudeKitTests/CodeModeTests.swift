@@ -60,7 +60,7 @@ final class CodeModeTests: XCTestCase {
     let engine = CodeAgentEngine(
       config: ClaudeConfig(apiKey: "sk-test", baseURL: try FakeAPI.url()),
       settings: AgentSettings(autoApprove: true, deleteWhenDismissed: false),
-      code: CodeSettings(enabled: true, repos: ["ckaragitz/family-photos", "ckaragitz/claude-for-glasses"]),
+      code: CodeTarget(name: "Coding agent", backend: .agent, repos: ["ckaragitz/family-photos", "ckaragitz/claude-for-glasses"]),
       githubToken: "ghp_test", setup: nil, saveSetup: { saved.value = $0 })
     let run = try await engine.start("make the intro smoother in claude-for-glasses", project: nil)
     XCTAssertTrue(run.title.hasPrefix("claude-for-glasses: "))
@@ -73,8 +73,9 @@ final class CodeModeTests: XCTestCase {
     let agent = try XCTUnwrap(reqs.last { $0["path"]?.string == "/v1/agents" })
     XCTAssertEqual(agent["body"]?["name"]?.string, "Glasses Developer")
     XCTAssertEqual(agent["body"]?["mcp_servers"]?[0]?["url"]?.string, githubMCPURL)
-    XCTAssertEqual(agent["body"]?["tools"]?[1]?["type"]?.string, "mcp_toolset")
-    let env = try XCTUnwrap(reqs.last { $0["path"]?.string == "/v1/environments" })
+    XCTAssertEqual(agent["body"]?["tools"]?[1]?["name"]?.string, "ask_wearer")
+    XCTAssertEqual(agent["body"]?["tools"]?[2]?["type"]?.string, "mcp_toolset")
+    let env = try XCTUnwrap(reqs.last { $0["path"]?.string == "/v1/environments" && $0["method"]?.string == "POST" })
     XCTAssertEqual(env["body"]?["config"]?["networking"]?["allow_mcp_servers"]?.bool, true)
     let cred = try XCTUnwrap(reqs.last { $0["path"]?.string == "/v1/vaults/vlt_fake/credentials" })
     XCTAssertEqual(cred["body"]?["auth"]?["type"]?.string, "static_bearer")
@@ -94,7 +95,7 @@ final class CodeModeTests: XCTestCase {
   func testCodingAgentNeedsARepo() async throws {
     let engine = CodeAgentEngine(
       config: ClaudeConfig(apiKey: "sk-test", baseURL: try FakeAPI.url()), settings: AgentSettings(),
-      code: CodeSettings(enabled: true), githubToken: "ghp_test", setup: nil, saveSetup: { _ in })
+      code: CodeTarget(name: "x", backend: .agent), githubToken: "ghp_test", setup: nil, saveSetup: { _ in })
     do {
       _ = try await engine.start("anything", project: nil)
       XCTFail("expected an error")
@@ -162,5 +163,26 @@ final class CodeModeTests: XCTestCase {
     XCTAssertTrue(feed.text.contains("PR #42"))
     XCTAssertTrue(feed.steps.contains { $0.label == "Opening a pull request" })
   }
-}
 
+  func testAlertsDeskAndCloudWork() async throws {
+    let client = try XCTUnwrap(CodeServerClient(url: try CodeServer.url().absoluteString, token: CodeServer.token))
+    let engine = CodeServerEngine(client: client, autoApprove: false)
+    // Something that needs an OK shows up without following that session.
+    let run = try await engine.start("tidy up the readme", project: nil)
+    var alert: Attention?
+    for await a in client.alerts() { if case .needsYou(let x) = a, x.sessionId == run.id, x.kind == .approval { alert = x; break } }
+    let request = try XCTUnwrap(alert?.requestId)
+    XCTAssertEqual(alert?.headline, "Claude needs your OK")
+    // A notification can answer it with nothing else open.
+    let follower = try await engine.follow(run.id, title: "x")
+    await follower.decide(request, allow: true)
+    for await a in client.alerts() { if case .needsYou(let x) = a, x.sessionId == run.id, x.kind == .finished { break } }
+
+    let desk = try await engine.start("ask me about the deck", at: .desk)
+    for await e in desk.events {
+      if case .question(let q) = e { await desk.answer(q.id, with: q.options.first ?? "ok") }
+      if case .approval(let a) = e { await desk.decide(a.id, allow: true) }
+      if case .done = e { break }
+    }
+  }
+}

@@ -79,6 +79,7 @@ export type FakeAnthropic = {
 export async function startFakeAnthropic(): Promise<FakeAnthropic> {
   const requests: FakeRequest[] = [];
   let pushSessionEvent: ((e: any) => void) | undefined;
+  let awaitingAnswer: ((said: string) => void) | undefined;
   let awaitingConfirmation: ((allow: boolean) => void) | undefined;
 
   const server = createServer(async (req, res) => {
@@ -101,6 +102,21 @@ export async function startFakeAnthropic(): Promise<FakeAnthropic> {
         "anthropic-beta": req.headers["anthropic-beta"] as string | undefined,
       },
     });
+
+    // What's deployed in the account, for the pickers.
+    const lists: Record<string, any[]> = {
+      "/v1/agents": [
+        { id: "agent_research", name: "Research", description: "Finds and compares things", mcp_servers: [{ name: "notion" }], archived_at: null },
+        { id: "agent_old", name: "Old one", archived_at: "2026-01-01T00:00:00Z" },
+      ],
+      "/v1/environments": [{ id: "env_research", name: "research" }, { id: "env_other", name: "other" }],
+      "/v1/vaults": [{ id: "vlt_research", display_name: "Research" }],
+    };
+    if (req.method === "GET" && lists[path]) {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ data: lists[path], next_page: null }));
+      return;
+    }
 
     if (path === "/v1/environments" && req.method === "POST") {
       res.writeHead(200, { "content-type": "application/json" });
@@ -135,6 +151,32 @@ export async function startFakeAnthropic(): Promise<FakeAnthropic> {
     if (path === "/v1/sessions/sesn_fake" && req.method === "DELETE") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ id: "sesn_fake", type: "session_deleted" }));
+      return;
+    }
+
+    if (path === "/v1/messages" && req.method === "POST" && b.output_config?.format) {
+      const final = Boolean(b.output_config.format.schema.properties.memory);
+      const out = final
+        ? {
+            title: "Fall launch",
+            notes: "Shipping October 14.",
+            memory: [
+              { kind: "project", name: "Fall launch", note: "Ships October 14" },
+              { kind: "person", name: "Priya", note: "Runs events" },
+            ],
+            links: [{ from: "Priya", to: "Fall launch", label: "works on" }],
+          }
+        : {
+            title: "Fall launch",
+            now: "Picking a date",
+            points: ["Beta is done"],
+            decisions: ["Ship October 14"],
+            todos: [{ text: "Book the venue", owner: "Priya" }],
+            people: [{ name: "Priya", about: "events" }],
+            suggestion: "Who owns pricing?",
+          };
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ type: "message", role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: JSON.stringify(out) }] }));
       return;
     }
 
@@ -177,6 +219,15 @@ export async function startFakeAnthropic(): Promise<FakeAnthropic> {
           await new Promise((r) => setTimeout(r, 30));
           push({ type: "session.status_running", id: "e1", processed_at: now });
           push({ type: "span.model_request_start", id: "e2", processed_at: now });
+          if (ev.content[0].text.includes("ask me")) {
+            push({ type: "agent.custom_tool_use", id: "tool_x", name: "send_invoice", input: {}, processed_at: now });
+            push({ type: "agent.custom_tool_use", id: "tool_q", name: "ask_wearer", input: { question: "Which one?", options: ["Red", "Blue"] }, processed_at: now });
+            push({ type: "session.status_idle", id: "e3", stop_reason: { type: "requires_action" }, processed_at: now });
+            const said = await new Promise<string>((r) => (awaitingAnswer = r));
+            push({ type: "agent.message", id: "msg_q", content: [{ type: "text", text: `Picked ${said}.` }], processed_at: now });
+            push({ type: "session.status_idle", id: "e7", stop_reason: { type: "end_turn" }, processed_at: now });
+            return;
+          }
           push({
             type: "agent.tool_use",
             id: "tool_1",
@@ -193,6 +244,8 @@ export async function startFakeAnthropic(): Promise<FakeAnthropic> {
           push({ type: "span.model_request_end", id: "e6", processed_at: now });
           push({ type: "session.status_idle", id: "e7", stop_reason: { type: "end_turn" }, processed_at: now });
         })();
+      } else if (ev?.type === "user.custom_tool_result") {
+        if (!ev.is_error) awaitingAnswer?.(ev.content[0].text);
       } else if (ev?.type === "user.tool_confirmation") {
         awaitingConfirmation?.(ev.result === "allow");
       }

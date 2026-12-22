@@ -4,10 +4,12 @@ import Foundation
   import FoundationNetworking
 #endif
 
-// Code mode: optional, set up once on the phone. Two ways to run it:
+// Code mode: optional, set up once on the phone. The wearer can have several
+// destinations and switch between them by voice or tap. Two kinds:
 //  - `.agent` (the default "easy button"): a Claude Managed Agent set up as a
-//    developer, with the wearer's GitHub repos mounted and GitHub's MCP server
-//    for pull requests. Needs only the Claude API key and a GitHub token.
+//    developer, with the wearer's GitHub repos mounted. Either the built-in one
+//    (needs only the Claude API key and a GitHub token) or their own, deployed
+//    from `agents/glasses-developer`.
 //  - `.server`: the wearer's own Claude Code, through `code-server/` running on
 //    their Mac (to reach the sessions they left at the keyboard) or an
 //    always-on VM.
@@ -16,37 +18,111 @@ public enum CodeBackend: String, Sendable, Codable, CaseIterable {
   case agent, server
 }
 
-public struct CodeSettings: Sendable, Equatable, Codable {
-  public var enabled: Bool
+/// One place code can run: a Mac, a cloud machine or a coding agent.
+public struct CodeTarget: Sendable, Equatable, Codable, Identifiable {
+  public var id: String
+  /// What the wearer calls it out loud: "switch to my Mac".
+  public var name: String
   public var backend: CodeBackend
   /// GitHub repos the coding agent may work in, as `owner/name`. The first is the default.
   public var repos: [String]
   /// The Claude Code server's address, e.g. `https://my-mac.tailnet.ts.net`.
   public var serverURL: String
-  /// Lets the coding agent open pull requests through GitHub's MCP server.
+  /// Lets the built-in coding agent open pull requests through GitHub's MCP server.
   public var pullRequests: Bool
+  /// The wearer's own deployed coding agent, in place of the built-in one.
+  public var ownAgent: ConnectedAgent?
 
-  public init(enabled: Bool = false, backend: CodeBackend = .agent, repos: [String] = [], serverURL: String = "", pullRequests: Bool = true) {
-    self.enabled = enabled
+  public init(id: String = UUID().uuidString, name: String, backend: CodeBackend, repos: [String] = [], serverURL: String = "",
+              pullRequests: Bool = true, ownAgent: ConnectedAgent? = nil) {
+    self.id = id
+    self.name = name
     self.backend = backend
     self.repos = repos
     self.serverURL = serverURL
     self.pullRequests = pullRequests
+    self.ownAgent = ownAgent
   }
 
-  public init(from decoder: Decoder) throws {
-    let c = try decoder.container(keyedBy: CodingKeys.self)
-    enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
-    backend = try c.decodeIfPresent(CodeBackend.self, forKey: .backend) ?? .agent
-    repos = try c.decodeIfPresent([String].self, forKey: .repos) ?? []
-    serverURL = try c.decodeIfPresent(String.self, forKey: .serverURL) ?? ""
-    pullRequests = try c.decodeIfPresent(Bool.self, forKey: .pullRequests) ?? true
+  /// The settings saved before there could be several destinations used this ID.
+  public static let firstId = "first"
+}
+
+/// Code mode's destinations. The active one is remembered until the wearer switches.
+public struct CodeSettings: Sendable, Equatable, Codable {
+  public var targets: [CodeTarget]
+  public var activeId: String?
+
+  public init(targets: [CodeTarget] = [], activeId: String? = nil) {
+    self.targets = targets
+    self.activeId = activeId
   }
+
+  public var active: CodeTarget? { targets.first { $0.id == activeId } ?? targets.first }
+
+  /// Adds or updates a destination. The first one becomes active.
+  public mutating func save(_ t: CodeTarget) {
+    if let i = targets.firstIndex(where: { $0.id == t.id }) { targets[i] = t } else { targets.append(t) }
+    if active == nil || activeId == nil { activeId = t.id }
+  }
+
+  public mutating func remove(_ id: String) {
+    targets.removeAll { $0.id == id }
+    if activeId == id { activeId = targets.first?.id }
+  }
+
+  private enum Keys: String, CodingKey { case targets, activeId, enabled, backend, repos, serverURL, pullRequests }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: Keys.self)
+    activeId = try c.decodeIfPresent(String.self, forKey: .activeId)
+    if let t = try c.decodeIfPresent([CodeTarget].self, forKey: .targets) {
+      targets = t
+      return
+    }
+    // Settings from before there could be several destinations.
+    targets = []
+    guard try c.decodeIfPresent(Bool.self, forKey: .enabled) == true else { return }
+    let backend = try c.decodeIfPresent(CodeBackend.self, forKey: .backend) ?? .agent
+    save(CodeTarget(
+      id: CodeTarget.firstId, name: backend == .agent ? "Coding agent" : "My Mac", backend: backend,
+      repos: try c.decodeIfPresent([String].self, forKey: .repos) ?? [],
+      serverURL: try c.decodeIfPresent(String.self, forKey: .serverURL) ?? "",
+      pullRequests: try c.decodeIfPresent(Bool.self, forKey: .pullRequests) ?? true))
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var c = encoder.container(keyedBy: Keys.self)
+    try c.encode(targets, forKey: .targets)
+    try c.encodeIfPresent(activeId, forKey: .activeId)
+  }
+}
+
+/// The address and pairing token a Mac or VM shows as a QR code: `claudeglasses://pair?url=…&token=…&name=…`.
+/// The app always asks before it connects, because any web page can open a link like this.
+public struct PairingLink: Sendable, Equatable {
+  public let url: String
+  public let token: String
+  public let name: String
+
+  public init?(_ link: URL) {
+    guard link.scheme == "claudeglasses", link.host == "pair",
+          let items = URLComponents(url: link, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
+    func v(_ k: String) -> String { items.first { $0.name == k }?.value ?? "" }
+    guard let u = URL(string: v("url")), let host = u.host, u.scheme == "https" || ["127.0.0.1", "localhost"].contains(host),
+          v("token").count >= 16 else { return nil }
+    url = v("url")
+    token = v("token")
+    name = v("name").isEmpty ? "My Mac" : String(v("name").prefix(30))
+  }
+
+  public var host: String { URL(string: url)?.host ?? url }
 }
 
 /// A Claude Code session the wearer can pick up.
 public struct CodeSession: Sendable, Equatable, Identifiable {
-  public enum Origin: String, Sendable { case glasses, keyboard }
+  /// `terminal` is a session open right now in a terminal that's linked to the glasses.
+  public enum Origin: String, Sendable { case glasses, keyboard, terminal, cloud }
   public let id: String
   public let title: String
   public let project: String
@@ -70,6 +146,27 @@ public protocol CodeStarting: Sendable {
   func sessions() async throws -> [CodeSession]
   /// Sends a message to an existing session and follows it.
   func resume(_ session: CodeSession, with text: String) async throws -> any AgentRunning
+  /// Follows a session without saying anything, for example to answer what it's asking.
+  func follow(_ sessionId: String, title: String) async throws -> any AgentRunning
+  /// Starts work somewhere other than a project folder.
+  func start(_ task: String, at place: WorkPlace) async throws -> any AgentRunning
+}
+
+/// Work your own Claude Code can do outside the current project.
+public enum WorkPlace: String, Sendable, Equatable {
+  /// A Claude Code cloud session on your Claude plan. It keeps going when the laptop closes.
+  case cloud
+  /// Your Claude account's desk: documents, slides and connectors, no code project.
+  case desk
+}
+
+extension CodeStarting {
+  public func follow(_ sessionId: String, title: String) async throws -> any AgentRunning {
+    throw CodeModeError("There's no live session to follow here.")
+  }
+  public func start(_ task: String, at place: WorkPlace) async throws -> any AgentRunning {
+    throw CodeModeError("That needs your own Claude Code. Connect your Mac in Settings.")
+  }
 }
 
 public struct CodeModeError: Error, Sendable, CustomStringConvertible {
@@ -100,6 +197,7 @@ public let glassesCodeAgentPrompt = """
   You are a senior software engineer working for the wearer, who kicked this off from their Meta Ray-Ban Display glasses.
   Their GitHub repositories are cloned under /workspace. You can read, edit, run, test, commit and push.
   - Work autonomously. Explore the code, make the change, and run the tests or build before you call it done.
+  - If only they can decide something that changes the result, use ask_wearer with two or three short options.
   - Never push to the default branch. Create a branch named claude/<short-topic>, commit there, and push it.
   - When the work is ready for review, open a pull request with the GitHub tools (if available) and include its URL.
   - Your final message is read on a tiny heads-up display: lead with the outcome in 1-3 short sentences,
@@ -118,7 +216,10 @@ public struct CodeSetup: Sendable, Equatable, Codable {
   public var pullRequests: Bool
   /// A one-way fingerprint of the GitHub token, to notice when it changes.
   public var tokenPrint: String
-  public init(agentId: String, environmentId: String, vaultId: String?, model: String, webAccess: Bool, pullRequests: Bool, tokenPrint: String) {
+  /// Which version of the built-in agent this is; an older one is replaced.
+  public var revision: Int?
+  public init(agentId: String, environmentId: String, vaultId: String?, model: String, webAccess: Bool, pullRequests: Bool, tokenPrint: String,
+              revision: Int? = AgentSetup.currentRevision) {
     self.agentId = agentId
     self.environmentId = environmentId
     self.vaultId = vaultId
@@ -126,6 +227,7 @@ public struct CodeSetup: Sendable, Equatable, Codable {
     self.webAccess = webAccess
     self.pullRequests = pullRequests
     self.tokenPrint = tokenPrint
+    self.revision = revision
   }
 }
 
@@ -139,12 +241,12 @@ func fingerprint(_ s: String) -> String {
 public actor CodeAgentEngine: CodeStarting {
   private let http: ClaudeHTTP
   private var settings: AgentSettings
-  private var code: CodeSettings
+  private let code: CodeTarget
   private let githubToken: String
   private var setup: CodeSetup?
   private let saveSetup: @Sendable (CodeSetup) -> Void
 
-  public init(config: ClaudeConfig, settings: AgentSettings, code: CodeSettings, githubToken: String, setup: CodeSetup?,
+  public init(config: ClaudeConfig, settings: AgentSettings, code: CodeTarget, githubToken: String, setup: CodeSetup?,
               saveSetup: @escaping @Sendable (CodeSetup) -> Void) {
     self.http = ClaudeHTTP(config: config)
     self.settings = settings
@@ -160,7 +262,7 @@ public actor CodeAgentEngine: CodeStarting {
     let print = fingerprint(githubToken)
     let prs = code.pullRequests
     let web = settings.webAccess
-    if let s = setup, s.model == model, s.webAccess == web, s.pullRequests == prs, s.tokenPrint == print { return s }
+    if let s = setup, s.model == model, s.webAccess == web, s.pullRequests == prs, s.tokenPrint == print, s.revision == AgentSetup.currentRevision { return s }
 
     let networking: JSON = web
       ? ["type": "unrestricted"]
@@ -174,7 +276,7 @@ public actor CodeAgentEngine: CodeStarting {
       "type": "agent_toolset_20260401",
       "default_config": ["enabled": true, "permission_policy": ["type": "auto"]],
       "configs": [["name": "web_fetch", "enabled": .bool(web)], ["name": "web_search", "enabled": .bool(web)]],
-    ]]
+    ], askWearerTool]
     var agentBody: [String: JSON] = [
       "name": "Glasses Developer",
       "description": "Coding agent launched from Meta Ray-Ban Display glasses",
@@ -214,7 +316,12 @@ public actor CodeAgentEngine: CodeStarting {
     guard let repo = pickProject(task, from: code.repos, explicit: project) else {
       throw CodeModeError("Add a GitHub repo in Settings → Code mode first.")
     }
-    let s = try await prepare()
+    let s: CodeSetup
+    if let own = code.ownAgent {
+      s = CodeSetup(agentId: own.id, environmentId: own.environmentId, vaultId: nil, model: "", webAccess: false, pullRequests: false, tokenPrint: "")
+    } else {
+      s = try await prepare()
+    }
     let name = shortName(repo)
     var extras: [String: JSON] = [
       "resources": [[
@@ -225,7 +332,8 @@ public actor CodeAgentEngine: CodeStarting {
         "mount_path": .string("/workspace/\(name)"),
       ]],
     ]
-    if let vid = s.vaultId { extras["vault_ids"] = [.string(vid)] }
+    let vaults = code.ownAgent?.vaultIds ?? s.vaultId.map { [$0] } ?? []
+    if !vaults.isEmpty { extras["vault_ids"] = .array(vaults.map { .string($0) }) }
     let run = AgentRun(http: http, title: "\(name): \(titleFor(task))", settings: settings, sessionExtras: extras)
     try await run.begin("Repository: \(repo), cloned at /workspace/\(name).\n\nTask: \(task)", setup: AgentSetup(
       agentId: s.agentId, environmentId: s.environmentId, webAccess: s.webAccess, model: s.model))
@@ -287,7 +395,38 @@ public struct CodeServerClient: Sendable {
 
   /// The live event stream for one session, resuming after sequence number `after`.
   public func stream(_ id: String, after: Int) throws -> AsyncThrowingStream<JSON, Error> {
-    var req = try request("GET", "/v1/sessions/\(id)/stream", query: [URLQueryItem(name: "after", value: String(after))])
+    try open(request("GET", "/v1/sessions/\(id)/stream", query: [URLQueryItem(name: "after", value: String(after))]))
+  }
+
+  /// Everything that needs the wearer, across every session on this machine. Reconnects until cancelled.
+  /// The server repeats what's still open on each connection.
+  public func alerts() -> AsyncStream<CodeAlert> {
+    AsyncStream { c in
+      let task = Task {
+        var delay: UInt64 = 2_000_000_000
+        while !Task.isCancelled {
+          if let s = try? open(request("GET", "/v1/events")) {
+            do {
+              c.yield(.online(true))
+              for try await e in s {
+                delay = 2_000_000_000
+                if let a = codeAlert(e) { c.yield(a) }
+              }
+            } catch {}
+          }
+          if Task.isCancelled { break }
+          c.yield(.online(false))
+          try? await Task.sleep(nanoseconds: delay)
+          delay = min(delay * 2, 60_000_000_000)
+        }
+        c.finish()
+      }
+      c.onTermination = { _ in task.cancel() }
+    }
+  }
+
+  private func open(_ base: URLRequest) throws -> AsyncThrowingStream<JSON, Error> {
+    var req = base
     req.timeoutInterval = 3600
     req.setValue("text/event-stream", forHTTPHeaderField: "accept")
     let request = req
@@ -310,6 +449,56 @@ public struct CodeServerClient: Sendable {
   }
 }
 
+public enum CodeAlert: Sendable, Equatable {
+  case needsYou(Attention)
+  case cleared(String)
+  case online(Bool)
+}
+
+/// Something Claude Code wants the wearer to know about while they're away from the keyboard.
+public struct Attention: Sendable, Equatable, Identifiable {
+  public enum Kind: String, Sendable { case approval, question, finished, waiting }
+  public let id: String
+  public let kind: Kind
+  public let sessionId: String
+  public let title: String
+  public let project: String
+  public let text: String
+  /// The approval or question to answer.
+  public let requestId: String?
+  public init(id: String, kind: Kind, sessionId: String, title: String, project: String, text: String, requestId: String?) {
+    self.id = id
+    self.kind = kind
+    self.sessionId = sessionId
+    self.title = title
+    self.project = project
+    self.text = text
+    self.requestId = requestId
+  }
+
+  /// The headline for a notification.
+  public var headline: String {
+    switch kind {
+    case .approval: "Claude needs your OK"
+    case .question: "Claude has a question"
+    case .finished: "Claude finished"
+    case .waiting: "Claude is waiting for you"
+    }
+  }
+}
+
+func codeAlert(_ e: JSON) -> CodeAlert? {
+  guard let id = e["id"]?.string else { return nil }
+  switch e["type"]?.string {
+  case "cleared": return .cleared(id)
+  case "attention":
+    guard let kind = Attention.Kind(rawValue: e["kind"]?.string ?? ""), let sid = e["sessionId"]?.string else { return nil }
+    return .needsYou(Attention(id: id, kind: kind, sessionId: sid, title: e["title"]?.string ?? "", project: e["project"]?.string ?? "",
+                               text: e["text"]?.string ?? "", requestId: e["requestId"]?.string))
+  default: return nil
+  }
+}
+
 public actor CodeServerEngine: CodeStarting {
   private let client: CodeServerClient
   private var autoApprove: Bool
@@ -324,6 +513,15 @@ public actor CodeServerEngine: CodeStarting {
     if let project { body["project"] = .string(project) }
     let s = try await client.send("POST", "/v1/sessions", body: .object(body))
     return try run(for: s)
+  }
+
+  public func start(_ task: String, at place: WorkPlace) async throws -> any AgentRunning {
+    let s = try await client.send("POST", "/v1/sessions", body: ["prompt": .string(task), "auto": .bool(autoApprove), "where": .string(place.rawValue)])
+    return try run(for: s)
+  }
+
+  public func follow(_ sessionId: String, title: String) async throws -> any AgentRunning {
+    try run(for: ["id": .string(sessionId), "title": .string(title)])
   }
 
   public func sessions() async throws -> [CodeSession] {
@@ -353,7 +551,7 @@ func codeSession(_ j: JSON) -> CodeSession? {
   return CodeSession(
     id: id, title: j["title"]?.string ?? "Claude Code session", project: j["project"]?.string ?? "",
     lastModified: Date(timeIntervalSince1970: ms / 1000),
-    origin: j["origin"]?.string == "glasses" ? .glasses : .keyboard,
+    origin: CodeSession.Origin(rawValue: j["origin"]?.string ?? "") ?? .keyboard,
     busy: j["status"]?.string != "idle")
 }
 
@@ -373,6 +571,12 @@ func hudEvent(fromServer e: JSON) -> HudEvent? {
     guard let id = e["id"]?.string else { return nil }
     return .approval(Approval(id: id, tool: e["tool"]?.string ?? "", summary: e["summary"]?.string ?? "",
                               action: e["action"]?.string ?? "Allow this step", code: e["code"]?.string))
+  case "question":
+    guard let id = e["id"]?.string else { return nil }
+    return .question(Question(id: id, text: e["question"]?.string ?? "", options: (e["options"]?.array ?? []).compactMap(\.string)))
+  case "resolved":
+    guard let id = e["id"]?.string else { return nil }
+    return .resolved(id: id, label: e["label"]?.string ?? "Answered")
   case "note":
     return e["text"]?.string.map { .note($0) }
   case "error":
@@ -435,6 +639,14 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
     _ = try? await client.send("POST", "/v1/sessions/\(id)/decisions", body: ["approvalId": .string(approvalId), "allow": .bool(allow)])
   }
 
+  public func answer(_ questionId: String, with text: String) async {
+    do {
+      try await client.send("POST", "/v1/sessions/\(id)/answers", body: ["questionId": .string(questionId), "answer": .string(text)])
+    } catch {
+      emit(.note("Couldn't send your answer: \(error)"))
+    }
+  }
+
   public func interrupt() async {
     _ = try? await client.send("POST", "/v1/sessions/\(id)/interrupt")
   }
@@ -468,7 +680,7 @@ public struct DemoCode: CodeStarting {
 
   public func start(_ task: String, project: String?) async throws -> any AgentRunning {
     let repo = project ?? pickProject(task, from: ["claude-for-glasses", "family-photos"]) ?? "claude-for-glasses"
-    let run = DemoAgentRun(title: "\(shortName(repo)): \(titleFor(task))", speed: speed, autoApprove: autoApprove, code: true)
+    let run = DemoAgentRun(title: "\(shortName(repo)): \(titleFor(task))", speed: speed, autoApprove: autoApprove, script: .code)
     run.go(task)
     return run
   }
@@ -476,13 +688,19 @@ public struct DemoCode: CodeStarting {
   public func sessions() async throws -> [CodeSession] {
     guard backend == .server else { return [] }
     return [
-      CodeSession(id: "demo-1", title: "Add motion to the glasses app", project: "claude-for-glasses", lastModified: Date().addingTimeInterval(-360), origin: .keyboard, busy: false),
+      CodeSession(id: "demo-1", title: "Add motion to the glasses app", project: "claude-for-glasses", lastModified: Date().addingTimeInterval(-360), origin: .terminal, busy: false),
       CodeSession(id: "demo-2", title: "Speed up the photo upload", project: "family-photos", lastModified: Date().addingTimeInterval(-3 * 3600), origin: .keyboard, busy: false),
     ]
   }
 
+  public func start(_ task: String, at place: WorkPlace) async throws -> any AgentRunning {
+    let run = DemoAgentRun(title: titleFor(task), speed: speed, autoApprove: true, script: place == .desk ? .desk : .code)
+    run.go(task)
+    return run
+  }
+
   public func resume(_ session: CodeSession, with text: String) async throws -> any AgentRunning {
-    let run = DemoAgentRun(title: "\(session.project): \(titleFor(text))", speed: speed, autoApprove: autoApprove, code: true)
+    let run = DemoAgentRun(title: "\(session.project): \(titleFor(text))", speed: speed, autoApprove: autoApprove, script: .code)
     run.go(text)
     return run
   }

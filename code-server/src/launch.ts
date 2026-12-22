@@ -2,10 +2,9 @@
 // Every argument is passed through (`claude-glasses --continue` works).
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { pairingToken } from "./pair.ts";
 import { bridgeKey } from "./secrets.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -38,12 +37,6 @@ export function claudeArgs(url: string, rest: string[]): string[] {
 export function launchEnv(token: string, url: string): NodeJS.ProcessEnv {
   const { CODE_SERVER_TOKEN: _, ...env } = process.env;
   return { ...env, GLASSES_URL: url, GLASSES_BRIDGE_KEY: bridgeKey(token), GLASSES_SESSION: randomUUID(), GLASSES_CWD: process.cwd() };
-}
-
-function pairingToken(): string | undefined {
-  if (process.env.CODE_SERVER_TOKEN) return process.env.CODE_SERVER_TOKEN;
-  const file = join(homedir(), ".claude-code-server.env");
-  return existsSync(file) ? /^CODE_SERVER_TOKEN=(.+)$/m.exec(readFileSync(file, "utf8"))?.[1]?.trim() : undefined;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
