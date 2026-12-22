@@ -61,8 +61,29 @@ async function collect(
   return events;
 }
 
+const token = "a-long-random-test-token";
+const signedIn = { authorization: `Bearer ${token}` };
+
 const text = (events: HudEvent[]) =>
   events.map((e) => (e.type === "text" ? e.delta : "")).join("");
+
+describe("what an approval shows", () => {
+  it("is all of it, or says what's missing", async () => {
+    const { exactTarget } = await import("../src/agents.ts");
+    assert.equal(exactTarget("bash", { command: "npm test", restart: true }), "npm test\n# restart: true");
+    assert.equal(exactTarget("edit", { file_path: "a.ts", old_string: "1", new_string: "2\n3" }), "a.ts\n- 1\n+ 2\n+ 3");
+    assert.match(exactTarget("bash", { command: "x".repeat(5000) })!, /1000 more characters, not shown$/);
+    assert.equal(exactTarget("odd", {}), undefined);
+  });
+});
+
+describe("a relay with a key", () => {
+  it("won't start without a token", async () => {
+    const child = spawn(process.execPath, ["--import", "tsx", "src/server.ts"], { cwd: relayDir, env: { ...process.env, ANTHROPIC_API_KEY: "test", PORT: "0", RELAY_TOKEN: "short", CLAUDE_GLASSES_MOCK: "" }, stdio: "ignore" });
+    const code = await new Promise((r) => child.on("exit", r));
+    assert.equal(code, 1);
+  });
+});
 
 describe("mock mode", () => {
   const port = 20000 + Math.floor(Math.random() * 20000);
@@ -132,6 +153,7 @@ describe("live mode against a fake Claude API", () => {
     fake = await startFakeAnthropic();
     relay = await startRelay(port, {
       ANTHROPIC_API_KEY: "sk-ant-test",
+      RELAY_TOKEN: token,
       ANTHROPIC_BASE_URL: fake.url,
       CLAUDE_AGENT_ID: "agent_fake",
       CLAUDE_ENVIRONMENT_ID: "env_fake",
@@ -145,7 +167,7 @@ describe("live mode against a fake Claude API", () => {
   it("maps a Messages API stream (thinking, web search, text) to HUD events", async () => {
     const events = await collect(`${base}/api/chat`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...signedIn },
       body: JSON.stringify({ conversationId: "live1", text: "weather?" }),
     });
     assert.equal(text(events), "Sunny, high of 71°F.");
@@ -162,7 +184,7 @@ describe("live mode against a fake Claude API", () => {
 
     // The request the relay sent: model, adaptive summarized thinking, fallbacks, web search.
     const req = fake.requests.find((r) => r.path === "/v1/messages")!.body;
-    assert.equal(req.model, "claude-opus-5-5");
+    assert.equal(req.model, "claude-sonnet-5-6");
     assert.deepEqual(req.thinking, { type: "adaptive", display: "summarized" });
     assert.equal(req.fallbacks, "default");
     assert.equal(req.tools[0].type, "web_search_20260318");
@@ -172,7 +194,7 @@ describe("live mode against a fake Claude API", () => {
   it("keeps conversation history across turns", async () => {
     await collect(`${base}/api/chat`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...signedIn },
       body: JSON.stringify({ conversationId: "live1", text: "and tomorrow?" }),
     });
     const reqs = fake.requests.filter((r) => r.path === "/v1/messages");
@@ -186,16 +208,16 @@ describe("live mode against a fake Claude API", () => {
     const created = await (
       await fetch(`${base}/api/runs`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...signedIn },
         body: JSON.stringify({ task: "run the tests" }),
       })
     ).json();
     const id = created.run.id as string;
-    const events = await collect(`${base}/api/runs/${id}/events`, {}, undefined, (e) => {
+    const events = await collect(`${base}/api/runs/${id}/events`, { headers: signedIn }, undefined, (e) => {
       if (e.type === "approval") {
         void fetch(`${base}/api/runs/${id}/decision`, {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: { "content-type": "application/json", ...signedIn },
           body: JSON.stringify({ approvalId: e.id, allow: true }),
         });
       }

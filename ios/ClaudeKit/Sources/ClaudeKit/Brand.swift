@@ -30,7 +30,7 @@ public struct Brand: Codable, Sendable, Equatable {
   public func isWork(_ said: String) -> Bool? {
     let t = " " + said.lowercased().map { $0.isLetter || $0.isNumber || $0 == "'" ? String($0) : " " }.joined().split(separator: " ").joined(separator: " ") + " "
     let kinds = "(decks?|slides?|presentation|docs?|documents?|flyers?|posters?|one pagers?|handout|brochure|infographic|invitation)"
-    if t.range(of: #" (personal|(not|isn't) for work|for (home|fun|myself)) "#, options: .regularExpression) != nil { return false }
+    if t.range(of: #" (personal|(not|isn't) (a |for )?(my )?work|for (home|fun|myself)) "#, options: .regularExpression) != nil { return false }
     // Speech recognition may hear "sales force".
     let company = name.lowercased()
     if t.contains(" \(company) ") || company.count > 7 && t.replacingOccurrences(of: " ", with: "").contains(company) { return true }

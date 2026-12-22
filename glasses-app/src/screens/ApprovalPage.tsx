@@ -20,6 +20,9 @@ export function ApprovalPage() {
   const [sending, setSending] = useState<'allow' | 'deny'>();
   const approval = feed.approval;
 
+  // What can't be read in full can't be allowed.
+  const readable = Boolean(approval?.code) && !/more characters, not shown$/.test(approval?.code ?? '');
+
   const decide = (allow: boolean) => {
     if (!approval || sending) return;
     setSending(allow ? 'allow' : 'deny');
@@ -58,7 +61,7 @@ export function ApprovalPage() {
         </ScrollView>
         <div className="action-dock">
           <ButtonRail>
-            <Button title="Allow" icon={checkFilled} showLoader={sending === 'allow'} disabled={!approval} onClick={() => decide(true)} />
+            <Button title="Allow" icon={checkFilled} showLoader={sending === 'allow'} disabled={!readable} onClick={() => decide(true)} />
             <Button title="Deny" icon={xFilled} showLoader={sending === 'deny'} disabled={!approval} onClick={() => decide(false)} />
           </ButtonRail>
         </div>

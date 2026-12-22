@@ -18,6 +18,8 @@ const hasCredentials = Boolean(env("ANTHROPIC_API_KEY") || env("ANTHROPIC_AUTH_T
 
 export const config = {
   port: Number(env("PORT") ?? 8787),
+  /** The demo stays on this computer. With a key it has to be reachable, so it needs a token. */
+  host: env("HOST"),
   /**
    * `mock` replays realistic, scripted Claude streams so the whole system can
    * be exercised without an API key. It turns on automatically when no
@@ -26,10 +28,13 @@ export const config = {
   mock: env("CLAUDE_GLASSES_MOCK") === "1" || !hasCredentials,
   /** Shared secret the glasses send as `Authorization: Bearer <token>`. */
   relayToken: env("RELAY_TOKEN"),
-  /** Origins allowed to call the relay from a browser (comma separated, `*` for any). */
-  allowedOrigins: (env("ALLOWED_ORIGINS") ?? "*").split(",").map((s) => s.trim()),
+  /**
+   * Other websites allowed to call the relay from a browser (comma separated, `*` for any).
+   * None by default: the relay serves the app itself, so it needs no other.
+   */
+  allowedOrigins: (env("ALLOWED_ORIGINS") ?? "").split(",").map((s) => s.trim()).filter(Boolean),
 
-  model: env("CLAUDE_MODEL") ?? "claude-opus-5-5",
+  model: env("CLAUDE_MODEL") ?? "claude-sonnet-5-6",
   /** Glasses chat is latency-sensitive: low effort keeps answers snappy. */
   chatEffort: effort("CLAUDE_CHAT_EFFORT", "low"),
   /** Let Claude search the web while answering. */

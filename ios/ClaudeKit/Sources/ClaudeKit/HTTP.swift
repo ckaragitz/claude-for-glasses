@@ -9,10 +9,11 @@ import Foundation
 public struct ClaudeConfig: Sendable, Equatable {
   public var apiKey: String
   public var baseURL: URL
+  /// Answers questions and keeps Assistant's live board. Picked by measuring: see ios/Eval.
   public var model: String
-  /// Keeps Assistant's live board. The finished notes and every answer use `model`.
-  public var boardModel = "claude-haiku-5-5"
-  /// Chat effort. Opus 5.5 always thinks; `low` keeps spoken answers quick.
+  /// Does the longer work: agents, code, and Assistant's finished notes.
+  public var workModel = "claude-opus-5-5"
+  /// Chat effort. Claude always thinks; `low` keeps spoken answers quick.
   public var chatEffort: String
   /// Let chat search the web for current info (queries go via Anthropic's search tool).
   public var webSearch: Bool
@@ -23,7 +24,7 @@ public struct ClaudeConfig: Sendable, Equatable {
   public init(
     apiKey: String,
     baseURL: URL = URL(string: "https://api.anthropic.com")!,
-    model: String = "claude-opus-5-5",
+    model: String = "claude-sonnet-5-6",
     chatEffort: String = "low",
     webSearch: Bool = true,
     apiVersion: String = "2026-10-21",

@@ -37,10 +37,10 @@ const cloud = `<path d="M27 75a18 18 0 0 1-2-35.9A25 25 0 0 1 73 44a15.6 15.6 0 
 const range = (n) => [...Array(n).keys()];
 // The starburst breathes: it draws in and turns a little, then opens again.
 const breathing = (i) => {
-  const t = (i / 8) * 2 * Math.PI, k = 0.89 + 0.11 * Math.cos(t);
+  const t = (i / 8) * 2 * Math.PI, k = 0.86 + 0.1 * Math.cos(t);
   return `<g transform="translate(48 48) rotate(${(14 * Math.sin(t)).toFixed(2)}) scale(${k.toFixed(3)}) translate(-48 -48)"><image href="${burst}" x="0" y="0" width="96" height="96"/></g>`;
 };
-// Clawd hops in whole pixels of the sprite (24 across), squashing as it lands.
+// Clawd hops in whole pixels of the sprite (24 across).
 const crab = `data:image/svg+xml;base64,${Buffer.from(fs.readFileSync(join(brand, "clawd.svg"), "utf8").replace('height="1em"', 'height="96"').replace('width="1em"', 'width="96"')).toString("base64")}`;
 const hop = (i) => `<image href="${crab}" x="0" y="${[0, -6, -12, -6][i]}" width="96" height="96"/>`;
 // The listening wave: rounded bars, taller in the middle. Whole turns only, so frame 8 is frame 0.

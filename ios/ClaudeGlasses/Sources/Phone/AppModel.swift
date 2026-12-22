@@ -548,7 +548,8 @@ final class AppModel {
 
   /// Runs a slow animation clock (4 frames a second over Bluetooth) only while busy.
   func updateTicker() {
-    if somethingMoving, ticker == nil {
+    // Reduce Motion on the iPhone keeps the glasses still too.
+    if somethingMoving, ticker == nil, !UIAccessibility.isReduceMotionEnabled {
       ticker = Task { @MainActor [weak self] in
         while !Task.isCancelled {
           try? await Task.sleep(for: .milliseconds(250))
@@ -562,7 +563,7 @@ final class AppModel {
   }
 
   func playMoment(_ clip: GlassesController.Clip) {
-    guard settings.glassesAnimations else { return }
+    guard settings.glassesAnimations, !UIAccessibility.isReduceMotionEnabled else { return }
     Task { await glasses.play(clip) }
   }
 

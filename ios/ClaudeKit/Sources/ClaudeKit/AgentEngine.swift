@@ -142,7 +142,7 @@ public actor AgentEngine: AgentStarting {
 
   /// Creates the environment and agent the first time (or when web access changes).
   public func prepare() async throws -> AgentSetup {
-    let model = http.config.model
+    let model = http.config.workModel
     let old = setup
     if let s = setup, s.webAccess == settings.webAccess, s.model == model, s.revision == AgentSetup.currentRevision { return s }
     let web = settings.webAccess

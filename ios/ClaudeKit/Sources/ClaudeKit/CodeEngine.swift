@@ -284,7 +284,7 @@ public actor CodeAgentEngine: CodeStarting {
 
   /// Creates the environment, the agent and the GitHub vault the first time, or when something they depend on changes.
   public func prepare() async throws -> CodeSetup {
-    let model = http.config.model
+    let model = http.config.workModel
     let print = fingerprint(githubToken)
     let prs = code.pullRequests
     let web = settings.webAccess

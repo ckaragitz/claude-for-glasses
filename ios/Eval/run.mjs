@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // Asks Claude the quick questions the way the app does, grades the answers, and works out what each would cost.
 // It runs through Claude Code, on whatever account that's signed in to, so it needs no API key.
-//   node run.mjs --variant v1 --model claude-opus-5-5 --effort low [--reps 2] [--prompt file.txt] [--only id,id] [--split train]
+//   node run.mjs --variant v1 --model claude-sonnet-5-6 --effort low [--reps 2] [--prompt file.txt] [--only id,id] [--split train]
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 const here = import.meta.dirname, arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i < 0 ? d : process.argv[i + 1]; };
-const variant = arg("variant", "baseline"), model = arg("model", "claude-opus-5-5"), effort = arg("effort", "low"), reps = +arg("reps", 1);
+const variant = arg("variant", "baseline"), model = arg("model", "claude-sonnet-5-6"), effort = arg("effort", "low"), reps = +arg("reps", 1);
 const judge = arg("judge", "claude-sonnet-5-6"), at = +arg("parallel", 6), only = arg("only")?.split(","), split = arg("split");
 const swift = fs.readFileSync(path.join(here, "../ClaudeKit/Sources/ClaudeKit/ChatEngine.swift"), "utf8");
 const system = arg("prompt") ? fs.readFileSync(arg("prompt"), "utf8") : swift.match(/glassesSystemPrompt = """\n([\s\S]*?)\n {2}"""/)[1].replace(/^ {2}/gm, "").replaceAll('\\"', '"');

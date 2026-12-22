@@ -80,7 +80,7 @@ struct SettingsView: View {
         } header: {
           SwiftUI.Text("Privacy")
         } footer: {
-          SwiftUI.Text("Look takes one photo only when you press it, and sends it only to Claude. The camera is off the rest of the time. With the web on, agents can search and open any site.")
+          SwiftUI.Text("Look takes one photo when you press it or ask Claude to look, and sends it only to Claude. The camera is off the rest of the time. With the web on, agents can search and open any site.")
         }
 
         Section {
@@ -116,10 +116,16 @@ struct SettingsView: View {
                      detail: "Turned into text by Meta's speech feature on the glasses side. This app only gets the text. What you say to Claude goes to Claude, and so does what Assistant hears while it's on. Everything else is thrown away on this phone.")
           PrivacyRow(icon: "note.text", title: "Notes and memory",
                      detail: "Saved only on this iPhone, encrypted, and left out of backups. What relates to a question goes to Claude with it. Asking for slides or a document from a note sends that note.")
+          PrivacyRow(icon: "person.crop.circle", title: "About you and your calendar",
+                     detail: "Your name, city and what you do go to Claude with your questions. If you turn the calendar on, the next week goes with questions about your schedule, and Assistant gets the name of the meeting you're in. The app only reads it. What you type in About you is part of your iPhone backup.")
           PrivacyRow(icon: "laptopcomputer", title: "Your own computer",
                      detail: "If you connect one, what you send there goes over your private network, and Cowork and Claude Code there use your Claude account.")
           PrivacyRow(icon: "externaldrive", title: "Files agents make",
                      detail: "Saved on this iPhone. They go to your Google Drive only if you connect it, and this app can only see files it put there.")
+          PrivacyRow(icon: "paintpalette", title: "Work brand",
+                     detail: "Your logo and template stay on this iPhone until an agent makes something for work. Then they're added to your own Anthropic account. Removing them here removes them there.")
+          PrivacyRow(icon: "chevron.left.forwardslash.chevron.right", title: "GitHub",
+                     detail: "If you add a token, it's kept in the iPhone's Keychain and in a vault in your own Anthropic account. Anthropic uses it to reach the repositories you list. The agent never sees it.")
           PrivacyRow(icon: "chart.bar.xaxis", title: "Meta toolkit analytics",
                      detail: "Turned off in this app (no usage or crash reports from the toolkit).")
           PrivacyRow(icon: "eyeglasses", title: "Your glasses themselves",

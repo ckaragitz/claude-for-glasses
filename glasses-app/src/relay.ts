@@ -56,9 +56,11 @@ function loadSettings(): RelaySettings {
   } catch {
     // Ignore unreadable settings; fall back to defaults.
   }
+  // A link can point the app somewhere new, but the saved token only ever goes to the relay it was for.
+  const moved = fromUrl !== null && fromUrl.replace(/\/$/, '') !== saved.url;
   const next = {
     url: (fromUrl ?? saved.url ?? '').replace(/\/$/, ''),
-    token: tokenFromUrl ?? saved.token ?? '',
+    token: tokenFromUrl ?? (moved ? '' : (saved.token ?? '')),
   };
   if (fromUrl || tokenFromUrl) {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));

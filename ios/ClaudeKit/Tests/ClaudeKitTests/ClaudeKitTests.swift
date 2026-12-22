@@ -96,7 +96,7 @@ final class ChatEngineTests: XCTestCase {
     XCTAssertEqual(last["headers"]?["anthropic-version"]?.string, "2026-10-21")
     XCTAssertEqual(last["headers"]?["anthropic-beta"]?.string, "server-side-fallback-2026-07-01")
     let body = try XCTUnwrap(last["body"])
-    XCTAssertEqual(body["model"]?.string, "claude-opus-5-5")
+    XCTAssertEqual(body["model"]?.string, ClaudeConfig(apiKey: "").model)
     XCTAssertEqual(body["thinking"]?["display"]?.string, "summarized")
     XCTAssertEqual(body["fallbacks"]?.string, "default")
     XCTAssertEqual(body["tools"]?[0]?["type"]?.string, "web_search_20260318")

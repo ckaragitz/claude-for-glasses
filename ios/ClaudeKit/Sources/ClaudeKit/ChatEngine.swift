@@ -116,7 +116,7 @@ public actor ChatEngine: ChatAnswering {
           "max_tokens": 16000,
           "stream": true,
           "fallbacks": "default",
-          // Opus 5.5 always thinks; ask for readable summaries so the HUD can show them.
+          // Claude always thinks here; ask for readable summaries so the HUD can show them.
           "thinking": ["type": "adaptive", "display": "summarized"],
           "output_config": ["effort": .string(config.chatEffort)],
           "cache_control": ["type": "ephemeral"],

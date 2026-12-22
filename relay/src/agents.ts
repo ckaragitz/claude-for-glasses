@@ -281,14 +281,23 @@ export function errorMessage(err: unknown): string {
   return String(err);
 }
 
-/** The full command or path an approval is about, unshortened (capped for the display). */
-function exactTarget(name: string, input: Record<string, unknown>): string | undefined {
-  const pick = (k: string) => (typeof input[k] === "string" ? (input[k] as string) : undefined);
-  const value =
-    name === "bash" ? pick("command")
-    : name === "web_fetch" ? pick("url")
-    : name === "web_search" ? pick("query")
-    : (pick("file_path") ?? pick("pattern"));
-  if (!value) return undefined;
-  return value.length > 400 ? `${value.slice(0, 399)}…` : value;
+/** Everything an approval is about, so nothing is allowed unseen. Far too long to read, and it says so. */
+export function exactTarget(name: string, input: Record<string, unknown>): string | undefined {
+  const text = (v: unknown) => (typeof v === "string" ? v : (JSON.stringify(v) ?? ""));
+  const main = { bash: "command", web_fetch: "url", web_search: "query", read: "file_path", write: "file_path", edit: "file_path", glob: "pattern", grep: "pattern" }[name];
+  const lines = main && input[main] ? [text(input[main])] : [];
+  const used = new Set(lines.length ? [main!] : []);
+  if (name === "write") lines.push(text(input.content) || "(empties the file)"), used.add("content");
+  if (name === "edit") {
+    if (input.replace_all === true) lines.push("(every match in the file)");
+    const side = (mark: string, v: unknown) => (v ? text(v).split("\n").map((l) => `${mark} ${l}`) : []);
+    lines.push(...side("-", input.old_string), ...side("+", input.new_string));
+    for (const k of ["old_string", "new_string", "replace_all"]) used.add(k);
+  }
+  for (const k of Object.keys(input).sort()) {
+    if (!used.has(k) && ![undefined, null, false, ""].includes(input[k] as never)) lines.push(`${name === "bash" ? "# " : ""}${k}: ${text(input[k])}`);
+  }
+  const all = lines.join("\n");
+  if (!all) return undefined;
+  return all.length > 4000 ? `${all.slice(0, 4000)}\n… and ${all.length - 4000} more characters, not shown` : all;
 }

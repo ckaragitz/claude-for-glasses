@@ -1,6 +1,6 @@
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { extname, join, normalize, resolve } from "node:path";
+import { extname, join, normalize, resolve, sep } from "node:path";
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { agentsConfigured, errorMessage, startAgentRun } from "./agents.ts";
@@ -106,7 +106,7 @@ function serveStatic(pathname: string, res: ServerResponse): boolean {
   if (!dir) return false;
   const root = resolve(dir);
   let file = normalize(join(root, decodeURIComponent(pathname)));
-  if (!file.startsWith(root)) return false;
+  if (file !== root && !file.startsWith(root + sep)) return false;
   if (!existsSync(file) || statSync(file).isDirectory()) file = join(root, "index.html");
   if (!existsSync(file)) return false;
   const ext = extname(file);
@@ -229,13 +229,18 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
 }
 
 export function startServer(port = config.port) {
+  // With a key, whoever can reach this can spend it and start agents.
+  if (!config.mock && (config.relayToken?.length ?? 0) < 16) {
+    console.error("Set RELAY_TOKEN to a long random string first, like the output of: openssl rand -hex 24");
+    process.exit(1);
+  }
   const server = createServer((req, res) => {
     handle(req, res).catch((err: unknown) => {
       if (!res.headersSent) json(res, 500, { error: errorMessage(err) });
       else res.end();
     });
   });
-  server.listen(port, () => {
+  server.listen(port, config.host ?? (config.mock ? "127.0.0.1" : "0.0.0.0"), () => {
     const mode = config.mock ? "MOCK (no API key: scripted Claude streams)" : `LIVE (${config.model})`;
     console.log(`Claude for Glasses relay listening on http://localhost:${port}  mode=${mode}`);
     if (!config.relayToken) console.log("  warning: RELAY_TOKEN is not set; anyone who can reach this port can use it.");

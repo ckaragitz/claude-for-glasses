@@ -8,7 +8,7 @@ final class BrandTests: XCTestCase {
     for said in ["make a work deck about Q3", "a Salesforce-themed deck", "slides for the sales force kickoff", "make a flyer for work", "turn this into a work one-pager"] {
       XCTAssertEqual(b.isWork(said), true, said)
     }
-    for said in ["a personal deck about Italy", "slides, not for work", "a flyer for fun"] { XCTAssertEqual(b.isWork(said), false, said) }
+    for said in ["a personal deck about Italy", "slides, not for work", "a deck, it's not a work deck", "a flyer for fun"] { XCTAssertEqual(b.isWork(said), false, said) }
     for said in ["turn these ideas into a slide deck", "a deck about how photosynthesis works", "a flyer for Saturday's planting day"] { XCTAssertNil(b.isWork(said), said) }
   }
 
@@ -34,7 +34,7 @@ final class BrandTests: XCTestCase {
 
   func testCompanyFilesOnlyGoWithWork() async throws {
     let saved = LockedBox<AgentSetup?>(nil)
-    let mine = AgentSetup(agentId: "agent_mine", environmentId: "env_mine", webAccess: true, model: ClaudeConfig(apiKey: "").model, studioId: "skill_plain")
+    let mine = AgentSetup(agentId: "agent_mine", environmentId: "env_mine", webAccess: true, model: ClaudeConfig(apiKey: "").workModel, studioId: "skill_plain")
     let e = AgentEngine(config: ClaudeConfig(apiKey: "sk-test", baseURL: try FakeAPI.url()), settings: AgentSettings(deleteWhenDismissed: false), setup: mine,
                         brand: BrandKit(.salesforce, template: Data("PK".utf8)), saveSetup: { saved.value = $0 })
     func lastAgent() async throws -> JSON {
