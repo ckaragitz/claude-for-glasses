@@ -197,9 +197,14 @@ struct MarkdownText: View {
             Circle().fill(Theme.accent).frame(width: 5, height: 5).offset(y: -3)
             inline(b)
           }
+        case .numbered(let n, let b):
+          HStack(alignment: .firstTextBaseline, spacing: 8) {
+            SwiftUI.Text("\(n).").font(.system(size: size, weight: .semibold)).foregroundStyle(Theme.accent).monospacedDigit()
+            inline(b)
+          }
         case .heading(let h):
           SwiftUI.Text(h).font(Theme.title(size + 3))
-        case .code(let code, let lang):
+        case .code(let code, let lang, _):
           VStack(alignment: .leading, spacing: 6) {
             if let lang {
               SwiftUI.Text(lang.uppercased()).font(.caption2.weight(.bold)).foregroundStyle(Theme.accent).tracking(1)

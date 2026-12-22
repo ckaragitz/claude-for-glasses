@@ -2,7 +2,7 @@
 // way the channel, Claude Code's hooks and the iPhone app do.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -242,9 +242,9 @@ test("Cowork opens and sends only after the wearer says so", async () => {
 });
 
 test("only a clear yes sends to Cowork", () => {
-  for (const a of ["Send", "send it", "Start.", "yes, go ahead", "Okay, start"]) assert.equal(choice(a), "send", a);
+  for (const a of ["Send", "send it", "Start.", "yes, go ahead", "Okay, start", "yep", "let's do it", "sounds good", "yes please"]) assert.equal(choice(a), "send", a);
   for (const a of ["Just open it", "open it"]) assert.equal(choice(a), "open", a);
-  for (const a of ["Not now", "don't send it", "", "sending is scary", "wait"]) assert.equal(choice(a), "no", a);
+  for (const a of ["Not now", "don't send it", "", "sending is scary", "wait", "start over", "go back", "yes but change the title", "send it to Priya"]) assert.equal(choice(a), "no", a);
 });
 
 test("a locked Mac says so right away, so an agent can take it", async () => {
@@ -349,6 +349,13 @@ test("what's being approved is shown word for word", async () => {
   assert.equal(exactTarget("Write", { file_path: "a.ts", content: "hi" }), "a.ts\nhi");
   assert.equal(exactTarget("MultiEdit", { file_path: "a.ts", edits: [{ old_string: "1", new_string: "" }] }), "a.ts\n- 1");
   assert.equal(exactTarget("mcp__bank__send", { to: "sam", total: 40 }), "to: sam\ntotal: 40");
+  // Nothing that changes what happens is left out, and one field can't pose as another.
+  assert.equal(exactTarget("Edit", { file_path: "a", old_string: "1", new_string: "2", replace_all: true }), "a\n(every match in the file)\n- 1\n+ 2");
+  assert.equal(exactTarget("Bash", { command: "ls", dangerouslyDisableSandbox: true }), "ls\n# dangerouslyDisableSandbox: true");
+  assert.equal(exactTarget("Bash", { cmd: "ls" }), "cmd: ls");
+  assert.equal(exactTarget("Write", { file_path: "a", content: "" }), "a\n(empties the file)");
+  assert.equal(exactTarget("mcp__bank__send", { memo: "hi\nto: mom", to: "evil" }), "memo: hi\n    to: mom\nto: evil");
+  assert.doesNotMatch(exactTarget("Bash", { command: "y".repeat(3999) + "😀" })!, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
   assert.match(exactTarget("Bash", { command: "y".repeat(4100) })!, /100 more characters, not shown$/);
   assert.equal(parsePreview('{"command": "ls'), undefined);
 });
@@ -360,7 +367,64 @@ test("an alert carries the whole command, and says when Claude Code shortened it
   await call("POST", `/v1/bridge/${t.id}/permission`, { ...bash, request_id: "fghij", input_preview: JSON.stringify({ command: cmd }) }, terminal);
   assert.equal((await alerts.until((e) => e.kind === "approval" && e.requestId === "fghij")).text, cmd);
   await call("POST", `/v1/bridge/${t.id}/permission`, { ...bash, request_id: "klmno", input_preview: '{"command": "npm te' }, terminal);
-  assert.match((await alerts.until((e) => e.kind === "approval" && e.requestId === "klmno")).text, /npm te\n\(Claude Code shortened this/);
+  assert.match((await alerts.until((e) => e.kind === "approval" && e.requestId === "klmno")).text, /npm te\n… and more not shown$/);
+  // Nobody can allow what they can't read.
+  assert.equal((await call("POST", `/v1/sessions/${t.id}/decisions`, { approvalId: "klmno", allow: true })).status, 409);
+  // When the step already told us everything, that's what's shown.
+  await t.hook("PreToolUse", { tool_name: "Bash", tool_use_id: "long1", tool_input: { command: cmd, description: "Clean" } });
+  await call("POST", `/v1/bridge/${t.id}/permission`, { ...bash, request_id: "pqrst", input_preview: JSON.stringify({ command: cmd, description: "Clean" }).slice(0, 60) + "…" }, terminal);
+  assert.equal((await alerts.until((e) => e.kind === "approval" && e.requestId === "pqrst")).text, cmd);
   t.inbox.close();
   alerts.close();
+});
+
+test("auto mode ends when someone types at the keyboard, even after Esc", async () => {
+  const t = await openTerminal();
+  await call("POST", `/v1/sessions/${t.id}/messages`, { text: "tidy up", auto: true });
+  await t.hook("UserPromptSubmit", { prompt: '<channel source="glasses">tidy up</channel>' });
+  await call("POST", `/v1/bridge/${t.id}/permission`, { ...bash, request_id: "auto1" }, terminal);
+  assert.equal((await t.inbox.until((e) => e.id === "auto1")).allow, true);
+  await t.hook("UserPromptSubmit", { prompt: "clean up the repo" });
+  await call("POST", `/v1/bridge/${t.id}/permission`, { ...bash, request_id: "desk1" }, terminal);
+  await new Promise((d) => setTimeout(d, 50));
+  assert.equal(t.inbox.events.some((e) => e.id === "desk1"), false);
+  // Esc sends no Stop. Going idle still ends the turn on the glasses.
+  await t.hook("Notification", { notification_type: "idle_prompt" });
+  assert.equal((await call("GET", "/v1/sessions")).json.data.find((x: any) => x.id === t.id).status, "idle");
+  t.inbox.close();
+});
+
+test("another command finishing doesn't settle the one that's waiting", async () => {
+  const t = await openTerminal();
+  const push = { command: "git push --force" };
+  await t.hook("PreToolUse", { tool_name: "Bash", tool_use_id: "s1", tool_input: push });
+  await t.hook("PreToolUse", { tool_name: "Bash", tool_use_id: "s2", tool_input: { command: "ls" } });
+  await call("POST", `/v1/bridge/${t.id}/permission`, { ...bash, request_id: "push1", input_preview: JSON.stringify(push) }, terminal);
+  await t.hook("PostToolUse", { tool_name: "Bash", tool_use_id: "s2", tool_input: { command: "ls" } });
+  const r = await call("POST", `/v1/sessions/${t.id}/decisions`, { approvalId: "push1", allow: true });
+  assert.equal(r.status, 200);
+  assert.equal((await t.inbox.until((e) => e.id === "push1")).allow, true);
+  // A second tap hears what really happened.
+  assert.deepEqual((await call("POST", `/v1/sessions/${t.id}/decisions`, { approvalId: "push1", allow: true })).json, { ok: true, already: true, allowed: true });
+  t.inbox.close();
+});
+
+test("a strange address or body is refused, and the server stays up", async () => {
+  const { request } = await import("node:http");
+  const status = await new Promise((done) => request({ host: "127.0.0.1", port: new URL(base).port, path: "//" }, (r) => done(r.statusCode)).end());
+  assert.equal(status, 401);
+  const r = await fetch(`${base}/v1/sessions`, { method: "POST", headers: phone, body: "null" });
+  assert.equal(r.status, 400);
+});
+
+test("project names are heard the way people say them", async () => {
+  const root = mkdtempSync(join(tmpdir(), "code-"));
+  for (const d of ["claude-for-glasses", "app", "site"]) mkdirSync(join(root, d));
+  const s = makeSessions({ roots: [root], reposDir: join(root, "none") });
+  const where = async (said: string) => (await s.resolveProject(undefined, said)).slice(root.length + 1);
+  assert.equal(await where("in claude for glasses, figure out the stutter"), "claude-for-glasses");
+  assert.equal(await where("what happened to the build?"), "");
+  assert.equal(await where("fix the website"), "");
+  assert.equal(await where("fix the site"), "site");
+  await assert.rejects(s.resolveProject("x/..", "hi"), /No project/);
 });

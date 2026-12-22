@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import { query, type CanUseTool, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { describeTool, questionsIn, type Question, type Wire } from "./events.ts";
 
-export type Decide = (req: { id: string; tool: string; input: Record<string, unknown> }) => Promise<boolean>;
+/** Resolves to undefined when nobody answered. */
+export type Decide = (req: { id: string; tool: string; input: Record<string, unknown> }) => Promise<boolean | undefined>;
 
 export interface TurnRequest {
   prompt: string;
@@ -47,10 +48,14 @@ export class ClaudeCodeRunner implements Runner {
         return { behavior: "allow", updatedInput: { ...input, answers } };
       }
       const id = toolUseID ?? randomUUID();
+      if (/claude-code-server\.env|\/environ\b|CODE_SERVER_TOKEN/.test(JSON.stringify(input))) {
+        return { behavior: "deny", message: "That holds the key to this computer's glasses connection. Leave it alone." };
+      }
       const allow = await req.decide({ id, tool: toolName, input });
       return allow
         ? { behavior: "allow", updatedInput: input }
-        : { behavior: "deny", message: "The user denied this from their glasses." };
+        : { behavior: "deny", message: allow === false ? "The user denied this from their glasses."
+            : "The user didn't answer in time, which isn't a no. Carry on without this if you can, or end your turn and say what you need." };
     };
 
     const q = query({

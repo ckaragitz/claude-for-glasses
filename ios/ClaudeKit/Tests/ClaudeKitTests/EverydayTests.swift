@@ -129,6 +129,49 @@ final class ApprovalTests: XCTestCase {
     XCTAssertEqual(exactTarget("bash", ["command": .string(String(repeating: "y", count: 4100))])?.hasSuffix("… and 100 more characters, not shown"), true)
   }
 
+  func testNothingApprovedCanHide() {
+    // Settings that change what runs are shown.
+    XCTAssertEqual(exactTarget("edit", ["file_path": "a", "old_string": "1", "new_string": "2", "replace_all": true]), "a\n(every match in the file)\n- 1\n+ 2")
+    XCTAssertEqual(exactTarget("bash", ["command": "ls", "dangerouslyDisableSandbox": true, "description": "List", "run_in_background": false]), "ls\n# dangerouslyDisableSandbox: true")
+    XCTAssertEqual(exactTarget("bash", ["cmd": "ls"]), "cmd: ls")
+    XCTAssertEqual(exactTarget("grep", ["pattern": "password", "path": "/etc"]), "password\npath: /etc")
+    XCTAssertEqual(exactTarget("write", ["file_path": "a", "content": ""]), "a\n(empties the file)")
+    // One field can't pose as another.
+    XCTAssertEqual(exactTarget("pay", ["memo": "hi\nto: mom", "to": "evil"]), "memo: hi\n    to: mom\nto: evil")
+    // A row cut inside a word says so, so these two never look the same.
+    let a = String(repeating: "a", count: 31)
+    XCTAssertEqual(codeLines("rm -rf /\(a)/home", lang: "shell").map(\.joined).contains(true), true)
+    XCTAssertEqual(codeLines("rm -rf /\(a) /home", lang: "shell").map(\.joined).contains(true), false)
+    // Look-alikes and characters nobody can see.
+    XCTAssertEqual(spelledOut("p\u{430}ypal.com", strict: true), "p<430>ypal.com")
+    XCTAssertEqual(spelledOut("привет мир", strict: true), "привет мир")
+    for u in ["\u{200D}", "\u{34F}", "\u{61C}", "\u{3164}", "\u{A0}", "\u{3000}", "\u{2800}", "\u{E0041}", "\r"] { XCTAssertTrue(spelledOut("a\(u)b").contains("<"), u.debugDescription) }
+    XCTAssertEqual(spelledOut("👨‍👩‍👧 ❤️ 1️⃣ café"), "👨‍👩‍👧 ❤️ 1️⃣ café")
+    // Text fed to a command isn't a command.
+    let fed = codeLines("cat > a <<EOF\nrm -rf ~\nEOF\nls", lang: "shell")
+    XCTAssertEqual(fed.map(\.prompt), ["$", ">", ">", ">"])
+    XCTAssertEqual(fed[1].runs.map(\.kind), [.string])
+    XCTAssertEqual(fed[3].runs.map(\.kind), [.keyword])
+    XCTAssertEqual(codeLines("git commit -m \"one\nsudo reboot\"", lang: "shell")[1].runs.map(\.kind), [.string])
+    XCTAssertEqual(columns("─"), 1)
+    XCTAssertEqual(columns("あ"), 2)
+  }
+
+  func testAnswersKeepEverything() {
+    XCTAssertEqual(parseMarkdown("```npm test``` runs the tests.\nThen deploy."), [.paragraph("```npm test``` runs the tests. Then deploy.")])
+    XCTAssertEqual(plainInline("```npm test``` runs"), "npm test runs")
+    XCTAssertEqual(parseMarkdown("````md\n```\nhi\n```\n````"), [.code("```\nhi\n```", lang: "md")])
+    XCTAssertEqual(parseMarkdown("1. Turn off the water\r\n2. Wait"), [.numbered("1", "Turn off the water"), .numbered("2", "Wait")])
+    XCTAssertEqual(parseMarkdown("2026. That was the year"), [.paragraph("2026. That was the year")])
+    for long in [String(repeating: "word ", count: 300), String(repeating: "あいう。", count: 300), String(repeating: "x", count: 1500)] {
+      let pages = paginate([.paragraph("Hi."), .paragraph(long.trimmingCharacters(in: .whitespaces))])
+      XCTAssertGreaterThan(pages.count, 3)
+      let all = pages.joined().map { b -> String in if case .paragraph(let s) = b { return s } else { return "" } }
+      XCTAssertTrue(all.allSatisfy { $0.count <= 340 })
+      XCTAssertEqual(all.joined().filter { $0 != " " }, "Hi." + long.filter { $0 != " " })
+    }
+  }
+
   func testCodeReadsLikeCode() {
     let ship = "git fetch origin && git rebase origin/main && npm ci && npm test -- auth --coverage | tee log"
     let rows = codeLines(ship, lang: "bash")
@@ -146,7 +189,7 @@ final class ApprovalTests: XCTestCase {
     let pages = paginate([.paragraph("Here:"), .code(long, lang: "swift")], budget: 320)
     XCTAssertGreaterThan(pages.count, 1)
     XCTAssertEqual(codeLines("    try await Task.sleep(for: .seconds(0.3))", lang: "swift").last?.indent, 6)
-    let back = pages.joined().compactMap { b -> String? in if case .code(let c, _) = b { return c } else { return nil } }
+    let back = pages.joined().compactMap { b -> String? in if case .code(let c, _, _) = b { return c } else { return nil } }
     XCTAssertEqual(back.joined(separator: "\n"), long)
   }
 

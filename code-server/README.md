@@ -50,6 +50,9 @@ Claude app is open, and relies on Claude choosing to use it. Without it, follow 
 
 ## Run it on your Mac
 
+You need [Node.js](https://nodejs.org) 22 or newer, this repo cloned, and [Tailscale](https://tailscale.com/download) installed and
+signed in on both the Mac and the iPhone.
+
 ```bash
 cd code-server && CODE_ROOTS=~/code ./deploy/mac/install.sh
 ```
@@ -61,6 +64,8 @@ from your phone privately, use [Tailscale](https://tailscale.com):
 ```bash
 tailscale serve --bg 8787
 ```
+
+If that says "command not found", you have the Mac app: use `/Applications/Tailscale.app/Contents/MacOS/Tailscale serve --bg 8787`.
 
 Then show the pairing code and point your iPhone's camera at it:
 
@@ -97,18 +102,16 @@ sudo -u claude claude
 That last command signs in to Claude Code as the `claude` user. Follow the
 prompts, then type `/exit`.
 
-Add the secrets the service reads. Use `sudo -u claude nano /etc/claude-code-server.env`:
-
-```
-CODE_SERVER_TOKEN=<openssl rand -hex 24>
-GITHUB_TOKEN=<fine-grained token with access to the repos you want>
-```
+The pairing token is made for you on first boot. To let it clone private repos, add
+`GITHUB_TOKEN=<fine-grained token>` with `sudo -u claude nano /etc/claude-code-server.env`, then:
 
 ```bash
 sudo systemctl restart claude-code-server && systemctl status claude-code-server
 ```
 
-Then show the pairing code and point your iPhone's camera at it:
+For pull requests, sign `gh` in as the same user: `sudo -u claude gh auth login`.
+
+Show the pairing code and point your iPhone's camera at it:
 
 ```bash
 sudo -u claude bash -c 'cd ~/claude-for-glasses/code-server && npm run pair'
@@ -121,9 +124,9 @@ sudo -u claude bash -c 'cd ~/claude-for-glasses/code-server && npm run pair'
 | `CODE_SERVER_TOKEN` | required | The pairing token the app sends. Use 24+ random bytes. |
 | `CODE_ROOTS` | `~/code` | Comma-separated folders whose sub-folders are your projects. |
 | `REPOS_DIR` | `~/glasses-repos` | Where `owner/repo` projects get cloned. |
-| `GITHUB_TOKEN` | none | Lets it clone private repos. Sent as a header, never written to `.git/config`. |
+| `GITHUB_TOKEN` | none | Lets it clone private repos. Sent as a header, never written to `.git/config`, and Claude Code doesn't get it. |
 | `CLAUDE_MODEL` | Claude Code's default | Model override. |
-| `APPROVAL_TIMEOUT_S` | `180` | Seconds to wait for Allow / Deny before denying. |
+| `APPROVAL_TIMEOUT_S` | `180` | Seconds to wait for Allow / Deny before it's skipped. Claude is told you didn't answer, not that you said no. |
 | `HOST`, `PORT` | `127.0.0.1`, `8787` | Where it listens. Keep it on localhost and expose it with Tailscale. |
 | `CODE_SERVER_MOCK` | off | `1` runs a scripted Claude Code for demos and tests. |
 

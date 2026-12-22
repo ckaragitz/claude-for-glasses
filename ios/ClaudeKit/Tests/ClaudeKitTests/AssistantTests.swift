@@ -20,7 +20,7 @@ final class VoiceRouterTests: XCTestCase {
     c.runUp = true
     XCTAssertEqual(VoiceRouter.route("Allow it.", c), .approve(true))
     XCTAssertEqual(VoiceRouter.route("no, don't", c), .approve(false))
-    XCTAssertEqual(VoiceRouter.route("allow me to explain", c), .followUp("allow me to explain"))
+    XCTAssertEqual(VoiceRouter.route("allow me to explain", c), .ask("allow me to explain"))
     c.assistantOn = true
     XCTAssertEqual(VoiceRouter.route("yes", c), .confirmByTap, "other people may be talking")
     XCTAssertEqual(VoiceRouter.route("yes"), .ask("yes"))

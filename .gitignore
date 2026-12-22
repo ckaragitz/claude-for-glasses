@@ -14,3 +14,4 @@ docs/simulation/native/frames/
 test-results/
 playwright-report/
 .vercel
+ios/Eval/results/

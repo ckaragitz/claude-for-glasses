@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { isMain } from "./main.ts";
 
 const run = promisify(execFile);
 
@@ -36,7 +37,7 @@ async function tailscaleURL(): Promise<string | undefined> {
   return undefined;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   const token = pairingToken();
   if (!token) {
     console.error("No pairing token yet. Set up the server first (deploy/mac/install.sh or deploy/gcp).");
@@ -45,6 +46,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const url = process.argv[2] ?? await tailscaleURL();
   if (!url?.startsWith("https://")) {
     console.error("Install Tailscale on this computer and your iPhone, sign in on both, then run this again.\nOr pass the server's https address: npm run pair -- https://my-server.example.com");
+    process.exit(1);
+  }
+  const up = await fetch(new URL("/v1/health", url), { signal: AbortSignal.timeout(8000) }).then((r) => r.ok, () => false);
+  if (!up) {
+    console.error(`Nothing answered at ${url}, so your iPhone couldn't connect either.\n1. Is the server running? See ~/Library/Logs/claude-code-server.log\n2. Share it with your phone: tailscale serve --bg 8787\n   (With the Mac app: /Applications/Tailscale.app/Contents/MacOS/Tailscale serve --bg 8787)`);
     process.exit(1);
   }
   const { default: qr } = await import("qrcode-terminal");

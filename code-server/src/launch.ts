@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "./main.ts";
 import { pairingToken } from "./pair.ts";
 import { bridgeKey } from "./secrets.ts";
 
@@ -26,11 +27,12 @@ export function claudeArgs(url: string, rest: string[]): string[] {
   const env = Object.fromEntries(["GLASSES_URL", "GLASSES_BRIDGE_KEY", "GLASSES_SESSION", "GLASSES_CWD"].map((k) => [k, `\${${k}}`]));
   const mcp = { mcpServers: { glasses: { command: join(here, "../node_modules/.bin/tsx"), args: [join(here, "channel.ts")], env } } };
   return [
+    // First, or the channels flag below would take a prompt as one of its values.
+    ...rest,
     "--settings", JSON.stringify(settings),
     "--mcp-config", JSON.stringify(mcp),
     // Custom channels are a research preview, and this is how Claude Code loads one of your own.
     "--dangerously-load-development-channels", "server:glasses",
-    ...rest,
   ];
 }
 
@@ -39,7 +41,7 @@ export function launchEnv(token: string, url: string): NodeJS.ProcessEnv {
   return { ...env, GLASSES_URL: url, GLASSES_BRIDGE_KEY: bridgeKey(token), GLASSES_SESSION: randomUUID(), GLASSES_CWD: process.cwd() };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   const token = pairingToken();
   if (!token) {
     console.error("Run code-server/deploy/mac/install.sh first, so this Mac is paired with your glasses.");

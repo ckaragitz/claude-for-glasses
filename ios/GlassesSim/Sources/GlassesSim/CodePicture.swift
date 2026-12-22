@@ -16,7 +16,8 @@ enum CodePicture {
         let safe = s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
         art += "<text x='\(Double(column) * step)' y='\(y)' fill='#\(String(CodeColors.hex(k), radix: 16))'>\(safe)</text>"
       }
-      if shell, !line.continued { put("$", 0, .comment) }
+      if shell, let p = line.prompt { put(p, 0, .comment) }
+      if line.joined { put("↪", (shell ? 2 : 0) + line.indent - 2, .comment) }
       var at = (shell ? 2 : 0) + line.indent
       for run in line.runs { for c in run.text { if c != " " { put(String(c), at, run.kind) }; at += columns(c) } }
     }

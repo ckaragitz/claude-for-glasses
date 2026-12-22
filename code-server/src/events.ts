@@ -56,7 +56,9 @@ export function parsePreview(preview: string): Record<string, unknown> | undefin
 type Input = Record<string, unknown>;
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 const base = (p?: string) => (p ? p.split("/").filter(Boolean).pop() : undefined);
-const clip = (s: string | undefined, n = 60) => (s && s.length > n ? s.slice(0, n - 1) + "…" : s);
+/** A cut can leave half an emoji, which isn't valid text. */
+const whole = (s: string) => s.replace(/[\uD800-\uDBFF]$/, "");
+const clip = (s: string | undefined, n = 60) => (s && s.length > n ? whole(s.slice(0, n - 1)) + "…" : s);
 
 /** How a Claude Code tool call reads on the glasses. */
 export function describeTool(name: string, input: Input): { icon: StepIcon; label: string; detail?: string } {
@@ -111,25 +113,30 @@ export function approvalAction(name: string): string {
 export function exactTarget(name: string, input: Input): string | undefined {
   const all = target(name, input);
   if (!all) return undefined;
-  return all.length > 4000 ? `${all.slice(0, 4000)}\n… and ${all.length - 4000} more characters, not shown` : all;
+  return all.length > 4000 ? `${whole(all.slice(0, 4000))}\n… and ${all.length - 4000} more characters, not shown` : all;
 }
 
 function target(name: string, input: Input): string | undefined {
-  const path = str(input.file_path);
+  const text = (v: unknown) => (str(v) ?? JSON.stringify(v) ?? "").replaceAll("\r\n", "\n");
+  // A value with several lines is set in, so none of them can pass for another field.
+  const say = (keys: string[], comment = false) => keys.map((k) => `${comment ? "# " : ""}${k}: ${text(input[k]).replaceAll("\n", comment ? "\n#   " : "\n    ")}`);
+  // The main thing, then every other setting that changes what happens.
+  const rest = (lines: string[], used: string[]) => [...lines, ...say(Object.keys(input)
+    .filter((k) => !used.includes(k) && !["description", "timeout"].includes(k) && ![undefined, null, false, ""].includes(input[k] as never)).sort(), name === "Bash")];
   // Every line marked, so it reads as a diff.
-  const side = (mark: string, v: unknown) => (str(v) ? str(v)!.split("\n").map((l) => `${mark} ${l}`) : []);
-  const change = (e: Input) => [...side("-", e.old_string), ...side("+", e.new_string)];
-  const lines = (parts: unknown[]) => parts.filter((p) => typeof p === "string" && p).join("\n");
-  switch (name) {
-    case "Bash": return str(input.command);
-    case "Read": return path;
-    case "WebFetch": return str(input.url);
-    case "Write": return lines([path, input.content]);
-    case "Edit": return lines([path, ...change(input)]);
-    case "MultiEdit": return lines([path, ...(Array.isArray(input.edits) ? (input.edits as Input[]).flatMap(change) : [])]);
-    // Any other tool: everything it was given, so nothing is approved unseen.
-    default: return Object.keys(input).sort().map((k) => `${k}: ${str(input[k]) ?? JSON.stringify(input[k])}`).join("\n");
-  }
+  const side = (mark: string, v: unknown) => (str(v) ? text(v).split("\n").map((l) => `${mark} ${l}`) : []);
+  const change = (e: Input) => [...(e.replace_all === true ? ["(every match in the file)"] : []), ...side("-", e.old_string), ...side("+", e.new_string)];
+  const main: Record<string, string> = {
+    Bash: "command", Read: "file_path", Write: "file_path", Edit: "file_path", MultiEdit: "file_path", WebFetch: "url", WebSearch: "query", Glob: "pattern", Grep: "pattern",
+  };
+  const key = main[name], it = key ? str(input[key]) : undefined;
+  // Any other tool, or an odd request: everything it was given, so nothing is approved unseen.
+  if (!key || !it) return say(Object.keys(input).sort()).join("\n");
+  const lines = name === "Write" ? rest([it, str(input.content) || "(empties the file)"], ["file_path", "content"])
+    : name === "Edit" ? rest([it, ...change(input)], ["file_path", "old_string", "new_string", "replace_all"])
+    : name === "MultiEdit" && Array.isArray(input.edits) ? rest([it, ...(input.edits as Input[]).flatMap(change)], ["file_path", "edits"])
+    : rest([it], [key]);
+  return lines.join("\n");
 }
 
 function domain(url?: string) {

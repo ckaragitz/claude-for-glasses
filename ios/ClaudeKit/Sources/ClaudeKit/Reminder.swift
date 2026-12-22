@@ -42,15 +42,31 @@ public struct Reminder: Codable, Sendable, Equatable, Identifiable {
       .replacingOccurrences(of: #"\.(?=\s|$)"#, with: " ", options: .regularExpression)
       .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
       .trimmingCharacters(in: .whitespaces))
-      .replacingOccurrences(of: #"^(please |can you |could you |would you )+"#, with: "", options: .regularExpression)
+      .replacingOccurrences(of: #"^(um |uh |okay |ok |so |hey |please |can you |could you |would you |i need you to |i want you to )+"#, with: "", options: .regularExpression)
 
-    if t.range(of: #"^((set|start) )?(a |an |my )?([\d.]+ (second|minute|hour)s?( and [\d.]+ (minute|second)s?)? )?timer\b"#, options: .regularExpression) != nil {
+    if t.range(of: #"^((set|start) )?(a |an |my |the |another )?([\d.]+ (second|minute|hour)s?( (and )?[\d.]+ (minute|second)s?)? )?timer\b|^(set|start) (a |an |my |the )\w+ timer\b"#, options: .regularExpression) != nil {
       guard let hit = duration(in: t) else { return ("", nil) }
       return ("", now.addingTimeInterval(hit.seconds))
     }
-    guard let r = t.range(of: #"^(remind me|set a reminder|reminder)\b"#, options: .regularExpression) else { return nil }
+    // "Remind me what Sam said" is a question.
+    guard let r = t.range(of: #"^(remind me|set a reminder|reminder|set an alarm|wake me up|wake me)\b(?! (what|who|how|when|where|why|which|of|whether|if)\b)"#, options: .regularExpression) else { return nil }
     var rest = String(t[r.upperBound...])
+    // Alarms are for mornings unless they say otherwise.
+    if t[r].contains("wake") || t[r].contains("alarm"), rest.range(of: #"[ap]m\b|noon|midnight|tonight|afternoon|evening|night|morning|^ in "#, options: .regularExpression) == nil { rest += " in the morning" }
+    // "At 5, no wait, 6" means 6.
+    let when = #"(\d{1,2}(:\d{2})?( ?[ap]m| minutes?| hours?)?|tomorrow|today|tonight|(mon|tues|wednes|thurs|fri|satur|sun)day)"#
+    rest = rest.replacingOccurrences(of: when + #" (no wait|wait no|wait|no|i mean|sorry|actually|make that)( no)? (at |in )?(?="# + when + ")", with: "", options: .regularExpression)
+    // "5 PM Pacific"
+    var calendar = calendar
+    let zones = ["pacific": "America/Los_Angeles", "mountain": "America/Denver", "central": "America/Chicago", "eastern": "America/New_York", "london": "Europe/London"]
+    for (word, id) in zones {
+      if let z = rest.range(of: "(?<=\\d|[ap]m|noon) \(word)( standard| daylight)?( time)?\\b", options: .regularExpression), let zone = TimeZone(identifier: id) {
+        rest.removeSubrange(z)
+        calendar.timeZone = zone
+      }
+    }
     var at: Date?
+    rest = rest.replacingOccurrences(of: #"^ for (?=\d|noon)"#, with: " at ", options: .regularExpression)
     if let hit = duration(in: rest, needing: "in ") {
       at = now.addingTimeInterval(hit.seconds)
       rest.removeSubrange(hit.range)
@@ -59,7 +75,7 @@ public struct Reminder: Codable, Sendable, Equatable, Identifiable {
       rest = hit.rest
     }
     rest = rest.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
-      .replacingOccurrences(of: #"^(to|that|about|for) "#, with: "", options: .regularExpression)
+      .replacingOccurrences(of: #"^(for )?(to|that|about|for) "#, with: "", options: .regularExpression)
       .replacingOccurrences(of: #" (to|at|on|please)$"#, with: "", options: .regularExpression)
     return (original(rest, in: said), at)
   }
@@ -68,7 +84,7 @@ public struct Reminder: Codable, Sendable, Equatable, Identifiable {
 
   private static func duration(in t: String, needing lead: String = "") -> (seconds: Double, range: Range<String.Index>)? {
     let unit = "(seconds?|minutes?|hours?|days?|weeks?)"
-    let pattern = "\\b\(lead)([\\d.]+) \(unit)( and ([\\d.]+) \(unit))?( and a half)?\\b"
+    let pattern = "\\b\(lead)([\\d.]+) \(unit)( (?:and )?([\\d.]+) \(unit))?( and a half)?\\b"
     guard let re = try? NSRegularExpression(pattern: pattern),
           let m = re.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)), let whole = Range(m.range, in: t) else { return nil }
     func part(_ i: Int) -> String? { Range(m.range(at: i), in: t).map { String(t[$0]) } }
@@ -91,9 +107,21 @@ public struct Reminder: Codable, Sendable, Equatable, Identifiable {
       return parts
     }
     let today = calendar.startOfDay(for: now)
+    // By the clock on the wall. Adding hours to midnight is an hour off on the days the clocks change.
+    func wall(_ hour: Int, _ minute: Int, _ day: Date) -> Date? {
+      let d = hour >= 24 ? calendar.date(byAdding: .day, value: 1, to: day) ?? day : day
+      return calendar.date(bySettingHour: hour % 24, minute: minute, second: 0, of: d)
+    }
     var day: Date?
     var part: String?
-    if let d = take(#"\b(on |this |next )?(tomorrow|today|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b"#) {
+    // "January 5th", "the 28th"
+    let months = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
+    let dated = take("\\b(?:on )?(\(months.joined(separator: "|"))) (?:the )?(\\d{1,2})(?:st|nd|rd|th)?\\b(?!:)") ?? take(#"\bon the()\s(\d{1,2})(?:st|nd|rd|th)\b"#)
+    if let dated, let n = Int(dated[2]) {
+      var want = DateComponents(day: n)
+      if let m = months.firstIndex(of: dated[1]) { want.month = m + 1 }
+      day = calendar.nextDate(after: today.addingTimeInterval(-1), matching: want, matchingPolicy: .strict)
+    } else if let d = take(#"(?<!\bthe )(?<!\ba )\b(on |by |this |next )?(tomorrow|today|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b"#) {
       switch d[2] {
       case "today": day = today
       case "tonight": day = today; part = "tonight"
@@ -104,7 +132,7 @@ public struct Reminder: Codable, Sendable, Equatable, Identifiable {
         day = calendar.date(byAdding: .day, value: ahead == 0 ? 7 : ahead, to: today)
       }
     }
-    if let p = take(#"\b(this |in the |at )?(morning|afternoon|evening|night)\b"#) { part = p[2] }
+    if let p = take(#"(?<!\bthe )(?<!good )\b(this |in the |at )?(morning|afternoon|evening|night)\b"#) { part = p[2] }
 
     var hour: Int?, minute = 0
     if let c = take(#"\b(at |by )?(noon|midday|midnight)\b"#) {
@@ -119,9 +147,14 @@ public struct Reminder: Codable, Sendable, Equatable, Identifiable {
       if c[4].isEmpty, part == nil, h >= 1, h <= 12 {
         if day == nil || day == today {
           let am = h % 12, options = [am, am + 12]
-          x = options.first { calendar.date(byAdding: DateComponents(hour: $0, minute: minute), to: today)! > now } ?? h
-          if day == nil, x == h, calendar.date(byAdding: DateComponents(hour: x, minute: minute), to: today)! <= now { x = h < 7 ? h + 12 : h }
+          x = options.first { wall($0, minute, today)! > now } ?? h
+          if x == h, wall(x, minute, today)! <= now { x = h < 7 ? h + 12 : h }
         } else if h < 7 { x = h + 12 }
+      }
+      // "At 1 tonight" is after midnight.
+      if c[4].isEmpty, h < 5, part == "night" || part == "tonight" {
+        x = h
+        day = calendar.date(byAdding: .day, value: 1, to: day ?? today)
       }
       hour = x
     } else if let part {
@@ -130,7 +163,7 @@ public struct Reminder: Codable, Sendable, Equatable, Identifiable {
 
     guard let hour else { return nil }
     let base = day ?? today
-    guard var at = calendar.date(byAdding: DateComponents(hour: hour, minute: minute), to: base) else { return nil }
+    guard var at = wall(hour, minute, base) else { return nil }
     if at <= now {
       guard day == nil || day == today, let later = calendar.date(byAdding: .day, value: 1, to: at) else { return nil }
       at = later
@@ -144,7 +177,25 @@ public struct Reminder: Codable, Sendable, Equatable, Identifiable {
                  "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19]
     let tens = ["twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "ninety": 90, "sixty": 60]
     let units = ["second", "minute", "hour", "day", "week", "timer", "am", "pm", "a.m", "p.m", "o'clock"]
-    var s = t.replacingOccurrences(of: #"\bhalf an hour\b"#, with: "30 minutes", options: .regularExpression)
+    var s = t
+    let hours = "one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve"
+    func hour(_ w: String) -> Int { Int(w) ?? small[w] ?? 12 }
+    // "Half past five", "quarter to six", "five oh five", "530"
+    for (pattern, make) in [
+      ("\\bhalf past (\\d{1,2}|\(hours))\\b", { "\(hour($0)):30" }),
+      ("\\b(?:a )?quarter past (\\d{1,2}|\(hours))\\b", { "\(hour($0)):15" }),
+      ("\\b(?:a )?quarter (?:to|of) (\\d{1,2}|\(hours))\\b", { "\((hour($0) + 10) % 12 + 1):45" }),
+    ] as [(String, (String) -> String)] {
+      while let re = try? NSRegularExpression(pattern: pattern), let m = re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)),
+            let whole = Range(m.range, in: s), let w = Range(m.range(at: 1), in: s) { s.replaceSubrange(whole, with: make(String(s[w]))) }
+    }
+    for (w, n) in small where n < 10 { s = s.replacingOccurrences(of: "\\b(at|by) (\\w+) (oh|o) \(w)\\b", with: "$1 $2 0\(n)", options: .regularExpression) }
+    s = s.replacingOccurrences(of: #"\b(at|by) (\d{1,2})([0-5]\d)\b"#, with: "$1 $2:$3", options: .regularExpression)
+      .replacingOccurrences(of: #"\b(around|about) (?=(\d|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|noon))"#, with: "at ", options: .regularExpression)
+      .replacingOccurrences(of: #"\ba couple( of)? (?=(minute|hour|day|week))"#, with: "2 ", options: .regularExpression)
+      .replacingOccurrences(of: #"\ba few (?=(minute|hour|day|week))"#, with: "3 ", options: .regularExpression)
+      .replacingOccurrences(of: #"\b(one|two|three|four|five|six) and a half (minute|hour|day|week)s?\b"#, with: "$1 $2s and a half", options: .regularExpression)
+      .replacingOccurrences(of: #"\bhalf an hour\b"#, with: "30 minutes", options: .regularExpression)
       .replacingOccurrences(of: #"\b(three quarters of an hour)\b"#, with: "45 minutes", options: .regularExpression)
       .replacingOccurrences(of: #"\b(a )?quarter of an hour\b"#, with: "15 minutes", options: .regularExpression)
       .replacingOccurrences(of: #"\b(an|a) (hour|minute|day|week|second)\b"#, with: "1 $2", options: .regularExpression)
@@ -153,7 +204,7 @@ public struct Reminder: Codable, Sendable, Equatable, Identifiable {
     var out: [String] = [], words = s.components(separatedBy: " ")[...]
     while let w = words.popFirst() {
       // Only numbers that are clearly a time or a length, so "call one of the twins" stays as it is.
-      let timely = out.last.map { ["at", "by", "in", "and", "for", "a"].contains($0) || Int($0) != nil } ?? true
+      let timely = out.last.map { ["at", "by", "in", "and", "for", "a", "wait", "mean", "no", "actually", "that", "sorry"].contains($0) || Int($0) != nil } ?? true
       if let ten = tens[w] {
         if let next = words.first, let one = small[next], one < 10 { words.removeFirst(); out.append(String(ten + one)) } else { out.append(String(ten)) }
       } else if let n = small[w], timely || units.contains(where: { words.first?.hasPrefix($0) == true }) {

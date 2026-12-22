@@ -8,6 +8,17 @@ ZONE="${ZONE:-us-west1-b}"
 NAME="${NAME:-claude-code}"
 here="$(cd "$(dirname "$0")" && pwd)"
 
+REGION="${ZONE%-*}"
+
+# The VM has no public address, so it needs a way out to install and to reach Claude. This costs a little each month.
+if ! gcloud compute routers describe claude-code-router --region "$REGION" --project "$PROJECT" >/dev/null 2>&1; then
+  gcloud compute routers create claude-code-router --network default --region "$REGION" --project "$PROJECT"
+fi
+if ! gcloud compute routers nats describe claude-code-nat --router claude-code-router --region "$REGION" --project "$PROJECT" >/dev/null 2>&1; then
+  gcloud compute routers nats create claude-code-nat --router claude-code-router --region "$REGION" --project "$PROJECT" \
+    --auto-allocate-nat-external-ips --nat-all-subnet-ip-ranges
+fi
+
 gcloud compute instances create "$NAME" \
   --project "$PROJECT" --zone "$ZONE" \
   --machine-type e2-standard-2 \

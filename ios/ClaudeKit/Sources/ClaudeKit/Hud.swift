@@ -164,7 +164,7 @@ public struct Feed: Sendable, Equatable {
       error = message
       retryable = again
       phase = .error
-      phaseLabel = "Error"
+      phaseLabel = "That didn't work"
     }
   }
 }
@@ -188,11 +188,10 @@ public func describeAgentTool(_ name: String, _ input: JSON) -> (icon: StepIcon,
   case "create_pull_request": return (.code, "Opening a pull request", short(str("title")))
   case "create_branch": return (.code, "Creating a branch", short(str("branch")))
   case "create_issue": return (.code, "Filing an issue", short(str("title")))
-  default: return (.sparkle, "Using \(name.replacingOccurrences(of: "_", with: " "))", nil)
+  default: return (.sparkle, "Using \(toolTitle(name))", nil)
   }
 }
 
-/// The exact command or target an approval is about, capped for the display.
 /// What an approval card asks, as an imperative ("Run a command").
 public func approvalAction(_ name: String) -> String {
   switch name {
@@ -203,25 +202,41 @@ public func approvalAction(_ name: String) -> String {
   case "glob", "grep": "Search your files"
   case "web_search": "Search the web"
   case "web_fetch": "Open a web page"
-  default: "Use \(name.replacingOccurrences(of: "_", with: " "))"
+  default: "Use \(toolTitle(name))"
   }
 }
 
+/// The exact command or target an approval is about, capped for the display.
 public func exactTarget(_ name: String, _ input: JSON) -> String? {
-  let path = input["file_path"]?.string ?? ""
-  let value: String? =
+  let fields = input.object ?? [:]
+  // A value with several lines is set in, so none of them can pass for another field.
+  func say(_ keys: [String], comment: Bool = false) -> [String] {
+    keys.map { "\(comment ? "# " : "")\($0): \((fields[$0]?.string ?? fields[$0]?.compact ?? "").replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\n", with: comment ? "\n#   " : "\n    "))" }
+  }
+  /// The main thing, then every other setting that changes what happens.
+  func rest(_ lines: [String], _ used: Set<String>) -> [String] {
+    let quiet: [JSON] = [.null, .bool(false), .string("")]
+    let more = fields.keys.filter { !used.contains($0) && !["description", "timeout"].contains($0) && !quiet.contains(fields[$0]!) }.sorted()
+    return lines + say(more, comment: name == "bash")
+  }
+  let main: [String: String] = ["bash": "command", "web_fetch": "url", "web_search": "query", "read": "file_path", "glob": "pattern", "grep": "pattern", "write": "file_path", "edit": "file_path"]
+  let lines: [String]
+  if let key = main[name], let it = fields[key]?.string, !it.isEmpty {
     switch name {
-    case "bash": input["command"]?.string
-    case "web_fetch": input["url"]?.string
-    case "web_search": input["query"]?.string
-    case "write": [path, input["content"]?.string ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
-    case "edit": ([path] + diffLines("-", input["old_string"]?.string) + diffLines("+", input["new_string"]?.string)).joined(separator: "\n")
-    case "read": path
-    case "glob", "grep": input["pattern"]?.string
-    // Any other tool: everything it was given, so nothing is approved unseen.
-    default: input.object.map { o in o.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value.string ?? $0.value.compact)" }.joined(separator: "\n") }
+    case "write":
+      let text = fields["content"]?.string ?? ""
+      lines = rest([it, text.isEmpty ? "(empties the file)" : text], ["file_path", "content"])
+    case "edit":
+      let all = fields["replace_all"] == .bool(true) ? ["(every match in the file)"] : []
+      lines = rest([it] + all + diffLines("-", fields["old_string"]?.string) + diffLines("+", fields["new_string"]?.string), ["file_path", "old_string", "new_string", "replace_all"])
+    default: lines = rest([it], [key])
     }
-  guard let value, !value.isEmpty else { return nil }
+  } else {
+    // Any other tool, or an odd request: everything it was given, so nothing is approved unseen.
+    lines = say(fields.keys.sorted())
+  }
+  let value = lines.joined(separator: "\n")
+  guard !value.isEmpty else { return nil }
   // Far more than anyone reads on glasses, and it says how much is left out.
   return value.count > 4000 ? "\(value.prefix(4000))\n… and \(value.count - 4000) more characters, not shown" : value
 }
@@ -229,7 +244,12 @@ public func exactTarget(_ name: String, _ input: JSON) -> String? {
 /// Every line of one side of an edit, marked, so a changed file reads as a diff.
 private func diffLines(_ mark: String, _ s: String?) -> [String] {
   guard let s, !s.isEmpty else { return [] }
-  return s.components(separatedBy: "\n").map { "\(mark) \($0)" }
+  return s.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n").map { "\(mark) \($0)" }
+}
+
+/// "mcp__google_calendar__create_event" → "google calendar: create event".
+public func toolTitle(_ name: String) -> String {
+  (name.hasPrefix("mcp__") ? String(name.dropFirst(5)) : name).replacingOccurrences(of: "__", with: ": ").replacingOccurrences(of: "_", with: " ")
 }
 
 public func domainOf(_ url: String?) -> String? {

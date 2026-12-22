@@ -151,9 +151,14 @@ enum GlassesScreens {
           Text("•", style: .body, color: .secondary)
           Text(plainInline(t), style: bodyStyle).flexShrink(1)
         })
+      case .numbered(let n, let t):
+        out.append(FlexBox(direction: .row, spacing: 8) {
+          Text("\(n).", style: .body, color: .secondary)
+          Text(plainInline(t), style: bodyStyle).flexShrink(1)
+        })
       case .heading(let t):
         out.append(Text(plainInline(t), style: .heading))
-      case .code(let code, let lang):
+      case .code(let code, let lang, _):
         let fit: CodeFit = large ? .large : .regular
         out.append(codeCard(codeLines(code, lang: lang, columns: fit.columns), label: isShell(lang) ? "Terminal" : lang?.capitalized, shell: isShell(lang), fit: fit))
       }

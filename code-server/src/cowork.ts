@@ -10,6 +10,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { isMain } from "./main.ts";
 
 const run = promisify(execFile);
 const CLAUDE = "com.anthropic.claudefordesktop";
@@ -38,10 +39,10 @@ export function coworkLink(message: string, footer = ""): { url: string; cut: bo
 /** "Send", "send it", "start", "yes, go ahead"… Anything unclear isn't a yes. */
 export function choice(answer: string): "send" | "open" | "no" {
   const t = answer.toLowerCase().replace(/[^a-z' ]/g, " ").replace(/\s+/g, " ").trim();
-  if (/\b(no|not|don't|dont|cancel|never|stop|wait|hold)\b/.test(t)) return "no";
-  if (/\b(just|only) open\b|^open( it)?$/.test(t)) return "open";
-  if (/^(yes |yeah |ok |okay |please )*(send|start|go|begin|submit|do it|yes|yeah|ok|okay|sure)\b/.test(t)) return "send";
-  return "no";
+  if (/\b(just|only) open\b|^(please )?open( it)?( please)?$/.test(t)) return "open";
+  if (/\b(no|not|don't|dont|cancel|never|stop|wait|hold|but|back|over|change|first|instead|unless)\b/.test(t)) return "no";
+  const yes = "yes|yeah|yep|yup|sure|ok|okay|please|absolutely|definitely|perfect|great|sounds good|looks good|go for it|go ahead|let's do it|lets do it|let's go|do it|send|send it|start|start it|go|begin|submit|submit it|now|right now|to cowork|thanks|claude";
+  return new RegExp(`^(${yes})( (${yes}))*$`).test(t) ? "send" : "no";
 }
 
 const PRESS = `
@@ -115,7 +116,7 @@ export function link(file = CONFIG) {
   renameSync(`${file}.new`, file);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   if (process.platform !== "darwin") { console.error("Run this on the Mac with the Claude app."); process.exit(1); }
   link();
   console.log("Added the glasses connector to the Claude app. Quit Claude and open it again to load it.");

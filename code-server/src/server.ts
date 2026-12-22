@@ -9,6 +9,7 @@ import { ClaudeCodeRunner } from "./runner.ts";
 import { MockRunner } from "./mock.ts";
 import { ClaudeCloud } from "./cloud.ts";
 import { ClaudeDesktop } from "./cowork.ts";
+import { isMain } from "./main.ts";
 import { idleSeconds } from "./presence.ts";
 import { bridgeKey } from "./secrets.ts";
 import { HttpError, Sessions, type Config, type SessionSummary } from "./sessions.ts";
@@ -20,9 +21,11 @@ if (token.length < 16 && !mock) {
   console.error("Set CODE_SERVER_TOKEN to a long random string (openssl rand -hex 24). The app pairs with it.");
   process.exit(1);
 }
-// Claude Code inherits this process's environment. Without this it could read the
-// pairing token there and approve its own steps.
+// Claude Code inherits this process's environment, and has no business with either of these. It runs as
+// the same user, so this keeps it from stumbling on them; it isn't a wall. runner.ts also refuses steps that go looking.
+const githubToken = env.GITHUB_TOKEN;
 delete env.CODE_SERVER_TOKEN;
+delete env.GITHUB_TOKEN;
 const expand = (p: string) => p.replace(/^~(?=$|\/)/, homedir());
 const roots = (env.CODE_ROOTS ?? (mock ? "" : "~/code")).split(",").map((s) => s.trim()).filter(Boolean).map(expand);
 
@@ -35,7 +38,7 @@ export function makeSessions(extra: Partial<Config> = {}) {
   return new Sessions(mock ? new MockRunner(Number(env.MOCK_SPEED ?? 1)) : new ClaudeCodeRunner(env.CLAUDE_MODEL ? { model: env.CLAUDE_MODEL } : {}), {
     roots: mock && roots.length === 0 ? ["/tmp"] : roots,
     reposDir: expand(env.REPOS_DIR ?? join(homedir(), "glasses-repos")),
-    ...(env.GITHUB_TOKEN ? { githubToken: env.GITHUB_TOKEN } : {}),
+    ...(githubToken ? { githubToken } : {}),
     approvalTimeoutMs: Number(env.APPROVAL_TIMEOUT_S ?? 180) * 1000,
     awayAfterS: Number(env.AWAY_AFTER_S ?? 45),
     ...(mock ? {
@@ -53,13 +56,18 @@ function authorized(req: IncomingMessage, secret = token) {
 }
 
 async function body(req: IncomingMessage, limit = 64_000): Promise<Record<string, unknown>> {
-  let raw = "";
-  for await (const chunk of req) {
-    raw += chunk;
-    if (raw.length > limit) throw new HttpError(413, "Too large");
+  // Decoded in one go: a chunk can end in the middle of a letter.
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req as AsyncIterable<Buffer>) {
+    chunks.push(chunk);
+    if ((size += chunk.length) > limit) throw new HttpError(413, "Too large");
   }
-  if (!raw) return {};
-  try { return JSON.parse(raw) as Record<string, unknown>; } catch { throw new HttpError(400, "Bad JSON"); }
+  if (!size) return {};
+  let v: unknown;
+  try { v = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { throw new HttpError(400, "Bad JSON"); }
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new HttpError(400, "Expected a JSON object");
+  return v as Record<string, unknown>;
 }
 
 /** Starts a server-sent event stream and returns how to write to it. */
@@ -72,7 +80,7 @@ function events(req: IncomingMessage, res: ServerResponse, onClose: () => void) 
 }
 
 function send(res: ServerResponse, status: number, data: unknown) {
-  res.writeHead(status, { "content-type": "application/json" });
+  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
   res.end(JSON.stringify(data));
 }
 
@@ -116,10 +124,22 @@ async function bridge(sessions: Sessions, req: IncomingMessage, res: ServerRespo
 }
 
 export function makeServer(sessions = makeSessions()) {
+  // A phone that lost the reply asks again with the same id, and gets the session it already started.
+  const starts = new Map<string, Promise<SessionSummary>>();
+  const once = (key: string | undefined, start: () => Promise<SessionSummary>) => {
+    if (!key) return start();
+    const known = starts.get(key);
+    if (known) return known;
+    const p = start();
+    starts.set(key, p);
+    p.catch(() => starts.delete(key));
+    setTimeout(() => starts.delete(key), 15 * 60_000).unref();
+    return p;
+  };
   return createServer(async (req, res) => {
-    const url = new URL(req.url ?? "/", "http://x");
-    const parts = url.pathname.split("/").filter(Boolean); // v1, sessions, :id, action
     try {
+      const url = new URL("http://x" + (req.url ?? "/")); // in here, because a strange address throws
+      const parts = url.pathname.split("/").filter(Boolean); // v1, sessions, :id, action
       if (url.pathname === "/v1/health") return send(res, 200, { ok: true, mock });
       if (parts[0] === "v1" && parts[1] === "bridge") return await bridge(sessions, req, res, parts.slice(2));
       if (!authorized(req)) return send(res, 401, { error: "Pair the app with this server's token" });
@@ -141,9 +161,10 @@ export function makeServer(sessions = makeSessions()) {
         const b = await body(req);
         const prompt = str(b.prompt);
         if (!prompt) throw new HttpError(400, "Say what to do");
-        if (b.where === "cloud") return send(res, 201, await sessions.createInCloud(prompt, str(b.project)));
-        if (b.where === "cowork") return send(res, 201, await sessions.createInCowork(prompt));
-        return send(res, 201, await sessions.create(prompt, str(b.project), b.auto === true));
+        return send(res, 201, await once(str(b.request), () =>
+          b.where === "cloud" ? sessions.createInCloud(prompt, str(b.project))
+            : b.where === "cowork" ? sessions.createInCowork(prompt)
+            : sessions.create(prompt, str(b.project), b.auto === true)));
       }
       if (!id) throw new HttpError(405, "Method not allowed");
 
@@ -158,8 +179,7 @@ export function makeServer(sessions = makeSessions()) {
         const b = await body(req);
         const approvalId = str(b.approvalId);
         if (!approvalId) throw new HttpError(400, "Missing approvalId");
-        sessions.decide(id, approvalId, b.allow === true);
-        return send(res, 200, { ok: true });
+        return send(res, 200, { ok: true, ...sessions.decide(id, approvalId, b.allow === true) });
       }
       if (action === "answers" && req.method === "POST") {
         const b = await body(req);
@@ -190,12 +210,17 @@ export function makeServer(sessions = makeSessions()) {
   });
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (isMain(import.meta.url)) {
   const port = Number(env.PORT ?? 8787);
   const host = env.HOST ?? "127.0.0.1";
   // For test harnesses: stop when the parent closes our stdin.
   if (env.EXIT_WITH_PARENT === "1") process.stdin.on("end", () => process.exit(0)).resume();
-  makeServer().listen(port, host, () => {
+  const server = makeServer();
+  server.on("error", (e: NodeJS.ErrnoException) => {
+    console.error(e.code === "EADDRINUSE" ? `Port ${port} is already in use. The server may already be running.` : e.message);
+    process.exit(1);
+  });
+  server.listen(port, host, () => {
     console.log(`Claude Code server on http://${host}:${port}${mock ? " (demo mode)" : ""}`);
     if (host === "127.0.0.1") console.log("Expose it to your phone privately, e.g. `tailscale serve --bg " + port + "`.");
   });

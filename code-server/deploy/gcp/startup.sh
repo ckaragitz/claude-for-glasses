@@ -18,8 +18,10 @@ if [ ! -d /home/claude/claude-for-glasses ]; then
 fi
 sudo -u claude bash -c 'cd ~/claude-for-glasses/code-server && npm install --omit=dev --no-audit --no-fund && mkdir -p ~/code'
 
-# Secrets live here, readable only by the service user. Created empty; fill it in over SSH.
+# Secrets live here, readable only by the service user. The pairing token is made here, once.
 touch /etc/claude-code-server.env
+chmod 600 /etc/claude-code-server.env
+grep -q '^CODE_SERVER_TOKEN=' /etc/claude-code-server.env || printf 'CODE_SERVER_TOKEN=%s\n' "$(openssl rand -hex 24)" >> /etc/claude-code-server.env
 chown claude:claude /etc/claude-code-server.env
 chmod 600 /etc/claude-code-server.env
 
@@ -34,7 +36,7 @@ User=claude
 WorkingDirectory=/home/claude/claude-for-glasses/code-server
 EnvironmentFile=/etc/claude-code-server.env
 Environment=HOST=127.0.0.1 PORT=8787 CODE_ROOTS=/home/claude/code REPOS_DIR=/home/claude/code
-ExecStart=/usr/bin/npx tsx src/server.ts
+ExecStart=/usr/bin/node --import tsx src/server.ts
 Restart=on-failure
 RestartSec=5
 
@@ -43,5 +45,4 @@ WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload
 systemctl enable claude-code-server
-# Starts once the env file has a token; until then it exits and systemd retries.
 systemctl restart claude-code-server || true

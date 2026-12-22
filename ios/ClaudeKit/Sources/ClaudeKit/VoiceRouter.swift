@@ -92,9 +92,18 @@ public enum VoiceRouter {
   public static func addressed(_ text: String) -> String? {
     let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
     // "cloud" is a real word, so it only counts with a greeting or a pause after it.
-    let pattern = #"^(?:(?:hey|hi|ok|okay|yo)[,.!]?\s+(?:claude|claud|clawed|clod|cloud)|claude|claud|cloud(?=[,.!?]))(?=$|[\s,.!?:])[\s,.!?:]*"#
+    let pattern = #"^(?:(?:um|uh|so|oh|well|excuse me)[,.]?\s+)?(?:(?:hey|hi|hello)[,.!]?\s+(?:claude|claud|clawed|clod|cloud)|(?:ok|okay|yo)[,.!]?\s+(?:claude|claud|clawed|clod|cloud(?=$|[,.!?]))|claude|claud|(?:clod|clawed)(?=$|[,.!?])|cloud(?=[,.!?]))(?=$|[\s,.!?:])[\s,.!?:]*"#
     guard let r = t.range(of: pattern, options: [.regularExpression, .caseInsensitive]) else { return nil }
-    return String(t[r.upperBound...])
+    let rest = String(t[r.upperBound...])
+    // About Claude (or someone called Claude), not to Claude.
+    let about = #"^(and i|said|says|told|thinks|wants|was|has|had|monet|is (a|an|coming|going|done|not|in|on|at|really|great|good)|code is)\b"#
+    return rest.range(of: about, options: [.regularExpression, .caseInsensitive]) == nil ? rest : nil
+  }
+
+  /// They've started something and are thinking about the rest, so give them longer.
+  public static func unfinished(_ said: String) -> Bool {
+    plain(said).range(of: #"(^| )(to|that|for|at|in|on|by|the|a|an|and|or|my|of|with|about|remind me|remember|set a timer|um|uh)$"#, options: .regularExpression) != nil
+      || said.lowercased().range(of: #"\b(um|uh)[.,]*$"#, options: .regularExpression) != nil
   }
 
   public static func route(_ said: String, _ ctx: VoiceContext = VoiceContext(), now: Date = Date()) -> VoiceCommand {
@@ -103,16 +112,24 @@ public enum VoiceRouter {
 
     // Approvals match whole phrases only: "allow me to explain" must never approve anything.
     if ctx.approvalUp || ctx.approvalChanged {
-      let yes = ["allow", "allow it", "approve", "approve it", "approved", "yes", "yes allow it", "yes do it", "do it", "go ahead", "yes go ahead"]
-      let no = ["deny", "deny it", "no", "don't", "dont", "don't do it", "no don't", "reject", "reject it", "not now"]
-      if yes.contains(t) {
-        if ctx.assistantOn || ctx.approvalChanged { return .confirmByTap }
-        return ctx.approvalUnread ? .readFirst : .approve(true)
+      // Judged on what was really said: "can we allow it?" is a question, though `t` has lost its "can we".
+      let said = plain(text)
+      let asking = text.hasSuffix("?") || said.range(of: #"^(can|could|would|should|do(?! not| it)|does|is|are|will|may|what|why|how|who|if)\b"#, options: .regularExpression) != nil
+      if !asking {
+        let yes = #"^(yes|yeah|yep)( please)?$|^(yes |yeah |yep |okay |ok |sure )?(please )?(allow|approve)( it| this| that)?( please)?$|^approved$|^(yes |yeah |okay |ok )?(do it|go ahead)( please)?$"#
+        let no = #"^(no|nope|deny|reject|don't|dont|do not|not now|not yet|never|wait|hold on)( |$)"#
+        if said.range(of: yes, options: .regularExpression) != nil {
+          if ctx.assistantOn || ctx.approvalChanged { return .confirmByTap }
+          return ctx.approvalUnread ? .readFirst : .approve(true)
+        }
+        if said.range(of: no, options: .regularExpression) != nil { return ctx.approvalChanged ? .confirmByTap : .approve(false) }
+        if ["ok", "okay", "sure", "fine", "that's fine", "sounds good", "alright"].contains(said) { return .confirmByTap }
       }
-      if no.contains(t) { return ctx.approvalChanged ? .confirmByTap : .approve(false) }
     }
 
-    if ctx.checkingIn, ["yes", "yeah", "yep", "keep going", "yes keep going", "still going", "carry on", "keep listening", "i'm still here"].contains(t) { return .keepGoing }
+    if ctx.checkingIn, ["yes", "yeah", "yep", "keep going", "yes keep going", "still going", "carry on", "keep listening", "i'm still here", "still here", "yes i am", "yes please", "sure", "continue", "go on"].contains(t) { return .keepGoing }
+    if ctx.checkingIn, ["no", "nope", "no thanks", "no thank you", "no we're done", "no i'm done"].contains(t) { return .wrapUp(nil) }
+    if let options = ctx.options, let exact = options.first(where: { normalize($0) == t }) { return .answer(exact) }
     if ["help", "what can i say", "what can i ask", "what can you do", "what can i ask you", "what do i say", "how does this work"].contains(t), !(ctx.assistantOn && t == "what do i say") { return .help }
     if ["show that again", "show me that again", "say that again", "repeat that", "what did you say", "what was that", "last answer", "show the last answer",
         "show me the last answer", "what was the answer", "bring that back"].contains(t) { return .showLast }
@@ -120,22 +137,23 @@ public enum VoiceRouter {
       return .textSize(bigger: !t[m].contains("smaller"))
     }
 
-    if ["stop", "stop it", "cancel", "never mind", "nevermind", "forget it", "stop talking"].contains(t) { return .stop }
+    if ["stop", "stop it", "cancel", "never mind", "nevermind", "forget it", "forget about it", "never mind that", "stop talking", "stop that", "stop working", "stop doing that", "no stop", "never mind stop", "cancel that", "hold on", "pause", "that's enough", "be quiet", "quiet"].contains(t) { return .stop }
     if ["home", "go home", "go back home", "close"].contains(t) { return .home }
     if ["next", "more", "next page", "keep going"].contains(t) { return .next }
     if ["back", "previous", "go back", "previous page"].contains(t) { return .back }
     if ["agents", "show agents", "show my agents"].contains(t) { return .showAgents }
     if ctx.codeReady, ["code", "code mode", "show code", "open code"].contains(t) { return .showCode }
 
-    if let options = ctx.options { return .answer(match(text, options)) }
-
     // Reminders and timers
-    if ["cancel the timer", "cancel my timer", "stop the timer", "cancel the reminder", "cancel my reminder", "cancel that reminder", "turn off the timer"].contains(t) { return .cancelReminder }
+    if t.range(of: #"^(cancel|stop|turn off|clear) (the |my |that |this )?(\S+ ){0,3}(timer|reminder|alarm)$"#, options: .regularExpression) != nil { return .cancelReminder }
     if let r = Reminder.parse(text, now: now) { return .remind(r.text, at: r.at) }
+
+    if let options = ctx.options { return isNewQuestion(t) ? .ask(text) : .answer(match(text, options)) }
 
     // Assistant
     if ctx.assistantOn {
-      if let r = after(t, ["wrap up", "wrap it up", "wrap this up", "we're done", "we're done here", "that's a wrap", "stop listening", "stop taking notes", "end assistant"]) {
+      if let r = after(t, ["wrap up", "wrap it up", "wrap this up", "we're done", "we're done here", "that's a wrap", "stop listening", "stop taking notes", "stop recording", "end assistant"]),
+         r.isEmpty || r.range(of: #"^(and|then|as|into|now|here|for me)\b"#, options: .regularExpression) != nil {
         return .wrapUp(handoff(in: r))
       }
       if t.hasPrefix("send this to") || t.hasPrefix("send it to") || t.hasPrefix("put this in") || t.hasPrefix("put it in") || t.hasPrefix("turn this into") {
@@ -148,23 +166,36 @@ public enum VoiceRouter {
     }
     if let r = after(t, ["start assistant", "assistant mode", "assistant", "take notes", "start taking notes", "listen in", "listen to this meeting",
                          "record this meeting", "help me with this meeting", "sit in on this", "work with me", "let's think", "let's work", "i'm working"]) {
+      // "I'm working late" and "assistant coach" aren't asking it to listen in.
+      if let about = Optional(r), about.isEmpty || !["assistant", "i'm working", "let's work", "let's think", "work with me"].contains(where: { t.hasPrefix($0 + " ") })
+          || about.range(of: "^(on|through|about|with|mode)\\b", options: .regularExpression) != nil {
       let about = strip(r, ["on ", "through ", "about ", "in ", "for "])
       return .assistant(about: about.isEmpty ? nil : original(about, in: text))
+      }
     }
 
     // Memory and the to-do list
-    if let r = after(t, ["remember that", "remember", "make a note that", "note that", "keep in mind that", "keep in mind"]), !r.isEmpty, !r.hasPrefix("when ") {
+    if let r = after(t, ["remember to"]), !r.isEmpty {
+      if let timed = Reminder.parse("remind me to " + original(r, in: text), now: now), timed.at != nil { return .remind(timed.text, at: timed.at) }
+      return .todo(original(r, in: text))
+    }
+    let asks = text.contains("?") || t.range(of: #" (what|who|when|where|which|how) (was|is|did|directed|should|do|can)\b| can you | tell me "#, options: .regularExpression) != nil
+    if let r = after(t, ["remember that", "remember", "make a note that", "note that", "keep in mind that", "keep in mind"]), !r.isEmpty, !asks, !["me", "what", "down"].contains(r), !r.hasPrefix("when ") {
       return .remember(original(r, in: text).trimmingCharacters(in: CharacterSet(charactersIn: ". ")))
     }
-    if let r = after(t, ["don't let me forget to", "don't forget to", "add to my list", "add to my to do list", "put on my list"]), !r.isEmpty { return .todo(original(strip(r, ["to "]), in: text)) }
+    if let r = after(t, ["don't let me forget to", "don't let me forget", "don't forget to", "add to my list", "add to my to do list", "put on my list"]), !r.isEmpty { return .todo(original(strip(r, ["to "]), in: text)) }
     let list = #" (to|on|onto) (my|the) (list|to[- ]?do list|to[- ]?dos?)$"#
     if let verb = after(t, ["add", "put"]), let end = verb.range(of: list, options: .regularExpression), end.lowerBound > verb.startIndex {
       return .todo(theirWords(String(verb[..<end.lowerBound]), in: text))
     }
     if ["undo that", "put that back", "undo"].contains(t) { return .undo }
-    if ["forget that", "don't remember that"].contains(t) { return .forget("") }
-    if let r = after(t, ["forget about", "forget that", "forget"]), !r.isEmpty { return .forget(original(r, in: text)) }
-    if let m = t.range(of: #"^(mark|check off|cross off|i finished|i've finished|i'm done with|done with) (off )?(.+?)( as done| done| off| off my list)?$"#, options: .regularExpression) {
+    if ["forget that", "don't remember that", "forget the last thing", "forget the last thing i said", "forget what i said"].contains(t) { return .forget("") }
+    if let r = after(t, ["forget about", "forget that", "forget"]), !r.isEmpty, !asks { return .forget(original(r, in: text)) }
+    if let m = t.range(of: #"^(cross|check|take|tick) (.+) off( my list| the list)?$"#, options: .regularExpression) {
+      let r = t[m].replacingOccurrences(of: #"^\w+ | off( my list| the list)?$"#, with: "", options: .regularExpression)
+      return .finished(theirWords(r, in: text))
+    }
+    if !asks, let m = t.range(of: #"^(mark|check off|cross off|i finished|i've finished|i'm done with|done with) (off )?(.+?)( as done| done| off| off my list)?$"#, options: .regularExpression) {
       let r = t[m].replacingOccurrences(of: #"^(mark|check off|cross off|i finished|i've finished|i'm done with|done with) (off )?"#, with: "", options: .regularExpression)
         .replacingOccurrences(of: #"( as done| done| off| off my list)$"#, with: "", options: .regularExpression)
       if !t.hasPrefix("mark") || t.hasSuffix("done") { return .finished(theirWords(r, in: text)) }
@@ -202,11 +233,11 @@ public enum VoiceRouter {
     let time = "(week|weekend|month|year|morning|afternoon|evening|season|quarter|time)"
     if ctx.lookOn {
       if bare { return .look(nil) }
-      if t.range(of: "^(what|who|which|where)('s| is| are| was)? (this|that|these|those|i looking|am i looking)\\b(?! \(time))", options: .regularExpression) != nil
+      if t.range(of: "^(what|who|which|where)('s| is| are| was)? (this|that|these|those|i looking|am i looking)\\b(?! (\(time)|(thing |stuff )?(i hear|called)|\\w+ (\\w+ mentioned|from|with|who|that)))|^what (does|do) (this|these)( \\w+){0,2} (say|mean|do)\\b|^(what kind of|what type of|how much|how old|is|are)( \\w+){0,3} (this|these)\\b(?! (\(time)|true|right|correct|idea|a good idea|because))", options: .regularExpression) != nil
           || t.hasPrefix("read this") || t.hasPrefix("translate this") {
         return .look(text)
       }
-    } else if bare || !ctx.runUp && !ctx.assistantOn && t.range(of: "^((what|who)('s| is| are) (this|these)\\b(?! \(time))|what am i looking at|(read|translate) this\\b)", options: .regularExpression) != nil {
+    } else if bare || !ctx.runUp && !ctx.assistantOn && t.range(of: "^((what|who)('s| is| are) (this|these)\\b(?! (\(time)|(thing )?(i hear|called)))|what am i looking at|(read|translate) this\\b)", options: .regularExpression) != nil {
       return .lookIsOff
     }
 
@@ -225,6 +256,8 @@ public enum VoiceRouter {
       if !ctx.runUp, looksLikeCode(c) { return .code(spoken, cloud: false) }
     }
 
+    // A message can't reach a job that's waiting for a yes or no, and sending one would take the card away.
+    if ctx.approvalUp || ctx.approvalChanged { return .ask(text) }
     if ctx.runUp { return ctx.runDone && isNewQuestion(t) ? .ask(text) : .followUp(text) }
     if ctx.onAgents { return .agent(task: text, name: nil) }
     return .ask(text)
@@ -239,11 +272,20 @@ public enum VoiceRouter {
 
   // MARK: Pieces
 
+  /// Lowercase words, without politeness or throat-clearing taken off, except "um".
+  static func plain(_ s: String) -> String {
+    s.lowercased().replacingOccurrences(of: "’", with: "'").replacingOccurrences(of: #"[^a-z0-9' ]"#, with: " ", options: .regularExpression)
+      .replacingOccurrences(of: #"\b(um|uh|er|hmm)\b"#, with: " ", options: .regularExpression)
+      .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+  }
+
   static func normalize(_ s: String) -> String {
     s.lowercased().replacingOccurrences(of: "’", with: "'")
       .replacingOccurrences(of: #"[.,!?;:“”"]"#, with: " ", options: .regularExpression)
       .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
       .trimmingCharacters(in: .whitespaces)
+      .replacingOccurrences(of: #"^((um|uh|er|okay|ok|so|well|oh|hey|actually) )+"#, with: "", options: .regularExpression)
+      .replacingOccurrences(of: #"^(i want you to|i need you to) "#, with: "", options: .regularExpression)
       .replacingOccurrences(of: #"^(please|can you|could you|can we|would you)( please)? "#, with: "", options: .regularExpression)
       .replacingOccurrences(of: #" please$"#, with: "", options: .regularExpression)
   }
@@ -302,8 +344,11 @@ public enum VoiceRouter {
   }
 
   private static func looksLikeCode(_ t: String) -> Bool {
-    t.range(of: #"^(fix|refactor|debug|implement|look into|investigate|review|add|remove|update|run|rename|clean up|write)\b.*\b(bug|code|codebase|middleware|endpoint|api|function|tests?|repo|branch|pull request|pr|commit|build|component|module|database|migration|auth|login|crash|lint|script|app)\b"#,
-            options: .regularExpression) != nil
+    let sure = "(bug|code|codebase|middleware|endpoint|api|repo|pull request|pr|component|database|migration|auth|lint)"
+    let maybe = "(function|tests?|branch|commit|build|module|login|crash|script|app)"
+    // Words like "app" and "tests" are everyday words too, so they need a verb only code has, or nothing after them.
+    return t.range(of: #"^(fix|refactor|debug|implement|look into|investigate|review|add|remove|update|run|rename|clean up|write)\b.*\b\#(sure)\b"#, options: .regularExpression) != nil
+      || t.range(of: #"^(fix|refactor|debug|implement)\b.*\b\#(maybe)\b|^(run|update|review) (the |all the |my )?(unit )?\#(maybe)$"#, options: .regularExpression) != nil
   }
 
   private static func named(_ said: String, _ names: [String]) -> String? {
@@ -317,12 +362,16 @@ public enum VoiceRouter {
   /// "The first one", "Keep it", or whatever they actually said.
   static func match(_ said: String, _ options: [String]) -> String {
     let t = normalize(said)
-    let ordinals = [["first", "one", "option one", "1"], ["second", "two", "option two", "2"], ["third", "three", "option three", "3"]]
     if let exact = options.first(where: { normalize($0) == t }) { return exact }
+    let ordinals = [["first", "one", "1"], ["second", "two", "2"], ["third", "three", "3"], ["fourth", "four", "4"]]
     for (i, words) in ordinals.enumerated() where i < options.count {
-      if words.contains(where: { t == $0 || t == "the \($0)" || t == "the \($0) one" || t == "\($0) one" }) { return options[i] }
+      if words.contains(where: { w in ["", "the ", "option ", "number "].contains { t == $0 + w || t == $0 + w + " one" } }) { return options[i] }
     }
-    let close = options.filter { t.contains(normalize($0)) }
+    if ["the last one", "last one", "the last"].contains(t), let last = options.last { return last }
+    // "Don't send it" must never pick "Send", and "I don't know" isn't "No". Their own words go instead.
+    let p = " " + plain(said) + " "
+    if said.contains("?") || p.range(of: #" (no|not|never|don't|dont|won't|wouldn't|isn't|doesn't|wait|hold|before|if|would|what|who|why|how|does) "#, options: .regularExpression) != nil { return said }
+    let close = options.filter { p.contains(" " + plain($0) + " ") }
     return close.count == 1 ? close[0] : said
   }
 }

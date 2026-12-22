@@ -9,7 +9,7 @@ enum CodePicture {
   private static let cache = NSCache<NSString, UIImage>()
 
   static func draw(_ lines: [CodeLine], shell: Bool, fit: CodeFit) -> UIImage? {
-    let key = "\(fit.columns)\(shell)" + lines.map { "\n\($0.continued)\($0.indent)" + $0.runs.map { "\($0.kind)\u{3}\($0.text)" }.joined(separator: "\u{4}") }.joined()
+    let key = "\(fit.columns)\(shell)" + lines.map { "\n\($0.prompt ?? "")\($0.indent)\($0.joined)" + $0.runs.map { "\($0.kind)\u{3}\($0.text)" }.joined(separator: "\u{4}") }.joined()
     if let done = cache.object(forKey: key as NSString) { return done }
     // Two columns for the prompt, then the code.
     let step = width / CGFloat(fit.columns + 2), size = step / 0.62, row = (size * 1.48).rounded()
@@ -23,7 +23,8 @@ enum CodePicture {
         func put(_ s: String, _ column: Int, _ color: UIColor) {
           (s as NSString).draw(at: CGPoint(x: CGFloat(column) * step, y: y), withAttributes: [.font: font, .foregroundColor: color])
         }
-        if shell, !line.continued { put("$", 0, color(.comment)) }
+        if shell, let p = line.prompt { put(p, 0, color(.comment)) }
+        if line.joined { put("↪", (shell ? 2 : 0) + line.indent - 2, color(.comment)) }
         var at = (shell ? 2 : 0) + line.indent
         for run in line.runs {
           // One character at a time, so every column lines up whatever the font does.

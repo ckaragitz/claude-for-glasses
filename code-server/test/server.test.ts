@@ -101,11 +101,45 @@ test("lists sessions from the keyboard and picks one up from the glasses", async
   assert.ok(events.some((e) => e.label === "Picking up where you left off"));
 });
 
-test("a busy session refuses a second message", async () => {
-  const { json } = await call("POST", "/v1/sessions", { prompt: "slow one" });
-  const r = await call("POST", `/v1/sessions/${json.id}/messages`, { text: "hello?" });
-  assert.equal(r.status, 409);
-  await call("POST", `/v1/sessions/${json.id}/interrupt`);
+test("what you say while it's busy is next in line", async () => {
+  const { json } = await call("POST", "/v1/sessions", { prompt: "slow one", auto: true, request: "tap-1" });
+  // The phone lost the reply and asked again: same session.
+  assert.equal((await call("POST", "/v1/sessions", { prompt: "slow one", auto: true, request: "tap-1" })).json.id, json.id);
+  const r = await call("POST", `/v1/sessions/${json.id}/messages`, { text: "also add tests", auto: true });
+  assert.equal(r.status, 200);
+  const events: any[] = [];
+  const ctrl = new AbortController();
+  const stream = await fetch(`${base}/v1/sessions/${json.id}/stream`, { headers: auth, signal: ctrl.signal });
+  let buf = "";
+  for await (const c of stream.body!) {
+    buf += new TextDecoder().decode(c as Uint8Array);
+    for (let i; (i = buf.indexOf("\n\n")) >= 0; buf = buf.slice(i + 2)) if (buf.startsWith("data: ")) events.push(JSON.parse(buf.slice(6, i)));
+    if (events.filter((e) => e.type === "done").length === 2) break;
+  }
+  ctrl.abort();
+  assert.equal(events.filter((e) => e.type === "done").length, 2);
+  // Numbers never start over, so a phone that reconnects misses nothing.
+  assert.ok(events[0].seq > 1e12 && events.every((e, i) => !i || e.seq > events[i - 1].seq));
+});
+
+test("Stop while something waits for an OK ends the run", async () => {
+  const { json } = await call("POST", "/v1/sessions", { prompt: "needs an ok" });
+  const events: any[] = [];
+  const stream = await fetch(`${base}/v1/sessions/${json.id}/stream`, { headers: auth });
+  let buf = "";
+  for await (const c of stream.body!) {
+    buf += new TextDecoder().decode(c as Uint8Array);
+    for (let i; (i = buf.indexOf("\n\n")) >= 0; buf = buf.slice(i + 2)) {
+      if (!buf.startsWith("data: ")) continue;
+      const e = JSON.parse(buf.slice(6, i));
+      events.push(e);
+      if (e.type === "phase" && e.phase === "waiting") await call("POST", `/v1/sessions/${json.id}/interrupt`);
+    }
+    if (events.some((e) => e.type === "done")) break;
+  }
+  const at = events.findIndex((e) => e.type === "phase" && e.phase === "waiting");
+  assert.equal(events.slice(at + 1).some((e) => e.type === "phase" && e.phase === "working"), false);
+  assert.equal(events.at(-1).type, "done");
 });
 
 test("maps Claude Code SDK messages to glasses events", () => {

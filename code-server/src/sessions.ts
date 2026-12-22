@@ -68,6 +68,9 @@ const SENT: Record<Sent, string> = {
   "not-allowed": "**It's open in Cowork, but not sent.** To send from here, allow the helper on your Mac in System Settings, Privacy & Security, Accessibility.",
 };
 
+/** How a card ends when it couldn't show everything. Nobody can allow what they can't read. */
+export const NOT_SHOWN = "not shown";
+
 type Seq = Wire & { seq: number };
 
 /** What the server sends to the channel inside a terminal session. */
@@ -89,7 +92,10 @@ class Terminal {
   /** Set while we wait to see the terminal react to a message. */
   unanswered?: NodeJS.Timeout;
   gone?: NodeJS.Timeout;
-  approvals = new Map<string, string>(); // request id -> tool name
+  /** Steps that have started and not finished, with everything they were given. */
+  steps = new Map<string, { tool: string; input: Record<string, unknown> }>();
+  /** Open approvals, and the step each one is about when we know. */
+  approvals = new Map<string, { tool: string; step?: string }>();
 }
 
 /** A Cowork session that can answer through the connector in the Claude app. */
@@ -109,6 +115,14 @@ class Live {
   listeners = new Set<(e: Seq) => void>();
   pending = new Map<string, (allow: boolean) => void>();
   questions = new Map<string, (answer: string) => void>();
+  /** What's on the card for everything still open, to show again when the one in front is settled. */
+  cards = new Map<string, Wire>();
+  /** How earlier approvals went, so a second tap hears the truth. Undefined: nobody answered. */
+  settled = new Map<string, boolean | undefined>();
+  /** Said while Claude was still working. */
+  queue: { text: string; auto: boolean }[] = [];
+  /** Starts from the clock, so numbers keep going up when this server restarts. */
+  private seq = Date.now() * 1000;
   controller?: AbortController;
   terminal?: Terminal;
   cowork?: Link;
@@ -118,7 +132,7 @@ class Live {
   constructor(public id: string, public title: string, public cwd: string, public origin: SessionSummary["origin"], public started: boolean) {}
 
   emit(e: Wire) {
-    const s = { ...e, seq: this.events.length + 1 } as Seq;
+    const s = { ...e, seq: ++this.seq } as Seq;
     this.events.push(s);
     if (this.events.length > 2000) this.events.splice(0, this.events.length - 2000);
     this.lastModified = Date.now();
@@ -137,11 +151,11 @@ export class Sessions {
   /** Projects you can name from the glasses: folders in your roots, and cloned repos. */
   projects(): { name: string; cwd: string }[] {
     const out: { name: string; cwd: string }[] = [];
-    for (const root of [...this.cfg.roots, this.cfg.reposDir]) {
+    for (const root of new Set([...this.cfg.roots, this.cfg.reposDir])) {
       if (!existsSync(root)) continue;
       for (const name of readdirSync(root)) {
         const cwd = join(root, name);
-        try { if (statSync(cwd).isDirectory() && !name.startsWith(".")) out.push({ name, cwd }); } catch { /* skip */ }
+        try { if (statSync(cwd).isDirectory() && !name.startsWith(".")) out.push({ name: name.split("--").at(-1)!, cwd }); } catch { /* skip */ }
       }
     }
     return out;
@@ -303,6 +317,8 @@ export class Sessions {
     let l = this.live.get(id);
     if (!l) {
       const found = (await this.list()).find((s) => s.id === id);
+      l = this.live.get(id); // another message may have picked it up meanwhile
+      if (l) return this.message(id, text, auto);
       if (!found) throw new HttpError(404, "No such session");
       if (!found.cwd || !existsSync(found.cwd)) throw new HttpError(409, "That session's folder isn't on this machine");
       l = new Live(id, found.title, found.cwd, "keyboard", true);
@@ -322,7 +338,11 @@ export class Sessions {
       this.cloudSent(l, "**Sent.** Claude will pick it up in the cloud.");
       return this.summary(l);
     }
-    if (l.status !== "idle") throw new HttpError(409, "Claude Code is still working on this session");
+    if (l.status !== "idle") {
+      l.queue.push({ text, auto });
+      l.emit({ type: "note", text: "Claude will get to that next" });
+      return this.summary(l);
+    }
     this.turn(l, text, auto);
     return this.summary(l);
   }
@@ -342,7 +362,7 @@ export class Sessions {
         ...(resume ? { resume } : {}),
         signal: controller.signal,
         emit: (e) => l.emit(e),
-        decide: (req) => this.ask(l, req, auto),
+        decide: (req) => this.ask(l, req, auto, controller.signal),
         ask: (q) => this.question(l, randomUUID(), q, controller.signal),
       })
       .then(({ stopReason }) => {
@@ -357,61 +377,81 @@ export class Sessions {
       .finally(() => {
         l.status = "idle";
         l.controller = undefined;
-        for (const [, settle] of l.pending) settle(false);
-        l.pending.clear();
+        const next = l.queue.splice(0);
+        if (next.length && !controller.signal.aborted && this.live.get(l.id) === l) this.turn(l, next.map((n) => n.text).join("\n\n"), next.every((n) => n.auto));
       });
   }
 
-  private ask(l: Live, req: { id: string; tool: string; input: Record<string, unknown> }, auto: boolean): Promise<boolean> {
+  private ask(l: Live, req: { id: string; tool: string; input: Record<string, unknown> }, auto: boolean, signal: AbortSignal): Promise<boolean | undefined> {
     const d = describeTool(req.tool, req.input);
     if (auto) {
       l.emit({ type: "note", text: `Auto mode allowed: ${d.detail ?? d.label}` });
       return Promise.resolve(true);
     }
     const code = exactTarget(req.tool, req.input);
-    l.emit({
+    this.show(l, req.id, {
       type: "approval", id: req.id, tool: req.tool, action: approvalAction(req.tool),
       summary: d.detail ? `${d.label}: ${d.detail}` : d.label, ...(code ? { code } : {}),
     });
-    l.emit({ type: "phase", phase: "waiting", label: "Needs your OK" });
-    l.status = "waiting";
     this.notify(l, "approval", code ?? approvalAction(req.tool), req.id, req.tool);
-    return new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => settle(false), this.cfg.approvalTimeoutMs);
-      const settle = (allow: boolean) => {
+    return new Promise((resolve) => {
+      const settle = (allow: boolean | undefined, quietly = false) => {
         clearTimeout(timer);
         if (!l.pending.delete(req.id)) return;
+        l.settled.set(req.id, allow);
         this.clear(l.id, req.id);
-        if (l.status === "waiting") l.status = "running";
-        l.emit({ type: "phase", phase: "working", label: allow ? "Approved" : "Denied" });
+        l.cards.delete(req.id);
+        if (!quietly) this.next(l, allow === undefined ? "No answer, so it was skipped" : allow ? "Approved" : "Denied");
         resolve(allow);
       };
+      const timer = setTimeout(() => settle(undefined), this.cfg.approvalTimeoutMs);
       l.pending.set(req.id, settle);
+      // Stopped: "done" is on its way, so nothing after it may say it's working.
+      signal.addEventListener("abort", () => settle(false, true), { once: true });
     });
   }
 
-  decide(id: string, approvalId: string, allow: boolean) {
-    const settle = this.live.get(id)?.pending.get(approvalId);
-    if (!settle) throw new HttpError(404, "No such approval");
+  /** Puts a card on the glasses. */
+  private show(l: Live, id: string, card: Wire) {
+    l.cards.set(id, card);
+    l.emit(card);
+    l.emit({ type: "phase", phase: "waiting", label: card.type === "question" ? "Has a question" : "Needs your OK" });
+    l.status = "waiting";
+  }
+
+  /** After one is settled: the next one that's still open, or back to work. */
+  private next(l: Live, label: string) {
+    l.emit({ type: "phase", phase: "working", label });
+    const [id, card] = [...l.cards].at(-1) ?? [];
+    if (id && card) this.show(l, id, card);
+    else if (l.status === "waiting") l.status = "running";
+  }
+
+  /** Settles an approval. Says how it went if that had already happened. */
+  decide(id: string, approvalId: string, allow: boolean): { already?: boolean; allowed?: boolean } {
+    const l = this.live.get(id), settle = l?.pending.get(approvalId);
+    if (l && !settle && l.settled.has(approvalId)) return { already: true, allowed: l.settled.get(approvalId) === true };
+    if (!l || !settle) throw new HttpError(404, "No such approval");
+    const card = l.cards.get(approvalId);
+    if (allow && card?.type === "approval" && card.code?.endsWith(NOT_SHOWN)) throw new HttpError(409, "It's too long to show here. Allow it on your computer.");
     settle(allow);
+    return {};
   }
 
   /** Puts a question on the glasses and waits for the answer. */
   private question(l: Live, id: string, q: Question, signal?: AbortSignal): Promise<string> {
-    l.emit({ type: "question", id, question: q.question, options: q.options.slice(0, 4) });
-    l.emit({ type: "phase", phase: "waiting", label: "Has a question" });
-    l.status = "waiting";
+    this.show(l, id, { type: "question", id, question: q.question, options: q.options.slice(0, 4) });
     this.notify(l, "question", q.question, id);
     return new Promise((resolve) => {
-      const settle = (answer: string) => {
+      const settle = (answer: string, quietly = false) => {
         if (!l.questions.delete(id)) return;
         this.clear(l.id, id);
-        if (l.status === "waiting") l.status = "running";
-        l.emit({ type: "phase", phase: "working", label: "Got it" });
+        l.cards.delete(id);
+        if (!quietly) this.next(l, "Got it");
         resolve(answer);
       };
       l.questions.set(id, settle);
-      signal?.addEventListener("abort", () => settle(""), { once: true });
+      signal?.addEventListener("abort", () => settle("", !l.cowork && l.origin !== "cowork"), { once: true });
     });
   }
 
@@ -489,21 +529,24 @@ export class Sessions {
     const l = this.terminal(id);
     const t = l.terminal!;
     const verdict = (allow: boolean) => t.push?.({ type: "verdict", id: p.request_id, allow });
-    const input = parsePreview(p.input_preview);
-    const code = input ? exactTarget(p.tool_name, input) ?? p.input_preview
-      : `${p.input_preview}\n(Claude Code shortened this. The whole thing is in your terminal.)`;
+    // Claude Code shortens long ones here, but it told us everything when the step started.
+    const squeeze = (v: string) => v.replace(/\s+/g, "");
+    const seen = squeeze(p.input_preview.replace(/(…|\.\.\.)\s*$/, ""));
+    const matches = [...t.steps].filter(([step, s]) => s.tool === p.tool_name && squeeze(JSON.stringify(s.input)).startsWith(seen) && ![...t.approvals.values()].some((a) => a.step === step));
+    const match = matches.length === 1 ? matches[0] : undefined;
+    const input = parsePreview(p.input_preview) ?? match?.[1].input;
+    const code = input ? exactTarget(p.tool_name, input) ?? p.input_preview : `${p.input_preview}\n… and more ${NOT_SHOWN}`;
     if (t.auto) {
       l.emit({ type: "note", text: `Auto mode allowed: ${p.description}` });
       return verdict(true);
     }
-    t.approvals.set(p.request_id, p.tool_name);
+    t.approvals.set(p.request_id, { tool: p.tool_name, ...(match ? { step: match[0] } : {}) });
     l.pending.set(p.request_id, (allow) => {
+      l.settled.set(p.request_id, allow);
       this.resolved(l, t, p.request_id, allow ? "Approved" : "Denied");
       verdict(allow);
     });
-    l.emit({ type: "approval", id: p.request_id, tool: p.tool_name, action: approvalAction(p.tool_name), summary: p.description, code });
-    l.emit({ type: "phase", phase: "waiting", label: "Needs your OK" });
-    l.status = "waiting";
+    this.show(l, p.request_id, { type: "approval", id: p.request_id, tool: p.tool_name, action: approvalAction(p.tool_name), summary: p.description, code });
     this.notify(l, "approval", code, p.request_id, p.tool_name);
   }
 
@@ -511,11 +554,9 @@ export class Sessions {
     if (!l.pending.delete(requestId)) return;
     t.approvals.delete(requestId);
     this.clear(l.id, requestId);
+    l.cards.delete(requestId);
     l.emit({ type: "resolved", id: requestId, label });
-    if (l.pending.size === 0 && l.questions.size === 0) {
-      if (l.status === "waiting") l.status = "running";
-      l.emit({ type: "phase", phase: "working", label });
-    }
+    this.next(l, label);
   }
 
   private settleTerminal(l: Live, t: Terminal, label: string) {
@@ -547,8 +588,11 @@ export class Sessions {
         const raw = String(h.prompt ?? "");
         const said = /<channel source="[^"]*glasses[^"]*"[^>]*>\s*([\s\S]*?)\s*<\/channel>/.exec(raw);
         const prompt = said ? said[1]! : raw;
-        // Typing at the keyboard means they're back.
-        if (!said && l.status === "idle") { t.fromGlasses = false; t.auto = false; }
+        // Typing at the keyboard means they're back, whatever the last turn was up to.
+        if (!said) {
+          t.fromGlasses = t.auto = t.stopping = false;
+          this.settleTerminal(l, t, "Answered in the terminal");
+        }
         if (l.title === "Terminal session" && prompt.trim()) l.title = titleFor(prompt);
         if (l.status === "idle") t.turnStarted = Date.now();
         l.status = "running";
@@ -562,8 +606,9 @@ export class Sessions {
           return { continue: false, stopReason: "Stopped from your glasses" };
         }
         if (tool.startsWith("mcp__glasses__")) break;
+        t.steps.set(stepId, { tool, input });
         const d = describeTool(tool, input);
-        l.status = "running";
+        if (!l.cards.size) l.status = "running";
         const searching = tool === "WebSearch" || tool === "WebFetch";
         l.emit({ type: "phase", phase: searching ? "searching" : "working", label: d.label });
         l.emit({ type: "step", id: stepId, status: "start", icon: d.icon, label: d.label, ...(d.detail ? { detail: d.detail } : {}) });
@@ -576,8 +621,10 @@ export class Sessions {
       }
       case "PostToolUse":
       case "PostToolUseFailure": {
-        // It ran, so someone said yes in the terminal.
-        const answered = [...t.approvals].find(([, name]) => name === tool);
+        // It ran, so someone said yes in the terminal. Another one like it may still be waiting.
+        t.steps.delete(stepId);
+        const alike = [...t.approvals].filter(([, a]) => a.tool === tool && !a.step);
+        const answered = [...t.approvals].find(([, a]) => a.step === stepId) ?? (alike.length === 1 ? alike[0] : undefined);
         if (answered) this.resolved(l, t, answered[0], "Answered in the terminal");
         if (tool === "AskUserQuestion") this.clear(l.id);
         if (tool.startsWith("mcp__glasses__")) break;
@@ -600,8 +647,19 @@ export class Sessions {
         l.emit({ type: "phase", phase: "done", label: "Done" });
         l.emit({ type: "done", stopReason: "end_turn", elapsedMs: Date.now() - t.turnStarted });
         this.notify(l, "finished", text || "Finished");
-        t.fromGlasses = false;
-        t.auto = false;
+        t.fromGlasses = t.auto = t.stopping = false;
+        t.steps.clear();
+        break;
+      }
+      case "Notification": {
+        // Esc at the keyboard ends a turn without a Stop. This is how we hear it's waiting for them.
+        if (h.notification_type !== "idle_prompt" || l.status === "idle") break;
+        this.settleTerminal(l, t, "Stopped");
+        t.fromGlasses = t.auto = t.stopping = false;
+        t.steps.clear();
+        l.status = "idle";
+        l.emit({ type: "phase", phase: "done", label: "Stopped" });
+        l.emit({ type: "done", stopReason: "interrupted", elapsedMs: Date.now() - t.turnStarted });
         break;
       }
       default:
@@ -682,6 +740,7 @@ export class Sessions {
       return;
     }
     if (!l?.controller) return;
+    l.queue = [];
     l.emit({ type: "note", text: "Stopped by you" });
     l.controller.abort();
   }
@@ -707,21 +766,27 @@ export class Sessions {
   /** Finds the folder for a project name, `owner/repo`, or a project named in the task. */
   async resolveProject(project: string | undefined, prompt: string): Promise<string> {
     const projects = this.projects();
-    if (project && /^[\w.-]+\/[\w.-]+$/.test(project)) return this.clone(project);
-    const wanted = project?.toLowerCase() ?? projects
-      .map((p) => p.name.toLowerCase())
-      .filter((n) => n.length > 2 && prompt.toLowerCase().includes(n))
-      .sort((a, b) => b.length - a.length)[0];
-    const hit = projects.find((p) => p.name.toLowerCase() === wanted);
+    if (project && /^[\w-][\w.-]*\/[\w-][\w.-]*$/.test(project)) return this.clone(project);
+    // Whole words, said the way people say them: "claude for glasses" is claude-for-glasses.
+    const said = (s: string) => ` ${s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()} `;
+    const hit = project ? projects.find((p) => said(p.name) === said(project))
+      : projects.filter((p) => p.name.length > 2 && said(prompt).includes(said(p.name))).sort((a, b) => b.name.length - a.name.length)[0];
     if (hit) return hit.cwd;
     if (project) throw new HttpError(404, `No project called ${project} on this machine`);
     const fallback = this.cfg.roots[0];
     if (!fallback) throw new HttpError(400, "Say which project, or set CODE_ROOTS on the server");
+    if (!existsSync(fallback)) throw new HttpError(409, "There's no code folder on that computer yet. Make one called \"code\" in the home folder.");
     return resolve(fallback);
   }
 
   private async clone(slug: string): Promise<string> {
-    const dir = join(this.cfg.reposDir, slug.split("/")[1]!);
+    // One that's already here, if it really is that repo.
+    const name = slug.split("/")[1]!;
+    for (const p of this.projects().filter((p) => p.name.toLowerCase() === name.toLowerCase())) {
+      const { stdout } = await run("git", ["-C", p.cwd, "config", "--get", "remote.origin.url"]).catch(() => ({ stdout: "" }));
+      if (new RegExp(`[/:]${slug.replaceAll(".", "\\.")}(\\.git)?$`, "i").test(stdout.trim()) && !p.cwd.startsWith(this.cfg.reposDir)) return p.cwd;
+    }
+    const dir = join(this.cfg.reposDir, slug.replace("/", "--"));
     if (existsSync(dir)) {
       await run("git", ["-C", dir, "pull", "--ff-only"], { env: this.gitEnv() }).catch(() => undefined);
       return dir;
