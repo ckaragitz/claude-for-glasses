@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 900" role="img" aria-label="Architecture: the glasses talk to the iPhone over Bluetooth. The iPhone calls Anthropic directly, and optionally your own computer over a private network.">
+<defs><marker id="o" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#D97757"/></marker><marker id="s" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#6A9BCC"/></marker><marker id="g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#A6C686"/></marker><marker id="i" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#BFD4E8"/></marker></defs>
+<rect width="1240" height="900" rx="28" fill="#110E0C"/>
+<rect x="30" y="220" width="230" height="400" rx="22" fill="#1B1714" stroke="#BFD4E8" stroke-width="2"/>
+<text x="54" y="256" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="20" font-weight="700" fill="#BFD4E8" text-anchor="start" opacity="1">Glasses</text>
+<text x="54" y="279" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13.5" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.65">Meta Ray-Ban Display</text>
+<rect x="48" y="298" width="194" height="54" rx="12" fill="#26201C"/>
+<text x="62" y="321" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#F2EDE6" text-anchor="start" opacity="1">Display</text>
+<text x="62" y="341" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">draws what the app sends</text>
+<rect x="48" y="366" width="194" height="54" rx="12" fill="#26201C"/>
+<text x="62" y="389" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#F2EDE6" text-anchor="start" opacity="1">Microphone</text>
+<text x="62" y="409" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">speech turned into text</text>
+<rect x="48" y="434" width="194" height="54" rx="12" fill="#26201C"/>
+<text x="62" y="457" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#F2EDE6" text-anchor="start" opacity="1">Buttons and band</text>
+<text x="62" y="477" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">action, capture, pinch</text>
+<rect x="48" y="502" width="194" height="54" rx="12" fill="#26201C"/>
+<text x="62" y="525" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#F2EDE6" text-anchor="start" opacity="1">Camera</text>
+<text x="62" y="545" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">one photo, when asked</text>
+<text x="145" y="598" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#F2EDE6" text-anchor="middle" opacity="0.6">No app of ours runs here</text>
+<rect x="410" y="40" width="330" height="820" rx="22" fill="#1B1714" stroke="#D97757" stroke-width="2"/>
+<text x="434" y="76" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="20" font-weight="700" fill="#D97757" text-anchor="start" opacity="1">iPhone app</text>
+<text x="434" y="99" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13.5" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.65">Swift. Everything meets here.</text>
+<rect x="430" y="118" width="290" height="74" rx="12" fill="#26201C"/>
+<text x="444" y="141" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#D97757" text-anchor="start" opacity="1">Voice router</text>
+<text x="444" y="161" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">“Claude, …” becomes an action, right here.</text>
+<text x="444" y="181" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">Anything not said to Claude is dropped.</text>
+<rect x="430" y="206" width="290" height="54" rx="12" fill="#26201C"/>
+<text x="444" y="229" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#D97757" text-anchor="start" opacity="1">Chat</text>
+<text x="444" y="249" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">answers, web search, Look photos</text>
+<rect x="430" y="274" width="290" height="54" rx="12" fill="#26201C"/>
+<text x="444" y="297" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#BFD4E8" text-anchor="start" opacity="1">Assistant</text>
+<text x="444" y="317" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">live board, nudges, finished notes</text>
+<rect x="430" y="342" width="290" height="54" rx="12" fill="#26201C"/>
+<text x="444" y="365" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#6A9BCC" text-anchor="start" opacity="1">Agents</text>
+<text x="444" y="385" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">built-in, and the ones you connect</text>
+<rect x="430" y="410" width="290" height="54" rx="12" fill="#26201C"/>
+<text x="444" y="433" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#A6C686" text-anchor="start" opacity="1">Code</text>
+<text x="444" y="453" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">several places to run, one active</text>
+<rect x="430" y="478" width="290" height="74" rx="12" fill="#26201C"/>
+<text x="444" y="501" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#F2EDE6" text-anchor="start" opacity="1">Alerts</text>
+<text x="444" y="521" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">glasses cards and iPhone notifications,</text>
+<text x="444" y="541" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">with Allow, Deny and Reply</text>
+<rect x="430" y="566" width="290" height="54" rx="12" fill="#26201C"/>
+<text x="444" y="589" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#F2EDE6" text-anchor="start" opacity="1">Screens</text>
+<text x="444" y="609" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">one design for the display and its mirror</text>
+<rect x="430" y="634" width="290" height="54" rx="12" fill="#26201C"/>
+<text x="444" y="657" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#F2EDE6" text-anchor="start" opacity="1">Keychain (this phone only)</text>
+<text x="444" y="677" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">Claude key, GitHub token, pairing tokens</text>
+<rect x="430" y="702" width="290" height="54" rx="12" fill="#26201C"/>
+<text x="444" y="725" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#F2EDE6" text-anchor="start" opacity="1">Encrypted file (this phone only)</text>
+<text x="444" y="745" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">notes and the memory graph</text>
+<text x="575" y="800" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="middle" opacity="0.65">No server of ours. No analytics.</text>
+<text x="575" y="822" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="middle" opacity="0.65">Demo mode runs all of this offline.</text>
+<rect x="890" y="40" width="320" height="330" rx="22" fill="#1B1714" stroke="#D97757" stroke-width="2"/>
+<text x="914" y="76" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="20" font-weight="700" fill="#D97757" text-anchor="start" opacity="1">Anthropic</text>
+<text x="914" y="99" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13.5" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.65">your account, your API key</text>
+<rect x="910" y="118" width="280" height="74" rx="12" fill="#26201C"/>
+<text x="924" y="141" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#D97757" text-anchor="start" opacity="1">Messages API</text>
+<text x="924" y="161" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">POST /v1/messages, streamed</text>
+<text x="924" y="181" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">Chat and Assistant</text>
+<rect x="910" y="206" width="280" height="74" rx="12" fill="#26201C"/>
+<text x="924" y="229" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#6A9BCC" text-anchor="start" opacity="1">Managed Agents</text>
+<text x="924" y="249" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">/v1/agents, /v1/sessions, live events</text>
+<text x="924" y="269" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">each runs in its own cloud sandbox</text>
+<rect x="910" y="294" width="280" height="54" rx="12" fill="#26201C"/>
+<text x="924" y="317" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#F2EDE6" text-anchor="start" opacity="1">Vaults and git proxy</text>
+<text x="924" y="337" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">GitHub access the sandbox never sees</text>
+<rect x="890" y="440" width="320" height="300" rx="22" fill="#1B1714" stroke="#A6C686" stroke-width="2" stroke-dasharray="7 6"/>
+<text x="914" y="476" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="20" font-weight="700" fill="#A6C686" text-anchor="start" opacity="1">Your Mac or cloud VM</text>
+<text x="914" y="499" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13.5" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.65">optional, on your own Claude plan</text>
+<rect x="910" y="518" width="280" height="54" rx="12" fill="#26201C"/>
+<text x="924" y="541" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#A6C686" text-anchor="start" opacity="1">code-server</text>
+<text x="924" y="561" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">small API, listens on localhost only</text>
+<rect x="910" y="586" width="280" height="54" rx="12" fill="#26201C"/>
+<text x="924" y="609" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#A6C686" text-anchor="start" opacity="1">Your open terminal</text>
+<text x="924" y="629" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">claude-glasses, through channels</text>
+<rect x="910" y="654" width="280" height="54" rx="12" fill="#26201C"/>
+<text x="924" y="677" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#F2EDE6" text-anchor="start" opacity="1">Claude Agent SDK</text>
+<text x="924" y="697" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">new sessions, docs and decks</text>
+<rect x="890" y="790" width="320" height="70" rx="22" fill="#1B1714" stroke="#6A9BCC" stroke-width="2"/>
+<text x="914" y="826" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="20" font-weight="700" fill="#6A9BCC" text-anchor="start" opacity="1">GitHub, Google, Claude Docs</text>
+<text x="914" y="847" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.65">pull requests, documents, slides</text>
+<path d="M264 420H402" fill="none" stroke="#BFD4E8" stroke-width="2.5" marker-end="url(#i)" marker-start="url(#i)"/>
+<text x="333" y="404" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="650" fill="#BFD4E8" text-anchor="middle" opacity="1">Bluetooth</text>
+<text x="333" y="444" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#F2EDE6" text-anchor="middle" opacity="0.65">Meta’s toolkit</text>
+<path d="M744 165H882" fill="none" stroke="#D97757" stroke-width="2.5" marker-end="url(#o)" marker-start="url(#o)"/>
+<text x="813" y="149" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="650" fill="#D97757" text-anchor="middle" opacity="1">HTTPS</text>
+<text x="813" y="189" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#F2EDE6" text-anchor="middle" opacity="0.65">chat, assistant</text>
+<path d="M744 265H882" fill="none" stroke="#6A9BCC" stroke-width="2.5" marker-end="url(#s)" marker-start="url(#s)"/>
+<text x="813" y="249" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="650" fill="#6A9BCC" text-anchor="middle" opacity="1">HTTPS</text>
+<text x="813" y="289" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#F2EDE6" text-anchor="middle" opacity="0.65">agents, code</text>
+<path d="M744 560H882" fill="none" stroke="#A6C686" stroke-width="2.5" marker-end="url(#g)" marker-start="url(#g)"/>
+<text x="813" y="544" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="650" fill="#A6C686" text-anchor="middle" opacity="1">Tailscale</text>
+<text x="813" y="584" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#F2EDE6" text-anchor="middle" opacity="0.65">private network</text>
+<text x="813" y="602" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#F2EDE6" text-anchor="middle" opacity="0.65">+ pairing token</text>
+<path d="M1050 436V378" fill="none" stroke="#A6C686" stroke-width="2.5" marker-end="url(#g)" marker-start="url(#g)"/>
+<text x="1066" y="412" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.65">your Claude sign-in</text>
+<path d="M1050 744V782" fill="none" stroke="#A6C686" stroke-width="2.5" marker-end="url(#g)"/>
+<path d="M1214 250C1236 250 1236 270 1232 300V790C1232 822 1226 826 1216 826" fill="none" stroke="#6A9BCC" stroke-width="2.5" marker-end="url(#s)"/>
+</svg>

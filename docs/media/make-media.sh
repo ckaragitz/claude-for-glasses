@@ -4,7 +4,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 sim="$here/../simulation/native"
-clips="$here/../../ios/ClaudeGlasses/Resources/Clips"
+clips="$here/../../ios/ClaudeGlasses/Clips"
 W=420
 
 gif_from_video() { # in out
@@ -29,5 +29,7 @@ gif_from_video "$clips/done.mp4" "$here/done.gif"
 slideshow "$here/ask.gif" 1.6 0.35 01-home 02-listening 03-thinking 04-searching 04b-writing 05-answer 06-code
 slideshow "$here/look.gif" 2.0 0.4 09-look-listen 10-look-answer
 slideshow "$here/agents.gif" 1.8 0.35 11-agents-empty 12-agent-working 13-approval 14-agent-done 16-home-agents
-slideshow "$here/code.gif" 1.8 0.35 17-home-code 18-code-pickup 19-code-listen 20-code-working 21-code-approval 22-code-done
+slideshow "$here/code.gif" 1.8 0.35 17-home-code 18-code-pickup 19-code-listen 20-code-working 24-question 22-code-done
+slideshow "$here/assistant.gif" 2.1 0.4 25-assistant 26-assistant-nudge 27-assistant-wrap 28-deck-working 29-deck-done
+slideshow "$here/away.gif" 2.0 0.4 23-alert 18c-code-offline 18b-code-switch
 ls -la "$here"/*.gif

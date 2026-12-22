@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/media/intro.gif" width="360" alt="Claude intro animation, as it plays on the glasses">
+  <img src="docs/media/intro.gif" width="360" alt="Claude intro animation">
 </p>
 
 <h1 align="center">Claude for Glasses</h1>
@@ -19,11 +19,37 @@
 
 ---
 
-## 💬 Just ask
+## 🗣️ "Claude, …"
 
-Say **"Hey Meta, open Claude"**, or pinch **Ask**, and talk like you would to a
-person. You don't watch a spinner: you see Claude **think**, **search the web**
-(with sources) and **write the answer** as it streams in.
+That's the whole interface. While the glasses are connected to the app, say
+**"Claude"** and then whatever you want. No menus.
+
+| Say | And |
+| --- | --- |
+| *"Claude, what's the weather this afternoon?"* | You get the answer in your view |
+| *"Claude, take notes, I'm meeting the launch team"* | **Assistant** starts following along |
+| *"Claude, let's make a presentation from this"* | A deck starts taking shape, and you keep talking to change it |
+| *"Claude, ask Research to compare the top three"* | Your own agent gets the job |
+| *"Claude, look into this auth middleware"* | It lands in the terminal you left open |
+| *"Claude, switch to the cloud box"* | Code goes there from now on |
+
+Prefer a button? Press the **action button** and talk, or pinch **Talk**. You can turn
+hands-free off in Settings.
+
+Each mode has its own look, so you always know where you are:
+
+<p align="center">
+  <img src="ios/ClaudeGlasses/Resources/Assets.xcassets/starburst.imageset/starburst@3x.png" width="72" alt="Chat: the Claude starburst">&nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="ios/ClaudeGlasses/Resources/Assets.xcassets/mark-assistant-0.imageset/mark-assistant-0@3x.png" width="72" alt="Assistant: the starburst inside turning rings">&nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="ios/ClaudeGlasses/Resources/Assets.xcassets/clawd.imageset/clawd@3x.png" width="72" alt="Agents: Clawd">&nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="ios/ClaudeGlasses/Resources/Assets.xcassets/mark-code-0.imageset/mark-code-0@3x.png" width="72" alt="Code: the starburst inside a terminal window"><br>
+  <sub><b>Chat</b> &nbsp;·&nbsp; <b>Assistant</b> &nbsp;·&nbsp; <b>Agents</b> &nbsp;·&nbsp; <b>Code</b></sub>
+</p>
+
+## 💬 Chat
+
+You don't watch a spinner. You see Claude **think**, **search the web** (with
+sources) and **write the answer** as it streams in.
 
 <table>
 <tr>
@@ -42,6 +68,36 @@ Follow-ups just work. It remembers the conversation until you've been quiet for
 </td>
 </tr>
 </table>
+
+## 🧠 Assistant: think out loud, together
+
+<table>
+<tr>
+<td>
+
+Turn it on and ramble, or bring it to a meeting. Claude follows along and keeps a
+**live board**: what's being discussed, what got decided, who's doing what. When it
+has something useful, it gives you **something to say**.
+
+- *"Claude, capture this"* adds a photo of the whiteboard.
+- *"Claude, what should I ask?"* gets you a nudge right away.
+- *"Claude, wrap up and make slides"* turns it into a deck.
+
+Finished notes stay on your iPhone. People, projects and decisions go into a
+**memory map** you can explore and edit, so next time it already knows who Priya is.
+
+**Docs and decks.** With your Mac connected, your own Claude account does the work,
+using the connectors you've set up (Claude Docs, Google), and it opens on your
+screen while you keep talking. No Mac? An agent makes the file.
+
+</td>
+<td width="50%"><img src="docs/media/assistant.gif" alt="Assistant: a live board, a suggestion of what to say, notes, then a deck"></td>
+</tr>
+</table>
+
+> The glasses' speech feature gives text without saying who's talking, so Claude works out
+> names only from what's said ("thanks, Priya"), and leaves them out when it can't tell.
+> Let people know before you use it in a meeting: recording rules vary by place.
 
 ## 👁️ Look: "what am I looking at?"
 
@@ -81,8 +137,11 @@ Say the task, then go live your life.
 - *"Read my project and fix the failing tests."*
 
 Watch each step tick by. When it wants to do something that matters, you get an
-**Allow / Deny** card, or you can turn on **auto mode** and let it run. Run
-several agents at once.
+**Allow / Deny** card, or you can turn on **auto mode** and let it run. If it has a
+question, you pick an answer or just say it.
+
+**Built your own agents?** Anything you deploy to your Anthropic account shows up
+under **Agents → Connect**. Tap it once, then call it by name.
 
 </td>
 </tr>
@@ -93,31 +152,50 @@ several agents at once.
   <sub>When an agent finishes, Clawd does a victory hop right on your glasses.</sub>
 </p>
 
-## 👩‍💻 Code mode: your developer, on your face (optional)
+## 👩‍💻 Code mode: your terminal, on your face (optional)
 
 <table>
 <tr>
 <td>
 
-Turn it on once in **Settings → Code mode** and a **Code** button appears on the
-glasses. Say what to build or fix, and Claude branches, edits, runs the tests and
-opens a pull request. You watch each step and approve anything risky (or use auto
-mode).
+Leave Claude Code running at your desk and walk away. Say *"can you look into this
+middleware for auth?"* and it lands **in that same terminal session**.
 
-Pick the setup that fits:
+If there isn't one open, or you say *"in a new session"*, Claude starts a fresh one.
 
-- ✨ **Claude coding agent** (easiest). A developer agent in Anthropic's cloud
-  works in the GitHub repos you choose. All it needs is your Claude key and a GitHub
-  token that only covers those repos.
-- 💻 **Your own Claude Code, on your Mac.** Step away from your desk mid-session?
-  Your recent Claude Code sessions show up on the glasses. Tap one and say
-  *"actually, look into why the upload is slow"*. It picks up right where you
-  left off, on your Claude plan.
-- ☁️ **Your own Claude Code, in the cloud.** Same thing on an always-on Google
-  Cloud VM, so you can start new sessions even when the laptop is closed.
+Set up as many places to run code as you like. One is active, and switching is one
+tap or *"Claude, switch to…"*:
+
+- ✨ **Claude coding agent** (easiest). Works in your GitHub repos from Anthropic's
+  cloud: branches, tests, pull requests. Use the one the app makes, or deploy
+  [your own](agents/README.md).
+- 💻 **Your Mac.** The terminal you left open, your recent sessions, new ones, and
+  Claude Code cloud sessions. It runs on your Claude plan. Connect it by
+  scanning one QR code.
+- ☁️ **A cloud VM.** The same thing, always awake.
 
 </td>
-<td width="50%"><img src="docs/media/code.gif" alt="Code mode: pick up a desk session, approve the tests, PR opened"></td>
+<td width="50%"><img src="docs/media/code.gif" alt="Code mode: pick up a terminal session, answer a question, PR opened"></td>
+</tr>
+</table>
+
+### 🔔 It finds you
+
+<table>
+<tr>
+<td width="50%"><img src="docs/media/away.gif" alt="An approval from a terminal reaches the glasses, and a sleeping laptop offers a switch"></td>
+<td>
+
+When Claude needs an OK, has a question or finishes, it comes to you: a card on the
+glasses, and an iPhone notification with **Allow**, **Deny** or **Reply** built in.
+
+- In the middle of a meeting or an answer, it waits as one quiet line.
+- Laptop asleep? You see that right away, and your request goes out as soon as you
+  pick somewhere else.
+- With Assistant on, saying "allow" isn't enough. It takes a tap, because someone
+  else could have said it.
+
+</td>
 </tr>
 </table>
 
@@ -127,7 +205,10 @@ Pick the setup that fits:
   listens, thinks, searches and writes.
 - Clawd the crab has moods (idle, busy, asking, happy, sleepy), and the starburst
   spins while Claude thinks.
+- Four modes, each with its own light: orange for Chat, ice for Assistant, blue for
+  Agents, terminal green for Code.
 - Type instead of talking, or ask about a photo from your camera roll.
+- Your notes and your memory map.
 - Agent cards show live steps, approvals and the final report. Confetti when they
   land.
 - Haptic taps when the answer starts, when it's done and when an agent needs you.
@@ -138,26 +219,83 @@ Pick the setup that fits:
 ## ⚡ How it works
 
 <p align="center">
-  <img src="docs/media/how-it-works.svg" width="100%" alt="Glasses connect to the iPhone over Bluetooth; the iPhone talks to Claude directly with your key">
+  <img src="docs/media/architecture.svg" width="100%" alt="Architecture diagram: glasses connect to the iPhone over Bluetooth; the iPhone calls Anthropic directly and, optionally, your own computer over a private network">
 </p>
 
-1. **The glasses are the screen and the senses.** They show what the app sends
-   them, and pass back your words, taps and the occasional photo. They connect
-   over Bluetooth with Meta's official developer toolkit.
-2. **The iPhone app is the brain stem.** It holds your key, talks to Claude, and
-   lays out answers for a tiny screen: short pages, big key facts, code cards.
-3. **Anthropic runs Claude.** For questions, you get Claude with live thinking
-   summaries and web search, streamed word by word. For agents, Anthropic's
-   **Managed Agents** give Claude a sandboxed cloud computer and report every
-   step back to your glasses.
+**The iPhone app is the hub.** The glasses hand it words, taps and the occasional
+photo over Bluetooth, and draw what it sends back. The app calls Anthropic directly
+with your key. None of our code runs on the glasses, and there's no server of ours in
+between.
+
+| Mode | What runs it | What you set up |
+| --- | --- | --- |
+| **Chat** | Claude's Messages API, called from the iPhone | Your Claude API key |
+| **Assistant** | The same Messages API. The board is updated when people pause. | Nothing more |
+| **Docs and decks** | Your own Claude on your Mac if it's connected and awake, otherwise an agent | Optional: your Mac |
+| **Agents** | Claude Managed Agents, each in its own cloud sandbox | Nothing more. Connect your own if you have them. |
+| **Code** | Whichever you pick: a Managed Agent, your Mac, or a VM | A GitHub token, or scan a QR code |
+
+### What happens when you say "Claude, …"
+
+```mermaid
+sequenceDiagram
+    participant G as Glasses
+    participant P as iPhone app
+    participant A as Anthropic
+    participant M as Your Mac (optional)
+    G->>P: speech as text, over Bluetooth
+    Note over P: No "Claude"? Dropped on the phone<br/>(unless Assistant is on)
+    P->>P: Voice router picks the action
+    alt A question
+        P->>A: Messages API, with your key
+        A-->>P: thinking, searches, answer (streamed)
+    else A job for an agent
+        P->>A: Managed Agents session
+        A-->>P: steps, questions, approvals
+    else Code or a deck on your Mac
+        P->>M: over Tailscale, with the pairing token
+        M-->>P: steps, questions, approvals
+    end
+    P-->>G: one screen at a time
+```
+
+<details>
+<summary><b>Why an iPhone app and not a web app on the glasses?</b></summary>
+
+Meta supports both. The iPhone app wins for this, for three reasons:
+
+- **It can reach you.** A glasses web app has to stop its microphone and connections
+  whenever it's hidden, so it couldn't tell you Claude needs an OK.
+- **It can keep a secret.** A web page can't safely hold an API key, so every question
+  would go through a server. The iPhone keeps the key in its Keychain and calls
+  Anthropic itself.
+- **It gets words and buttons.** The phone toolkit hands over finished text and the action
+  button. A web app gets raw audio, which needs another company to transcribe it.
+
+The cost: the iPhone has to be nearby, and the app has to be built in Xcode. This repo
+also has a simpler [web app version](#web-app--relay) with chat and agents.
+
+</details>
+
+<details>
+<summary><b>Does Code mode have to go through the terminal?</b></summary>
+
+No. The terminal link is there for one thing nothing else can do: talk to the session
+that's already open on your desk. New work doesn't need it. The coding agent runs in
+Anthropic's cloud with nothing to host, and the Mac and VM start their own sessions through
+the Claude Agent SDK. All of them speak the same small set of events to the app, so adding
+another place to run code means writing one adapter.
+
+</details>
 
 | Do this | To |
 | --- | --- |
+| Say "Claude, …" | Do anything |
+| Action button | Talk, or finish talking |
+| Capture button | Take a photo and ask about it. With Assistant on, add it to the board. |
 | "Hey Meta, open Claude" | Open Claude and start listening |
-| Pinch **Ask** | Ask something |
-| **Look**, or the capture button | Take one photo and ask about it |
 | Swipe or D-pad | Move between buttons, or turn the pages of a long answer |
-| Pinch **Allow** / **Deny** | Answer an agent |
+| Pinch **Allow** / **Deny** | Answer Claude |
 | Back | Go back, or cancel listening |
 
 ---
@@ -177,14 +315,14 @@ This setup is built for **seeing and doing**, not only remembering.
 | **The AI** | Mira's assistant | **Claude**, Anthropic's top model, on your own key |
 | **Shows its work** | Answers | Live thinking, then web searches with sources, then the answer |
 | **Does jobs for you** | Not its focus | **Agents** that research, write and code in their own cloud computer |
-| **Writes software** | No | **Code mode**: ships pull requests, or steers your own Claude Code from across the house |
+| **Remembers** | Text memories and summaries of conversations | **Assistant**: notes, plus a memory map kept only on your iPhone |
+| **Turns talk into work** | Not its focus | From a ramble to a doc, a deck or an agent's to-do list |
+| **Writes software** | Not its focus | **Code mode**: ships pull requests, or steers the terminal you left open |
 | **Detail on screen** | Glanceable info | Paged answers, the key fact in big type, code cards |
-| **Your data** | Mira's service and policies | **Your** Anthropic account, with nothing in between |
+| **Your data** | Mira's service and policies | **Your** Anthropic account and your own devices |
 
-Mira is a memory aid. This is Claude, the same AI people pay for on their
-computers, in your eyeline, able to see, search and get real work done. Keep Mira
-for remembering conversations, and grab the Ray-Bans when you want to *see*,
-*ask* or *get something done*.
+Mira is built to remember. This is Claude, the same AI people pay for on their
+computers, in your eyeline: it can see, search, take the notes and get real work done.
 
 ---
 
@@ -195,13 +333,15 @@ wants Claude rather than Meta's AI.
 
 | | The promise |
 | --- | --- |
-| 🔒 **One destination** | Questions, answers and Look photos go from your iPhone straight to Anthropic, encrypted. There's no company server in between, and nothing goes to us or to Meta. |
+| 🔒 **One destination** | Questions, answers and photos go from your iPhone straight to Anthropic, encrypted. This app sends nothing to us or to Meta. |
+| 🎙️ **It listens for its name** | With hands-free on, the app gets the text of what the glasses hear, and throws away anything that doesn't start with "Claude", right on the phone. Assistant is the exception: while it's on, what it hears goes to Claude. You can turn hands-free off. |
+| 🧠 **Your memory stays home** | Notes and the memory map are one encrypted file on your iPhone, left out of backups. Transcripts are never saved. Only the parts that relate to a question go to Claude with it. |
 | 🔑 **Your key stays put** | It's saved in the iPhone Keychain and locked to **this phone**. It never syncs to iCloud. |
-| 📷 **Camera off unless you ask** | Look is off out of the box. When it's on, it takes one photo when you press the button, then closes. No video, nothing in the background. |
+| 📷 **Camera off unless you ask** | Look is off out of the box. When it's on, it takes one photo when you ask, then closes. No video, nothing in the background. |
 | 🚫 **Toolkit analytics off** | The app opts out of the Meta developer toolkit's analytics and crash reports. |
 | 🧹 **Nothing piles up** | Chat lives only in memory and is wiped after 15 quiet minutes. Dismissed agent sessions are deleted from your account. |
 | 🎓 **Not used for training** | Under Anthropic's commercial API terms, your API traffic isn't used to train models by default. |
-| 🧑‍💻 **Code mode stays scoped** | Off unless you set it up. The GitHub token sits in the Keychain and is handed only to Anthropic's vault and git proxy, never to the agent's sandbox. With your own Claude Code, your Claude sign-in never leaves that machine, and the phone reaches it over your private Tailscale network with a pairing token. |
+| 🧑‍💻 **Code mode stays scoped** | Off unless you set it up. The GitHub token sits in the Keychain and is handed only to Anthropic's vault and git proxy, never to the agent's sandbox. With your own computer, your Claude sign-in never leaves that machine, and the phone reaches it over your private Tailscale network with a pairing token. |
 | 👀 **Checkable** | Settings lists exactly what leaves the phone, and every line of code is in this repo. |
 
 **What it can't promise.** The glasses are still Meta hardware, running Meta
@@ -229,9 +369,18 @@ see-through).*
 
 # 🛠️ For builders
 
-**Status:** the app is written and runs in demo mode. It hasn't been built in
-Xcode yet. To get it onto the glasses: build it on a Mac, register it with Meta's
-developer program, add an Anthropic API key in Settings, and pair the glasses.
+**Status:** the app is written, but it hasn't been built in Xcode or tried on real
+glasses yet. To get there: build it on a Mac, register it with Meta's developer
+program, pair the glasses, and add an Anthropic API key (it starts in demo mode).
+
+| Checked for real | Not yet |
+| --- | --- |
+| The engine: chat, agents, Assistant, voice routing, memory (27 tests against a fake Claude API) | The iPhone app in Xcode, and anything on the glasses |
+| Every glasses screen, rendered from the app's own code | Calls to the live Claude API |
+| The Mac link with real Claude Code: an open terminal, approvals, questions, alerts | Claude Code cloud sessions, and docs through your connectors |
+
+Meta's speech feature is experimental for now. It works for your own glasses in developer
+mode, but can't go into an app released to the public.
 
 ### Two ways to run it
 
@@ -257,19 +406,30 @@ See [`ios/README.md`](ios/README.md). In short, the setup is
 Xcode, set your team and Meta app ID, and run it on the iPhone. It starts in
 demo mode. Add the API key in Settings.
 
-### Code mode (optional)
+### Connect a Mac or a VM (optional)
 
-Set it up in the app under **Settings → Code mode**:
+[`code-server/`](code-server/README.md) is a small server that runs your own Claude Code. On the Mac:
 
-- **Claude coding agent** needs nothing to host. Add a fine-grained GitHub token
-  (Contents and Pull requests: read and write, on just the repos you pick) and the
-  repos. The app creates a Managed Agent with GitHub's MCP server. Each task mounts
-  the repo through Anthropic's git proxy, so the token never enters the sandbox.
-- **My Claude Code** talks to [`code-server/`](code-server/README.md), a small
-  server that runs your own Claude Code through the Claude Agent SDK. Install it
-  on your Mac (`code-server/deploy/mac/install.sh`, which can pick up your
-  keyboard sessions) or on a Google Cloud VM (`code-server/deploy/gcp/`), reach
-  it over Tailscale, and paste its address and pairing token into the app.
+```bash
+cd code-server && ./deploy/mac/install.sh
+```
+
+```bash
+tailscale serve --bg 8787
+```
+
+```bash
+npm run pair
+```
+
+Point the iPhone's camera at the code. For an always-on Google Cloud VM, use `code-server/deploy/gcp/`.
+Talking to an open terminal uses Claude Code *channels*, a research preview that an Owner has to turn on for Team and
+Enterprise plans.
+
+### Deploy your own agents (optional)
+
+[`agents/`](agents/README.md) has a coding agent you can change and deploy with `ant apply`, and explains what makes any
+Managed Agent work well on the glasses.
 
 ### Web app + relay
 
@@ -310,6 +470,7 @@ cd ios/ClaudeKit && swift test            # iPhone engine: chat, vision, agents,
 cd code-server && npm test                # Claude Code server: auth, approvals, picking up keyboard sessions
 ios/GlassesSim/simulate.sh                # render the native glasses screens to docs/simulation/native
 docs/media/make-media.sh                  # rebuild the README GIFs from the clips and renders
+python3 docs/media/make-diagram.py        # redraw the architecture diagram
 ```
 
 Brand assets and their sources are listed in
