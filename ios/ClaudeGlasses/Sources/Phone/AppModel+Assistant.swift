@@ -126,6 +126,7 @@ extension AppModel {
     case .slides: "Make a presentation from these notes: \(title)"
     case .document: "Write this up as a document: \(title)"
     case .agent: "Take care of the to-dos in these notes: \(title)"
+    case .cowork: "Help me work on this: \(title)"
     }
   }
 
@@ -146,6 +147,10 @@ extension AppModel {
       if let source { notes = source.text } else { notes = await live?.context() }
       do {
         var run: (any AgentRunning)?
+        if kind == .cowork {
+          guard let desk else { throw CodeModeError("Cowork needs your Mac. Connect it in Settings, Code mode.") }
+          run = try await desk.start(makePrompt(kind, request: request, notes: notes, onMac: true), at: .cowork)
+        } else
         if let desk { run = try? await desk.start(makePrompt(kind, request: request, notes: notes, onMac: true), at: .desk) }
         if run == nil { run = try await agents.start(makePrompt(kind, request: request, notes: notes, onMac: false)) }
         guard let run else { return }

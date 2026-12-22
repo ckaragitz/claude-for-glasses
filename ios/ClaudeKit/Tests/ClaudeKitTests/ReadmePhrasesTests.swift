@@ -23,6 +23,12 @@ final class ReadmePhrasesTests: XCTestCase {
     }
     XCTAssertEqual(try route("Claude, make these slides into a document for Priya"), .make(.document, "make these slides into a document for Priya"))
     XCTAssertEqual(try route("Claude, make the second slide shorter") { $0.draftOpen = true }, .followUp("make the second slide shorter"))
+    for said in ["turn these ideas into a slide deck in Cowork", "open this in co-work", "make a presentation in co work"] {
+      XCTAssertEqual(try route("Claude, " + said), .make(.cowork, said))
+    }
+    XCTAssertEqual(try route("Claude, wrap up and open it in Cowork") { $0.assistantOn = true }, .wrapUp(.cowork))
+    XCTAssertEqual(try route("Claude, how do connectors work in Cowork?"), .ask("how do connectors work in Cowork?"))
+    XCTAssertEqual(try route("Claude, send it") { $0.options = ["Send", "Just open it", "Not now"] }, .answer("Send"))
     guard case .code = try route("Claude, refactor the document endpoint into a module") else { return XCTFail() }
     guard case .agent(let task, "Research") = try route("Claude, ask Research to compare the top three") else { return XCTFail() }
     XCTAssertEqual(task, "compare the top three")

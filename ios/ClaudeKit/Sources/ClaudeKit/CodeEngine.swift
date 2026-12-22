@@ -123,7 +123,7 @@ public struct PairingLink: Sendable, Equatable, Identifiable {
 /// A Claude Code session the wearer can pick up.
 public struct CodeSession: Sendable, Equatable, Identifiable {
   /// `terminal` is a session open right now in a terminal that's linked to the glasses.
-  public enum Origin: String, Sendable { case glasses, keyboard, terminal, cloud }
+  public enum Origin: String, Sendable { case glasses, keyboard, terminal, cloud, cowork }
   public let id: String
   public let title: String
   public let project: String
@@ -159,6 +159,8 @@ public enum WorkPlace: String, Sendable, Equatable {
   case cloud
   /// Your Claude account's desk: documents, slides and connectors, no code project.
   case desk
+  /// A Cowork session in the Claude app. It asks before it sends, then carries on there.
+  case cowork
 }
 
 extension CodeStarting {
@@ -710,7 +712,7 @@ public struct DemoCode: CodeStarting {
   }
 
   public func start(_ task: String, at place: WorkPlace) async throws -> any AgentRunning {
-    let run = DemoAgentRun(title: titleFor(task), speed: speed, autoApprove: true, script: place == .desk ? .desk : .code)
+    let run = DemoAgentRun(title: titleFor(task), speed: speed, autoApprove: true, script: place == .cloud ? .code : .desk)
     run.go(task)
     return run
   }

@@ -33,6 +33,8 @@ public enum VoiceCommand: Sendable, Equatable {
 /// Where Assistant's work can go.
 public enum Handoff: String, Sendable, Equatable, Codable, CaseIterable {
   case document, slides, agent
+  /// A new Cowork session in the Claude app on the wearer's Mac.
+  case cowork
 }
 
 /// What the app is showing, which changes what words mean.
@@ -192,13 +194,20 @@ public enum VoiceRouter {
   }
 
   private static func handoff(in t: String) -> Handoff? {
+    if t.range(of: cowork, options: .regularExpression) != nil { return .cowork }
     if t.range(of: #"\b(slides?|deck|presentation)\b"#, options: .regularExpression) != nil { return .slides }
     if t.range(of: #"\b(docs?|document|write ?up)\b"#, options: .regularExpression) != nil { return .document }
     if t.range(of: #"\bagent\b"#, options: .regularExpression) != nil { return .agent }
     return nil
   }
 
+  /// However speech recognition spells it.
+  private static let cowork = #"\bco[- ]?work\b"#
+
   private static func making(_ t: String) -> Handoff? {
+    // "Open this in Cowork", "make a slide deck in Cowork". A question about Cowork is just a question.
+    if t.range(of: #"^(let's |lets |i want to |i need to |help me )?(open|start|make|turn|create|build|draft|write|do|put|send|take|move|continue|finish|work on|spin up|use)\b.*"# + cowork,
+               options: .regularExpression) != nil { return .cowork }
     // "Turn these ideas into a slide deck"
     if let r = t.range(of: #"^(let's |lets |i want to |i need to |help me )?(turn|make) .+ into (a |an |some )?([a-z]+ ){0,2}(deck|slides|presentation|doc|document)($| (for|about|with|on|and|that)\b)"#,
                        options: .regularExpression) {

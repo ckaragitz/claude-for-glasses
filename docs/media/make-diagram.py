@@ -2,7 +2,7 @@
 """Draws docs/media/architecture.svg. Edit the text here and run it when the design changes."""
 from pathlib import Path
 
-W, H = 1240, 900
+W, H = 1240, 970
 ORANGE, SKY, GREEN, ICE, INK = "#D97757", "#6A9BCC", "#A6C686", "#BFD4E8", "#F2EDE6"
 out = []
 def add(s): out.append(s)
@@ -56,14 +56,15 @@ card(910, 206, 280, "Managed Agents", "/v1/agents, /v1/sessions, live events", "
 card(910, 294, 280, "Vaults and git proxy", "GitHub access the sandbox never sees")
 
 # Computer
-box(890, 440, 320, 300, GREEN, "Your Mac or cloud VM", "optional, on your own Claude plan", dash=True)
+box(890, 440, 320, 368, GREEN, "Your Mac or cloud VM", "optional, on your own Claude plan", dash=True)
 card(910, 518, 280, "code-server", "small API, listens on localhost only", color=GREEN)
 card(910, 586, 280, "Your open terminal", "claude-glasses, through channels", color=GREEN)
 card(910, 654, 280, "Claude Agent SDK", "new sessions, docs and decks")
+card(910, 722, 280, "Claude app", "Cowork, through a local connector")
 
 # Outside services
-box(890, 790, 320, 70, SKY, "GitHub, Google, Claude Docs")
-text(914, 847, "pull requests, documents, slides", 13, op=.65)
+box(890, 858, 320, 70, SKY, "GitHub, Google, Claude Docs")
+text(914, 915, "pull requests, documents, slides", 13, op=.65)
 
 # Links
 link("M264 420H402", ICE); text(333, 404, "Bluetooth", 14, ICE, 650, "middle"); text(333, 444, "Meta’s toolkit", 12.5, anchor="middle", op=.65)
@@ -71,7 +72,7 @@ link("M744 165H882", ORANGE); text(813, 149, "HTTPS", 14, ORANGE, 650, "middle")
 link("M744 265H882", SKY); text(813, 249, "HTTPS", 14, SKY, 650, "middle"); text(813, 289, "agents, code", 12.5, anchor="middle", op=.65)
 link("M744 560H882", GREEN); text(813, 544, "Tailscale", 14, GREEN, 650, "middle"); text(813, 584, "private network", 12.5, anchor="middle", op=.65); text(813, 602, "+ pairing token", 12.5, anchor="middle", op=.65)
 link("M1050 436V378", GREEN); text(1066, 412, "your Claude sign-in", 12.5, op=.65)
-link("M1050 744V782", GREEN, False)
-link("M1214 250C1236 250 1236 270 1232 300V790C1232 822 1226 826 1216 826", SKY, False)
+link("M1050 812V850", GREEN, False)
+link("M1214 250C1236 250 1236 270 1232 300V858C1232 890 1226 894 1216 894", SKY, False)
 add("</svg>")
 Path(__file__).with_name("architecture.svg").write_text("\n".join(out) + "\n")

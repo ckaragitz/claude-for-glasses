@@ -270,6 +270,8 @@ public actor AssistantEngine: Assisting {
 
 /// What to tell the wearer's own Claude (on their Mac, or an agent) to make.
 public func makePrompt(_ kind: Handoff, request: String, notes: String?, onMac: Bool) -> String {
+  // This one lands in the wearer's own message box, so it reads like something they'd write.
+  if kind == .cowork { return request + (notes.map { "\n\nMy notes so far:\n\n\($0)" } ?? "") }
   let source = notes.map { "\n\nHere's what we have so far:\n<notes>\n\($0)\n</notes>" } ?? ""
   let place = onMac
     ? """
@@ -282,7 +284,7 @@ public func makePrompt(_ kind: Handoff, request: String, notes: String?, onMac: 
   switch kind {
   case .slides: task = "Make a presentation with the wearer: a clear story, one idea a slide, short text, speaker notes."
   case .document: task = "Write a document with the wearer: lead with what matters, plain headings, short paragraphs."
-  case .agent: task = "Take this on for the wearer."
+  case .agent, .cowork: task = "Take this on for the wearer."
   }
   return """
     \(task) They're talking to you through their smart glasses, so their words come from speech recognition and they'll keep asking for changes.

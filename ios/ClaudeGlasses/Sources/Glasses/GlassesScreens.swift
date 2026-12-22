@@ -316,6 +316,7 @@ enum GlassesScreens {
     case .document: "Make a doc"
     case .slides: "Make slides"
     case .agent: "Give to agent"
+    case .cowork: "Open in Cowork"
     }
   }
 

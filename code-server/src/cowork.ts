@@ -1,0 +1,116 @@
+// Opens a new Cowork session in the Claude app on this Mac, with the message
+// already filled in, and presses Return once the wearer has said to send it.
+// Claude's link only fills the message in: https://support.claude.com/en/articles/14729294
+//
+// Cowork reports back through a small local connector (glasses-connector.ts), which
+// `npm run cowork` adds to the Claude app. Without it, the glasses stop at "sent".
+import { execFile } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+
+const run = promisify(execFile);
+const CLAUDE = "com.anthropic.claudefordesktop";
+/** Claude cuts the message off at roughly 14,000 characters. */
+const LIMIT = 13_500;
+
+export type Sent = "sent" | "locked" | "not-in-front" | "not-allowed";
+
+export interface Cowork {
+  /** Opens the session. `running` is false when the app had to launch first. */
+  open(message: string, footer?: string): Promise<{ running: boolean }>;
+  send(running: boolean): Promise<Sent>;
+  /** Whether the Claude app has the connector that lets Cowork answer. */
+  linked(): boolean;
+}
+
+export function coworkLink(message: string, footer = ""): { url: string; cut: boolean } {
+  const chars = [...message];
+  const room = LIMIT - [...footer].length;
+  const cut = chars.length > room;
+  return { url: `claude://cowork/new?q=${encodeURIComponent((cut ? chars.slice(0, room).join("") : message) + footer)}`, cut };
+}
+
+/** "Send", "send it", "start", "yes, go ahead"… Anything unclear isn't a yes. */
+export function choice(answer: string): "send" | "open" | "no" {
+  const t = answer.toLowerCase().replace(/[^a-z' ]/g, " ").replace(/\s+/g, " ").trim();
+  if (/\b(no|not|don't|dont|cancel|never|stop|wait|hold)\b/.test(t)) return "no";
+  if (/\b(just|only) open\b|^open( it)?$/.test(t)) return "open";
+  if (/^(yes |yeah |ok |okay |please )*(send|start|go|begin|submit|do it|yes|yeah|ok|okay|sure)\b/.test(t)) return "send";
+  return "no";
+}
+
+const PRESS = `
+tell application "System Events"
+  set front to bundle identifier of (first application process whose frontmost is true)
+  if front is not "${CLAUDE}" then return "not-in-front"
+  key code 36
+  return "sent"
+end tell`;
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export class ClaudeDesktop implements Cowork {
+  constructor(private exec: (cmd: string, args: string[]) => Promise<string> = async (c, a) => (await run(c, a, { timeout: 15_000, maxBuffer: 4_000_000 })).stdout,
+              private pause = wait) {}
+
+  linked() { return isLinked(); }
+
+  async open(message: string, footer = "") {
+    const running = (await this.exec("/usr/bin/lsappinfo", ["info", "-only", "pid", "-app", CLAUDE]).catch(() => "")).includes("pid");
+    await this.exec("/usr/bin/open", ["-b", CLAUDE, coworkLink(message, footer).url]);
+    return { running };
+  }
+
+  async send(running: boolean): Promise<Sent> {
+    // Give the new session time to appear, so Return lands in its message box.
+    await this.pause(running ? 3000 : 10_000);
+    // Never type at a lock screen.
+    const io = await this.exec("/usr/sbin/ioreg", ["-n", "Root", "-d", "1"]).catch(() => "");
+    if (/"CGSSessionScreenIsLocked"\s*=\s*Yes/.test(io)) return "locked";
+    try {
+      return (await this.exec("/usr/bin/osascript", ["-e", PRESS])).trim() === "sent" ? "sent" : "not-in-front";
+    } catch {
+      return "not-allowed"; // macOS hasn't been told this helper may press keys
+    }
+  }
+}
+
+/** Added to the end of the message, so Claude knows which run on the glasses is this one. */
+export const footer = (code: string) => `
+
+---
+I'm away from my computer, wearing smart glasses. Use the "glasses" connector with session code ${code}: send_update as you make progress, ask_me when only I can decide, and when you finish a turn send_update with finished set to true, then wait_for_me for what I want changed.`;
+
+// Setting up the connector ----------------------------------------------------
+
+const CONFIG = join(homedir(), "Library/Application Support/Claude/claude_desktop_config.json");
+const NAME = "glasses";
+const here = dirname(fileURLToPath(import.meta.url));
+
+function read(file: string): Record<string, any> {
+  return existsSync(file) ? JSON.parse(readFileSync(file, "utf8") || "{}") : {};
+}
+
+export function isLinked(file = CONFIG): boolean {
+  try { return Boolean(read(file).mcpServers?.[NAME]); } catch { return false; }
+}
+
+/** Adds the connector to the Claude app's config, keeping everything else and a copy of the old file. */
+export function link(file = CONFIG) {
+  const config = read(file); // a file we can't read throws here, before anything is written
+  const entry = { command: process.execPath, args: ["--import", join(here, "../node_modules/tsx/dist/loader.mjs"), join(here, "glasses-connector.ts")] };
+  config.mcpServers = { ...config.mcpServers, [NAME]: entry };
+  mkdirSync(dirname(file), { recursive: true });
+  if (existsSync(file)) copyFileSync(file, `${file}.before-glasses`);
+  writeFileSync(`${file}.new`, JSON.stringify(config, null, 2) + "\n", { mode: 0o600 });
+  renameSync(`${file}.new`, file);
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  if (process.platform !== "darwin") { console.error("Run this on the Mac with the Claude app."); process.exit(1); }
+  link();
+  console.log("Added the glasses connector to the Claude app. Quit Claude and open it again to load it.");
+}

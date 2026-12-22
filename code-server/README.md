@@ -29,6 +29,14 @@ stays on the machine running Claude Code.
 - **Pick up an older session** and carry on with all its context. Back at your desk, `claude --resume` shows everything.
 - **Make a doc or a deck.** *"Let's make a presentation."* Claude works in `~/Claude for Glasses` with your Claude account and the
   connectors you've set up there (Claude Docs, Google Drive). Without one, it saves a .pptx or .docx and opens it on your screen.
+- **Start a Cowork session.** *"Turn these ideas into a slide deck in Cowork."* The glasses ask first. On *"send"*, the Mac opens a
+  new session with Claude's [official link](https://support.claude.com/en/articles/14729294-open-claude-desktop-with-a-link), which
+  fills in the message, and then presses Return. The first time, macOS asks to let the helper control the computer (System Settings →
+  Privacy & Security → Accessibility). That permission is broad, so skip it if you'd rather press Send yourself. It never
+  types when the Mac is locked or another app is in front. To let Cowork talk back,
+  run `npm run cowork` once and restart the Claude app. That adds a small local connector, so Claude can send updates and questions
+  to your glasses, and hear your changes. It works while the Claude app is open, and relies on Claude choosing to use it. Without it,
+  follow along in the Claude app.
 - **Start a cloud session.** *"In the cloud, …"* hands the task to `claude --cloud`, so it keeps running after the laptop sleeps.
 
 Connectors come with a claude.ai sign-in. They don't load when Claude Code is using an API key, and each one has to be signed in to
@@ -123,7 +131,7 @@ All calls need `Authorization: Bearer <CODE_SERVER_TOKEN>`.
 | `GET /v1/health` | Liveness check (no token needed) |
 | `GET /v1/projects` | Project names it can work in |
 | `GET /v1/sessions` | Recent sessions: started from the glasses, and from the keyboard |
-| `POST /v1/sessions` `{prompt, project?, auto?, where?}` | Start a session. `where` is `desk` for documents or `cloud` for a cloud session. |
+| `POST /v1/sessions` `{prompt, project?, auto?, where?}` | Start a session. `where` is `desk` for documents, `cowork` for the Claude app, or `cloud` for a cloud session. |
 | `POST /v1/sessions/:id/messages` `{text, auto?}` | Follow up, or pick up a keyboard session |
 | `GET /v1/sessions/:id/stream?after=<seq>` | Live events (SSE), resumable by sequence number |
 | `POST /v1/sessions/:id/decisions` `{approvalId, allow}` | Answer an Allow / Deny |
@@ -143,4 +151,4 @@ CODE_SERVER_MOCK=1 npm run dev
 ```
 
 Tested against the real Claude Code: messages into an open terminal, approvals relayed from it, its "finished" alerts, and the Agent
-SDK path with approvals and questions. Not tested against the real thing: `claude --cloud`, and documents through claude.ai connectors.
+SDK path with approvals and questions. Not tested against the real thing: `claude --cloud`, Cowork in the Claude app, and documents through claude.ai connectors.

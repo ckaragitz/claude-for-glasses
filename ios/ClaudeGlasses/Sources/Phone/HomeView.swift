@@ -337,6 +337,7 @@ struct HomeView: View {
     case .keyboard: "laptopcomputer"
     case .glasses: "eyeglasses"
     case .cloud: "cloud"
+    case .cowork: "macwindow"
     }
   }
 

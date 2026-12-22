@@ -2,7 +2,7 @@
 // way the channel, Claude Code's hooks and the iPhone app do.
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -13,12 +13,18 @@ process.env.MOCK_SPEED = "0.02";
 process.env.CODE_SERVER_TOKEN = "test-token-1234567890";
 const { makeServer, makeSessions } = await import("../src/server.ts");
 const { ClaudeCloud } = await import("../src/cloud.ts");
+const { ClaudeDesktop, choice, coworkLink, isLinked, link } = await import("../src/cowork.ts");
 const { parseIdle } = await import("../src/presence.ts");
 const { bridgeKey } = await import("../src/secrets.ts");
 const { pairingLink } = await import("../src/pair.ts");
 const { claudeArgs } = await import("../src/launch.ts");
 
 let idle: number | null = 600;
+const opened: string[] = [];
+let pressed = 0;
+let connector = false;
+let code = "";
+let outcome: "sent" | "locked" = "sent";
 let server: Server;
 let base = "";
 const phone = { authorization: "Bearer test-token-1234567890", "content-type": "application/json" };
@@ -35,7 +41,7 @@ printf 'Created cloud session\\n\\033[1mhttps://claude.ai/code/session_01ABCdef\
 chmodSync(fakeClaude, 0o755);
 
 before(async () => {
-  server = makeServer(makeSessions({ idleSeconds: async () => idle, awayPollMs: 20, linkTimeoutMs: 150, deskDir: join(dir, "desk"), cloud: new ClaudeCloud(fakeClaude, 5000) }));
+  server = makeServer(makeSessions({ idleSeconds: async () => idle, awayPollMs: 20, linkTimeoutMs: 150, deskDir: join(dir, "desk"), cloud: new ClaudeCloud(fakeClaude, 5000), cowork: { linked: () => connector, open: async (m, tail) => { opened.push(m); code = /session code (\w+)/.exec(tail ?? "")?.[1] ?? ""; return { running: true }; }, send: async () => { pressed++; return outcome; } }, coworkQuietMs: 400, coworkWaitMs: 60 }));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -210,4 +216,122 @@ test("the pairing code opens the app with everything it needs", () => {
   assert.equal(link.protocol + link.host, "claudeglasses:pair");
   assert.deepEqual(Object.fromEntries(link.searchParams), { url: "https://mac.tail1.ts.net", token: "0123456789abcdef0123", name: "Studio Mac" });
   assert.ok(!link.href.includes("+"), "iOS doesn't read + as a space");
+});
+
+test("Cowork opens and sends only after the wearer says so", async () => {
+  const go = async (answer: string | null) => {
+    const { status, json } = await call("POST", "/v1/sessions", { prompt: "make slides from my notes", where: "cowork" });
+    assert.equal(status, 201);
+    assert.equal(json.origin, "cowork");
+    const s = await listen(`/v1/sessions/${json.id}/stream`);
+    const q = await s.until((e) => e.type === "question");
+    assert.equal(opened.length, before, "nothing opens before the answer");
+    if (answer === null) await call("POST", `/v1/sessions/${json.id}/interrupt`);
+    else await call("POST", `/v1/sessions/${json.id}/answers`, { questionId: q.id, answer });
+    await s.until((e) => e.type === "done");
+    return { id: json.id, text: s.events.find((e: any) => e.type === "text").text as string };
+  };
+  let before = opened.length;
+  for (const no of ["Not now", null, "what's the weather"]) assert.match((await go(no)).text, /Not sent/);
+  assert.deepEqual([opened.length, pressed], [0, 0]);
+  assert.match((await go("Just open it")).text, /Press Send there/);
+  assert.deepEqual([opened.length, pressed], [1, 0]);
+  before = 1;
+  const sent = await go("send it");
+  assert.match(sent.text, /Sent to Cowork/);
+  assert.deepEqual([opened, pressed], [["make slides from my notes", "make slides from my notes"], 1]);
+  assert.equal((await call("POST", `/v1/sessions/${sent.id}/messages`, { text: "shorter" })).status, 409);
+  before = 2;
+  outcome = "locked";
+  assert.match((await go("start")).text, /not sent.*locked/i);
+});
+
+test("only a clear yes sends to Cowork", () => {
+  for (const a of ["Send", "send it", "Start.", "yes, go ahead", "Okay, start"]) assert.equal(choice(a), "send", a);
+  for (const a of ["Just open it", "open it"]) assert.equal(choice(a), "open", a);
+  for (const a of ["Not now", "don't send it", "", "sending is scary", "wait"]) assert.equal(choice(a), "no", a);
+});
+
+test("Return is pressed only with Claude in front and the Mac unlocked", async () => {
+  const attempt = async (io: string, script: () => string) => {
+    const calls: string[] = [];
+    const app = new ClaudeDesktop(async (cmd) => {
+      calls.push(cmd.split("/").pop()!);
+      return cmd.endsWith("ioreg") ? io : cmd.endsWith("osascript") ? script() : "";
+    }, async () => {});
+    return [await app.send(true), calls.includes("osascript")];
+  };
+  assert.deepEqual(await attempt("", () => "sent\n"), ["sent", true]);
+  assert.deepEqual(await attempt('"CGSSessionScreenIsLocked"=Yes', () => "sent"), ["locked", false]);
+  assert.deepEqual(await attempt("", () => "not-in-front\n"), ["not-in-front", true]);
+  assert.deepEqual(await attempt("", () => { throw new Error("1002"); }), ["not-allowed", true]);
+  const l = coworkLink('slides & "notes"\n#1');
+  assert.equal(new URL(l.url).searchParams.get("q"), 'slides & "notes"\n#1');
+  assert.ok(coworkLink("é".repeat(20_000)).cut);
+});
+
+test("with the connector, Cowork reports back and takes changes from the glasses", async () => {
+  connector = true;
+  outcome = "sent";
+  const start = async () => {
+    const { json } = await call("POST", "/v1/sessions", { prompt: "make slides", where: "cowork" });
+    const s = await listen(`/v1/sessions/${json.id}/stream`);
+    const q = await s.until((e) => e.type === "question");
+    await call("POST", `/v1/sessions/${json.id}/answers`, { questionId: q.id, answer: "Send" });
+    await s.until((e) => e.label === "Sent to Cowork");
+    return { id: json.id as string, s };
+  };
+
+  // Drive it through the real connector, the way the Claude app does.
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
+  const claude = new Client({ name: "test", version: "1" });
+  await claude.connect(new StdioClientTransport({
+    command: process.execPath, args: ["--import", "tsx", new URL("../src/glasses-connector.ts", import.meta.url).pathname],
+    env: { ...process.env, GLASSES_URL: base, CODE_SERVER_TOKEN: "test-token-1234567890" } as Record<string, string>,
+  }));
+  const tool = async (name: string, args: object) => ((await claude.callTool({ name, arguments: { session: code, ...args } })).content as any)[0].text as string;
+  try {
+    const { id, s } = await start();
+    assert.equal(await tool("send_update", { text: "Outlining five slides" }), "Shown on the glasses.");
+    await s.until((e) => e.type === "step" && e.label === "Outlining five slides");
+
+    const asking = tool("ask_me", { question: "Dark or light?", options: ["Dark", "Light"] });
+    const q = await s.until((e) => e.type === "question" && e.question === "Dark or light?");
+    await call("POST", `/v1/sessions/${id}/answers`, { questionId: q.id, answer: "Dark" });
+    assert.match(await asking, /they answered: Dark/);
+
+    await tool("send_update", { text: "Your deck is ready", finished: true });
+    await s.until((e) => e.type === "text" && e.text === "Your deck is ready");
+    const waiting = tool("wait_for_me", {});
+    assert.equal((await call("POST", `/v1/sessions/${id}/messages`, { text: "make the second slide shorter" })).status, 200);
+    assert.match(await waiting, /make the second slide shorter/);
+    assert.match(await tool("wait_for_me", {}), /Nothing yet/);
+
+    await call("DELETE", `/v1/sessions/${id}`);
+    assert.match(await tool("send_update", { text: "more" }), /can't be reached/);
+  } finally { await claude.close(); }
+
+  // The connector never loaded, or Claude didn't use it: say where to look.
+  const silent = await start();
+  assert.match((await silent.s.until((e) => e.type === "text")).text, /Sent to Cowork/);
+  // The pairing token isn't accepted here, and the bridge key can't answer for the wearer.
+  assert.equal((await call("POST", "/v1/bridge/cowork/wait", { session: code })).status, 401);
+  assert.equal((await call("POST", `/v1/sessions/${silent.id}/answers`, { questionId: "x", answer: "y" }, terminal)).status, 401);
+  connector = false;
+});
+
+test("adding the connector keeps the Claude app's other settings", () => {
+  const file = join(dir, "app", "claude_desktop_config.json");
+  assert.equal(isLinked(file), false);
+  link(file);
+  writeFileSync(file, JSON.stringify({ theme: "dark", mcpServers: { notes: { command: "x" } } }));
+  link(file);
+  const c = JSON.parse(readFileSync(file, "utf8"));
+  assert.deepEqual([c.theme, Object.keys(c.mcpServers)], ["dark", ["notes", "glasses"]]);
+  assert.ok(isLinked(file));
+  assert.ok(!JSON.stringify(c).includes("token"), "no secrets in the file");
+  writeFileSync(file, "{ broken");
+  assert.throws(() => link(file));
+  assert.equal(readFileSync(file, "utf8"), "{ broken", "a file it can't read is left alone");
 });

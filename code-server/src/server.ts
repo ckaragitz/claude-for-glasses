@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { ClaudeCodeRunner } from "./runner.ts";
 import { MockRunner } from "./mock.ts";
 import { ClaudeCloud } from "./cloud.ts";
+import { ClaudeDesktop } from "./cowork.ts";
 import { idleSeconds } from "./presence.ts";
 import { bridgeKey } from "./secrets.ts";
 import { HttpError, Sessions, type Config, type SessionSummary } from "./sessions.ts";
@@ -38,7 +39,7 @@ export function makeSessions(extra: Partial<Config> = {}) {
     ...(env.GITHUB_TOKEN ? { githubToken: env.GITHUB_TOKEN } : {}),
     approvalTimeoutMs: Number(env.APPROVAL_TIMEOUT_S ?? 180) * 1000,
     awayAfterS: Number(env.AWAY_AFTER_S ?? 45),
-    ...(mock ? { listExisting: async () => demoSessions } : { idleSeconds, cloud: new ClaudeCloud(env.CLAUDE_BIN) }),
+    ...(mock ? { listExisting: async () => demoSessions } : { idleSeconds, cloud: new ClaudeCloud(env.CLAUDE_BIN), ...(process.platform === "darwin" ? { cowork: new ClaudeDesktop() } : {}) }),
     ...extra,
   });
 }
@@ -84,6 +85,14 @@ async function bridge(sessions: Sessions, req: IncomingMessage, res: ServerRespo
   if (!authorized(req, bridgeKey(token))) throw new HttpError(401, "Wrong bridge key");
   if (id === "hook" && req.method === "POST") {
     return send(res, 200, sessions.hook(String(req.headers["x-glasses-session"] ?? ""), await body(req, 20_000_000)));
+  }
+  if (id === "cowork" && req.method === "POST") {
+    const b = await body(req);
+    const code = String(b.session ?? "").trim();
+    if (action === "update") sessions.coworkUpdate(code, String(b.text ?? ""), b.finished === true);
+    else if (action === "ask") sessions.coworkAsk(code, { question: String(b.question ?? ""), options: Array.isArray(b.options) ? b.options.map(String) : [] });
+    else if (action !== "wait") throw new HttpError(404, "Not found");
+    return send(res, 200, { said: await sessions.heard(code, action === "update" ? 0 : undefined) });
   }
   if (!id) throw new HttpError(404, "Not found");
   if (action === "inbox" && req.method === "GET") {
@@ -131,6 +140,7 @@ export function makeServer(sessions = makeSessions()) {
         const prompt = str(b.prompt);
         if (!prompt) throw new HttpError(400, "Say what to do");
         if (b.where === "cloud") return send(res, 201, await sessions.createInCloud(prompt, str(b.project)));
+        if (b.where === "cowork") return send(res, 201, sessions.createInCowork(prompt));
         if (b.where === "desk") return send(res, 201, await sessions.createAtDesk(prompt, b.auto === true));
         return send(res, 201, await sessions.create(prompt, str(b.project), b.auto === true));
       }

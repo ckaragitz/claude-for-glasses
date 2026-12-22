@@ -96,6 +96,7 @@ struct NoteView: View {
         SwiftUI.Text("What next?").font(Theme.title(20))
         handoff(.slides, "Make slides", "rectangle.on.rectangle", "Make a presentation from these notes: \(note.title)")
         handoff(.document, "Make a doc", "doc.text", "Write this up as a document: \(note.title)")
+        if model.deskEngine != nil { handoff(.cowork, "Open in Cowork", "macwindow", "Help me work on this: \(note.title)") }
         handoff(.agent, "Give it to an agent", "wand.and.stars", "Take care of the to-dos in these notes: \(note.title)")
         SwiftUI.Text(model.deskEngine == nil
           ? "An agent makes the file. Connect your Mac in Code mode to use your own Claude account and its connectors instead."

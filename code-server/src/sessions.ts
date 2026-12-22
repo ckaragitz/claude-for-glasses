@@ -2,6 +2,7 @@
 // keyboard (read from Claude Code's own transcripts) and the ones started
 // from the glasses, which this server runs and streams.
 import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
 import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { execFile } from "node:child_process";
@@ -10,6 +11,7 @@ import { listSessions } from "@anthropic-ai/claude-agent-sdk";
 import type { Runner } from "./runner.ts";
 import { approvalAction, describeTool, exactTarget, parsePreview, questionsIn, titleFor, type Attention, type Question, type Wire } from "./events.ts";
 import type { Cloud } from "./cloud.ts";
+import { choice, coworkLink, footer, type Cowork, type Sent } from "./cowork.ts";
 
 const run = promisify(execFile);
 
@@ -24,8 +26,9 @@ export interface SessionSummary {
   /**
    * terminal: open in a terminal right now, and linked. keyboard: an earlier one, on disk.
    * glasses: started from the glasses. cloud: running on Anthropic's servers.
+   * cowork: handed to the Claude app on this Mac.
    */
-  origin: "glasses" | "keyboard" | "terminal" | "cloud";
+  origin: "glasses" | "keyboard" | "terminal" | "cloud" | "cowork";
   branch?: string;
   /** Where to watch a cloud session. */
   url?: string;
@@ -48,10 +51,24 @@ export interface Config {
   awayPollMs?: number;
   /** How long a linked terminal gets to react to a message before we say it didn't. */
   linkTimeoutMs?: number;
+  /** How long Cowork gets to check in before we say to look in the Claude app. */
+  coworkQuietMs?: number;
+  /** How long Cowork waits on the wearer in one go. */
+  coworkWaitMs?: number;
   cloud?: Cloud;
+  /** The Claude app on this Mac. */
+  cowork?: Cowork;
   /** Fake session list for demos and tests. */
   listExisting?: () => Promise<SessionSummary[]>;
 }
+
+/** What the glasses say after trying to press Send. */
+const SENT: Record<Sent, string> = {
+  sent: "**Sent to Cowork on your Mac.** Follow along there or in the Claude app on your phone.",
+  locked: "**It's open in Cowork, but not sent.** Your Mac is locked, so press Send when you're back.",
+  "not-in-front": "**It's open in Cowork, but not sent.** Another app was in front. Press Send on your Mac.",
+  "not-allowed": "**It's open in Cowork, but not sent.** To send from here, allow the helper on your Mac in System Settings, Privacy & Security, Accessibility.",
+};
 
 type Seq = Wire & { seq: number };
 
@@ -77,6 +94,16 @@ class Terminal {
   approvals = new Map<string, string>(); // request id -> tool name
 }
 
+/** A Cowork session that can answer through the connector in the Claude app. */
+class Link {
+  code = randomUUID().slice(0, 8);
+  /** What the wearer has said that Claude hasn't picked up yet. */
+  said: string[] = [];
+  wake?: () => void;
+  quiet?: NodeJS.Timeout;
+  heardFrom = false;
+}
+
 export type HookReply = Record<string, unknown>;
 
 class Live {
@@ -86,6 +113,7 @@ class Live {
   questions = new Map<string, (answer: string) => void>();
   controller?: AbortController;
   terminal?: Terminal;
+  cowork?: Link;
   url?: string;
   status: SessionSummary["status"] = "idle";
   lastModified = Date.now();
@@ -182,11 +210,100 @@ export class Sessions {
     return this.summary(l);
   }
 
+  /** Starts a Cowork session in the Claude app on this Mac, once the wearer says to send it. */
+  createInCowork(message: string): SessionSummary {
+    const app = this.cfg.cowork;
+    if (!app) throw new HttpError(400, "Cowork needs the Claude app on a Mac");
+    const l = new Live(randomUUID(), titleFor(message), homedir(), "cowork", true);
+    this.live.set(l.id, l);
+    l.emit({ type: "session", id: l.id, title: l.title });
+    const link = app.linked() ? new Link() : undefined;
+    const tail = link ? footer(link.code) : "";
+    if (coworkLink(message, tail).cut) l.emit({ type: "note", text: "The notes were long, so the end was left out" });
+    l.controller = new AbortController();
+    void (async () => {
+      const q = { question: "Start this in Cowork on your Mac?", options: ["Send", "Just open it", "Not now"] };
+      const picked = choice(await this.question(l, randomUUID(), q, l.controller!.signal));
+      l.controller = undefined; // from here it's Claude's, and can't be stopped from the glasses
+      if (picked === "no") return this.handedOff(l, "**Not sent.** Nothing was opened.", "Not sent");
+      l.emit({ type: "phase", phase: "working", label: "Opening Cowork" });
+      const { running } = await app.open(message, tail);
+      const sent = picked === "send" ? await app.send(running) : undefined;
+      if (sent === "sent" && link) {
+        l.cowork = link;
+        l.emit({ type: "phase", phase: "working", label: "Sent to Cowork" });
+        return this.expect(l, link);
+      }
+      this.handedOff(l, sent ? SENT[sent] : "**It's open in Cowork on your Mac.** Press Send there when you're ready.", sent === "sent" ? "In Cowork" : "Open on your Mac");
+    })().catch(() => {
+      l.emit({ type: "error", message: "Couldn't open the Claude app on your Mac", retryable: true });
+      l.emit({ type: "done", stopReason: "error", elapsedMs: 0 });
+    }).finally(() => { l.status = l.cowork ? "running" : "idle"; });
+    return this.summary(l);
+  }
+
+  /** Cowork can't be watched, only heard from. If it goes quiet, say where to look. */
+  private expect(l: Live, c: Link) {
+    clearTimeout(c.quiet);
+    c.quiet = setTimeout(() => {
+      if (l.status !== "running") return;
+      l.status = "idle";
+      this.handedOff(l, c.heardFrom ? "**Cowork has gone quiet.** Check on it in the Claude app." : SENT.sent, "In Cowork");
+    }, c.heardFrom ? (this.cfg.coworkQuietMs ?? 180_000) * 3 : this.cfg.coworkQuietMs ?? 180_000).unref();
+  }
+
+  private linked(code: string): { l: Live; c: Link } {
+    for (const l of this.live.values()) if (l.cowork && l.cowork.code === code) {
+      l.cowork.heardFrom = true;
+      this.expect(l, l.cowork);
+      return { l, c: l.cowork };
+    }
+    throw new HttpError(404, "The wearer closed this session on their glasses");
+  }
+
+  coworkUpdate(code: string, text: string, finished: boolean) {
+    const { l } = this.linked(code);
+    if (!finished) {
+      l.status = "running";
+      const id = randomUUID();
+      l.emit({ type: "phase", phase: "working", label: "Working in Cowork" });
+      l.emit({ type: "step", id, status: "start", icon: "sparkle", label: text });
+      l.emit({ type: "step", id, status: "end", icon: "sparkle", label: text });
+      return;
+    }
+    l.status = "idle";
+    this.notify(l, "finished", text);
+    this.handedOff(l, text, "Done");
+  }
+
+  coworkAsk(code: string, q: Question) {
+    const { l, c } = this.linked(code);
+    void this.question(l, randomUUID(), q).then((a) => { if (a) this.tell(c, `Asked "${q.question}", they answered: ${a}`); });
+  }
+
+  private tell(c: Link, text: string) { c.said.push(text); c.wake?.(); }
+
+  /** What the wearer has said since Claude last looked, waiting a while if it's nothing. */
+  async heard(code: string, waitMs = this.cfg.coworkWaitMs ?? 50_000): Promise<string[]> {
+    const { c } = this.linked(code);
+    if (!c.said.length && waitMs) {
+      await new Promise<void>((done) => {
+        const t = setTimeout(done, waitMs);
+        c.wake = () => { clearTimeout(t); done(); };
+      });
+      c.wake = undefined;
+    }
+    return c.said.splice(0);
+  }
+
   /** Claude Code has no way to stream a cloud session back yet, so say it's on its way and leave it there. */
-  private cloudSent(l: Live, text: string) {
-    l.emit({ type: "phase", phase: "writing", label: "In the cloud" });
-    l.emit({ type: "text", text });
-    l.emit({ type: "phase", phase: "done", label: "In the cloud" });
+  private cloudSent(l: Live, text: string) { this.handedOff(l, text, "In the cloud"); }
+
+  private handedOff(l: Live, text: string, label: string) {
+    const more = l.events.some((e) => e.type === "text");
+    l.emit({ type: "phase", phase: "writing", label });
+    l.emit({ type: "text", text: more ? `\n\n${text}` : text });
+    l.emit({ type: "phase", phase: "done", label });
     l.emit({ type: "done", stopReason: "handed_off", elapsedMs: 0 });
   }
 
@@ -201,6 +318,14 @@ export class Sessions {
       this.live.set(id, l);
     }
     if (l.terminal) return this.say(l, l.terminal, text, auto);
+    if (l.cowork) {
+      l.status = "running";
+      l.emit({ type: "phase", phase: "working", label: "Told Cowork" });
+      this.tell(l.cowork, text);
+      this.expect(l, l.cowork);
+      return this.summary(l);
+    }
+    if (l.origin === "cowork") throw new HttpError(409, "Carry on in the Claude app. Cowork can't take messages from here.");
     if (l.origin === "cloud") {
       await this.cfg.cloud?.send(id, text).catch(() => { throw new HttpError(502, "The cloud session didn't take that message"); });
       this.cloudSent(l, "**Sent.** Claude will pick it up in the cloud.");
@@ -557,6 +682,13 @@ export class Sessions {
       for (const settle of [...l.pending.values()]) settle(false);
       return;
     }
+    if (l?.cowork) {
+      // Only Claude can stop itself here, at its next check-in.
+      this.tell(l.cowork, "Stop. Don't do anything more.");
+      l.emit({ type: "note", text: "Asked Cowork to stop" });
+      for (const settle of [...l.questions.values()]) settle("");
+      return;
+    }
     if (!l?.controller) return;
     l.emit({ type: "note", text: "Stopped by you" });
     l.controller.abort();
@@ -567,6 +699,7 @@ export class Sessions {
     if (this.live.get(id)?.terminal) return; // still open in the terminal: nothing to drop
     this.clear(id);
     this.interrupt(id);
+    clearTimeout(this.live.get(id)?.cowork?.quiet);
     this.live.delete(id);
   }
 

@@ -9,7 +9,8 @@
     "start": "tsx src/server.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test --test-timeout=30000 test/*.test.ts",
-    "pair": "tsx src/pair.ts"
+    "pair": "tsx src/pair.ts",
+    "cowork": "tsx src/cowork.ts"
   },
   "engines": {
     "node": ">=20"

@@ -86,6 +86,10 @@ has something useful, it gives you **something to say**.
 Finished notes stay on your iPhone. People, projects and decisions go into a
 **memory map** you can explore and edit, so next time it already knows who Priya is.
 
+**Cowork.** *"Turn these ideas into a slide deck in Cowork."* The glasses ask first. Say
+*"send"* and a new Cowork session starts in the Claude app on your Mac, with your notes. With the glasses connector
+added, Cowork sends its progress and questions to your glasses, and you can say what to change.
+
 **Docs and decks.** With your Mac connected, your own Claude account does the work,
 using the connectors you've set up (Claude Docs, Google), and it opens on your
 screen while you keep talking. No Mac? An agent makes the file.
@@ -231,6 +235,7 @@ between.
 | --- | --- | --- |
 | **Chat** | Claude's Messages API, called from the iPhone | Your Claude API key |
 | **Assistant** | The same Messages API. The board is updated when people pause. | Nothing more |
+| **Cowork** | The Claude app on your Mac. The glasses start it. A small local connector lets it report back. | Your Mac, unlocked, with the Claude app |
 | **Docs and decks** | Your own Claude on your Mac if it's connected and awake, otherwise an agent | Optional: your Mac |
 | **Agents** | Claude Managed Agents, each in its own cloud sandbox | Nothing more. Connect your own if you have them. |
 | **Code** | Whichever you pick: a Managed Agent, your Mac, or a VM | A GitHub token, or scan a QR code |

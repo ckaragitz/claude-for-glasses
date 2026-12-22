@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 900" role="img" aria-label="Architecture: the glasses talk to the iPhone over Bluetooth. The iPhone calls Anthropic directly, and optionally your own computer over a private network.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 970" role="img" aria-label="Architecture: the glasses talk to the iPhone over Bluetooth. The iPhone calls Anthropic directly, and optionally your own computer over a private network.">
 <defs><marker id="o" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#D97757"/></marker><marker id="s" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#6A9BCC"/></marker><marker id="g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#A6C686"/></marker><marker id="i" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#BFD4E8"/></marker></defs>
-<rect width="1240" height="900" rx="28" fill="#110E0C"/>
+<rect width="1240" height="970" rx="28" fill="#110E0C"/>
 <rect x="30" y="220" width="230" height="400" rx="22" fill="#1B1714" stroke="#BFD4E8" stroke-width="2"/>
 <text x="54" y="256" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="20" font-weight="700" fill="#BFD4E8" text-anchor="start" opacity="1">Glasses</text>
 <text x="54" y="279" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13.5" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.65">Meta Ray-Ban Display</text>
@@ -65,7 +65,7 @@
 <rect x="910" y="294" width="280" height="54" rx="12" fill="#26201C"/>
 <text x="924" y="317" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#F2EDE6" text-anchor="start" opacity="1">Vaults and git proxy</text>
 <text x="924" y="337" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">GitHub access the sandbox never sees</text>
-<rect x="890" y="440" width="320" height="300" rx="22" fill="#1B1714" stroke="#A6C686" stroke-width="2" stroke-dasharray="7 6"/>
+<rect x="890" y="440" width="320" height="368" rx="22" fill="#1B1714" stroke="#A6C686" stroke-width="2" stroke-dasharray="7 6"/>
 <text x="914" y="476" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="20" font-weight="700" fill="#A6C686" text-anchor="start" opacity="1">Your Mac or cloud VM</text>
 <text x="914" y="499" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13.5" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.65">optional, on your own Claude plan</text>
 <rect x="910" y="518" width="280" height="54" rx="12" fill="#26201C"/>
@@ -77,9 +77,12 @@
 <rect x="910" y="654" width="280" height="54" rx="12" fill="#26201C"/>
 <text x="924" y="677" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#F2EDE6" text-anchor="start" opacity="1">Claude Agent SDK</text>
 <text x="924" y="697" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">new sessions, docs and decks</text>
-<rect x="890" y="790" width="320" height="70" rx="22" fill="#1B1714" stroke="#6A9BCC" stroke-width="2"/>
-<text x="914" y="826" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="20" font-weight="700" fill="#6A9BCC" text-anchor="start" opacity="1">GitHub, Google, Claude Docs</text>
-<text x="914" y="847" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.65">pull requests, documents, slides</text>
+<rect x="910" y="722" width="280" height="54" rx="12" fill="#26201C"/>
+<text x="924" y="745" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#F2EDE6" text-anchor="start" opacity="1">Claude app</text>
+<text x="924" y="765" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">Cowork, through a local connector</text>
+<rect x="890" y="858" width="320" height="70" rx="22" fill="#1B1714" stroke="#6A9BCC" stroke-width="2"/>
+<text x="914" y="894" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="20" font-weight="700" fill="#6A9BCC" text-anchor="start" opacity="1">GitHub, Google, Claude Docs</text>
+<text x="914" y="915" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.65">pull requests, documents, slides</text>
 <path d="M264 420H402" fill="none" stroke="#BFD4E8" stroke-width="2.5" marker-end="url(#i)" marker-start="url(#i)"/>
 <text x="333" y="404" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="650" fill="#BFD4E8" text-anchor="middle" opacity="1">Bluetooth</text>
 <text x="333" y="444" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#F2EDE6" text-anchor="middle" opacity="0.65">Meta’s toolkit</text>
@@ -95,6 +98,6 @@
 <text x="813" y="602" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#F2EDE6" text-anchor="middle" opacity="0.65">+ pairing token</text>
 <path d="M1050 436V378" fill="none" stroke="#A6C686" stroke-width="2.5" marker-end="url(#g)" marker-start="url(#g)"/>
 <text x="1066" y="412" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.65">your Claude sign-in</text>
-<path d="M1050 744V782" fill="none" stroke="#A6C686" stroke-width="2.5" marker-end="url(#g)"/>
-<path d="M1214 250C1236 250 1236 270 1232 300V790C1232 822 1226 826 1216 826" fill="none" stroke="#6A9BCC" stroke-width="2.5" marker-end="url(#s)"/>
+<path d="M1050 812V850" fill="none" stroke="#A6C686" stroke-width="2.5" marker-end="url(#g)"/>
+<path d="M1214 250C1236 250 1236 270 1232 300V858C1232 890 1226 894 1216 894" fill="none" stroke="#6A9BCC" stroke-width="2.5" marker-end="url(#s)"/>
 </svg>
