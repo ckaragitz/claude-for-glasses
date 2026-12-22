@@ -1,7 +1,7 @@
 // Runs one Claude Code turn and reports it as glasses events.
 import { randomUUID } from "node:crypto";
 import { query, type CanUseTool, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { describeTool, type Wire } from "./events.ts";
+import { describeTool, questionsIn, type Question, type Wire } from "./events.ts";
 
 export type Decide = (req: { id: string; tool: string; input: Record<string, unknown> }) => Promise<boolean>;
 
@@ -13,6 +13,8 @@ export interface TurnRequest {
   sessionId: string;
   emit: (e: Wire) => void;
   decide: Decide;
+  /** Puts a question on the glasses. Resolves to the answer. */
+  ask: (q: Question) => Promise<string>;
   signal: AbortSignal;
 }
 
@@ -23,7 +25,8 @@ export interface Runner {
 /** Added to Claude Code's own system prompt for runs started from the glasses. */
 export const GLASSES_APPEND = `
 The user started this from their Meta Ray-Ban Display glasses and is away from the keyboard.
-- Work on your own; do not ask clarifying questions unless you cannot continue without an answer.
+- Work on your own. If you cannot continue without a decision, use AskUserQuestion with one short
+  question and two or three short options: they can answer it from the glasses.
 - They will read your final message on a tiny heads-up display: lead with the outcome in 1-3 short sentences.
   Light Markdown only (**bold** for the key fact, short "-" bullets). Put long output in files and name them.
 - Never push to the default branch. Use a new branch, and open a pull request when that fits the task.
@@ -38,6 +41,11 @@ export class ClaudeCodeRunner implements Runner {
     req.signal.addEventListener("abort", () => abortController.abort(), { once: true });
 
     const canUseTool: CanUseTool = async (toolName, input, { toolUseID }) => {
+      if (toolName === "AskUserQuestion") {
+        const answers: Record<string, string> = {};
+        for (const q of questionsIn(input)) answers[q.question] = await req.ask(q);
+        return { behavior: "allow", updatedInput: { ...input, answers } };
+      }
       const id = toolUseID ?? randomUUID();
       const allow = await req.decide({ id, tool: toolName, input });
       return allow

@@ -7,7 +7,10 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { ClaudeCodeRunner } from "./runner.ts";
 import { MockRunner } from "./mock.ts";
-import { HttpError, Sessions, type SessionSummary } from "./sessions.ts";
+import { ClaudeCloud } from "./cloud.ts";
+import { idleSeconds } from "./presence.ts";
+import { bridgeKey } from "./secrets.ts";
+import { HttpError, Sessions, type Config, type SessionSummary } from "./sessions.ts";
 
 const env = process.env;
 const mock = env.CODE_SERVER_MOCK === "1";
@@ -16,6 +19,9 @@ if (token.length < 16 && !mock) {
   console.error("Set CODE_SERVER_TOKEN to a long random string (openssl rand -hex 24). The app pairs with it.");
   process.exit(1);
 }
+// Claude Code inherits this process's environment. Without this it could read the
+// pairing token there and approve its own steps.
+delete env.CODE_SERVER_TOKEN;
 const expand = (p: string) => p.replace(/^~(?=$|\/)/, homedir());
 const roots = (env.CODE_ROOTS ?? (mock ? "" : "~/code")).split(",").map((s) => s.trim()).filter(Boolean).map(expand);
 
@@ -24,30 +30,41 @@ const demoSessions: SessionSummary[] = [
   { id: "demo-keyboard-2", title: "Speed up the photo upload", project: "family-photos", cwd: "/tmp", lastModified: Date.now() - 3 * 3600_000, status: "idle", origin: "keyboard" },
 ];
 
-export function makeSessions() {
+export function makeSessions(extra: Partial<Config> = {}) {
   return new Sessions(mock ? new MockRunner(Number(env.MOCK_SPEED ?? 1)) : new ClaudeCodeRunner(env.CLAUDE_MODEL ? { model: env.CLAUDE_MODEL } : {}), {
     roots: mock && roots.length === 0 ? ["/tmp"] : roots,
     reposDir: expand(env.REPOS_DIR ?? join(homedir(), "glasses-repos")),
     ...(env.GITHUB_TOKEN ? { githubToken: env.GITHUB_TOKEN } : {}),
     approvalTimeoutMs: Number(env.APPROVAL_TIMEOUT_S ?? 180) * 1000,
-    ...(mock ? { listExisting: async () => demoSessions } : {}),
+    awayAfterS: Number(env.AWAY_AFTER_S ?? 45),
+    ...(mock ? { listExisting: async () => demoSessions } : { idleSeconds, cloud: new ClaudeCloud(env.CLAUDE_BIN) }),
+    ...extra,
   });
 }
 
-function authorized(req: IncomingMessage) {
+function authorized(req: IncomingMessage, secret = token) {
   const got = Buffer.from((req.headers.authorization ?? "").replace(/^Bearer /, ""));
-  const want = Buffer.from(token);
+  const want = Buffer.from(secret);
   return got.length === want.length && timingSafeEqual(got, want);
 }
 
-async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function body(req: IncomingMessage, limit = 64_000): Promise<Record<string, unknown>> {
   let raw = "";
   for await (const chunk of req) {
     raw += chunk;
-    if (raw.length > 64_000) throw new HttpError(413, "Too large");
+    if (raw.length > limit) throw new HttpError(413, "Too large");
   }
   if (!raw) return {};
   try { return JSON.parse(raw) as Record<string, unknown>; } catch { throw new HttpError(400, "Bad JSON"); }
+}
+
+/** Starts a server-sent event stream and returns how to write to it. */
+function events(req: IncomingMessage, res: ServerResponse, onClose: () => void) {
+  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+  res.write(": connected\n\n");
+  const beat = setInterval(() => res.write(": keep-alive\n\n"), 15_000);
+  req.on("close", () => { clearInterval(beat); onClose(); });
+  return (e: unknown) => { res.write(`data: ${JSON.stringify(e)}\n\n`); };
 }
 
 function send(res: ServerResponse, status: number, data: unknown) {
@@ -57,16 +74,52 @@ function send(res: ServerResponse, status: number, data: unknown) {
 
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 
+/** Routes for Claude Code sessions in a terminal. They use the bridge key, which can't approve anything. */
+async function bridge(sessions: Sessions, req: IncomingMessage, res: ServerResponse, [id, action]: string[]) {
+  // Terminals are always on this machine, never across the network.
+  if (req.headers["x-forwarded-for"] || !/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(req.headers.host ?? "") || req.headers.origin) {
+    throw new HttpError(403, "Only for terminals on this machine");
+  }
+  if (!authorized(req, bridgeKey(token))) throw new HttpError(401, "Wrong bridge key");
+  if (id === "hook" && req.method === "POST") {
+    return send(res, 200, sessions.hook(String(req.headers["x-glasses-session"] ?? ""), await body(req, 20_000_000)));
+  }
+  if (!id) throw new HttpError(404, "Not found");
+  if (action === "inbox" && req.method === "GET") {
+    let write: ((e: unknown) => void) | undefined;
+    const hangUp = sessions.connect(id, (m) => write?.(m));
+    write = events(req, res, hangUp);
+    return;
+  }
+  if (req.method !== "POST") throw new HttpError(405, "Method not allowed");
+  const b = await body(req);
+  const text = (k: string) => String(b[k] ?? "");
+  if (action === "hello") sessions.attach(id, text("cwd"));
+  else if (action === "permission") {
+    sessions.permission(id, { request_id: text("request_id"), tool_name: text("tool_name"), description: text("description"), input_preview: text("input_preview") });
+  } else if (action === "question") {
+    sessions.askFromTerminal(id, { id: text("id"), question: text("question"), options: Array.isArray(b.options) ? b.options.map(String) : [] });
+  } else throw new HttpError(404, "Not found");
+  send(res, 200, { ok: true });
+}
+
 export function makeServer(sessions = makeSessions()) {
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://x");
     const parts = url.pathname.split("/").filter(Boolean); // v1, sessions, :id, action
     try {
       if (url.pathname === "/v1/health") return send(res, 200, { ok: true, mock });
+      if (parts[0] === "v1" && parts[1] === "bridge") return await bridge(sessions, req, res, parts.slice(2));
       if (!authorized(req)) return send(res, 401, { error: "Pair the app with this server's token" });
       if (parts[0] !== "v1") throw new HttpError(404, "Not found");
 
       if (parts[1] === "projects" && req.method === "GET") return send(res, 200, { data: sessions.projects().map((p) => p.name) });
+      if (parts[1] === "events" && req.method === "GET") {
+        let stop = () => {};
+        const write = events(req, res, () => stop());
+        stop = sessions.watch(write);
+        return;
+      }
       if (parts[1] !== "sessions") throw new HttpError(404, "Not found");
       const id = parts[2];
       const action = parts[3];
@@ -76,6 +129,7 @@ export function makeServer(sessions = makeSessions()) {
         const b = await body(req);
         const prompt = str(b.prompt);
         if (!prompt) throw new HttpError(400, "Say what to do");
+        if (b.where === "cloud") return send(res, 201, await sessions.createInCloud(prompt, str(b.project)));
         return send(res, 201, await sessions.create(prompt, str(b.project), b.auto === true));
       }
       if (!id) throw new HttpError(405, "Method not allowed");
@@ -94,18 +148,23 @@ export function makeServer(sessions = makeSessions()) {
         sessions.decide(id, approvalId, b.allow === true);
         return send(res, 200, { ok: true });
       }
+      if (action === "answers" && req.method === "POST") {
+        const b = await body(req);
+        const questionId = str(b.questionId);
+        const answer = str(b.answer);
+        if (!questionId || !answer) throw new HttpError(400, "Missing questionId or answer");
+        sessions.answer(id, questionId, answer);
+        return send(res, 200, { ok: true });
+      }
       if (action === "interrupt" && req.method === "POST") { sessions.interrupt(id); return send(res, 200, { ok: true }); }
       if (action === "stream" && req.method === "GET") {
         const after = Number(url.searchParams.get("after") ?? 0) || 0;
-        const write = (e: unknown) => res.write(`data: ${JSON.stringify(e)}\n\n`);
-        const stop = sessions.subscribe(id, after, (e) => {
-          if (!res.headersSent) res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
-          write(e);
-        });
-        if (!res.headersSent) res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
-        res.write(": connected\n\n");
-        const beat = setInterval(() => res.write(": keep-alive\n\n"), 15_000);
-        req.on("close", () => { clearInterval(beat); stop(); });
+        let write: ((e: unknown) => void) | undefined;
+        const early: unknown[] = [];
+        // Subscribing first means an unknown session is still a plain 404.
+        const stop = sessions.subscribe(id, after, (e) => (write ? write(e) : early.push(e)));
+        write = events(req, res, stop);
+        early.forEach(write);
         return;
       }
       throw new HttpError(404, "Not found");

@@ -1,0 +1,3 @@
+# Holds the GitHub credential. The token itself is never in this file: see README.md.
+type: vault
+display_name: glasses-developer

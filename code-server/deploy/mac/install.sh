@@ -43,11 +43,23 @@ PLIST
 launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$plist"
 
+# `claude-glasses`: Claude Code in your terminal, linked to your glasses.
+bin="$HOME/.local/bin"
+mkdir -p "$bin"
+cat > "$bin/claude-glasses" <<LAUNCH
+#!/bin/sh
+exec "$here/node_modules/.bin/tsx" "$here/src/launch.ts" "\$@"
+LAUNCH
+chmod +x "$bin/claude-glasses"
+case ":$PATH:" in *":$bin:"*) ;; *) echo "Add $bin to your PATH to use claude-glasses." ;; esac
+
 cat <<NEXT
 
 Claude Code server is running on this Mac (port 8787, local only).
 1. Share it privately with your phone:  tailscale serve --bg 8787
-2. In the iPhone app: Settings → Code mode → My Claude Code → "This Mac"
+2. In the iPhone app: Settings → Code mode → Add → My Claude Code
    URL:   https://<this-mac>.<your-tailnet>.ts.net
    Token: $token
+3. Start Claude Code with \`claude-glasses\` instead of \`claude\`. What you say to the
+   glasses then lands in that terminal, and its questions reach you when you walk away.
 NEXT

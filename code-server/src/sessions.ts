@@ -8,7 +8,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { listSessions } from "@anthropic-ai/claude-agent-sdk";
 import type { Runner } from "./runner.ts";
-import { approvalAction, describeTool, exactTarget, titleFor, type Wire } from "./events.ts";
+import { approvalAction, describeTool, exactTarget, parsePreview, questionsIn, titleFor, type Attention, type Question, type Wire } from "./events.ts";
+import type { Cloud } from "./cloud.ts";
 
 const run = promisify(execFile);
 
@@ -20,9 +21,14 @@ export interface SessionSummary {
   lastModified: number;
   /** running: working now. waiting: needs an Allow / Deny. idle: ready for a message. */
   status: "running" | "waiting" | "idle";
-  /** glasses: started from the glasses. keyboard: started in a terminal or IDE. */
-  origin: "glasses" | "keyboard";
+  /**
+   * terminal: open in a terminal right now, and linked. keyboard: an earlier one, on disk.
+   * glasses: started from the glasses. cloud: running on Anthropic's servers.
+   */
+  origin: "glasses" | "keyboard" | "terminal" | "cloud";
   branch?: string;
+  /** Where to watch a cloud session. */
+  url?: string;
 }
 
 export interface Config {
@@ -32,17 +38,53 @@ export interface Config {
   reposDir: string;
   githubToken?: string;
   approvalTimeoutMs: number;
+  /** Seconds since the wearer last touched this computer. Null: unknown, treated as away. */
+  idleSeconds?: () => Promise<number | null>;
+  /** How long the keyboard must be quiet before the glasses get alerts about terminal sessions. */
+  awayAfterS?: number;
+  /** How often to check for that. */
+  awayPollMs?: number;
+  /** How long a linked terminal gets to react to a message before we say it didn't. */
+  linkTimeoutMs?: number;
+  cloud?: Cloud;
   /** Fake session list for demos and tests. */
   listExisting?: () => Promise<SessionSummary[]>;
 }
 
 type Seq = Wire & { seq: number };
 
+/** What the server sends to the channel inside a terminal session. */
+export type Inbox =
+  | { type: "message"; text: string }
+  | { type: "verdict"; id: string; allow: boolean }
+  | { type: "answer"; id: string; answer: string };
+
+/** A Claude Code session that's open in a terminal and linked through its channel. */
+class Terminal {
+  push?: (m: Inbox) => void;
+  /** Claude Code's own id for the session, learned from its first hook. */
+  claudeId?: string;
+  /** This turn was asked for from the glasses, so its news always goes there. */
+  fromGlasses = false;
+  auto = false;
+  stopping = false;
+  turnStarted = Date.now();
+  /** Set while we wait to see the terminal react to a message. */
+  unanswered?: NodeJS.Timeout;
+  gone?: NodeJS.Timeout;
+  approvals = new Map<string, string>(); // request id -> tool name
+}
+
+export type HookReply = Record<string, unknown>;
+
 class Live {
   events: Seq[] = [];
   listeners = new Set<(e: Seq) => void>();
   pending = new Map<string, (allow: boolean) => void>();
+  questions = new Map<string, (answer: string) => void>();
   controller?: AbortController;
+  terminal?: Terminal;
+  url?: string;
   status: SessionSummary["status"] = "idle";
   lastModified = Date.now();
   constructor(public id: string, public title: string, public cwd: string, public origin: SessionSummary["origin"], public started: boolean) {}
@@ -58,6 +100,10 @@ class Live {
 
 export class Sessions {
   private live = new Map<string, Live>();
+  private inbox = new Map<string, Attention>();
+  private held = new Map<string, Attention>();
+  private watchers = new Set<(e: AttentionEvent) => void>();
+  private poll?: NodeJS.Timeout;
   constructor(private runner: Runner, private cfg: Config) {}
 
   /** Projects you can name from the glasses: folders in your roots, and cloned repos. */
@@ -76,9 +122,9 @@ export class Sessions {
   async list(): Promise<SessionSummary[]> {
     const existing = await (this.cfg.listExisting?.() ?? this.keyboardSessions());
     const mine = [...this.live.values()].map((l) => this.summary(l));
-    const ids = new Set(mine.map((s) => s.id));
+    const ids = new Set([...this.live.values()].flatMap((l) => [l.id, l.terminal?.claudeId ?? l.id]));
     return [...mine, ...existing.filter((s) => !ids.has(s.id))]
-      .sort((a, b) => b.lastModified - a.lastModified)
+      .sort((a, b) => Number(b.origin === "terminal") - Number(a.origin === "terminal") || b.lastModified - a.lastModified)
       .slice(0, 30);
   }
 
@@ -97,7 +143,7 @@ export class Sessions {
   }
 
   private summary(l: Live): SessionSummary {
-    return { id: l.id, title: l.title, project: basename(l.cwd), cwd: l.cwd, lastModified: l.lastModified, status: l.status, origin: l.origin };
+    return { id: l.id, title: l.title, project: basename(l.cwd), cwd: l.cwd, lastModified: l.lastModified, status: l.status, origin: l.origin, ...(l.url ? { url: l.url } : {}) };
   }
 
   /** Starts a new Claude Code session in a project. */
@@ -110,6 +156,27 @@ export class Sessions {
     return this.summary(l);
   }
 
+  /** Starts a session on Anthropic's servers, which carries on when this computer sleeps. */
+  async createInCloud(prompt: string, project: string | undefined): Promise<SessionSummary> {
+    if (!this.cfg.cloud) throw new HttpError(400, "Cloud sessions aren't set up on this machine");
+    const cwd = await this.resolveProject(project, prompt);
+    const s = await this.cfg.cloud.start(prompt, cwd).catch((e: Error) => { throw new HttpError(502, e.message); });
+    const l = new Live(s.id, titleFor(prompt), cwd, "cloud", true);
+    l.url = s.url;
+    this.live.set(l.id, l);
+    l.emit({ type: "session", id: l.id, title: l.title });
+    this.cloudSent(l, "**It's running in the cloud.** You can close your laptop.\n- Follow along in the Claude app");
+    return this.summary(l);
+  }
+
+  /** Claude Code has no way to stream a cloud session back yet, so say it's on its way and leave it there. */
+  private cloudSent(l: Live, text: string) {
+    l.emit({ type: "phase", phase: "writing", label: "In the cloud" });
+    l.emit({ type: "text", text });
+    l.emit({ type: "phase", phase: "done", label: "In the cloud" });
+    l.emit({ type: "done", stopReason: "handed_off", elapsedMs: 0 });
+  }
+
   /** Sends a message: a follow-up to a glasses run, or a new turn in a keyboard session. */
   async message(id: string, text: string, auto: boolean): Promise<SessionSummary> {
     let l = this.live.get(id);
@@ -119,6 +186,12 @@ export class Sessions {
       if (!found.cwd || !existsSync(found.cwd)) throw new HttpError(409, "That session's folder isn't on this machine");
       l = new Live(id, found.title, found.cwd, "keyboard", true);
       this.live.set(id, l);
+    }
+    if (l.terminal) return this.say(l, l.terminal, text, auto);
+    if (l.origin === "cloud") {
+      await this.cfg.cloud?.send(id, text).catch(() => { throw new HttpError(502, "The cloud session didn't take that message"); });
+      this.cloudSent(l, "**Sent.** Claude will pick it up in the cloud.");
+      return this.summary(l);
     }
     if (l.status !== "idle") throw new HttpError(409, "Claude Code is still working on this session");
     this.turn(l, text, auto);
@@ -141,8 +214,10 @@ export class Sessions {
         signal: controller.signal,
         emit: (e) => l.emit(e),
         decide: (req) => this.ask(l, req, auto),
+        ask: (q) => this.question(l, randomUUID(), q, controller.signal),
       })
       .then(({ stopReason }) => {
+        if (stopReason === "end_turn") this.notify(l, "finished", lastWords(l));
         l.emit({ type: "phase", phase: "done", label: stopReason === "end_turn" ? "Done" : stopReason });
         l.emit({ type: "done", stopReason, elapsedMs: Date.now() - started });
       })
@@ -171,11 +246,13 @@ export class Sessions {
     });
     l.emit({ type: "phase", phase: "waiting", label: "Needs your OK" });
     l.status = "waiting";
+    this.notify(l, "approval", code ?? approvalAction(req.tool), req.id);
     return new Promise<boolean>((resolve) => {
       const timer = setTimeout(() => settle(false), this.cfg.approvalTimeoutMs);
       const settle = (allow: boolean) => {
         clearTimeout(timer);
         if (!l.pending.delete(req.id)) return;
+        this.clear(l.id, req.id);
         if (l.status === "waiting") l.status = "running";
         l.emit({ type: "phase", phase: "working", label: allow ? "Approved" : "Denied" });
         resolve(allow);
@@ -190,8 +267,283 @@ export class Sessions {
     settle(allow);
   }
 
+  /** Puts a question on the glasses and waits for the answer. */
+  private question(l: Live, id: string, q: Question, signal?: AbortSignal): Promise<string> {
+    l.emit({ type: "question", id, question: q.question, options: q.options.slice(0, 4) });
+    l.emit({ type: "phase", phase: "waiting", label: "Has a question" });
+    l.status = "waiting";
+    this.notify(l, "question", q.question, id);
+    return new Promise((resolve) => {
+      const settle = (answer: string) => {
+        if (!l.questions.delete(id)) return;
+        this.clear(l.id, id);
+        if (l.status === "waiting") l.status = "running";
+        l.emit({ type: "phase", phase: "working", label: "Got it" });
+        resolve(answer);
+      };
+      l.questions.set(id, settle);
+      signal?.addEventListener("abort", () => settle(""), { once: true });
+    });
+  }
+
+  answer(id: string, questionId: string, answer: string) {
+    const settle = this.live.get(id)?.questions.get(questionId);
+    if (!settle) throw new HttpError(404, "That question was already answered");
+    settle(answer);
+  }
+
+  // Terminal sessions ----------------------------------------------------------
+
+  /** A session in a terminal says hello (and again after a dropped connection). */
+  attach(id: string, cwd: string) {
+    let l = this.live.get(id);
+    if (!l) {
+      l = new Live(id, "Terminal session", cwd, "terminal", true);
+      l.terminal = new Terminal();
+      this.live.set(id, l);
+      l.emit({ type: "session", id, title: l.title });
+    }
+    return l;
+  }
+
+  /** Opens the line into the terminal. Returns how to hang up. */
+  connect(id: string, push: (m: Inbox) => void): () => void {
+    const l = this.terminal(id);
+    const t = l.terminal!;
+    clearTimeout(t.gone);
+    t.push = push;
+    return () => {
+      if (t.push !== push) return;
+      t.push = undefined;
+      // Closed terminal, or a blip? Give it a moment to come back.
+      t.gone = setTimeout(() => {
+        this.settleTerminal(l, t, "The terminal was closed");
+        if (l.status !== "idle") l.emit({ type: "done", stopReason: "closed", elapsedMs: Date.now() - t.turnStarted });
+        this.live.delete(id);
+      }, 8000);
+      t.gone.unref();
+    };
+  }
+
+  private terminal(id: string): Live {
+    const l = this.live.get(id);
+    if (!l?.terminal) throw new HttpError(404, "No such terminal session");
+    return l;
+  }
+
+  /** Says something into the running terminal session. Claude queues it if it's busy. */
+  private say(l: Live, t: Terminal, text: string, auto: boolean): SessionSummary {
+    if (!t.push) throw new HttpError(409, "That terminal isn't connected right now");
+    const idle = l.status === "idle";
+    t.fromGlasses = true;
+    t.auto = auto;
+    if (idle) {
+      l.status = "running";
+      t.turnStarted = Date.now();
+      l.emit({ type: "phase", phase: "thinking", label: "Working in your terminal" });
+      const ms = this.cfg.linkTimeoutMs ?? 30_000;
+      clearTimeout(t.unanswered);
+      t.unanswered = setTimeout(() => {
+        l.status = "idle";
+        l.emit({ type: "error", retryable: true, message: "Your terminal didn't pick that up. Claude Code channels may be turned off: see the code-server guide." });
+      }, ms);
+      t.unanswered.unref();
+    } else {
+      l.emit({ type: "note", text: "Claude will get to that next" });
+    }
+    t.push({ type: "message", text });
+    return this.summary(l);
+  }
+
+  /** Claude Code's Allow / Deny prompt, relayed. It stays open in the terminal too. */
+  permission(id: string, p: { request_id: string; tool_name: string; description: string; input_preview: string }) {
+    const l = this.terminal(id);
+    const t = l.terminal!;
+    const verdict = (allow: boolean) => t.push?.({ type: "verdict", id: p.request_id, allow });
+    const input = parsePreview(p.input_preview);
+    const code = exactTarget(p.tool_name, input) ?? p.input_preview;
+    if (t.auto) {
+      l.emit({ type: "note", text: `Auto mode allowed: ${p.description}` });
+      return verdict(true);
+    }
+    t.approvals.set(p.request_id, p.tool_name);
+    l.pending.set(p.request_id, (allow) => {
+      this.resolved(l, t, p.request_id, allow ? "Approved" : "Denied");
+      verdict(allow);
+    });
+    l.emit({ type: "approval", id: p.request_id, tool: p.tool_name, action: approvalAction(p.tool_name), summary: p.description, code });
+    l.emit({ type: "phase", phase: "waiting", label: "Needs your OK" });
+    l.status = "waiting";
+    this.notify(l, "approval", code, p.request_id);
+  }
+
+  private resolved(l: Live, t: Terminal, requestId: string, label: string) {
+    if (!l.pending.delete(requestId)) return;
+    t.approvals.delete(requestId);
+    this.clear(l.id, requestId);
+    l.emit({ type: "resolved", id: requestId, label });
+    if (l.pending.size === 0 && l.questions.size === 0) {
+      if (l.status === "waiting") l.status = "running";
+      l.emit({ type: "phase", phase: "working", label });
+    }
+  }
+
+  private settleTerminal(l: Live, t: Terminal, label: string) {
+    for (const id of [...t.approvals.keys()]) this.resolved(l, t, id, label);
+    for (const settle of [...l.questions.values()]) settle("");
+  }
+
+  /** ask_glasses, called by Claude in the terminal. */
+  askFromTerminal(id: string, q: { id: string; question: string; options: string[] }) {
+    const l = this.terminal(id);
+    void this.question(l, q.id, q).then((answer) => l.terminal?.push?.({ type: "answer", id: q.id, answer }));
+  }
+
+  /** Claude Code's hooks: how the glasses follow along with a terminal session. */
+  hook(id: string, h: Record<string, unknown>): HookReply {
+    const l = this.terminal(id);
+    const t = l.terminal!;
+    const event = String(h.hook_event_name ?? "");
+    if (typeof h.session_id === "string") t.claudeId = h.session_id;
+    if (typeof h.cwd === "string" && event === "SessionStart") l.cwd = h.cwd;
+    clearTimeout(t.unanswered);
+    if (h.agent_id) return {}; // helpers' own steps stay off the glasses
+    const tool = String(h.tool_name ?? "");
+    const input = (h.tool_input ?? {}) as Record<string, unknown>;
+    const stepId = String(h.tool_use_id ?? randomUUID());
+
+    switch (event) {
+      case "UserPromptSubmit": {
+        const raw = String(h.prompt ?? "");
+        const said = /<channel source="[^"]*glasses[^"]*"[^>]*>\s*([\s\S]*?)\s*<\/channel>/.exec(raw);
+        const prompt = said ? said[1]! : raw;
+        // Typing at the keyboard means they're back.
+        if (!said && l.status === "idle") { t.fromGlasses = false; t.auto = false; }
+        if (l.title === "Terminal session" && prompt.trim()) l.title = titleFor(prompt);
+        if (l.status === "idle") t.turnStarted = Date.now();
+        l.status = "running";
+        this.clear(l.id);
+        l.emit({ type: "phase", phase: "thinking", label: "Thinking" });
+        break;
+      }
+      case "PreToolUse": {
+        if (t.stopping) {
+          t.stopping = false;
+          return { continue: false, stopReason: "Stopped from your glasses" };
+        }
+        if (tool.startsWith("mcp__glasses__")) break;
+        const d = describeTool(tool, input);
+        l.status = "running";
+        const searching = tool === "WebSearch" || tool === "WebFetch";
+        l.emit({ type: "phase", phase: searching ? "searching" : "working", label: d.label });
+        l.emit({ type: "step", id: stepId, status: "start", icon: d.icon, label: d.label, ...(d.detail ? { detail: d.detail } : {}) });
+        if (tool === "AskUserQuestion") {
+          const q = questionsIn(input)[0]?.question ?? "Claude has a question";
+          l.emit({ type: "note", text: `Waiting at your computer: ${q}` });
+          this.notify(l, "waiting", q);
+        }
+        break;
+      }
+      case "PostToolUse":
+      case "PostToolUseFailure": {
+        // It ran, so someone said yes in the terminal.
+        const answered = [...t.approvals].find(([, name]) => name === tool);
+        if (answered) this.resolved(l, t, answered[0], "Answered in the terminal");
+        if (tool === "AskUserQuestion") this.clear(l.id);
+        if (tool.startsWith("mcp__glasses__")) break;
+        const failed = event === "PostToolUseFailure";
+        l.emit({ type: "step", id: stepId, status: failed ? "error" : "end", icon: "check", label: failed ? "Step failed" : "Done" });
+        if (t.stopping) {
+          t.stopping = false;
+          return { continue: false, stopReason: "Stopped from your glasses" };
+        }
+        break;
+      }
+      case "Stop": {
+        this.settleTerminal(l, t, "Answered in the terminal");
+        const text = typeof h.last_assistant_message === "string" ? h.last_assistant_message : "";
+        if (text) {
+          l.emit({ type: "phase", phase: "writing", label: "Writing" });
+          l.emit({ type: "text", text });
+        }
+        l.status = "idle";
+        l.emit({ type: "phase", phase: "done", label: "Done" });
+        l.emit({ type: "done", stopReason: "end_turn", elapsedMs: Date.now() - t.turnStarted });
+        this.notify(l, "finished", text || "Finished");
+        t.fromGlasses = false;
+        t.auto = false;
+        break;
+      }
+      default:
+        break;
+    }
+    return {};
+  }
+
+  // Taps on the shoulder ---------------------------------------------------------
+
+  private notify(l: Live, kind: Attention["kind"], text: string, requestId?: string) {
+    const a: Attention = {
+      id: requestId ? `${l.id}:${requestId}` : `${l.id}:${kind}:${Date.now()}`,
+      kind, sessionId: l.id, title: l.title, project: basename(l.cwd), text: plain(text), at: Date.now(),
+      ...(requestId ? { requestId } : {}),
+    };
+    // They asked for this from the glasses, so it always goes there.
+    if (!l.terminal || l.terminal.fromGlasses) return this.raise(a);
+    // Otherwise only if they've left the desk. "Finished" is stale news by the time they do.
+    void this.away().then((away) => {
+      if (away) return this.raise(a);
+      if (kind === "finished" || (requestId && !l.pending.has(requestId) && !l.questions.has(requestId))) return;
+      this.held.set(a.id, a);
+      this.poll ??= setInterval(() => void this.release(), this.cfg.awayPollMs ?? 5000).unref();
+    });
+  }
+
+  private async away() {
+    const idle = await (this.cfg.idleSeconds?.() ?? Promise.resolve(null));
+    return idle === null || idle >= (this.cfg.awayAfterS ?? 45);
+  }
+
+  private async release() {
+    if (this.held.size > 0 && await this.away()) {
+      for (const a of this.held.values()) this.raise(a);
+      this.held.clear();
+    }
+    if (this.held.size === 0) { clearInterval(this.poll); this.poll = undefined; }
+  }
+
+  private raise(a: Attention) {
+    this.inbox.set(a.id, a);
+    for (const w of this.watchers) w({ type: "attention", ...a });
+  }
+
+  /** Clears one alert, or everything about a session. */
+  private clear(sessionId: string, requestId?: string) {
+    for (const map of [this.inbox, this.held]) {
+      for (const [id, a] of map) {
+        if (a.sessionId !== sessionId || (requestId && a.requestId !== requestId)) continue;
+        map.delete(id);
+        if (map === this.inbox) for (const w of this.watchers) w({ type: "cleared", id });
+      }
+    }
+  }
+
+  /** Alerts across every session: what's still open now, then new ones as they happen. */
+  watch(on: (e: AttentionEvent) => void): () => void {
+    const fresh = Date.now() - 30 * 60_000;
+    for (const a of this.inbox.values()) if (a.requestId || a.at > fresh) on({ type: "attention", ...a });
+    this.watchers.add(on);
+    return () => this.watchers.delete(on);
+  }
+
   interrupt(id: string) {
     const l = this.live.get(id);
+    if (l?.terminal && l.status !== "idle") {
+      l.terminal.stopping = true;
+      l.emit({ type: "note", text: "Stopping at the next step" });
+      for (const settle of [...l.pending.values()]) settle(false);
+      return;
+    }
     if (!l?.controller) return;
     l.emit({ type: "note", text: "Stopped by you" });
     l.controller.abort();
@@ -199,6 +551,8 @@ export class Sessions {
 
   /** Stops a run and drops it from the glasses. Claude Code's transcript stays on disk. */
   forget(id: string) {
+    if (this.live.get(id)?.terminal) return; // still open in the terminal: nothing to drop
+    this.clear(id);
     this.interrupt(id);
     this.live.delete(id);
   }
@@ -249,6 +603,20 @@ export class Sessions {
       GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}`,
     };
   }
+}
+
+export type AttentionEvent = ({ type: "attention" } & Attention) | { type: "cleared"; id: string };
+
+/** The last thing Claude wrote, for a "finished" alert. */
+function lastWords(l: Live) {
+  const from = l.events.map((e) => e.type === "phase" && e.phase === "writing").lastIndexOf(true);
+  return l.events.slice(Math.max(from, 0)).flatMap((e) => (e.type === "text" ? [e.text] : [])).join("") || "Finished";
+}
+
+/** Markdown down to one short plain line. */
+function plain(s: string) {
+  const t = s.replace(/[*_`#]+/g, "").replace(/\s+/g, " ").trim();
+  return t.length > 180 ? t.slice(0, 179) + "…" : t;
 }
 
 export class HttpError extends Error {

@@ -31,6 +31,10 @@ export class MockRunner implements Runner {
       await tool(`${req.sessionId}-1`, "Grep", { pattern: "parseDate" });
       await tool(`${req.sessionId}-2`, "Read", { file_path: `${req.cwd}/src/dates.ts` });
       await tool(`${req.sessionId}-3`, "Edit", { file_path: `${req.cwd}/src/dates.ts` });
+      if (/ask me/i.test(req.prompt)) {
+        const answer = await req.ask({ question: "Which date library should I use?", options: ["Temporal", "date-fns"] });
+        req.emit({ type: "note", text: `Going with ${answer}` });
+      }
       const ran = await tool(`${req.sessionId}-4`, "Bash", { command: "npm test", description: "Run the tests" }, true);
       req.emit({ type: "phase", phase: "writing", label: "Writing" });
       const text = ran
