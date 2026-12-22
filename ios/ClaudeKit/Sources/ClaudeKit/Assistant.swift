@@ -350,7 +350,7 @@ public actor AssistantEngine: Assisting {
 /// What to ask Claude to make. In Cowork it lands in the wearer's own message box, so it reads like
 /// something they'd write. An agent gets the background it needs.
 ///
-/// `brand` is their work brand if this is for work. `personal` says that it isn't.
+/// `brand` is the look they picked. `personal` says that it isn't for work.
 public func makePrompt(_ kind: Handoff, request: String, notes: String?, inCowork: Bool, brand: Brand? = nil, personal: Bool = false) -> String {
   if inCowork {
     let how = switch kind {
@@ -360,11 +360,11 @@ public func makePrompt(_ kind: Handoff, request: String, notes: String?, inCowor
     case .agent, .cowork: ""
     }
     let look = brand.map {
-      "\n\nThis is for my work at \($0.name). Use the company template or brand kit if I have one. If not, use #\($0.accent) as the main color, #\($0.dark) for dark backgrounds, and the official logo from the company's own site, never redrawn."
+      "\n\nThis is \($0.isWork ? "for my work at" : "for") \($0.name). Use the \($0.name) template or brand kit if I have one. If not, use #\($0.accent) as the main color, #\($0.dark) for dark backgrounds, and the official logo from its own site, never redrawn."
     } ?? (personal ? "\n\nThis is personal, not for work." : "")
     return request + how + look + (notes.map { "\n\nMy notes so far:\n\n\($0)" } ?? "")
   }
-  let look = brand.map { "\n\nThis is for their work at \($0.name). Follow the skill's work brand rules." }
+  let look = brand.map { "\n\nThis is \($0.isWork ? "for their work at" : "for") \($0.name). Use the skill's `brand` theme and follow its brand kit rules." }
     ?? (personal ? "\n\nThis is personal, not for work. Leave their company and its brand out of it." : "")
   let source = notes.map { "\n\nHere's what we have so far:\n<notes>\n\($0)\n</notes>" } ?? ""
   let task = switch kind {

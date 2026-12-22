@@ -19,8 +19,8 @@ struct SettingsView: View {
           NavigationLink { DriveSetupView() } label: {
             iconRow("externaldrive.fill", Theme.green, "Google Drive", model.driveConnected ? "Finished files are saved there" : "Optional. Finished files stay on this iPhone")
           }
-          NavigationLink { WorkBrandView() } label: {
-            iconRow("briefcase.fill", Theme.ice, "Work brand", model.settings.workBrand.map { "\($0.name) colors, logo and template" } ?? "Optional. Work files in your company's look")
+          NavigationLink { BrandKitsView() } label: {
+            iconRow("paintpalette.fill", Theme.ice, "Brand kits", model.settings.brands.isEmpty ? "Optional. Files in your company's look, or anyone's" : model.settings.brands.map(\.name).joined(separator: ", "))
           }
           NavigationLink { AgentsSetupView() } label: {
             setupRow(.agents, "My agents", model.settings.agents.isEmpty ? "Connect the ones you've built" : model.settings.agents.map(\.name).joined(separator: ", "))
@@ -122,8 +122,8 @@ struct SettingsView: View {
                      detail: "If you connect one, what you send there goes over your private network, and Cowork and Claude Code there use your Claude account.")
           PrivacyRow(icon: "externaldrive", title: "Files agents make",
                      detail: "Saved on this iPhone. They go to your Google Drive only if you connect it, and this app can only see files it put there.")
-          PrivacyRow(icon: "paintpalette", title: "Work brand",
-                     detail: "Your logo and template stay on this iPhone until an agent makes something for work. Then they're added to your own Anthropic account. Removing them here removes them there.")
+          PrivacyRow(icon: "paintpalette", title: "Brand kits",
+                     detail: "Each kit's logo and template stay on this iPhone until an agent makes something with that kit. Then they're added to your own Anthropic account. Removing them here removes them there.")
           PrivacyRow(icon: "chevron.left.forwardslash.chevron.right", title: "GitHub",
                      detail: "If you add a token, it's kept in the iPhone's Keychain and in a vault in your own Anthropic account. Anthropic uses it to reach the repositories you list. The agent never sees it.")
           PrivacyRow(icon: "chart.bar.xaxis", title: "Meta toolkit analytics",

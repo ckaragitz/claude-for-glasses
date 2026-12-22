@@ -43,8 +43,10 @@ struct AppSettings: Codable, Equatable {
   var code = CodeSettings()
   /// The wearer's own Google client ID, for saving files to their Drive. Not a secret.
   var googleClientId = ""
-  /// The look for work files. Set it once and every work deck, document and flyer uses it.
-  var workBrand: Brand?
+  /// Looks for decks, documents and flyers. The glasses offer the first three, and any can be asked for by name.
+  var brands: [Brand] = []
+  /// What was saved when there was only one.
+  private enum OldKeys: String, CodingKey { case workBrand }
 
   init() {}
 
@@ -71,7 +73,8 @@ struct AppSettings: Codable, Equatable {
     agents = try c.decodeIfPresent([ConnectedAgent].self, forKey: .agents) ?? d.agents
     code = try c.decodeIfPresent(CodeSettings.self, forKey: .code) ?? d.code
     googleClientId = try c.decodeIfPresent(String.self, forKey: .googleClientId) ?? d.googleClientId
-    workBrand = try c.decodeIfPresent(Brand.self, forKey: .workBrand)
+    brands = try c.decodeIfPresent([Brand].self, forKey: .brands)
+      ?? decoder.container(keyedBy: OldKeys.self).decodeIfPresent(Brand.self, forKey: .workBrand).map { [$0] } ?? d.brands
   }
 }
 
@@ -142,7 +145,7 @@ final class AppModel {
       if settings.chatWebSearch != oldValue.chatWebSearch || settings.agentWebAccess != oldValue.agentWebAccess
           || settings.autoApprove != oldValue.autoApprove || settings.autoApproveComputer != oldValue.autoApproveComputer
           || settings.budgetCents != oldValue.budgetCents || settings.situation.here != oldValue.situation.here || settings.deleteAgentSessions != oldValue.deleteAgentSessions
-          || settings.workBrand != oldValue.workBrand || settings.code != oldValue.code { rebuildEngines() }
+          || settings.brands != oldValue.brands || settings.code != oldValue.code { rebuildEngines() }
       if settings.code.targets != oldValue.code.targets { followAlerts() }
       if settings.calendar != oldValue.calendar || settings.headsUps != oldValue.headsUps || settings.memory != oldValue.memory { watchCalendar() }
       updateMicrophone()
@@ -355,7 +358,7 @@ final class AppModel {
         chatEngine = ChatEngine(config: config)
       }
       let saved = UserDefaults.standard.data(forKey: "agentSetup").flatMap { try? JSONDecoder().decode(AgentSetup.self, from: $0) }
-      agentEngine = AgentEngine(config: config, settings: agentSettings, setup: saved, brand: brandKit) { setup in
+      agentEngine = AgentEngine(config: config, settings: agentSettings, setup: saved, brandKit: brandKits) { setup in
         UserDefaults.standard.set(try? JSONEncoder().encode(setup), forKey: "agentSetup")
       }
     } else {

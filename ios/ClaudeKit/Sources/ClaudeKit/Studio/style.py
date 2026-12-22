@@ -15,7 +15,7 @@ THEMES = {
     "midnight": dict(bg="0F1218", ink="F3F5F8", muted="A3ABB9", surface="1B202A", quiet="4A5364", accent="F2A65A", accent2="6FB7E9", dark="0A0C10", on_dark="F3F5F8", head="Arial", body="Arial", motif="grid"),
 }
 
-# The wearer's work brand, when the app added one: brand.json, and maybe logo.png and template.pptx.
+# The brand kit for this job, when the app added one: brand.json, and maybe logo.png and template.pptx.
 BRAND = HERE / "brand"
 if (BRAND / "brand.json").exists():
     THEMES["brand"] = {**THEMES["signal"], **json.loads((BRAND / "brand.json").read_text())["theme"]}

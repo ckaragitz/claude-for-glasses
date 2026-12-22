@@ -46,18 +46,19 @@ Pick one to suit the subject, not at random:
 | `plum` | Rich and personal. Culture, events, people |
 | `midnight` | Dark and cinematic. Keynotes on a big screen. Decks and pages only, not documents |
 
-### Work or personal
+### Brand kits
 
-If there's a `brand/` folder next to this file, the wearer has a work brand. `brand/brand.json` names the company.
+If there's a `brand/` folder next to this file, the wearer picked that brand for this job. `brand/brand.json` names it.
 
-- **For work** (they said so, or it's plainly about their job): use the theme `brand`. The builders add the logo.
-  On a page, the logo is saved next to your HTML as `logo.png`. Give it clear space and never stretch, recolor or redraw it.
-- **Personal:** pick another theme, and leave the company out of it completely.
-- **Can't tell?** Ask with `ask_wearer`: "Is this for work or personal?", options Work and Personal. Ask once per file.
-- **`brand/template.pptx`** is the company's own template. For a work deck, build from it with the pptx skill instead of
+- Use the theme `brand`. The builders add the logo. On a page, the logo is saved next to your HTML as `logo.png`.
+  Give it clear space and never stretch, recolor or redraw it.
+- **`brand/template.pptx`** is the brand's own template. For a deck, build from it with the pptx skill instead of
   `deck.py`, using its layouts, fonts and logo as they are. Everything here about the story, few words, notes and looking
   at every slide still applies. If it's a `.potx`, save the finished deck as a normal `.pptx`: in `[Content_Types].xml`,
   change `presentationml.template.main+xml` to `presentationml.presentation.main+xml`.
+- They have other kits you can't see. If they ask to change to one of those, say to ask for a new file in that look.
+
+No `brand/` folder means they chose no brand. If they said it's personal, leave their company out of it completely.
 
 ### Someone else's brand
 

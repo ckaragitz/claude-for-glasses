@@ -476,7 +476,7 @@ extension AppModel {
     // Ones that aren't open right now, too.
     items += library.runs.filter { r in r.place == .agent || settings.code.targets.contains { r.place == .target($0.id) && $0.backend == .agent } }.map { RemoteItem(.session, $0.sessionId) }
     if let s = agentSetup {
-      items += [RemoteItem(.agent, s.agentId), RemoteItem(.environment, s.environmentId)] + [s.studioId, s.brandId].compactMap { $0.map { RemoteItem(.skill, $0) } }
+      items += [RemoteItem(.agent, s.agentId), RemoteItem(.environment, s.environmentId)] + ([s.studioId].compactMap { $0 } + s.brandSkills.values.map(\.skillId)).map { RemoteItem(.skill, $0) }
     }
     for t in settings.code.targets { items += madeFor(target: t.id) }
     items = Array(Set(items))
@@ -497,7 +497,7 @@ extension AppModel {
     headsUp = nil
     greeting = nil
     quiet = false
-    try? removeWorkBrand()
+    for b in settings.brands { try? removeBrand(b.id) }
     runs = []
     alerts = []
     newConversation()

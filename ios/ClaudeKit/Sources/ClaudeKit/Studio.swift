@@ -18,7 +18,7 @@ enum Studio {
 /// What a separate reviewer on Anthropic's side checks before the wearer hears "it's ready".
 /// `nil` for open-ended work, which has no single finished file to check.
 public func makeRubric(_ kind: Handoff, brand: Brand? = nil) -> String? {
-  let look = brand.map { "\n- It uses the \($0.name) brand theme or company template throughout. Any logo is the official file, not stretched, recolored or redrawn." } ?? ""
+  let look = brand.map { "\n- It uses the \($0.name) brand theme or template throughout. Any logo is the official file, not stretched, recolored or redrawn." } ?? ""
   let shared = """
     - Every number, name, date and quote comes from the request, the notes, or a source the agent read. Nothing is invented, and there is no placeholder text.
     - Totals add up, and a fact that appears twice is the same both times.

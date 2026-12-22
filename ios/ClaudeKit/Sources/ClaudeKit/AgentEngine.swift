@@ -44,20 +44,47 @@ public struct AgentSetup: Sendable, Equatable, Codable {
   public var revision: Int?
   /// The design skill uploaded to the wearer's account, if that worked. It never has company files in it.
   public var studioId: String?
-  /// The same skill with the company's logo, template and colors. Only work jobs get it.
-  public var brandId: String?
-  /// Which version of the work brand that is.
-  public var brandPrint: String?
-  public static let currentRevision = 7
-  public init(agentId: String, environmentId: String, webAccess: Bool, model: String, revision: Int? = AgentSetup.currentRevision, studioId: String? = nil, brandId: String? = nil, brandPrint: String? = nil) {
-    self.brandId = brandId
+  /// The same skill with a brand's logo, template and colors in it, one per brand. Only jobs for that brand get it.
+  public var brandSkills: [String: BrandSkill]
+  /// Very early versions put the company's files in the shared skill, which has to go.
+  var oldStudioHasBrand = false
+  public static let currentRevision = 8
+
+  public struct BrandSkill: Sendable, Equatable, Codable {
+    public var skillId: String
+    /// Which version of the brand it holds.
+    public var print: String
+  }
+
+  public init(agentId: String, environmentId: String, webAccess: Bool, model: String, revision: Int? = AgentSetup.currentRevision, studioId: String? = nil, brandSkills: [String: BrandSkill] = [:]) {
+    self.brandSkills = brandSkills
     self.agentId = agentId
     self.environmentId = environmentId
     self.webAccess = webAccess
     self.model = model
     self.revision = revision
     self.studioId = studioId
-    self.brandPrint = brandPrint
+  }
+
+  private enum CodingKeys: String, CodingKey { case agentId, environmentId, webAccess, model, revision, studioId, brandSkills }
+  /// How it was saved when there was only one brand.
+  private enum OldKeys: String, CodingKey { case brandId, brandPrint }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self), old = try decoder.container(keyedBy: OldKeys.self)
+    agentId = try c.decode(String.self, forKey: .agentId)
+    environmentId = try c.decode(String.self, forKey: .environmentId)
+    webAccess = try c.decode(Bool.self, forKey: .webAccess)
+    model = try c.decode(String.self, forKey: .model)
+    revision = try c.decodeIfPresent(Int.self, forKey: .revision)
+    studioId = try c.decodeIfPresent(String.self, forKey: .studioId)
+    brandSkills = try c.decodeIfPresent([String: BrandSkill].self, forKey: .brandSkills) ?? [:]
+    let print = try old.decodeIfPresent(String.self, forKey: .brandPrint)
+    if let id = try old.decodeIfPresent(String.self, forKey: .brandId) {
+      brandSkills[Brand.firstId] = BrandSkill(skillId: id, print: print ?? "")
+    } else {
+      oldStudioHasBrand = print != nil
+    }
   }
 }
 
@@ -89,8 +116,8 @@ public protocol AgentStarting: Sendable {
   /// Starts a task with one of the wearer's own agents, or the built-in one when `agent` is nil.
   func start(_ task: String, with agent: ConnectedAgent?) async throws -> any AgentRunning
   /// Makes one finished file. A separate reviewer checks it against the rubric and sends it back until it's right.
-  /// `work` jobs also get the company's template and logo.
-  func make(_ task: String, rubric: String, work: Bool) async throws -> any AgentRunning
+  /// With a brand, by its id, the job also gets that brand's template and logo.
+  func make(_ task: String, rubric: String, brand: String?) async throws -> any AgentRunning
   /// Picks a job up again after the app was closed. A finished one just waits for a follow-up.
   func reopen(_ past: PastRun) -> (any AgentRunning)?
 }
@@ -119,7 +146,7 @@ public struct PastRun: Sendable, Equatable {
 
 extension AgentStarting {
   public func start(_ task: String) async throws -> any AgentRunning { try await start(task, with: nil) }
-  public func make(_ task: String, rubric: String, work: Bool) async throws -> any AgentRunning { try await start(task) }
+  public func make(_ task: String, rubric: String, brand: String?) async throws -> any AgentRunning { try await start(task) }
   public func reopen(_ past: PastRun) -> (any AgentRunning)? { nil }
 }
 
@@ -128,15 +155,15 @@ public actor AgentEngine: AgentStarting {
   private let http: ClaudeHTTP
   private let settings: AgentSettings
   private var setup: AgentSetup?
-  private let brand: BrandKit?
-  private lazy var brandPrint = brand?.print
+  /// Reads a brand's files. Templates are big, so only when a job needs one.
+  private let brandKit: @Sendable (String) -> BrandKit?
   private let saveSetup: @Sendable (AgentSetup) -> Void
 
-  public init(config: ClaudeConfig, settings: AgentSettings, setup: AgentSetup?, brand: BrandKit? = nil, saveSetup: @escaping @Sendable (AgentSetup) -> Void) {
+  public init(config: ClaudeConfig, settings: AgentSettings, setup: AgentSetup?, brandKit: @escaping @Sendable (String) -> BrandKit? = { _ in nil }, saveSetup: @escaping @Sendable (AgentSetup) -> Void) {
     self.http = ClaudeHTTP(config: config)
     self.settings = settings
     self.setup = setup
-    self.brand = brand
+    self.brandKit = brandKit
     self.saveSetup = saveSetup
   }
 
@@ -178,7 +205,7 @@ public actor AgentEngine: AgentStarting {
     guard let envId = env["id"]?.string, let agentId = agent["id"]?.string else {
       throw ClaudeAPIError(status: 0, type: "bad_response", message: "Agent setup returned no ids")
     }
-    let s = AgentSetup(agentId: agentId, environmentId: envId, webAccess: web, model: model, studioId: studio, brandId: old?.brandId, brandPrint: old?.brandId == nil ? nil : old?.brandPrint)
+    let s = AgentSetup(agentId: agentId, environmentId: envId, webAccess: web, model: model, studioId: studio, brandSkills: setup?.brandSkills ?? [:])
     setup = s
     saveSetup(s)
     // The one it replaces is of no more use. Anything still running on it carries on.
@@ -198,8 +225,7 @@ public actor AgentEngine: AgentStarting {
   /// agents still work with Anthropic's own.
   private func studioSkill() async throws -> String? {
     if let s = setup, let id = s.studioId, s.revision == AgentSetup.currentRevision { return id }
-    // Older versions put the company's files in this one, so that one goes.
-    if let s = setup, let id = s.studioId, s.brandPrint != nil, s.brandId == nil {
+    if let s = setup, let id = s.studioId, s.oldStudioHasBrand {
       let fresh = try await upload(Studio.files(nil), over: nil)
       _ = await AccountCleanup(http: http).remove([RemoteItem(.skill, id)])
       return fresh
@@ -207,18 +233,20 @@ public actor AgentEngine: AgentStarting {
     return try await upload(Studio.files(nil), over: setup?.studioId)
   }
 
-  /// The design skill with the company's files in it.
-  private func brandSkill() async throws -> String? {
-    guard let brand, var s = setup else { return nil }
-    if let id = s.brandId, s.brandPrint == brandPrint { return id }
+  /// The design skill with one brand's files in it.
+  private func brandSkill(_ brand: String) async throws -> String? {
+    guard let kit = brandKit(brand) else { return nil }
+    let print = kit.print
+    let old = setup?.brandSkills[brand]
+    if let old, old.print == print { return old.skillId }
     // Always a new skill, never a new version, so a template that was replaced is really gone.
-    let old = s.brandId
-    guard let id = try await upload(Studio.files(brand), over: nil) else { return nil }
-    s.brandId = id
-    s.brandPrint = brandPrint
+    guard let id = try await upload(Studio.files(kit), over: nil) else { return nil }
+    // Another brand's may have gone up in the meantime, so only this one changes.
+    guard var s = setup else { return id }
+    s.brandSkills[brand] = .init(skillId: id, print: print)
     setup = s
     saveSetup(s)
-    if let old { _ = await AccountCleanup(http: http).remove([RemoteItem(.skill, old)]) }
+    if let old { _ = await AccountCleanup(http: http).remove([RemoteItem(.skill, old.skillId)]) }
     return id
   }
 
@@ -230,10 +258,10 @@ public actor AgentEngine: AgentStarting {
     }
   }
 
-  public func make(_ task: String, rubric: String, work: Bool) async throws -> any AgentRunning {
+  public func make(_ task: String, rubric: String, brand: String?) async throws -> any AgentRunning {
     let s = try await prepare()
     var extras: [String: JSON] = [:]
-    if work, let id = try await brandSkill() {
+    if let brand, let id = try await brandSkill(brand) {
       extras["agent"] = ["type": "agent_with_overrides", "id": .string(s.agentId), "skills": Self.skills(id)]
     }
     let run = AgentRun(http: http, title: titleFor(task), settings: settings, sessionExtras: extras, collectsFiles: true)

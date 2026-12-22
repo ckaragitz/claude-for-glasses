@@ -289,25 +289,27 @@ extension AppModel {
       // Only the notes leave a session, never what people said.
       if let source { notes = source.text } else { notes = await live?.notesSoFar() }
       do {
-        let brand = settings.workBrand
-        let work = brand?.isWork(request)
+        let brands = settings.brands
+        let making = [.slides, .document, .design].contains(kind)
+        let choice = BrandChoice(request, from: brands)
         let run: any AgentRunning
         var note: String?
         var place: RunRecord.Place?
         // The place isn't known until they've answered, and by then the card is on screen.
         let card = Card()
-        if let brand, work == nil, [.slides, .document, .design].contains(kind) {
-          run = AskFirstRun(title: title, ask: "Is this for work or personal?", options: ["Work", "Personal"]) { [weak self] answer in
+        if making, !brands.isEmpty, choice == .unclear {
+          let q = BrandChoice.question(for: brands)
+          run = AskFirstRun(title: title, ask: q.text, options: q.options) { [weak self] answer in
             guard let self else { throw CancellationError() }
-            let isWork = answer.lowercased().contains("work") && brand.isWork(answer) != false
-            // Anything more than the two choices ("for school") is worth passing on.
-            let said = ["work", "personal"].contains(answer.lowercased()) ? request : "\(request) (\(answer))"
-            let b = try await self.begin(kind, said, notes: notes, brand: isWork ? brand : nil, personal: !isWork, with: agents)
+            let (brand, also) = BrandChoice.answer(answer, from: brands)
+            let b = try await self.begin(kind, also.map { "\(request) (\($0))" } ?? request, notes: notes, brand: brand, personal: brand == nil, with: agents)
             await MainActor.run { card.model?.place = b.place }
             return (b.run, b.note)
           }
         } else {
-          (run, note, place) = try await begin(kind, request, notes: notes, brand: work == true ? brand : nil, personal: work == false, with: agents)
+          var brand: Brand?
+          if case .use(let b) = choice, kind != .agent { brand = b }
+          (run, note, place) = try await begin(kind, request, notes: notes, brand: brand, personal: choice == .none, with: agents)
         }
         guard epoch == mine else { _ = await run.dismiss(); return }
         let m = RunModel(run: run, mode: kind == .agent ? .agents : .assistant, title: title, place: place)
@@ -344,7 +346,7 @@ extension AppModel {
     let task = makePrompt(kind, request: request, notes: notes, inCowork: false, brand: brand, personal: personal)
     let note = why.map { "\($0), so an agent is making this" }
     guard let rubric = makeRubric(kind, brand: brand) else { return (try await agents.start(task), note, .agent) }
-    return (try await agents.make(task, rubric: rubric, work: brand != nil), note, .agent)
+    return (try await agents.make(task, rubric: rubric, brand: brand?.id), note, .agent)
   }
 
   func forget(_ id: String) {

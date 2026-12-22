@@ -174,10 +174,11 @@ The app gives its agent a **design kit** it wrote and tested, so it isn't starti
   see *Checking the work* and *Making it better* on the glasses.
 - **Nothing made up.** If a number is missing, it tells you instead of inventing one.
 
-**For work or personal?** Save a **work brand** once in **Settings → My Claude → Work brand**: colors, logo and,
-best of all, your company's own PowerPoint template. Salesforce's colors are ready in one tap, and any other company
-takes a minute. After that, Claude asks *Work* or *Personal?* on the glasses when it can't tell. Say *"make a work
-deck"* and it goes straight ahead. Personal files never get the company look.
+**One brand kit, or ten.** Save a kit for each look you use in **Settings → My Claude → Brand kits**: your company, a
+client, your golf league. A kit is a name and two colors, plus a logo and, best of all, their own PowerPoint template.
+Salesforce's colors are ready in one tap, and any other kit takes a minute. Then just say the name: *"make a deck for
+Acme"*. *"Make a work deck"* uses the kit you marked as work, and *"no brand"* uses none. If Claude can't tell, it asks on
+the glasses. Each kit's files stay with that kit's jobs, so one client's logo never ends up in another's deck.
 
 The review makes a better file but takes longer and uses more of your API credit than a single
 draft. The kit is in [`Studio/`](ios/ClaudeKit/Sources/ClaudeKit/Studio), and the app adds it to
