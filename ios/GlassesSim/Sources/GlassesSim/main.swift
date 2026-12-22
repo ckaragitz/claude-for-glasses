@@ -82,7 +82,7 @@ func moves(_ s: GlassesSnapshot) -> Bool {
 let chat = DemoChat(speed: 200)
 let weather = await events(chat.ask("what's the weather this afternoon"))
 let code = await events(chat.ask("a shell command to find big files"))
-let look = await events(chat.ask("what plant is this", photo: Data([1])))
+let look = await events(chat.ask("what grass is this", photo: Data([1])))
 var story = await events(DemoChat(speed: 200).ask("explain how a heat pump works"))
 story = story.map { if case .text(let t) = $0 { return .text(t) }; return $0 }
 let longText = "**A heat pump moves heat instead of making it.** It works like a fridge running in reverse.\n\nA refrigerant absorbs heat from the outside air, even when it's cold out. A compressor squeezes that refrigerant, which raises its temperature a lot.\n\nThe hot refrigerant then releases its heat indoors through a coil. In summer, a valve flips the flow so the same system cools your home.\n\nBecause it moves heat rather than burning fuel, it can deliver three to four units of heat for every unit of electricity."
@@ -98,8 +98,8 @@ var long = Feed(); long.apply(.phase(.done, "Done")); long.apply(.text(longText)
 write("07-long-p1", "Long answer, page 1", snap(.chat, prompt: "Explain how a heat pump works", chat: long))
 write("08-long-p2", "Long answer, page 2", snap(.chat, prompt: "Explain how a heat pump works", chat: long, page: 1))
 let lookPhoto = UIImage(path: ProcessInfo.processInfo.environment["PHOTO"] ?? "")
-write("09-look-listen", "Look: photo, then ask", snap(.listening, intent: .look, partial: "what plant is this", photo: lookPhoto))
-write("10-look-answer", "Look: answer", snap(.chat, prompt: "What plant is this?", chat: feed(look)))
+write("09-look-listen", "Look: photo, then ask", snap(.listening, intent: .look, partial: "what grass is this", photo: lookPhoto))
+write("10-look-answer", "Look: answer", snap(.chat, prompt: "What grass is this?", chat: feed(look)))
 write("11-agents-empty", "Agents", snap(.agents))
 
 // An agent run, captured at a few moments.
@@ -243,7 +243,7 @@ awayEvents.append(.note("In your Google Drive: Fall launch.pptx"))
 write("33-deck-by-agent", "Mac asleep: an agent makes it", snap(.run("d"), runs: [RunSummary(id: "d", title: "Fall launch deck", feed: feed(awayEvents), mode: .assistant)]))
 movie("ask", show("01-home", for: 1.25) + saying("what's the weather this afternoon", snap(.listening)) + arriving(weather, snap(.chat, prompt: "What's the weather this afternoon?"))
   + saying("a shell command to find big files", snap(.listening)) + arriving(code, snap(.chat, prompt: "A shell command to find big files")))
-movie("look", saying("what plant is this", snap(.listening, intent: .look, photo: lookPhoto)) + show("10-look-answer", for: 3))
+movie("look", saying("what grass is this", snap(.listening, intent: .look, photo: lookPhoto)) + show("10-look-answer", for: 3))
 movie("agents", show("11-agents-empty", "12-agent-working", "13-approval", "14-agent-done", "16-home-agents"))
 movie("code", show("17-home-code", "18-code-pickup") + saying("can you look into this middleware for auth", snap(.listening, intent: .codePickup(sessionId: "k1"), code: panel))
   + show("20-code-working", "21b-code-edit", "24-question", "22-code-done"))

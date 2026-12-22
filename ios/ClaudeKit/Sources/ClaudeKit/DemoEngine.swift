@@ -19,7 +19,7 @@ public struct DemoChat: ChatAnswering {
       return Script(
         thinking: ["The wearer shared what they're looking at. ", "I'll identify it and answer directly."],
         search: nil,
-        answer: "That's a **Monstera deliciosa**, a split-leaf philodendron.\n\n- Water when the top 2 inches are dry\n- Bright, indirect light\n- Toxic to cats and dogs\n\nThe yellow lower leaf usually means overwatering.")
+        answer: "Those are **sea oats**, the grass that builds beach dunes.\n\n- Their roots hold the sand in place\n- Seed heads turn gold in summer\n- Protected by law in several states\n\nLovely to look at, but leave them growing.")
     }
     if has("weather", "rain", "umbrella", "temperature", "forecast") {
       return Script(

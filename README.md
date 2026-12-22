@@ -192,7 +192,7 @@ your own Anthropic account the first time an agent runs.
 Press **Look** (or the capture button). The glasses take **one** photo, then you
 ask about it:
 
-- *"What plant is this, and how often do I water it?"*
+- *"What's this tall grass on the dune, and can I pick some?"*
 - *"What does this sign say in English?"*
 - *"Is this a good price for this wine?"*
 - *"How do I reset this thermostat?"*
