@@ -118,7 +118,7 @@ public enum DayPlan {
     var said: [String] = []
     if let one = today.first { said.append("\(one.title) at \(f.string(from: one.start))" + (today.count > 1 ? ", then \(today.count - 1) more" : "")) }
     let due = todos.filter { t in (t.owner ?? "me").lowercased() == "me" && t.due.flatMap { Reminder.date(in: $0, now: calendar.startOfDay(for: now), calendar: calendar) }.map { calendar.isDate($0, inSameDayAs: now) } == true }
-    if let d = due.first { said.append("\(d.name) is due today") }
+    if let d = due.first { said.append("Due today: \(d.name)") }
     else if let r = reminders.filter({ !$0.isTimer && $0.at > now && calendar.isDate($0.at, inSameDayAs: now) }).min(by: { $0.at < $1.at }) { said.append("\(r.text) at \(f.string(from: r.at))") }
     return said.joined(separator: ". ") + (said.isEmpty ? "" : ".")
   }

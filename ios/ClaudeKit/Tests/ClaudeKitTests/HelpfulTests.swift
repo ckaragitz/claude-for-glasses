@@ -77,7 +77,7 @@ final class HelpfulTests: XCTestCase {
   func testMorningLine() {
     let day = [CalendarItem(title: "Launch review", start: at(115), end: at(145)), CalendarItem(title: "Lunch with Sam", start: at(235), end: at(295))]
     let todo = MemoryNode(kind: .todo, name: "Pricing sheet", note: "", owner: "me", due: "today")
-    XCTAssertEqual(DayPlan.morning(day, todos: [todo], reminders: [], at: now, calendar: cal), "Launch review at 10:00, then 1 more. Pricing sheet is due today.")
+    XCTAssertEqual(DayPlan.morning(day, todos: [todo], reminders: [], at: now, calendar: cal), "Launch review at 10:00, then 1 more. Due today: Pricing sheet.")
     XCTAssertEqual(DayPlan.morning([], todos: [], reminders: [], at: now, calendar: cal), "")
   }
 

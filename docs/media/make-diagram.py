@@ -2,7 +2,7 @@
 """Draws docs/media/architecture.svg. Edit the text here and run it when the design changes."""
 from pathlib import Path
 
-W, H = 1240, 970
+W, H = 1240, 990
 ORANGE, SKY, GREEN, ICE, INK = "#D97757", "#6A9BCC", "#A6C686", "#BFD4E8", "#F2EDE6"
 out = []
 def add(s): out.append(s)
@@ -37,7 +37,7 @@ text(145, 598, "No app of ours runs here", 12.5, anchor="middle", op=.6)
 
 # iPhone
 box(410, 40, 330, 820, ORANGE, "iPhone app", "Swift. Everything meets here.")
-card(430, 118, 290, "Voice router", "“Claude, …” becomes an action, right here.", "Anything not said to Claude is dropped.", color=ORANGE)
+card(430, 118, 290, "Voice router", "“Claude, …” becomes an action, right here.", "The rest is dropped, unless Assistant is on.", color=ORANGE)
 card(430, 206, 290, "Chat", "answers, search, Look, your calendar", color=ORANGE)
 card(430, 274, 290, "Assistant", "live board, nudges, finished notes", color=ICE)
 card(430, 342, 290, "Agents", "built-in, and the ones you connect", color=SKY)
@@ -63,8 +63,10 @@ card(910, 654, 280, "Claude Agent SDK", "new coding sessions")
 card(910, 722, 280, "Claude app", "slides and docs in Cowork")
 
 # Outside services
-box(890, 858, 320, 70, SKY, "GitHub, Google, Claude Docs")
-text(914, 915, "pull requests, documents, slides", 13, op=.65)
+box(890, 858, 320, 70, SKY, "GitHub")
+text(914, 915, "code and pull requests", 13, op=.65)
+box(410, 890, 330, 70, ICE, "Google Drive", dash=True)
+text(434, 947, "optional, files your agents make", 13, op=.65)
 
 # Links
 link("M264 420H402", ICE); text(333, 404, "Bluetooth", 14, ICE, 650, "middle"); text(333, 444, "Meta’s toolkit", 12.5, anchor="middle", op=.65)
@@ -73,6 +75,7 @@ link("M744 265H882", SKY); text(813, 249, "HTTPS", 14, SKY, 650, "middle"); text
 link("M744 560H882", GREEN); text(813, 544, "Tailscale", 14, GREEN, 650, "middle"); text(813, 584, "private network", 12.5, anchor="middle", op=.65); text(813, 602, "+ pairing token", 12.5, anchor="middle", op=.65)
 link("M1050 436V378", GREEN); text(1066, 412, "your Claude sign-in", 12.5, op=.65)
 link("M1050 812V850", GREEN, False)
+link("M575 864V882", ICE, False)
 link("M1214 250C1236 250 1236 270 1232 300V858C1232 890 1226 894 1216 894", SKY, False)
 add("</svg>")
 Path(__file__).with_name("architecture.svg").write_text("\n".join(out) + "\n")

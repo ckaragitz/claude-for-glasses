@@ -153,6 +153,7 @@ public actor AssistantEngine: Assisting {
   private var overBudget = false
 
   /// Updates after a `pause` in the talking, and at least every `longest` seconds while it goes on.
+  /// Never sooner than three pauses after the last one, so the board stays calm and an hour stays cheap.
   public init(config: ClaudeConfig, about: String?, memory: MemoryGraph, who: Situation? = nil, pause: Double = 8, longest: Double = 60, budget: Double? = nil) {
     self.budget = budget
     self.who = who
@@ -188,9 +189,10 @@ public actor AssistantEngine: Assisting {
   private func schedule(soon: Bool = false) {
     timer?.cancel()
     guard !paused, !overBudget else { return }
+    let since = Date().timeIntervalSince(lastUpdate)
     // Trouble reaching Claude: try less and less often, up to every five minutes.
-    let wait = failures > 0 ? max(pause, min(300, pause * pow(2, Double(failures))) - Date().timeIntervalSince(lastUpdate))
-      : soon ? min(pause, 1) : max(0.2, min(pause, longest - Date().timeIntervalSince(lastUpdate)))
+    let wait = failures > 0 ? max(pause, min(300, pause * pow(2, Double(failures))) - since)
+      : soon ? min(pause, 1) : max(0.2, 3 * pause - since, min(pause, longest - since))
     timer = Task { [weak self] in
       try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
       if !Task.isCancelled { await self?.refresh() }

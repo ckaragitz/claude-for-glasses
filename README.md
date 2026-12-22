@@ -33,6 +33,9 @@ That's the whole interface. While the glasses are connected to the app, say
 | *"Claude, look into this auth middleware"* | It lands in the terminal you left open |
 | *"Claude, switch to the cloud box"* | Code goes there from now on |
 | *"Claude, remind me at five to call Sam"* | It taps you at five, even with the app closed |
+| *"Claude, what did I miss?"* | Whatever came in while you were busy |
+| *"Claude, save that"* | The answer goes in your notes, on your iPhone |
+| *"Claude, go quiet"* | The view clears and the microphone goes off |
 | *"Claude, what can I say?"* | Ideas, right in your view |
 
 Prefer a button? Press the **action button** and talk, or pinch **Talk**. You can turn
@@ -70,6 +73,29 @@ answers fit you. The calendar is off until you turn it on, and the app only read
 </tr>
 </table>
 
+## ✨ It's a step ahead
+
+<table>
+<tr>
+<td>
+
+The best help is the kind you didn't have to ask for:
+
+- **Good morning.** Put the glasses on and see what's first and what's due today.
+- **Before you meet someone.** Ten minutes ahead: *"You owe Priya the pricing sheet, due today."*
+  If there's nothing worth saying, it says nothing.
+- **When you make a promise.** Say *"I'll send it Friday"* in a meeting, and as you wrap up it offers to
+  remind you. *"Yes"* is enough.
+- **When the phone rings.** Assistant stops listening, and starts again after you hang up.
+- **When the signal drops.** Your question waits, and gets answered when you're back online.
+
+Your iPhone works out the good mornings and heads-ups itself, so they cost nothing. One switch in Settings turns them off.
+
+</td>
+<td width="50%"><img src="docs/media/ahead.gif" alt="Good morning, a heads-up before a meeting, an offer to set a reminder, pausing for a call, and going quiet"></td>
+</tr>
+</table>
+
 ## 💬 Chat
 
 You don't watch a spinner. You see Claude **think**, **search the web** (with
@@ -101,8 +127,8 @@ Follow-ups just work. It remembers the conversation until you've been quiet for
 <td>
 
 Turn it on and ramble, or bring it to a meeting. Claude follows along and keeps a
-**live board**: what's being discussed, what got decided, who's doing what. When it
-has something useful, it gives you **something to say**.
+**live board**: what's being discussed, what got decided, who's doing what. When staying
+quiet would cost you, it gives you **something to say**: *"Who signs off on pricing? Nobody has it yet."*
 
 - *"Claude, capture this"* adds a photo of the whiteboard.
 - *"Claude, what should I ask?"* gets you a nudge right away.
@@ -172,7 +198,7 @@ ask about it:
 - *"How do I reset this thermostat?"*
 
 Look is **off until you turn it on**. Even then, the camera opens only when you
-press the button. It takes one shot and closes again.
+press the button or ask Claude to look. It takes one shot and closes again.
 
 </td>
 <td width="50%"><img src="docs/media/look.gif" alt="Look: take a photo, ask about it"></td>
@@ -273,9 +299,26 @@ glasses, and an iPhone notification with **Allow**, **Deny** or **Reply** built 
   land.
 - Close the app and come back: running jobs pick up where they were, and finished ones are still there.
 - **Spending in plain sight.** Each agent job stops and asks at $5 (you pick the limit), and
-  Settings shows roughly what you've spent today and this month.
+  Settings shows roughly what you've spent today and this month. You can cap a whole day too.
 - Haptic taps when the answer starts, when it's done and when an agent needs you.
 - A plain-English **"What leaves this phone"** page in Settings.
+
+### 💸 What it costs to run
+
+You pay Anthropic for what you use, with no subscription. These are estimates from list prices, not a bill:
+
+| | About |
+| --- | --- |
+| A quick question | half a cent to a cent |
+| One that needs a web search | 2 to 4¢ |
+| An hour-long meeting, with notes | 50¢ |
+| A job for an agent | 30¢ |
+| A reviewed slide deck | $1.70 |
+| Reminders, timers, lists, heads-ups | nothing, they run on the iPhone |
+| Code or slides on your own Mac | nothing extra, they use your Claude plan |
+
+The model for quick questions was [picked by testing](ios/Eval/README.md). On our test questions the one that answered best was also
+faster and about 40% cheaper than the one we'd started with.
 
 ---
 
@@ -376,7 +419,7 @@ This setup is built for **seeing and doing**, not only remembering.
 | | Mira | Claude for Glasses |
 | --- | --- | --- |
 | **Sees what you see** | No camera, by design | **Look**: one photo on demand, then ask |
-| **The AI** | Mira's assistant | **Claude**, Anthropic's top model, on your own key |
+| **The AI** | Mira's assistant | **Claude**, on your own key |
 | **Shows its work** | Answers | Live thinking, then web searches with sources, then the answer |
 | **Does jobs for you** | Not its focus | **Agents** that research, write and code in their own cloud computer |
 | **Remembers** | Text memories and summaries of conversations | **Assistant**: notes, who owes what, and a memory map kept only on your iPhone |
@@ -397,13 +440,13 @@ wants Claude rather than Meta's AI.
 
 | | The promise |
 | --- | --- |
-| 🔒 **Straight to Claude** | Questions, answers and photos go from your iPhone to Anthropic, encrypted, with no server of ours in between. The only other places are ones you connect: your Google Drive, and your own computer. This app sends nothing to us or to Meta. |
+| 🔒 **Straight to Claude** | Questions, answers and photos go from your iPhone to Anthropic, encrypted, with no server of ours in between. The only other places are ones you connect: your Google Drive, your GitHub (through Anthropic), and your own computer. An agent can also visit websites for a job. This app sends nothing to us or to Meta. |
 | 📁 **Files are yours** | What agents make is saved on your iPhone. It goes to your Google Drive only if you connect it, straight from the phone, and the app can only see files it put there. |
 | 💼 **Work look, work jobs** | Your work logo and template are kept on this iPhone. They're added to your own Anthropic account only when an agent makes something for work, personal jobs never get them, and removing them in the app removes them there. Notes and memory aren't split into work and personal, and it's all your personal Claude account, so check that your company is fine with that. |
 | 🌐 **Agents use the web** | On by default: they can search and open any site from Anthropic's computers. They ask before steps that Anthropic's own safety check flags as risky, unless you turn on auto mode. Your computer has a separate auto mode switch. |
 | 🎙️ **It listens for its name** | With hands-free on, the app gets the text of what the glasses hear, and throws away anything that doesn't start with "Claude", right on the phone. Assistant is the exception: while it's on, what it hears goes to Claude. You can turn hands-free off. |
-| 🧠 **Your memory stays home** | Notes and the memory map are one encrypted file on your iPhone, left out of backups. What was said is never saved, only the notes. What relates to a question goes to Claude with it, and so do your name, city and what you do, if you've filled them in. Turning a note into slides sends that note. |
-| 📅 **Calendar, if you say so** | Off by default and read-only. The next two days go to Claude only with a question about your schedule. Assistant gets the name of the meeting you're in and who's invited. |
+| 🧠 **Your memory stays home** | Notes and the memory map are one encrypted file on your iPhone, left out of backups. What was said is never saved, only the notes. What relates to a question goes to Claude with it, and so do your name, city and what you do, if you've filled them in (those three are part of your iPhone backup). Turning a note into slides sends that note. |
+| 📅 **Calendar, if you say so** | Off by default and read-only. The next week goes to Claude only with a question about your schedule. Assistant gets the name of the meeting you're in and who's invited. |
 | 🔑 **Your key stays put** | It's saved in the iPhone Keychain and locked to **this phone**. It never syncs to iCloud. |
 | 📷 **Camera off unless you ask** | Look is off out of the box. When it's on, it takes one photo when you ask, then closes. No video, nothing in the background. |
 | 🚫 **Toolkit analytics off** | The app opts out of the Meta developer toolkit's analytics and crash reports. |
@@ -439,12 +482,12 @@ see-through).*
 # 🛠️ For builders
 
 **Status:** the app is written, but it hasn't been built in Xcode or tried on real
-glasses yet. To get there: build it on a Mac, register it with Meta's developer
-program, pair the glasses, and add an Anthropic API key (it starts in demo mode).
+glasses yet. To get there: turn on Developer Mode for the glasses, build the app on a Mac,
+and add an Anthropic API key (without one, it runs as a demo).
 
 | Checked for real | Not yet |
 | --- | --- |
-| The engine: chat, agents, Assistant, voice routing, memory, reminders, spending limits, saving files to Drive (64 tests against stand-ins for Claude and Google) | The iPhone app in Xcode, and anything on the glasses |
+| The engine: chat, agents, Assistant, voice routing, memory, reminders, heads-ups, spending limits, saving files to Drive (81 tests against stand-ins for Claude and Google) | The iPhone app in Xcode, and anything on the glasses. Its code has been type-checked against stand-ins for Apple's frameworks. |
 | Every glasses screen, rendered from the app's own code | Calls to the live Claude API and Google Drive |
 | The design kit: sample decks, a document and a flyer, built and looked at. The Office files pass a format check. | A deck made start to finish by a live agent, and the files in Microsoft Office itself |
 | The Mac link with real Claude Code: an open terminal, approvals, questions, alerts | Claude Code cloud sessions, and Cowork in the Claude app |
@@ -471,14 +514,14 @@ Web app:      glasses ──HTTPS──▶ relay ──▶ api.anthropic.com
 
 ### iPhone app
 
-See [`ios/README.md`](ios/README.md). In short, the setup is
-`brew install xcodegen && cd ios/ClaudeGlasses && xcodegen`, then open it in
-Xcode, set your team and Meta app ID, and run it on the iPhone. It starts in
-demo mode. Add the API key in **Settings → My Claude**, where your Mac, Google Drive and agents are set up too.
+[`ios/README.md`](ios/README.md#set-up) has the seven steps. In short: turn on Developer Mode for the glasses in the Meta AI app, set your
+Apple team and your own bundle ID in `project.yml`, make the project with `xcodegen`, and press Run. The app then asks for your
+API key and connects the glasses. Your Mac, Google Drive and your own agents are set up in **Settings → My Claude**.
 
 ### Connect a Mac or a VM (optional)
 
-[`code-server/`](code-server/README.md) is a small helper that links the glasses to the Claude app and to your own Claude Code. On the Mac:
+[`code-server/`](code-server/README.md) is a small helper that links the glasses to the Claude app and to your own Claude Code. You need Node 22 or newer, and [Tailscale](https://tailscale.com/download) signed in on both the Mac and the
+iPhone. On the Mac:
 
 ```bash
 cd code-server && ./deploy/mac/install.sh
@@ -536,7 +579,8 @@ a pinch. To render every screen, run `cd glasses-app && npm run build && npm run
 2. Create the agent once with `cd relay && npm run setup-agent`. Copy the
    printed `CLAUDE_ENVIRONMENT_ID` and `CLAUDE_AGENT_ID` into the relay's
    environment.
-3. Set `RELAY_TOKEN` to a long random string. Build the app, then serve it
+3. Set `RELAY_TOKEN` to a long random string (`openssl rand -hex 24`). With a real key, the relay won't start without one of at
+   least 16 characters. Build the app, then serve it
    from the relay over HTTPS: `STATIC_DIR=../glasses-app/dist npm start`
    behind any HTTPS host.
 4. On the phone, open the Meta AI app and go to Devices → Display glasses
@@ -550,6 +594,7 @@ a pinch. To render every screen, run `cd glasses-app && npm run build && npm run
 cd relay && npm test                      # relay: mock flows + live mapping vs a fake Claude API
 cd ios/ClaudeKit && swift test            # iPhone engine: chat, vision, agents, approvals, auto mode, Code mode
 cd code-server && npm test                # Claude Code server: auth, approvals, picking up keyboard sessions
+node ios/Eval/run.mjs --variant mine      # ask Claude the test questions and grade the answers (uses your Claude plan)
 ios/GlassesSim/simulate.sh                # render the native glasses screens to docs/simulation/native
 docs/media/make-media.sh                  # rebuild the README GIFs from the clips and renders
 python3 docs/media/make-diagram.py        # redraw the architecture diagram

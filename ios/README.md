@@ -16,14 +16,16 @@ API directly with your own key. No server is needed.
   `VoiceRouter` in ClaudeKit turns the words into an action on the phone, with no model call.
 - **Chat**: live thinking summary, web searches and the answer. Long answers are paged, the key fact is shown big.
 - **Look** (opt-in): one photo, then your question about it.
-- **Assistant**: a live board while you talk, suggestions, photo capture, finished notes, a memory map, and hand-offs to a
+- **Assistant**: a live board while you talk, a suggestion when it matters, photo capture, finished notes, a memory map, and hand-offs to a
   document, a deck or an agent.
 - **Everyday**: reminders and timers (iOS notifications, so they ring with the app closed), a to-do list and memory by voice, and
   a daily brief from the iPhone calendar (opt-in, read-only).
+- **Heads-ups**: a good morning, a word before a meeting with someone you owe something, and an offer to remind you of what you
+  promised. Worked out on the phone, with no model call. Assistant pauses for phone calls.
 - **Files**: a deck or document an agent makes is downloaded, previewed and shared from its card, and saved to Google Drive if
   connected.
 - **Agents**: Managed Agents, built-in or your own (**Agents → Connect**), with approvals and questions on the glasses. Each job has a
-  spending limit. Jobs are written down, so they carry on after the app closes.
+  spending limit, and so can each day. Jobs are written down, so they carry on after the app closes.
 - **Code** (optional): any number of destinations, one active. A coding agent, your Mac or a VM through
   [`code-server`](../code-server/README.md).
 - **Alerts**: cards on the glasses and local iPhone notifications with Allow, Deny and Reply. They're made on the phone, so they
@@ -34,29 +36,40 @@ API directly with your own key. No server is needed.
 
 ## Set up
 
-You need Xcode 26.4+ (Swift 6.3+), an iPhone with the Meta AI app, and the glasses.
-
-1. Register the app in the Meta Wearables Developer Center to get a **Meta app ID**
-   and **client token**.
-2. Generate the project:
+1. Install Xcode 26.4 or later from the App Store, and [Homebrew](https://brew.sh). Then get the code:
 
    ```bash
-   brew install xcodegen
+   git clone https://github.com/ckaragitz/claude-for-glasses && cd claude-for-glasses
    ```
+
+2. Pair the glasses in the Meta AI app, then turn on **Developer Mode** there, in the settings for your glasses. Without it the app
+   can't connect. A glasses update can switch it off again.
+3. In `ios/ClaudeGlasses/project.yml`, set `DEVELOPMENT_TEAM` to your Apple team ID and change `PRODUCT_BUNDLE_IDENTIFIER` to one
+   of your own, like `com.yourname.claude`. Leave `META_APP_ID` and `CLIENT_TOKEN` empty: that's what keeps Meta's toolkit in
+   developer mode. On a free Apple account, also delete the `entitlements` block (the comment there says what you lose).
+4. Make the Xcode project and open it:
 
    ```bash
-   cd ios/ClaudeGlasses && xcodegen
+   brew install xcodegen && cd ios/ClaudeGlasses && xcodegen && open ClaudeGlasses.xcodeproj
    ```
 
-3. In `project.yml`, or in Xcode's build settings, set `DEVELOPMENT_TEAM`,
-   `META_APP_ID` and `CLIENT_TOKEN`. Then open `ClaudeGlasses.xcodeproj` and run
-   it on the iPhone.
-4. In the app, tap **Connect glasses**. This opens the Meta AI app to approve.
-   Then add a Claude API key from platform.claude.com (Settings → My Claude → Claude API key).
-   Without a key it runs in demo mode.
+5. On the iPhone, turn on **Settings → Privacy & Security → Developer Mode**. Plug it in and press **Run** in Xcode. If iOS blocks
+   the app, trust it under **Settings → General → VPN & Device Management**. On a free Apple account it stops working after 7 days,
+   so press Run again.
+6. The app walks you through the rest: a Claude API key from [platform.claude.com](https://platform.claude.com/settings/keys) (add
+   credit there first), then **Connect glasses**, then your voice. Without a key you get the demo.
+7. Say *"Claude, what can I say?"* Leave the app open in the background. Swiping it closed turns Claude off.
 
-No glasses yet? Turn on **Settings → Use simulated glasses** to use Meta's
+According to Meta's docs, the action and capture buttons, the swipes and "Hey Meta, open Claude" also need approval in the Meta Wearables Developer Center.
+"Claude, …" and the buttons on the display shouldn't.
+
+No glasses yet? Open **Settings → Try it without glasses** to use Meta's
 simulated Ray-Ban Display and its display preview.
+
+## Models and cost
+
+Quick questions and Assistant's live board use Claude Sonnet 5.6. Agents, code and finished notes use Claude Opus 5.5.
+[`Eval/`](Eval/README.md) has the measurements behind that, and the commands to run them again. The names are in `ClaudeConfig`.
 
 ## Privacy, in detail
 
@@ -67,8 +80,8 @@ simulated Ray-Ban Display and its display preview.
 | Voice | Transcribed by the DAT speech capability. Only the text reaches the app. With hands-free on, text that doesn't start with "Claude" is dropped on the phone, unless Assistant is on. |
 | Assistant | What it hears goes to `api.anthropic.com` to keep the board. The transcript lives in memory and is dropped at the end. |
 | Notes, memory, reminders, job list, spending | One protected file on the iPhone, excluded from backups. Memory entries related to a question are sent with it. |
-| About you | Name, city and what you do, if filled in. Sent with questions and jobs for the built-in agent. The city also goes to Anthropic's web search. |
-| Calendar | Off by default, read-only. The next two days are sent with questions about your schedule. Assistant gets the current meeting's name and invitees. |
+| About you | Name, city and what you do, if filled in. Kept in the app's settings, which iPhone backups include. Sent with questions and jobs for the built-in agent. The city also goes to Anthropic's web search. |
+| Calendar | Off by default, read-only. The next week is sent with questions about your schedule. Assistant gets the current meeting's name and invitees. |
 | Camera | Closed unless Look is on *and* you ask for a photo. Opened for one photo, then closed. Camera permission is asked only when you turn Look on. |
 | DAT analytics / crash reports | Opted out in `Info.plist` (`MWDAT > Analytics` and `MWDAT > CrashReporting`, `OptOut = YES`). |
 | Chat history | In memory only. Resets after 15 quiet minutes or "Start a fresh conversation". |
@@ -101,7 +114,7 @@ On the iPhone:
 - The glasses mirror shows a live glow ring colored by phase, with a flash when an answer lands.
 - Thinking text shimmers, answers stream with a cursor, and a starburst confetti burst plays when an agent finishes.
 - The backdrop drifts, approvals pulse, and there are haptics for the first word, the answer, approvals and finished agents.
-- Everything respects Reduce Motion.
+- Everything respects Reduce Motion, which stills the glasses too.
 
 Each mode's mark (`mark-code-*`, `mark-assistant-*`) is composited from the real starburst by `Clips/make-marks.mjs`.
 
@@ -126,5 +139,5 @@ preview in the app.
 **Not yet verified on a device:** the app target (the SwiftUI UI and the DAT
 calls in `GlassesController.swift`) was written against the DAT 1.2.0 Swift
 interfaces but hasn't been compiled in Xcode yet. ClaudeKit, the glasses
-screens and the app's logic (`AppModel*.swift`, against stand-ins for Meta's toolkit) compile on Linux with Swift 6. The SwiftUI
-views have only been checked for syntax.
+screens and the app's logic (`AppModel*.swift`) compile on Linux with Swift 6. The SwiftUI views have been type-checked there too, against stand-ins
+for Apple's frameworks and Meta's real 1.2.0 interfaces.

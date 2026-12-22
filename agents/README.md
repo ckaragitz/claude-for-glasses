@@ -2,7 +2,7 @@
 
 `glasses-developer/` defines the Claude Managed Agent behind Code mode's **Claude coding agent**: its instructions, the full
 agent toolset (bash, file editing, search), GitHub's MCP server for pull requests, a skill for shipping a change, and a
-locked-down cloud environment.
+cloud environment that can reach the web (`environment.yaml` says how to lock it down).
 
 You have two ways to use it:
 

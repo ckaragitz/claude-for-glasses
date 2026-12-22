@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 970" role="img" aria-label="Architecture: the glasses talk to the iPhone over Bluetooth. The iPhone calls Anthropic directly, and optionally your own computer over a private network.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 990" role="img" aria-label="Architecture: the glasses talk to the iPhone over Bluetooth. The iPhone calls Anthropic directly, and optionally your own computer over a private network.">
 <defs><marker id="o" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#D97757"/></marker><marker id="s" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#6A9BCC"/></marker><marker id="g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#A6C686"/></marker><marker id="i" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#BFD4E8"/></marker></defs>
-<rect width="1240" height="970" rx="28" fill="#110E0C"/>
+<rect width="1240" height="990" rx="28" fill="#110E0C"/>
 <rect x="30" y="220" width="230" height="400" rx="22" fill="#1B1714" stroke="#BFD4E8" stroke-width="2"/>
 <text x="54" y="256" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="20" font-weight="700" fill="#BFD4E8" text-anchor="start" opacity="1">Glasses</text>
 <text x="54" y="279" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13.5" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.65">Meta Ray-Ban Display</text>
@@ -23,7 +23,7 @@
 <rect x="430" y="118" width="290" height="74" rx="12" fill="#26201C"/>
 <text x="444" y="141" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#D97757" text-anchor="start" opacity="1">Voice router</text>
 <text x="444" y="161" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">“Claude, …” becomes an action, right here.</text>
-<text x="444" y="181" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">Anything not said to Claude is dropped.</text>
+<text x="444" y="181" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">The rest is dropped, unless Assistant is on.</text>
 <rect x="430" y="206" width="290" height="54" rx="12" fill="#26201C"/>
 <text x="444" y="229" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#D97757" text-anchor="start" opacity="1">Chat</text>
 <text x="444" y="249" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">answers, search, Look, your calendar</text>
@@ -81,8 +81,11 @@
 <text x="924" y="745" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#F2EDE6" text-anchor="start" opacity="1">Claude app</text>
 <text x="924" y="765" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">slides and docs in Cowork</text>
 <rect x="890" y="858" width="320" height="70" rx="22" fill="#1B1714" stroke="#6A9BCC" stroke-width="2"/>
-<text x="914" y="894" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="20" font-weight="700" fill="#6A9BCC" text-anchor="start" opacity="1">GitHub, Google, Claude Docs</text>
-<text x="914" y="915" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.65">pull requests, documents, slides</text>
+<text x="914" y="894" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="20" font-weight="700" fill="#6A9BCC" text-anchor="start" opacity="1">GitHub</text>
+<text x="914" y="915" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.65">code and pull requests</text>
+<rect x="410" y="890" width="330" height="70" rx="22" fill="#1B1714" stroke="#BFD4E8" stroke-width="2" stroke-dasharray="7 6"/>
+<text x="434" y="926" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="20" font-weight="700" fill="#BFD4E8" text-anchor="start" opacity="1">Google Drive</text>
+<text x="434" y="947" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.65">optional, files your agents make</text>
 <path d="M264 420H402" fill="none" stroke="#BFD4E8" stroke-width="2.5" marker-end="url(#i)" marker-start="url(#i)"/>
 <text x="333" y="404" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14" font-weight="650" fill="#BFD4E8" text-anchor="middle" opacity="1">Bluetooth</text>
 <text x="333" y="444" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#F2EDE6" text-anchor="middle" opacity="0.65">Meta’s toolkit</text>
@@ -99,5 +102,6 @@
 <path d="M1050 436V378" fill="none" stroke="#A6C686" stroke-width="2.5" marker-end="url(#g)" marker-start="url(#g)"/>
 <text x="1066" y="412" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12.5" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.65">your Claude sign-in</text>
 <path d="M1050 812V850" fill="none" stroke="#A6C686" stroke-width="2.5" marker-end="url(#g)"/>
+<path d="M575 864V882" fill="none" stroke="#BFD4E8" stroke-width="2.5" marker-end="url(#i)"/>
 <path d="M1214 250C1236 250 1236 270 1232 300V858C1232 890 1226 894 1216 894" fill="none" stroke="#6A9BCC" stroke-width="2.5" marker-end="url(#s)"/>
 </svg>
