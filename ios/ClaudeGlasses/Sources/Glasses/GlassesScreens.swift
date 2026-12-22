@@ -13,6 +13,13 @@ enum GlassesScreens {
   /// The starburst in turning rings.
   static let assistantMarks = (0..<4).map { UIImage(named: "mark-assistant-\($0)") }
 
+  static let computer = UIImage(named: "place-computer")
+  static let cloud = UIImage(named: "place-cloud")
+
+  static func picture(_ k: TargetRow.Kind) -> UIImage? {
+    switch k { case .agent: clawd; case .computer: computer; case .cloud: cloud }
+  }
+
   /// Each mode's mark. It moves while something is happening.
   static func mark(for mode: Mode, _ tick: Int = 0) -> UIImage? {
     switch mode {
@@ -544,12 +551,13 @@ enum GlassesScreens {
       header("claude", image: mark(for: .code, s.tick))
       Text("Send code to", style: .heading)
       for t in (s.code?.targets ?? []).prefix(4) {
-        FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
-          Icon(name: t.active ? .checkmarkCircle : .code, style: t.active ? .filled : .outline)
+        FlexBox(direction: .row, spacing: 16, crossAlignment: .center) {
+          mark(picture(t.kind))
           FlexBox(direction: .column, spacing: 2) {
             Text(t.name, style: .body)
             Text(t.detail, style: .meta, color: .secondary)
-          }.flexShrink(1)
+          }.flexGrow(1).flexShrink(1)
+          if t.active { Icon(name: .checkmark) }
         }
         .padding(12).background(.card).alignSelf(.stretch)
         .onTap { Task { @MainActor in act.useTarget(t.id) } }

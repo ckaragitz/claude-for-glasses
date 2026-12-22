@@ -105,6 +105,10 @@ struct TargetRow: Equatable, Sendable, Identifiable {
   var name: String
   var detail: String
   var active: Bool
+  var kind: Kind = .computer
+
+  /// What it is, for its picture.
+  enum Kind: Sendable { case agent, computer, cloud }
 }
 
 struct AssistantPanel: Equatable, Sendable {

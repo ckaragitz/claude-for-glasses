@@ -371,12 +371,13 @@ struct HudMirror: View {
       ForEach(snap.code?.targets ?? []) { t in
         Button { act.useTarget(t.id) } label: {
           HStack(spacing: 10) {
-            SwiftUI.Image(systemName: t.active ? "checkmark.circle.fill" : "circle").foregroundStyle(tint)
+            if let picture = GlassesScreens.picture(t.kind) { SwiftUI.Image(uiImage: picture).resizable().scaledToFit().frame(width: 30, height: 30) }
             VStack(alignment: .leading, spacing: 1) {
               SwiftUI.Text(t.name).font(.subheadline.weight(.semibold))
               SwiftUI.Text(t.detail).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
             }
             Spacer()
+            if t.active { SwiftUI.Image(systemName: "checkmark.circle.fill").foregroundStyle(tint).accessibilityLabel("In use") }
           }
           .padding(10).background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
         }

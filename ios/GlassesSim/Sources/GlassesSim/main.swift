@@ -76,8 +76,8 @@ let panel = CodePanel(label: "My Mac", pickUp: [
   CodeRow(id: "k2", title: "Speed up the photo upload", detail: "family-photos · 3h ago"),
 ], targets: [
   TargetRow(id: "t1", name: "My Mac", detail: "Claude Code in your terminal", active: true),
-  TargetRow(id: "t2", name: "Coding agent", detail: "family-photos, claude-for-glasses", active: false),
-  TargetRow(id: "t3", name: "Cloud box", detail: "Claude Code, always on", active: false),
+  TargetRow(id: "t2", name: "Coding agent", detail: "family-photos, claude-for-glasses", active: false, kind: .agent),
+  TargetRow(id: "t3", name: "Cloud box", detail: "Claude Code, always on", active: false, kind: .cloud),
 ])
 var asleep = panel
 asleep.offline = true

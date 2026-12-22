@@ -29,7 +29,13 @@ const assistant = (i) => {
     + `<image href="${burst}" x="26" y="26" width="44" height="44"/>`;
 };
 
+// Places code can run, next to Clawd for the coding agent.
+const line = `fill="none" stroke="${GREEN}" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"`;
+const computer = `<rect x="17" y="20" width="62" height="43" rx="7" ${line}/><path d="M7 76h82" ${line}/><path d="M34 34l9 8-9 8M50 51h12" ${line}/>`;
+const cloud = `<path d="M27 75a18 18 0 0 1-2-35.9A25 25 0 0 1 73 44a15.6 15.6 0 0 1-3 31z" ${line}/><path d="M36 48l9 8-9 8M52 65h12" ${line}/>`;
+
 const marks = {
+  "place-computer": computer, "place-cloud": cloud,
   "mark-code-0": code(true), "mark-code-1": code(false),
   "mark-assistant-0": assistant(0), "mark-assistant-1": assistant(1), "mark-assistant-2": assistant(2), "mark-assistant-3": assistant(3),
 };

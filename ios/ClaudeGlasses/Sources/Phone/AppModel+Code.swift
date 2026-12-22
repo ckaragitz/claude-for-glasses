@@ -3,6 +3,13 @@ import Foundation
 
 // Code mode: several places code can run, one active, and alerts from the computers among them.
 extension AppModel {
+  /// A desk or a data center? Only the wearer's own name for it says which, and it only picks the picture.
+  static func kind(of t: CodeTarget) -> TargetRow.Kind {
+    if t.backend == .agent { return .agent }
+    let words = t.name.lowercased().split { !$0.isLetter }
+    return words.contains { ["cloud", "vm", "server", "box", "remote"].contains($0) } ? .cloud : .computer
+  }
+
   static func setupKey(_ id: String) -> String { id == CodeTarget.firstId ? "codeSetup" : "codeSetup.\(id)" }
 
   /// Whether Code mode is on and has what it needs.
@@ -81,7 +88,7 @@ extension AppModel {
                 live: s.origin == .terminal)
       },
       targets: settings.code.targets.map { t in
-        TargetRow(id: t.id, name: t.name, detail: detail(of: t), active: t.id == active.id)
+        TargetRow(id: t.id, name: t.name, detail: detail(of: t), active: t.id == active.id, kind: Self.kind(of: t))
       },
       offline: online[active.id] == false)
   }
