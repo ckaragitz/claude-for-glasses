@@ -34,6 +34,9 @@ struct RunRecord: Codable, Equatable, Identifiable {
   var text = ""
   var files: [File] = []
   var spent = 0.0
+  /// What the agent's copies are called, so one that never arrived is fetched after a restart.
+  var fileIds: [String]?
+  var ended: Date?
 }
 
 /// Notes and memory: one encrypted file on this iPhone, left out of backups and iCloud.
@@ -47,11 +50,18 @@ struct Library: Codable, Equatable {
   var spend = Spend()
   /// Things still to be deleted from the wearer's Anthropic account.
   var cleanup: [RemoteItem] = []
+  /// Sessions the wearer chose to keep in their account. Only "Erase everything" deletes them.
+  var kept: [RemoteItem] = []
+  /// Meetings that already got their heads-up, and the last morning they were greeted.
+  var toldAbout: [String] = []
+  var greeted: Date?
+  /// When the glasses were last off, for "what did I miss?".
+  var awaySince: Date?
   /// The file is there but couldn't be opened yet (right after a restart, before the first unlock).
   /// Nothing is saved over it until it can be.
   var locked = false
 
-  private enum CodingKeys: CodingKey { case notes, memory, draft, reminders, runs, spend, cleanup }
+  private enum CodingKeys: CodingKey { case notes, memory, draft, reminders, runs, spend, cleanup, kept, toldAbout, greeted, awaySince }
 
   init() {}
 
@@ -65,6 +75,10 @@ struct Library: Codable, Equatable {
     runs = (try? c.decodeIfPresent([RunRecord].self, forKey: .runs)) ?? []
     spend = (try? c.decodeIfPresent(Spend.self, forKey: .spend)) ?? Spend()
     cleanup = (try? c.decodeIfPresent([RemoteItem].self, forKey: .cleanup)) ?? []
+    kept = (try? c.decodeIfPresent([RemoteItem].self, forKey: .kept)) ?? []
+    toldAbout = (try? c.decodeIfPresent([String].self, forKey: .toldAbout)) ?? []
+    greeted = try? c.decodeIfPresent(Date.self, forKey: .greeted)
+    awaySince = try? c.decodeIfPresent(Date.self, forKey: .awaySince)
   }
 
   private static var file: URL? {

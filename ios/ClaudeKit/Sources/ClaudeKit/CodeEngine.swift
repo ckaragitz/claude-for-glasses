@@ -175,7 +175,9 @@ extension CodeStarting {
 
 public struct CodeModeError: Error, Sendable, CustomStringConvertible {
   public let description: String
-  public init(_ d: String) { description = d }
+  /// What the wearer's computer answered with, when it did answer.
+  public let status: Int?
+  public init(status: Int? = nil, _ d: String) { description = d; self.status = status }
 }
 
 /// Picks the project a task is about: an exact `project`, a project whose name
@@ -266,9 +268,12 @@ public actor CodeAgentEngine: CodeStarting {
   private let githubToken: String
   private var setup: CodeSetup?
   private let saveSetup: @Sendable (CodeSetup) -> Void
+  /// Things in the account that are no longer used, for the app to remove and keep trying until they're gone.
+  private let discard: @Sendable ([RemoteItem]) -> Void
 
   public init(config: ClaudeConfig, settings: AgentSettings, code: CodeTarget, githubToken: String, setup: CodeSetup?,
-              saveSetup: @escaping @Sendable (CodeSetup) -> Void) {
+              discard: @escaping @Sendable ([RemoteItem]) -> Void = { _ in }, saveSetup: @escaping @Sendable (CodeSetup) -> Void) {
+    self.discard = discard
     self.http = ClaudeHTTP(config: config)
     self.settings = settings
     self.code = code
@@ -288,10 +293,15 @@ public actor CodeAgentEngine: CodeStarting {
     let networking: JSON = web
       ? ["type": "unrestricted"]
       : ["type": "limited", "allow_package_managers": true, "allow_mcp_servers": .bool(prs)]
+    // If a step fails, what the earlier ones made goes too. The vault has the GitHub token in it.
+    var made: [RemoteItem] = []
+    var finished = false
+    defer { if !finished, !made.isEmpty { discard(made) } }
     let env = try await http.send(
       "POST", "/v1/environments",
       body: ["name": .string("claude-for-glasses-code-\(web ? "web" : "offline")"), "config": ["type": "cloud", "networking": networking]],
       betas: agentsBeta)
+    if let id = env["id"]?.string { made.append(RemoteItem(.environment, id)) }
 
     var tools: [JSON] = [[
       "type": "agent_toolset_20260401",
@@ -306,17 +316,20 @@ public actor CodeAgentEngine: CodeStarting {
     ]
     if prs {
       agentBody["mcp_servers"] = [["type": "url", "name": "github", "url": .string(githubMCPURL)]]
-      tools.append(["type": "mcp_toolset", "mcp_server_name": "github", "default_config": ["permission_policy": ["type": "auto"]]])
+      tools.append(["type": "mcp_toolset", "mcp_server_name": "github", "default_config": ["permission_policy": ["type": "auto"]],
+                    // Merging and deleting stay with the wearer.
+                    "configs": [["name": "merge_pull_request", "enabled": false], ["name": "delete_file", "enabled": false]]])
     }
     agentBody["tools"] = .array(tools)
     let agent = try await http.send("POST", "/v1/agents", body: .object(agentBody), betas: agentsBeta)
+    if let id = agent["id"]?.string { made.append(RemoteItem(.agent, id)) }
 
     var vaultId: String?
     if prs {
-      if let old = setup?.vaultId { _ = try? await http.send("DELETE", "/v1/vaults/\(old)", betas: agentsBeta) }
       let vault = try await http.send("POST", "/v1/vaults", body: ["display_name": "Claude for Glasses: GitHub"], betas: agentsBeta)
       vaultId = vault["id"]?.string
       if let vid = vaultId {
+        made.append(RemoteItem(.vault, vid))
         // Anthropic injects this token into GitHub MCP calls; it never enters the sandbox.
         try await http.send(
           "POST", "/v1/vaults/\(vid)/credentials",
@@ -328,8 +341,11 @@ public actor CodeAgentEngine: CodeStarting {
       throw ClaudeAPIError(status: 0, type: "bad_response", message: "Code mode setup returned no ids")
     }
     let s = CodeSetup(agentId: agentId, environmentId: envId, vaultId: vaultId, model: model, webAccess: web, pullRequests: prs, tokenPrint: print)
+    let old = setup
+    finished = true
     setup = s
     saveSetup(s)
+    if let old { discard([RemoteItem(.agent, old.agentId), RemoteItem(.environment, old.environmentId)] + (old.vaultId.map { [RemoteItem(.vault, $0)] } ?? [])) }
     return s
   }
 
@@ -387,12 +403,12 @@ public struct CodeServerClient: Sendable {
     self.token = token
   }
 
-  func request(_ method: String, _ path: String, body: JSON? = nil, query: [URLQueryItem] = []) throws -> URLRequest {
+  func request(_ method: String, _ path: String, body: JSON? = nil, query: [URLQueryItem] = [], timeout: Double = 60) throws -> URLRequest {
     var c = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
     if !query.isEmpty { c.queryItems = query }
     var req = URLRequest(url: c.url!)
     req.httpMethod = method
-    req.timeoutInterval = 60
+    req.timeoutInterval = timeout
     req.setValue("Bearer \(token)", forHTTPHeaderField: "authorization")
     if let body {
       req.setValue("application/json", forHTTPHeaderField: "content-type")
@@ -402,18 +418,18 @@ public struct CodeServerClient: Sendable {
   }
 
   @discardableResult
-  public func send(_ method: String, _ path: String, body: JSON? = nil) async throws -> JSON {
-    let req = try request(method, path, body: body)
+  public func send(_ method: String, _ path: String, body: JSON? = nil, timeout: Double = 60) async throws -> JSON {
+    let req = try request(method, path, body: body, timeout: timeout)
     let (data, status): (Data, Int) = try await withCheckedThrowingContinuation { cont in
-      URLSession.shared.dataTask(with: req) { data, response, error in
-        if let error { cont.resume(throwing: CodeModeError("Can't reach your Claude Code server: \(error.localizedDescription)")); return }
+      quietSession.dataTask(with: req) { data, response, error in
+        if let error { cont.resume(throwing: CodeModeError("Can't reach your computer: \(error.localizedDescription)")); return }
         cont.resume(returning: (data ?? Data(), (response as? HTTPURLResponse)?.statusCode ?? 0))
       }.resume()
     }
     let json = data.isEmpty ? JSON.null : ((try? JSON.parse(data)) ?? .null)
     guard (200..<300).contains(status) else {
       if status == 401 { throw CodeModeError("Your Claude Code server didn't accept the pairing token.") }
-      throw CodeModeError(json["error"]?.string ?? "Your Claude Code server returned an error (\(status)).")
+      throw CodeModeError(status: status, json["error"]?.string ?? "Your Claude Code server returned an error (\(status)).")
     }
     return json
   }
@@ -475,7 +491,7 @@ public struct CodeServerClient: Sendable {
     req.timeoutInterval = 4
     let probe = req
     return await withCheckedContinuation { c in
-      URLSession.shared.dataTask(with: probe) { _, r, _ in c.resume(returning: (r as? HTTPURLResponse)?.statusCode == 200) }.resume()
+      quietSession.dataTask(with: probe) { _, r, _ in c.resume(returning: (r as? HTTPURLResponse)?.statusCode == 200) }.resume()
     }
   }
 
@@ -540,6 +556,15 @@ func codeAlert(_ e: JSON) -> CodeAlert? {
 public actor CodeServerEngine: CodeStarting {
   private let client: CodeServerClient
   private let autoApprove: Bool
+  /// The last thing asked for, and its number. Trying again after a dropped signal sends the same number, so it can't run twice.
+  private var asking: (task: String, id: String, at: Date)?
+
+  private func number(for task: String) -> JSON {
+    if let a = asking, a.task == task, Date().timeIntervalSince(a.at) < 600 { return .string(a.id) }
+    let id = UUID().uuidString
+    asking = (task, id, Date())
+    return .string(id)
+  }
 
   public init(client: CodeServerClient, autoApprove: Bool) {
     self.client = client
@@ -549,12 +574,16 @@ public actor CodeServerEngine: CodeStarting {
   public func start(_ task: String, project: String?) async throws -> any AgentRunning {
     var body: [String: JSON] = ["prompt": .string(task), "auto": .bool(autoApprove)]
     if let project { body["project"] = .string(project) }
-    let s = try await client.send("POST", "/v1/sessions", body: .object(body))
+    body["request"] = number(for: task)
+    // Cloning a project can take a while.
+    let s = try await client.send("POST", "/v1/sessions", body: .object(body), timeout: 120)
+    asking = nil
     return try run(for: s)
   }
 
   public func start(_ task: String, at place: WorkPlace) async throws -> any AgentRunning {
-    let s = try await client.send("POST", "/v1/sessions", body: ["prompt": .string(task), "auto": .bool(autoApprove), "where": .string(place.rawValue)])
+    let s = try await client.send("POST", "/v1/sessions", body: ["prompt": .string(task), "auto": .bool(autoApprove), "where": .string(place.rawValue), "request": number(for: place.rawValue + task)], timeout: 120)
+    asking = nil
     return try run(for: s)
   }
 
@@ -655,19 +684,36 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
   func emit(_ e: HudEvent) { continuation.yield(e) }
   public func sessionId() async -> String? { id }
 
+  /// Starts following, unless it already is.
   func follow() {
-    task = Task { [weak self] in
+    lock.withLock {
+      guard task == nil else { return }
+      task = Task { [weak self] in
+        await self?.listen()
+        self?.lock.withLock { self?.task = nil }
+      }
+    }
+  }
+
+  private func listen() async {
       var delay: UInt64 = 1_000_000_000
-      while !Task.isCancelled, let self {
+      var missing: Date?
+      while !Task.isCancelled {
         do {
           let after = self.lock.withLock { self.lastSeq }
           for try await e in try self.client.stream(self.id, after: after) {
             delay = 1_000_000_000
+            missing = nil
             if let seq = e["seq"]?.int { self.lock.withLock { self.lastSeq = max(self.lastSeq, seq) } }
             if let h = hudEvent(fromServer: e) { self.emit(h) }
           }
         } catch is CancellationError {
           return
+        } catch let error as ClaudeAPIError where error.status == 404 && Date().timeIntervalSince(missing ?? Date()) < 12 {
+          // The computer just restarted, and what was open takes a few seconds to come back.
+          if missing == nil { missing = Date() }
+          try? await Task.sleep(nanoseconds: 1_500_000_000)
+          continue
         } catch let error as ClaudeAPIError where error.status == 404 || error.status == 401 {
           self.emit(.error(error.status == 401 ? "Your Claude Code server didn't accept the pairing token." : "This session isn't running on your server anymore.", retryable: false))
           return
@@ -677,12 +723,12 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
         try? await Task.sleep(nanoseconds: delay)
         delay = min(delay * 2, 30_000_000_000)
       }
-    }
   }
 
   public func decide(_ approvalId: String, allow: Bool) async {
     do { try await client.send("POST", "/v1/sessions/\(id)/decisions", body: ["approvalId": .string(approvalId), "allow": .bool(allow)]) } catch {
-      emit(.note("Your answer didn't get through, so nothing was allowed: \(error)"))
+      // It may have arrived all the same, so don't say what happened. Say where to look.
+      emit(.note((error as? CodeModeError)?.status == 404 ? "That one was already settled on your computer." : "Couldn't confirm your answer. Check it on your computer."))
     }
   }
 
@@ -701,13 +747,14 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
   public func send(_ text: String) async {
     do {
       try await client.send("POST", "/v1/sessions/\(id)/messages", body: ["text": .string(text), "auto": .bool(autoApprove)])
+      follow()
     } catch {
-      emit(.error(String(describing: error), retryable: true))
+      emit(.note("That didn't get through: \(error)"))
     }
   }
 
   public func dismiss() async -> Bool {
-    task?.cancel()
+    lock.withLock { task }?.cancel()
     continuation.finish()
     return (try? await client.send("DELETE", "/v1/sessions/\(id)")) != nil
   }

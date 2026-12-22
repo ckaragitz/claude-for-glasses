@@ -62,7 +62,23 @@
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Claude connects to your glasses over Bluetooth to show answers on the display.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Claude talks to your own Mac or server, if you connect one.</string>
+	<string>Claude uses this to get photos from your glasses, and to talk to your own Mac or server if you connect one.</string>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>com.claudeforglasses.app.refresh</string>
+	</array>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_bonjour._tcp</string>
+	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Look takes one photo with your glasses when you ask about what you see.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>So Claude can hear you through your glasses.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>So what you say to Claude can be turned into text.</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>So Claude can answer questions about your day and prepare you for meetings. It never changes your calendar.</string>
 	<key>MWDAT</key>

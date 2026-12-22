@@ -5,17 +5,23 @@ import UIKit
 extension AppModel {
   func startAssistant(about: String? = nil) {
     guard assisting == nil else { show(.assistant); return }
+    guard !deaf else {
+      hint = "Put your glasses on first. Assistant listens through them."
+      screen = .home
+      return
+    }
+    if let over = overToday { return tell(nil, over) }
     guard microphoneAllowed || settings.simulatedGlasses || isDemo else {
       Task { @MainActor in
         if await allowMicrophone() { startAssistant(about: about) } else {
-          hint = "Open the app on your iPhone and allow the microphone first."
+          hint = "I need the microphone. Turn on voice in the app's Settings."
           screen = .home
         }
       }
       return
     }
     let engine: any Assisting = if let key = KeyStore.load() {
-      AssistantEngine(config: ClaudeConfig(apiKey: key), about: about ?? meetingNow, memory: settings.memory ? library.memory : MemoryGraph(), who: settings.situation)
+      AssistantEngine(config: ClaudeConfig(apiKey: key), about: about ?? meetingNow, memory: settings.memory ? library.memory : MemoryGraph(), who: settings.situation, budget: assistantBudget)
     } else { DemoAssistant(about: about) }
     lastHeard = Date()
     checkInAt = 60
@@ -52,7 +58,9 @@ extension AppModel {
         guard let self, !Task.isCancelled else { return }
         seconds += 5
         if seconds % 60 == 0 { self.assistant?.minutes = seconds / 60 }
-        if !demo, seconds >= self.checkInAt * 60 || Date().timeIntervalSince(self.lastHeard) > 15 * 60 { self.checkIn() }
+        // Never in the middle of someone's sentence.
+        let still = Date().timeIntervalSince(self.lastHeard)
+        if !demo, seconds >= self.checkInAt * 60 && still > 120 || still > 15 * 60 { self.checkIn(.unsure) }
         if demo, seconds / 5 <= script.count {
           self.assistant?.hearing = script[seconds / 5 - 1]
           await engine.hear(script[seconds / 5 - 1], toClaude: false)
@@ -61,19 +69,43 @@ extension AppModel {
     }
   }
 
+  /// What this session may still spend: the most for one job, or what's left of today.
+  private var assistantBudget: Double? {
+    let job = settings.budgetCents > 0 ? Double(settings.budgetCents) / 100 : nil
+    let day = settings.dailyCents > 0 ? max(0, Double(settings.dailyCents) / 100 - library.spend.today()) : nil
+    return [job, day].compactMap { $0 }.min()
+  }
+
+  /// They asked it to stop listening for a bit.
+  func pauseAssistant() {
+    checkIn(.asked)
+    screen = .assistant
+  }
+
   /// It never runs on unnoticed: after an hour, or a quiet quarter of an hour, it stops and asks.
-  func checkIn() {
+  /// It also stops for a phone call, or when the glasses come off.
+  func checkIn(_ why: AssistantPanel.Pause) {
     guard let assisting, assistant?.checkingIn == false, assistant?.writing != true else { return }
+    flushUnfinished()
+    assistant?.pause = why
+    assistant?.confirmingWrap = false
     assistant?.checkingIn = true
     assistant?.hearing = ""
     updateMicrophone()
     Task { await assisting.pause(true) }
-    if screen != .listening, !chat.isBusy { screen = .assistant }
-    notifier.post(kind: "assistant", id: "checkin", category: "done", title: "Still going?", body: "Assistant stopped listening. Your notes are safe. Open Claude to carry on or wrap up.")
+    if screen != .listening, !chat.isBusy, requestInView == nil { screen = .assistant }
+    switch why {
+    case .unsure: notifier.post(kind: "assistant", id: "checkin", category: "done", title: "Still going?", body: "Assistant stopped listening. Your notes are safe. Open Claude to carry on or wrap up.")
+    case .glassesOff: notifier.post(kind: "assistant", id: "checkin", category: "done", title: "Your glasses disconnected", body: "Your notes up to now are safe. Put them back on to keep going, or wrap up in Claude.")
+    case .asked, .call: break
+    }
   }
 
-  func keepGoing() {
+  /// `quietly` carries on without taking the display.
+  func keepGoing(quietly: Bool = false) {
     guard let assisting else { return }
+    assistant?.confirmingWrap = false
+    guard assistant?.checkingIn == true else { return }
     assistant?.checkingIn = false
     assistant?.problem = nil
     lastHeard = Date()
@@ -81,7 +113,7 @@ extension AppModel {
     notifier.clear(kind: "assistant", id: "checkin")
     Task { await assisting.pause(false) }
     updateMicrophone()
-    show(.assistant)
+    if !quietly { show(.assistant) }
   }
 
   /// A session the app never got to finish still leaves its notes.
@@ -96,7 +128,8 @@ extension AppModel {
   /// Adds what the wearer is looking at (a whiteboard, a slide) to the board.
   func capture() {
     guard let assisting else { return look() }
-    guard settings.lookEnabled else { hint = "Turn on Look in the app to use the camera"; return }
+    guard settings.lookEnabled else { assistant?.problem = "Look is off. Turn it on in the app's Settings to add photos."; return }
+    guard assistant?.checkingIn != true else { return }
     show(.assistant)
     assistant?.hearing = "Taking a photo…"
     Task { @MainActor in
@@ -106,6 +139,8 @@ extension AppModel {
         assistant?.hearing = "Photo added"
         await assisting.see(jpeg)
       } catch {
+        guard self.assisting === assisting else { return }
+        assistant?.hearing = ""
         assistant?.problem = "Couldn't take the photo."
       }
     }
@@ -120,22 +155,40 @@ extension AppModel {
     }
     guard let assisting, assistant?.writing != true else { return }
     page = 0
+    // The end of the last sentence may not have been settled yet.
+    let last = assistant?.checkingIn == true ? "" : unfinished
+    unfinished = ""
     assistant?.writing = true
     assistant?.checkingIn = false
+    assistant?.confirmingWrap = false
     assistant?.problem = nil
     screen = .wrapUp
-    Task { @MainActor in
+    notifier.clear(kind: "assistant", id: "checkin")
+    let demo = assisting is DemoAssistant
+    finishing { [self] in
       do {
+        if !last.isEmpty { await assisting.hear(last, toClaude: false) }
         let r = try await assisting.finish()
+        // Discarded, or everything was erased, while it was writing.
+        guard self.assisting === assisting else { return }
         self.assisting = nil
         assistantClock?.cancel()
         updateMicrophone()
         library.draft = nil
         guard !r.notes.isEmpty else { library.save(); assistant = nil; show(.home); return }
-        let note = SavedNote(title: r.title.isEmpty ? "Notes" : r.title, text: r.notes)
+        let note = SavedNote(title: (r.title.isEmpty ? "Notes" : r.title) + (demo ? " (demo)" : ""), text: r.notes)
         library.notes.insert(note, at: 0)
-        if settings.memory { library.memory.merge(r.memory) }
+        let earlier = library.memory
+        if settings.memory, !demo { library.memory.merge(r.memory) }
         let saved = library.save()
+        if settings.memory, !demo, !r.memory.entries.isEmpty {
+          assistant?.remembered = r.memory.entries.count
+          undo = { [weak self] in
+            self?.library.memory = earlier
+            self?.library.save()
+            return "Forgotten. The notes are still there."
+          }
+        }
         lastNote = note
         assistant?.board.title = note.title
         assistant?.result = r.notes
@@ -144,13 +197,48 @@ extension AppModel {
         if !saved { assistant?.problem = "The notes couldn't be saved on this iPhone. Copy them from the app." }
         celebrations += 1
         Self.haptic(.success)
-        if let handoff { make(handoff, defaultRequest(handoff, note.title), from: note) }
+        if let handoff { make(handoff, defaultRequest(handoff, note.title), from: note) } else if settings.headsUps, !demo { offerReminder(for: r.memory) }
       } catch {
+        guard self.assisting === assisting else { return }
         // Nothing is lost: it keeps what was said, and "Try again" picks up from here.
         assistant?.writing = false
         assistant?.problem = "Couldn't write it up yet. \((error as? ClaudeAPIError)?.description ?? "Check your connection.")"
       }
     }
+  }
+
+  /// Something they said they'd do, with a day on it: one offer to remind them, for the soonest.
+  func offerReminder(for made: MemoryDelta, at now: Date = Date()) {
+    let promises = made.entries.compactMap { e -> (String, String, Date)? in
+      guard e.kind == .todo, !e.done, (e.owner ?? "").lowercased() == "me", let due = e.due, let at = Reminder.date(in: due, now: now), at > now else { return nil }
+      return (e.name, due, at)
+    }
+    guard let (what, _, at) = promises.min(by: { $0.2 < $1.2 }) else { return }
+    let r = Reminder(text: what, at: at)
+    offer = Offer(text: "You said you'd \(what.prefix(1).lowercased() + what.dropFirst()). Remind you \(r.when(from: now))?", yes: "Remind me")
+    offered = { [weak self] in
+      guard let self else { return }
+      self.set(r)
+      self.undo = { [weak self] in self?.dropReminder(r.id); return "Canceled." }
+      self.screen = .wrapUp
+      self.hint = "I'll remind you \(r.when())."
+    }
+  }
+
+  /// Keeps the board as the notes, for when they can't be written up right now.
+  func saveAsIs() {
+    guard let engine = assisting, let board = assistant?.board else { return show(.home) }
+    let note = SavedNote(title: board.title.isEmpty ? "Notes" : board.title, text: board.markdown)
+    if !board.markdown.isEmpty { library.notes.insert(note, at: 0); lastNote = note }
+    library.draft = nil
+    let saved = library.save()
+    assisting = nil
+    assistantClock?.cancel()
+    assistant = nil
+    Task { await engine.discard() }
+    updateMicrophone()
+    show(.home)
+    hint = board.markdown.isEmpty ? nil : saved ? "Saved to your notes: \(note.title)" : "The notes couldn't be saved on this iPhone."
   }
 
   /// Stops and forgets everything that was said.
@@ -161,6 +249,9 @@ extension AppModel {
     assistant = nil
     library.draft = nil
     library.save()
+    unfinished = ""
+    disconnectClock?.cancel()
+    notifier.clear(kind: "assistant", id: "checkin")
     Task { await engine?.discard() }
     updateMicrophone()
     show(.home)
@@ -183,14 +274,20 @@ extension AppModel {
   /// the Mac is asleep, locked or not connected.
   func make(_ kind: Handoff, _ request: String, from note: SavedNote? = nil) {
     let live = assisting
-    let source = note ?? lastNote.flatMap { Date().timeIntervalSince($0.date) < 900 ? $0 : nil }
+    if let over = overToday { return tell(request, over) }
+    // The last meeting's notes only go along when that's what they mean.
+    let meant = request.range(of: #"\b(this|these|that|those|it|notes?|meeting|we (said|talked|discussed))\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+    let source = note ?? lastNote.flatMap { meant && Date().timeIntervalSince($0.date) < 900 ? $0 : nil }
     let title = titleFor(request)
-    let agents = agentEngine
+    let agents = agentEngine, mine = epoch
     if assistant?.result != nil { assistant = nil }
+    offer = nil
+    offered = nil
     screen = assisting == nil ? .home : .assistant
-    Task { @MainActor in
+    finishing { [self] in
       let notes: String?
-      if let source { notes = source.text } else { notes = await live?.context() }
+      // Only the notes leave a session, never what people said.
+      if let source { notes = source.text } else { notes = await live?.notesSoFar() }
       do {
         let brand = settings.workBrand
         let work = brand?.isWork(request)
@@ -212,15 +309,17 @@ extension AppModel {
         } else {
           (run, note, place) = try await begin(kind, request, notes: notes, brand: work == true ? brand : nil, personal: work == false, with: agents)
         }
+        guard epoch == mine else { _ = await run.dismiss(); return }
         let m = RunModel(run: run, mode: kind == .agent ? .agents : .assistant, title: title, place: place)
         card.model = m
         if let note { m.feed.apply(.note(note)) }
         runs.insert(m, at: 0)
         if kind != .agent { draftId = m.id }
-        if live == nil { screen = .run(m.id) }
+        if live == nil, screen == .home { screen = .run(m.id) }
         follow(m)
       } catch {
-        failed(request, "Couldn't start on that: \((error as? ClaudeAPIError)?.description ?? (error as? CodeModeError)?.description ?? error.localizedDescription)") { [weak self] in
+        guard epoch == mine else { return }
+        couldnt(request, "Couldn't start on that: \((error as? ClaudeAPIError)?.description ?? (error as? CodeModeError)?.description ?? error.localizedDescription)", askedFrom: .home) { [weak self] in
           self?.make(kind, request, from: source)
         }
       }

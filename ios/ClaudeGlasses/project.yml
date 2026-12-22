@@ -31,6 +31,15 @@ targets:
         INFOPLIST_FILE: Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1"
+    # Wi-Fi is how full photos come off the glasses, and time-sensitive lets approvals through a Focus.
+    # These need a paid Apple developer account. On a free one, delete this block: voice, answers and
+    # agents still work, but Look can be slow or fail, and a Focus can hold back alerts.
+    entitlements:
+      path: ClaudeGlasses.entitlements
+      properties:
+        com.apple.developer.networking.HotspotConfiguration: true
+        com.apple.developer.networking.wifi-info: true
+        com.apple.developer.usernotifications.time-sensitive: true
     dependencies:
       - package: ClaudeKit
       - package: MetaWearablesDAT

@@ -22,7 +22,7 @@ final class VoiceSafetyTests: XCTestCase {
     for said in ["don't send it", "do not send it yet", "wait, don't send it", "who does it send it to?"] { XCTAssertEqual(VoiceRouter.route(said, c), .answer(said)) }
     XCTAssertEqual(VoiceRouter.route("send it", c), .answer("Send"))
     XCTAssertEqual(VoiceRouter.route("what's the weather tomorrow", c), .ask("what's the weather tomorrow"))
-    guard case .remind("", .some) = VoiceRouter.route("set a timer for five minutes", c) else { return XCTFail() }
+    guard case .remind(let t) = VoiceRouter.route("set a timer for five minutes", c), t.timer, t.at != nil else { return XCTFail() }
     c.options = ["Yes", "No"]
     for said in ["I don't know", "nothing yet"] { XCTAssertEqual(VoiceRouter.route(said, c), .answer(said)) }
     c.options = ["Cancel", "Overwrite"]

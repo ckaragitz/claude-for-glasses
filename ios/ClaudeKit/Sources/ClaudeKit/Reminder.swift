@@ -2,24 +2,64 @@ import Foundation
 
 /// A reminder or a timer. It's kept and set off on the phone, so it works without a signal.
 public struct Reminder: Codable, Sendable, Equatable, Identifiable {
+  public enum Repeat: Codable, Sendable, Equatable {
+    case daily, weekdays
+    /// 1 is Sunday, as in Calendar.
+    case weekly(Int)
+  }
   public var id: String
   /// Empty for a plain timer.
   public var text: String
   public var at: Date
-  public init(id: String = UUID().uuidString, text: String, at: Date) {
+  public var every: Repeat?
+  /// A timer, even one with a name ("pasta").
+  public var timer: Bool?
+  public init(id: String = UUID().uuidString, text: String, at: Date, every: Repeat? = nil, timer: Bool = false) {
     self.id = id
     self.text = text
     self.at = at
+    self.every = every
+    self.timer = timer
   }
 
-  public var title: String { text.isEmpty ? "Time's up" : text }
+  public var isTimer: Bool { timer == true || text.isEmpty }
+  public var title: String { text.isEmpty ? "Time's up" : isTimer ? "\(text.prefix(1).uppercased() + text.dropFirst()): time's up" : text }
+
+  /// The one after this, for one that repeats.
+  public func next(after now: Date = Date(), calendar: Calendar = .current) -> Date? {
+    guard let every else { return nil }
+    var d = at
+    repeat {
+      guard let n = calendar.date(byAdding: .day, value: 1, to: d) else { return nil }
+      d = n
+    } while d <= now || !Self.falls(d, every, calendar)
+    return d
+  }
+
+  static func falls(_ d: Date, _ every: Repeat, _ calendar: Calendar) -> Bool {
+    let day = calendar.component(.weekday, from: d)
+    return switch every { case .daily: true; case .weekdays: (2...6).contains(day); case .weekly(let w): day == w }
+  }
 
   /// "in 10 minutes", "at 5:00 PM", "tomorrow at 9:00 AM", "Friday at 3:00 PM".
   public func when(from now: Date = Date(), calendar: Calendar = .current) -> String {
+    if let every {
+      let f = DateFormatter()
+      f.locale = Locale(identifier: "en_US_POSIX")
+      f.calendar = calendar
+      f.timeZone = calendar.timeZone
+      f.dateFormat = "h:mm a"
+      let time = f.string(from: at)
+      switch every {
+      case .daily: return "every day at \(time)"
+      case .weekdays: return "every weekday at \(time)"
+      case .weekly(let d): return "every \(f.weekdaySymbols[d - 1]) at \(time)"
+      }
+    }
     let left = at.timeIntervalSince(now)
     if left < 3600 {
       let m = max(1, Int((left / 60).rounded()))
-      return left < 60 ? "in \(max(1, Int(left.rounded()))) seconds" : "in \(m) minute\(m == 1 ? "" : "s")"
+      return left < 1.5 ? "in 1 second" : left < 59.5 ? "in \(Int(left.rounded())) seconds" : "in \(m) minute\(m == 1 ? "" : "s")"
     }
     let f = DateFormatter()
     f.locale = Locale(identifier: "en_US_POSIX")
@@ -33,9 +73,16 @@ public struct Reminder: Codable, Sendable, Equatable, Identifiable {
     return "\(f.string(from: at)) at \(time)"
   }
 
+  public struct Parsed: Sendable, Equatable {
+    public var text: String
+    public var at: Date?
+    public var every: Repeat? = nil
+    public var timer = false
+  }
+
   /// What someone asked for, worked out on the phone. `at` is nil when they didn't say when.
   /// Nil when it isn't a reminder at all.
-  public static func parse(_ said: String, now: Date = Date(), calendar: Calendar = .current) -> (text: String, at: Date?)? {
+  public static func parse(_ said: String, now: Date = Date(), calendar: Calendar = .current) -> Parsed? {
     let t = spokenNumbers(said.lowercased().replacingOccurrences(of: "’", with: "'")
       .replacingOccurrences(of: #"\b([ap])\.\s?m\b\.?"#, with: "$1m", options: .regularExpression)
       .replacingOccurrences(of: #"[,!?;“”"]"#, with: " ", options: .regularExpression)
@@ -44,15 +91,28 @@ public struct Reminder: Codable, Sendable, Equatable, Identifiable {
       .trimmingCharacters(in: .whitespaces))
       .replacingOccurrences(of: #"^(um |uh |okay |ok |so |hey |please |can you |could you |would you |i need you to |i want you to )+"#, with: "", options: .regularExpression)
 
-    if t.range(of: #"^((set|start) )?(a |an |my |the |another )?([\d.]+ (second|minute|hour)s?( (and )?[\d.]+ (minute|second)s?)? )?timer\b|^(set|start) (a |an |my |the )\w+ timer\b"#, options: .regularExpression) != nil {
-      guard let hit = duration(in: t) else { return ("", nil) }
-      return ("", now.addingTimeInterval(hit.seconds))
+    if t.range(of: #"^((set|start) )?(a |an |my |the |another )?([\d.]+ (second|minute|hour)s?( (and )?[\d.]+ (minute|second)s?)? )?timer\b|^(set|start) (a |an |my |the )?(\w+ ){0,2}timer\b"#, options: .regularExpression) != nil {
+      // "Set a pasta timer": its name, unless it's how long.
+      let name = t.firstMatch(of: /^(?:set|start) (?:a |an |my |the )((?:[a-z]+ ){1,2})timer\b/).map { String($0.1).trimmingCharacters(in: .whitespaces) }
+        ?? t.firstMatch(of: /\btimer .*?\bfor (?:the |my )([a-z]+(?: [a-z]+)?)$/).map { String($0.1) }
+      let called = name.flatMap { n in ["new", "another", "quick", "minute", "hour", "second"].contains(n) || n.contains("minute") || n.contains("hour") ? nil : n } ?? ""
+      guard let hit = duration(in: t) else { return Parsed(text: called, at: nil, timer: true) }
+      return Parsed(text: called, at: now.addingTimeInterval(hit.seconds), timer: true)
     }
-    // "Remind me what Sam said" is a question.
-    guard let r = t.range(of: #"^(remind me|set a reminder|reminder|set an alarm|wake me up|wake me)\b(?! (what|who|how|when|where|why|which|of|whether|if)\b)"#, options: .regularExpression) else { return nil }
+    // "Remind me what Sam said" is a question. "Remind me when I get home" isn't, though it can't be timed.
+    guard let r = t.range(of: #"^(remind me|set a reminder|reminder|set an alarm|wake me up|wake me)\b(?! (what|who|how|when(?! (i|we) (get|arrive|leave|reach|see|finish|go|pass|start|wake|land)\b)|where|why|which|of|whether|if)\b)"#, options: .regularExpression) else { return nil }
     var rest = String(t[r.upperBound...])
     // Alarms are for mornings unless they say otherwise.
     if t[r].contains("wake") || t[r].contains("alarm"), rest.range(of: #"[ap]m\b|noon|midnight|tonight|afternoon|evening|night|morning|^ in "#, options: .regularExpression) == nil { rest += " in the morning" }
+    // "Every day at 8", "every weekday", "every Monday"
+    var every: Repeat?
+    let names = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
+    if let e = rest.range(of: #"\b(every ?day|daily|each day|every (single )?day|every (morning|afternoon|evening|night)|(every |on )?week ?days?|every (mon|tues|wednes|thurs|fri|satur|sun)day|(on )?(mon|tues|wednes|thurs|fri|satur|sun)days)\b"#, options: .regularExpression) {
+      let said = String(rest[e])
+      every = said.contains("week") ? .weekdays : names.firstIndex { said.contains($0) }.map { .weekly($0 + 1) } ?? .daily
+      let part = ["morning", "afternoon", "evening", "night"].first { said.contains($0) }
+      rest.replaceSubrange(e, with: part.map { "in the \($0)" } ?? "")
+    }
     // "At 5, no wait, 6" means 6.
     let when = #"(\d{1,2}(:\d{2})?( ?[ap]m| minutes?| hours?)?|tomorrow|today|tonight|(mon|tues|wednes|thurs|fri|satur|sun)day)"#
     rest = rest.replacingOccurrences(of: when + #" (no wait|wait no|wait|no|i mean|sorry|actually|make that)( no)? (at |in )?(?="# + when + ")", with: "", options: .regularExpression)
@@ -67,9 +127,11 @@ public struct Reminder: Codable, Sendable, Equatable, Identifiable {
     }
     var at: Date?
     rest = rest.replacingOccurrences(of: #"^ for (?=\d|noon)"#, with: " at ", options: .regularExpression)
-    if let hit = duration(in: rest, needing: "in ") {
+    if let hit = duration(in: rest, needing: "in ") ?? duration(in: rest, after: " from now") {
       at = now.addingTimeInterval(hit.seconds)
       rest.removeSubrange(hit.range)
+      // "In two days at nine"
+      if hit.seconds >= 86400, let day = clock(in: rest, now: calendar.startOfDay(for: at!), calendar: calendar) { at = day.at; rest = day.rest }
     } else if let hit = clock(in: rest, now: now, calendar: calendar) {
       at = hit.at
       rest = hit.rest
@@ -77,14 +139,30 @@ public struct Reminder: Codable, Sendable, Equatable, Identifiable {
     rest = rest.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
       .replacingOccurrences(of: #"^(for )?(to|that|about|for) "#, with: "", options: .regularExpression)
       .replacingOccurrences(of: #" (to|at|on|please)$"#, with: "", options: .regularExpression)
-    return (original(rest, in: said), at)
+    // The first one that falls on a day it should. Without a time, nine in the morning.
+    if let e = every {
+      var first = at ?? calendar.nextDate(after: now, matching: DateComponents(hour: 9, minute: 0), matchingPolicy: .nextTime)
+      while let f = first, !falls(f, e, calendar) { first = calendar.date(byAdding: .day, value: 1, to: f) }
+      at = first
+    }
+    return Parsed(text: original(rest, in: said), at: at, every: every)
+  }
+
+  /// A day or time in someone's own words ("Friday", "October 14"), at nine if they gave no time. Nil when it isn't clear.
+  public static func date(in words: String, now: Date = Date(), calendar: Calendar = .current) -> Date? {
+    let t = spokenNumbers(words.lowercased().replacingOccurrences(of: #"[,.]"#, with: " ", options: .regularExpression)
+      .replacingOccurrences(of: #"\b20\d\d\b"#, with: "", options: .regularExpression)
+      .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces))
+    // "Friday, October 14": the date says it, the day only repeats it.
+    let bare = t.replacingOccurrences(of: #"^(mon|tues|wednes|thurs|fri|satur|sun)day (?=[a-z]+ \d)"#, with: "", options: .regularExpression)
+    return clock(in: bare.replacingOccurrences(of: #"\b(by |before )?(the )?end of (the )?day\b"#, with: "at 5 pm", options: .regularExpression), now: now, calendar: calendar)?.at
   }
 
   // MARK: Pieces
 
-  private static func duration(in t: String, needing lead: String = "") -> (seconds: Double, range: Range<String.Index>)? {
+  private static func duration(in t: String, needing lead: String = "", after tail: String = "") -> (seconds: Double, range: Range<String.Index>)? {
     let unit = "(seconds?|minutes?|hours?|days?|weeks?)"
-    let pattern = "\\b\(lead)([\\d.]+) \(unit)( (?:and )?([\\d.]+) \(unit))?( and a half)?\\b"
+    let pattern = "\\b\(lead)([\\d.]+) \(unit)( (?:and )?([\\d.]+) \(unit))?( and a half)?\\b\(tail)"
     guard let re = try? NSRegularExpression(pattern: pattern),
           let m = re.firstMatch(in: t, range: NSRange(t.startIndex..., in: t)), let whole = Range(m.range, in: t) else { return nil }
     func part(_ i: Int) -> String? { Range(m.range(at: i), in: t).map { String(t[$0]) } }
@@ -121,7 +199,7 @@ public struct Reminder: Codable, Sendable, Equatable, Identifiable {
       var want = DateComponents(day: n)
       if let m = months.firstIndex(of: dated[1]) { want.month = m + 1 }
       day = calendar.nextDate(after: today.addingTimeInterval(-1), matching: want, matchingPolicy: .strict)
-    } else if let d = take(#"(?<!\bthe )(?<!\ba )\b(on |by |this |next )?(tomorrow|today|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b"#) {
+    } else if let d = take(#"(?<!\bthe )(?<!\ba )\b(on |by |before |this |next )?(tomorrow|today|tonight|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b"#) {
       switch d[2] {
       case "today": day = today
       case "tonight": day = today; part = "tonight"
@@ -159,6 +237,8 @@ public struct Reminder: Codable, Sendable, Equatable, Identifiable {
       hour = x
     } else if let part {
       hour = ["morning": 9, "afternoon": 14, "evening": 18, "night": 20, "tonight": 20][part]
+      // "Tonight" said at nine: they'll have to say when.
+      if part == "tonight" || part == "night", day == nil || day == today, let h = hour, let at = wall(h, 0, today), at <= now { return nil }
     } else if day != nil { hour = 9 }
 
     guard let hour else { return nil }

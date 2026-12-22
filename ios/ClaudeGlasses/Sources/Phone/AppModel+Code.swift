@@ -24,9 +24,11 @@ extension AppModel {
       guard t.ownAgent != nil || github != nil && !t.repos.isEmpty else { return nil }
       let saved = UserDefaults.standard.data(forKey: Self.setupKey(t.id)).flatMap { try? JSONDecoder().decode(CodeSetup.self, from: $0) }
       let setupKey = Self.setupKey(t.id)
-      return CodeAgentEngine(config: ClaudeConfig(apiKey: key), settings: agentSettings, code: t, githubToken: github ?? "", setup: saved) { setup in
+      return CodeAgentEngine(config: ClaudeConfig(apiKey: key), settings: agentSettings, code: t, githubToken: github ?? "", setup: saved, discard: { [weak self] items in
+        Task { @MainActor in self?.clean(items) }
+      }, saveSetup: { setup in
         UserDefaults.standard.set(try? JSONEncoder().encode(setup), forKey: setupKey)
-      }
+      })
     case .server:
       // Your own Claude Code: runs on your Claude plan, no API key needed here.
       if t.serverURL == "demo" { return DemoCode(autoApprove: settings.autoApproveComputer, backend: .server) }
@@ -162,11 +164,10 @@ extension AppModel {
     settings.code.activeId = id
     codeSessions = []
     Self.haptic(.success)
+    let task = waitingTask
+    waitingTask = nil
     show(.code)
-    if let task = waitingTask {
-      waitingTask = nil
-      startCode(task)
-    }
+    if let task { startCode(task) }
   }
 
   func refreshCodeSessions() {
@@ -200,8 +201,8 @@ extension AppModel {
     }
     if online[target.id] == false {
       // Don't lose the request: it goes out as soon as they pick somewhere else.
-      waitingTask = task
       show(settings.code.targets.count > 1 ? .destinations : .code)
+      waitingTask = task
       return
     }
     let viaComputer = cloud && target.backend == .server
@@ -216,19 +217,22 @@ extension AppModel {
 
   private func open(_ task: String, on target: String, _ start: @escaping @Sendable () async throws -> any AgentRunning) {
     screen = .code
-    Task { @MainActor in
+    let mine = epoch
+    finishing { [self] in
       do {
         let run = try await start()
+        guard epoch == mine else { return }
         // Talking to a session that's already on screen continues it.
         if let i = runs.firstIndex(where: { $0.id == run.id }) { runs.remove(at: i) }
         let m = RunModel(run: run, mode: .code, place: .target(target))
         runs.insert(m, at: 0)
         alerts.removeAll { $0.attention.sessionId == run.id }
-        screen = .run(m.id)
+        if screen == .code { screen = .run(m.id) }
         follow(m)
         refreshCodeSessions()
       } catch {
-        failed(task, "Couldn't start Claude Code: \((error as? ClaudeAPIError)?.description ?? String(describing: error))") { [weak self] in self?.open(task, on: target, start) }
+        guard epoch == mine else { return }
+        couldnt(task, "Couldn't start Claude Code: \((error as? ClaudeAPIError)?.description ?? String(describing: error))", askedFrom: .code) { [weak self] in self?.open(task, on: target, start) }
       }
     }
   }
@@ -259,6 +263,10 @@ extension AppModel {
     case .online(let on):
       if online[target] != on { online[target] = on }
       if on { refreshCodeSessions() }
+      if on, waitingTask != nil, let t = settings.code.targets.first(where: { $0.id == target }), t.id == settings.code.active?.id {
+        hint = "\(t.name) is back. Say the task again to send it."
+        waitingTask = nil
+      }
     case .cleared(let id):
       guard alerts.contains(where: { $0.id == id }) else { return }
       let shown = screen == .alert && alerts.first?.id == id
@@ -276,9 +284,11 @@ extension AppModel {
       urgent ? alerts.insert(item, at: reading ? min(1, alerts.count) : 0) : alerts.append(item)
       approvalsRaised += 1
       Self.haptic(urgent ? .warning : .success)
-      notifier.post(kind: "alert", id: x.id, request: x.requestId ?? "", category: x.kind == .approval ? "approval" : urgent ? "question" : "done",
-                    title: x.headline, subtitle: [x.project, x.title].filter { !$0.isEmpty }.joined(separator: ": "), body: x.text)
-      if canInterrupt, alerts.first?.id == x.id { screen = .alert }
+      if let early = pendingReplies.removeValue(forKey: x.id), Date().timeIntervalSince(early.at) < 120 { return reply(early.reply, to: item) }
+      let notice = x.kind == .approval ? approvalNotice(x.text) : (text: x.text, whole: true)
+      notifier.post(kind: "alert", id: x.id, request: x.requestId ?? "", category: x.kind == .approval ? (notice.whole ? "approval" : "approval-long") : urgent ? "question" : "done",
+                    title: x.headline, subtitle: [x.project, x.title].filter { !$0.isEmpty }.joined(separator: ": "), body: notice.text)
+      if canInterrupt, alerts.first?.id == x.id, urgent || screen != .chat { beforeCard = screen; screen = .alert }
     }
   }
 
@@ -291,10 +301,15 @@ extension AppModel {
 
   func settle(_ item: AlertItem, allow: Bool?, saying text: String? = nil) {
     let a = item.attention
+    if allow == true, !canAllow(a.text) {
+      hint = "I can't show all of this one, so it can't be allowed from here."
+      return
+    }
     guard let t = settings.code.targets.first(where: { $0.id == item.targetId }), let engine = engine(for: t) else { return }
     alerts.removeAll { $0.id == item.id }
     notifier.clear(kind: "alert", id: a.id)
-    Task { @MainActor in
+    let from = screen
+    finishing { [self] in
       guard let run = try? await engine.follow(a.sessionId, title: a.title) else {
         // Don't let it look answered when it wasn't.
         if !alerts.contains(where: { $0.id == item.id }) { alerts.insert(item, at: 0) }
@@ -309,7 +324,10 @@ extension AppModel {
       if a.kind == .approval, let allow, let request = a.requestId { await run.decide(request, allow: allow) }
       else if let text, let request = a.requestId { await run.answer(request, with: text) }
       else if let text { await run.send(text) }
+      // They've gone on to something else while it was being sent.
+      guard screen == from || screen == .home || screen == .alert else { return }
       guard assisting == nil else { return show(.assistant) }
+      if allow != nil, beforeCard == .chat { return later() }
       // Questions arrive with the session's events and open their own card.
       if allow == nil, text == nil, a.requestId == nil { screen = .run(m.id); listen(.followUp(runId: m.id)) } else if screen != .question(m.id) { screen = .run(m.id) }
     }
@@ -319,25 +337,27 @@ extension AppModel {
     notifier.start()
     notifier.onReply = { [weak self] kind, id, request, reply in
       guard let self else { return }
-      if kind == "reminder" { return self.answerReminder(id, reply) }
-      if kind == "assistant" { return self.show(.assistant) }
-      if kind == "alert" {
-        guard let item = self.alerts.first(where: { $0.id == id }) else { return }
-        switch reply {
-        case .open: self.show(.alert)
-        case .allow: self.settle(item, allow: true)
-        case .deny: self.settle(item, allow: false)
-        case .say(let t): self.settle(item, allow: nil, saying: t)
-        }
-      } else if let run = self.runs.first(where: { $0.id == id }) {
-        switch reply {
-        case .open: self.show(run.feed.approval != nil ? .approval(id) : run.feed.question != nil ? .question(id) : .run(id))
-        // Only the request in the notification, in case a newer one has taken its place.
-        case .allow: if run.feed.approval?.id == request { self.decide(runId: id, approvalId: request, allow: true) }
-        case .deny: if run.feed.approval?.id == request { self.decide(runId: id, approvalId: request, allow: false) }
-        case .say(let t): if run.feed.question?.id == request { self.answer(runId: id, questionId: request, with: t) }
-        }
+      switch kind {
+      case "reminder": self.answerReminder(id, reply)
+      case "assistant": self.show(self.assisting == nil ? .home : .assistant)
+      case "answer": self.showLast()
+      case "alert":
+        if let item = self.alerts.first(where: { $0.id == id }) { self.reply(reply, to: item) } else { self.pendingReplies[id] = (reply, Date()) }
+      case "run":
+        guard let run = self.runs.first(where: { $0.id == id }) else { return }
+        // iOS may have closed the app since. The job is coming back, but what it asked for isn't here yet.
+        if !request.isEmpty, !run.feed.needsYou, !run.feed.done { self.pendingReplies[request] = (reply, Date()) } else { self.reply(reply, to: run, request: request) }
+      default: break
       }
+    }
+  }
+
+  private func reply(_ r: Notifier.Reply, to item: AlertItem) {
+    switch r {
+    case .open: show(.alert)
+    case .allow: settle(item, allow: true)
+    case .deny: settle(item, allow: false)
+    case .say(let t): settle(item, allow: nil, saying: t)
     }
   }
 }

@@ -54,8 +54,8 @@ final class ReadmePhrasesTests: XCTestCase {
     XCTAssertEqual(try route("Claude, undo that."), .undo)
     XCTAssertEqual(try route("Claude, add the venue to my list."), .todo("the venue"))
     XCTAssertEqual(try route("Claude, mark the venue as done."), .finished("the venue"))
-    guard case .remind("call Sam", .some) = try route("Claude, remind me at five to call Sam") else { return XCTFail() }
-    guard case .remind("", .some) = try route("Claude, set a timer for ten minutes.") else { return XCTFail() }
+    guard case .remind(let r) = try route("Claude, remind me at five to call Sam"), r.text == "call Sam", r.at != nil else { return XCTFail() }
+    guard case .remind(let t) = try route("Claude, set a timer for ten minutes."), t.timer, t.text.isEmpty, t.at != nil else { return XCTFail() }
     XCTAssertEqual(try route("Claude, bigger text."), .textSize(bigger: true))
     XCTAssertEqual(try route("Claude, show me that again."), .showLast)
   }

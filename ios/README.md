@@ -52,7 +52,7 @@ You need Xcode 26.4+ (Swift 6.3+), an iPhone with the Meta AI app, and the glass
    `META_APP_ID` and `CLIENT_TOKEN`. Then open `ClaudeGlasses.xcodeproj` and run
    it on the iPhone.
 4. In the app, tap **Connect glasses**. This opens the Meta AI app to approve.
-   Then add a Claude API key from console.anthropic.com (Settings → My Claude → Claude API key).
+   Then add a Claude API key from platform.claude.com (Settings → My Claude → Claude API key).
    Without a key it runs in demo mode.
 
 No glasses yet? Turn on **Settings → Use simulated glasses** to use Meta's

@@ -62,6 +62,10 @@ final class GlassesController {
   private var pendingView: FlexBox?
   private var sending = false
   private let minInterval: Duration = .milliseconds(180)
+  /// What should be on the display, to draw it again after a full-screen moment.
+  private var lastView: FlexBox?
+  /// The glasses need an update before they can connect. Kept until they do.
+  private(set) var needsUpdate = false
 
   // Simulated glasses (Meta's MockDeviceKit), for trying the app without hardware.
   private(set) var mock: (any MockGlasses)?
@@ -125,6 +129,16 @@ final class GlassesController {
     }
   }
 
+  /// Back to real glasses.
+  func stopSimulating() {
+    guard mock != nil else { return }
+    mock = nil
+    MockDeviceKit.shared.disable()
+    teardown()
+    status = .waitingForGlasses
+    reconnect()
+  }
+
   func simulatedPreview() -> UIView? { mock?.services.display.createPreviewView() }
 
   /// Feeds a phrase to the simulated glasses' microphone.
@@ -140,6 +154,10 @@ final class GlassesController {
 
   /// Tries again right now: when the app comes to the front, or the wearer taps the status.
   func reconnect() {
+    if needsUpdate, let w = wearables {
+      needsUpdate = false
+      Task { try? await w.openDATGlassesAppUpdate() }
+    }
     tries = 0
     retry?.cancel()
     if session == nil, status != .needsRegistration, status != .registering, status != .starting { connect() }
@@ -168,10 +186,15 @@ final class GlassesController {
         for await state in s.stateStream() {
           guard let self else { return }
           switch state {
-          case .started: self.attachCapabilities(s)
+          // The glasses can pause a session and carry on with it, so what's already attached stays.
+          case .started:
+            if self.display == nil { self.attachCapabilities(s) }
+            else if self.displayReady { self.status = .connected; self.onDisplayReady?() }
           case .stopped:
+            // An old session ending late mustn't take the new one with it.
+            guard self.session === s else { return }
             self.teardown()
-            self.status = .waitingForGlasses
+            if !self.needsUpdate { self.status = .waitingForGlasses }
             self.reconnectLater()
           default: break
           }
@@ -181,7 +204,8 @@ final class GlassesController {
         for await error in s.errorStream() {
           guard let self else { return }
           if case .datAppOnTheGlassesUpdateRequired = error {
-            self.status = .failed("Update the glasses in the Meta AI app")
+            self.needsUpdate = true
+            self.status = .failed("Update your glasses. Tap to open the Meta AI app")
           } else {
             self.status = .failed(error.localizedDescription)
           }
@@ -206,8 +230,9 @@ final class GlassesController {
           if self.displayReady {
             self.status = .connected
             self.tries = 0
+            self.needsUpdate = false
             self.onDisplayReady?()
-          }
+          } else if state == .stopped, self.session === s { s.stop() }  // start over with a new one
         }
       }.store(in: bag)
       d.start()
@@ -278,6 +303,12 @@ final class GlassesController {
     display = nil
     displayReady = false
     session = nil
+    // A send that hung when the glasses went away mustn't block drawing on the next ones.
+    sending = false
+    playingClip = false
+    pendingView = nil
+    lastView = nil
+    drawing += 1
     bag.clear()
   }
 
@@ -292,18 +323,25 @@ final class GlassesController {
   }
 
   func render(_ view: FlexBox) {
+    lastView = view
     pendingView = view
     guard !sending, !playingClip, displayReady else { return }
     sending = true
+    let mine = drawing
     Task { [weak self] in
-      while let self, let next = self.pendingView {
+      while let self, self.drawing == mine, !self.playingClip, let next = self.pendingView {
         self.pendingView = nil
+        let began = ContinuousClock.now
         try? await self.display?.send(next)
-        try? await Task.sleep(for: self.minInterval)
+        // The wait includes the time it took, so a slow link doesn't get slower.
+        let took = ContinuousClock.now - began
+        if took < self.minInterval { try? await Task.sleep(for: self.minInterval - took) }
       }
-      self?.sending = false
+      if let self, self.drawing == mine { self.sending = false }
     }
   }
+  /// Counts connections, so a loop left over from the last one stops.
+  private var drawing = 0
 
   // MARK: Full-screen moments
 
@@ -327,8 +365,9 @@ final class GlassesController {
       if took < step { try? await Task.sleep(for: step - took) }
       i += max(1, Int((took / step).rounded()))
     }
+    guard display === d else { return }
     playingClip = false
-    if let next = pendingView { render(next) }
+    if let lastView { render(lastView) }
   }
 
   // MARK: Speech
@@ -353,7 +392,8 @@ final class GlassesController {
     guard let w = wearables else { return false }
     return (try? await w.requestPermission(.microphone)) == .granted
   }
-  var canListen: Bool { speech != nil }
+  /// The microphone is really on, not just asked for.
+  var isListening: Bool { speech?.state == .started }
 
   // MARK: Camera (Look)
 
@@ -401,7 +441,8 @@ final class GlassesController {
       }.store(in: localBag)
       camera.photo.start()
       Task {
-        try? await Task.sleep(for: .seconds(15))
+        // The glasses may set up their own Wi-Fi link first, and iOS may ask about it.
+        try? await Task.sleep(for: .seconds(45))
         once.resume(.failure(LookError.timedOut))
       }
     }

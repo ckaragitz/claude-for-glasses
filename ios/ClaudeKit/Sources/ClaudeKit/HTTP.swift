@@ -10,6 +10,8 @@ public struct ClaudeConfig: Sendable, Equatable {
   public var apiKey: String
   public var baseURL: URL
   public var model: String
+  /// Keeps Assistant's live board. The finished notes and every answer use `model`.
+  public var boardModel = "claude-haiku-5-5"
   /// Chat effort. Opus 5.5 always thinks; `low` keeps spoken answers quick.
   public var chatEffort: String
   /// Let chat search the web for current info (queries go via Anthropic's search tool).
@@ -53,15 +55,21 @@ public struct ClaudeAPIError: Error, Sendable, Equatable, CustomStringConvertibl
 
   /// The account has no credit, or hit the limit set in the Claude Console. Trying again won't help.
   public var outOfMoney: Bool {
-    status == 402 || type == "billing_error" || code == "enforced_spend_limit_reached" || message.lowercased().contains("credit balance")
+    status == 402 || type == "billing_error" || code == "enforced_spend_limit_reached" || message.lowercased().contains("credit balance") || limitReached
+  }
+
+  /// A limit from the Claude Console. One the wearer set comes back as a plain 400, so only the words tell.
+  var limitReached: Bool {
+    code == "enforced_spend_limit_reached" || message.hasPrefix("You have reached your specified") || message.hasPrefix("You have reached your API usage limits")
   }
 
   /// Rate limits, overload and server errors are worth retrying.
   public var retryable: Bool { !outOfMoney && (status == 429 || status == 529 || status >= 500 || status == 0) }
 
   public var description: String {
-    if code == "enforced_spend_limit_reached" { return "You've reached your Claude account's monthly limit. Raise it at console.anthropic.com, under Limits." }
-    if outOfMoney { return "Your Claude account is out of credit. Add some at console.anthropic.com, under Billing." }
+    if limitReached { return "You've reached your Claude account's monthly limit. Raise it at platform.claude.com, under Spend limits." }
+    if type == "cut_off" { return "The connection dropped partway through. Ask again." }
+    if outOfMoney { return "Your Claude account is out of credit. Add some at platform.claude.com, under Billing." }
     switch status {
     case 401: return "Claude rejected the API key. Check it in Settings."
     case 403: return "This API key can't use that feature."
@@ -84,6 +92,15 @@ public struct ClaudeAPIError: Error, Sendable, Equatable, CustomStringConvertibl
 }
 
 /// A small HTTP client for the Claude API: JSON requests and SSE streams.
+/// Nothing it fetches is written to disk: requests here carry keys, and replies carry someone's day.
+let quietSession: URLSession = {
+  let c = URLSessionConfiguration.ephemeral
+  c.urlCache = nil
+  c.requestCachePolicy = .reloadIgnoringLocalCacheData
+  c.httpCookieStorage = nil
+  return URLSession(configuration: c)
+}()
+
 /// Streaming uses a data delegate so the same code runs on iOS and Linux.
 public struct ClaudeHTTP: Sendable {
   public let config: ClaudeConfig
@@ -156,7 +173,7 @@ public struct ClaudeHTTP: Sendable {
 
   private func perform(_ req: URLRequest) async throws -> (Data, Int) {
     try await withCheckedThrowingContinuation { cont in
-      let task = URLSession.shared.dataTask(with: req) { data, response, error in
+      let task = quietSession.dataTask(with: req) { data, response, error in
         if let error {
           cont.resume(throwing: ClaudeAPIError(status: 0, type: nil, message: error.localizedDescription))
           return

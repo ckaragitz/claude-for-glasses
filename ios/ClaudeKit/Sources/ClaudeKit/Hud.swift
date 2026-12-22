@@ -93,8 +93,17 @@ public struct Feed: Sendable, Equatable {
   public var steps: [Step] = []
   public var sources: [Source] = []
   public var note: String?
-  public var approval: Approval?
-  public var question: Question?
+  /// Everything waiting on the wearer, oldest first. An agent keeps working while it waits, and can ask again.
+  public var approvals: [Approval] = []
+  public var questions: [Question] = []
+  public var approval: Approval? {
+    get { approvals.first }
+    set { if let v = newValue { approvals = [v] } else if !approvals.isEmpty { approvals.removeFirst() } }
+  }
+  public var question: Question? {
+    get { questions.first }
+    set { if let v = newValue { questions = [v] } else if !questions.isEmpty { questions.removeFirst() } }
+  }
   public var error: String?
   /// Trying the same thing again could work.
   public var retryable = false
@@ -118,9 +127,10 @@ public struct Feed: Sendable, Equatable {
   public mutating func apply(_ event: HudEvent) {
     switch event {
     case .phase(let p, let label):
+      // Other work going on doesn't answer the wearer's card. Only .resolved and .done take it away.
+      if needsYou, p != .waiting, p != .done { break }
       phase = p
       phaseLabel = label
-      if p != .waiting { approval = nil; question = nil }
       if p != .done { done = false }
     case .thinking(let delta):
       thinking += delta
@@ -143,12 +153,12 @@ public struct Feed: Sendable, Equatable {
       }
       pulse += 1
     case .approval(let a):
-      approval = a
+      if !approvals.contains(where: { $0.id == a.id }) { approvals.append(a) }
     case .question(let q):
-      question = q
+      if !questions.contains(where: { $0.id == q.id }) { questions.append(q) }
     case .resolved(let id, let label):
-      if approval?.id == id { approval = nil }
-      if question?.id == id { question = nil }
+      approvals.removeAll { $0.id == id }
+      questions.removeAll { $0.id == id }
       phaseLabel = label
     case .sources(let items):
       sources = items
@@ -158,8 +168,8 @@ public struct Feed: Sendable, Equatable {
     case .done(_, let ms):
       done = true
       elapsedMs = ms
-      approval = nil
-      question = nil
+      approvals = []
+      questions = []
     case .error(let message, let again):
       error = message
       retryable = again

@@ -48,7 +48,7 @@ public struct AgentSetup: Sendable, Equatable, Codable {
   public var brandId: String?
   /// Which version of the work brand that is.
   public var brandPrint: String?
-  public static let currentRevision = 6
+  public static let currentRevision = 7
   public init(agentId: String, environmentId: String, webAccess: Bool, model: String, revision: Int? = AgentSetup.currentRevision, studioId: String? = nil, brandId: String? = nil, brandPrint: String? = nil) {
     self.brandId = brandId
     self.agentId = agentId
@@ -75,10 +75,13 @@ public protocol AgentRunning: AnyObject, Sendable {
   /// The session to pick up again after the app was closed.
   func sessionId() async -> String?
   func download(_ file: MadeFile) async throws -> Data
+  /// Looks again for files it made.
+  func collectAgain() async
 }
 
 extension AgentRunning {
   public func sessionId() async -> String? { nil }
+  public func collectAgain() async {}
   public func download(_ file: MadeFile) async throws -> Data { throw CodeModeError("There's nothing to download") }
 }
 
@@ -101,7 +104,10 @@ public struct PastRun: Sendable, Equatable {
   public var started: Date
   /// What it had cost so far, so nothing is counted twice.
   public var spent: Double
-  public init(id: String, sessionId: String, title: String, finished: Bool, started: Date = Date(), spent: Double = 0) {
+  /// Files that already made it to the phone.
+  public var files: [String]
+  public init(id: String, sessionId: String, title: String, finished: Bool, started: Date = Date(), spent: Double = 0, files: [String] = []) {
+    self.files = files
     self.id = id
     self.sessionId = sessionId
     self.title = title
@@ -291,7 +297,10 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
     let run = AgentRun(http: http, title: past.title, settings: settings, collectsFiles: collectsFiles, id: past.id)
     Task {
       await run.state.reopen(past)
-      guard !past.finished, await run.state.claimFollower() else { return }
+      for f in past.files { _ = await run.state.firstSighting("file:\(f)", processed: true) }
+      // The app may have closed between "done" and the file arriving.
+      guard !past.finished else { return await run.collectAgain() }
+      guard await run.state.claimFollower() else { return }
       run.emit(.phase(.thinking, "Catching up"))
       await run.follow(first: nil)
     }
@@ -312,7 +321,13 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
     body.merge(sessionExtras) { _, new in new }
     if let cents = settings.budgetCents { body["budget"] = Self.budget(cents) }
     let session: JSON
-    do { session = try await http.send("POST", "/v1/sessions", body: .object(body), betas: agentsBeta) } catch let e as ClaudeAPIError where e.status == 400 && body["budget"] != nil && e.message.lowercased().contains("budget") {
+    do {
+      do { session = try await http.send("POST", "/v1/sessions", body: .object(body), betas: agentsBeta) } catch let e as ClaudeAPIError where e.code == "async_tools_unsupported" {
+        // Older models in the wearer's own agents can't do this. They work fine without it.
+        body["async_tools"] = nil
+        session = try await http.send("POST", "/v1/sessions", body: .object(body), betas: agentsBeta)
+      }
+    } catch let e as ClaudeAPIError where e.status == 400 && body["budget"] != nil && e.message.lowercased().contains("budget") {
       // A model with no list price can't have a limit. Say so rather than fail, or run without one quietly.
       body["budget"] = nil
       session = try await http.send("POST", "/v1/sessions", body: .object(body), betas: agentsBeta)
@@ -338,6 +353,9 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
       throw error
     }
   }
+
+  /// Files from a job that finished while the app was closed, or that didn't save last time.
+  public func collectAgain() async { if collectsFiles { await collectFiles() } }
 
   private func arrived(_ sid: String) async -> Bool {
     for wait in [1, 3] as [UInt64] {
@@ -377,6 +395,7 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
   private func follow(first: AsyncThrowingStream<JSON, Error>?) async {
     let sid = await state.sessionId
     var stream: AsyncThrowingStream<JSON, Error>? = first
+    var gap: UInt64 = 1
     defer { Task { await state.releaseFollower() } }
     while !(await state.turnOver) {
       do {
@@ -385,6 +404,7 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
         try await catchUp(sid)
         if await state.turnOver { break }
         for try await e in live {
+          gap = 1
           await handle(e)
           if await state.turnOver { break }
         }
@@ -397,7 +417,8 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
       } catch {
         // Streams can end or time out mid-turn: reconnect.
       }
-      if !(await state.turnOver) { try? await Task.sleep(nanoseconds: 1_000_000_000) }
+      // No signal, or Claude is busy: try again less and less often, up to every 30 seconds.
+      if !(await state.turnOver) { try? await Task.sleep(nanoseconds: gap * 1_000_000_000); gap = min(30, gap * 2) }
     }
   }
 
@@ -434,9 +455,7 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
     var out: [JSON] = []
     var page: String?
     repeat {
-      var path = "/v1/sessions/\(sid)/events"
-      if let p = page, let enc = p.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) { path += "?page=\(enc)" }
-      let body = try await http.send("GET", path, betas: agentsBeta)
+      let body = try await http.send("GET", "/v1/sessions/\(sid)/events", betas: agentsBeta, query: page.map { [URLQueryItem(name: "page", value: $0)] } ?? [])
       out += body["data"]?.array ?? []
       page = body["next_page"]?.string
     } while page != nil
@@ -451,7 +470,7 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
     case "session.status_running", "span.model_request_start", "agent.thinking":
       emit(.phase(.thinking, "Thinking"))
     case "event_start":
-      if event["event"]?["type"]?.string == "agent.message", let pid = event["event"]?["id"]?.string {
+      if event["event"]?["type"]?.string == "agent.message", let pid = event["event"]?["id"]?.string, !(await state.hasSeen(pid)) {
         await beginText()
         await state.setPreview(pid, "")
       }
@@ -499,6 +518,8 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
     case "agent.tool_result", "agent.mcp_tool_result":
       let tid = event["tool_use_id"]?.string ?? event["mcp_tool_use_id"]?.string ?? ""
       let failed = event["is_error"]?.bool ?? false
+      // Closed without the wearer's answer (stopped, or settled elsewhere): take its card down.
+      await state.cancelDecision(tid)
       emit(.step(id: tid, status: failed ? .error : .end, icon: .check, label: failed ? "Step failed" : "Done", detail: nil))
     case "span.outcome_evaluation_start":
       emit(.phase(.working, "Checking the work"))
@@ -514,7 +535,8 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
     case "session.usage":
       await spent(event)
     case "session.status_idle":
-      let reason = event["stop_reason"]?["type"]?.string ?? "end_turn"
+      var reason = event["stop_reason"]?["type"]?.string ?? "end_turn"
+      if reason == "end_turn", event["stop_details"]?["type"]?.string == "refusal" { reason = "refusal" }
       if reason == "requires_action" {
         emit(.phase(.waiting, "Waiting for you"))
         break
@@ -624,10 +646,21 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
     emit(.approval(Approval(id: id, tool: name, summary: d.detail.map { "\(d.label): \($0)" } ?? d.label,
                             action: approvalAction(name), code: exactTarget(name, input))))
     emit(.phase(.waiting, "Needs your OK"))
-    let allow = await state.waitForDecision(id, timeout: settings.approvalTimeout)
+    guard let allow = await state.waitForDecision(id, timeout: settings.approvalTimeout) else {
+      emit(.resolved(id: id, label: "No longer needed"))
+      return
+    }
     // Say so first: the agent can finish before the request returns, and "Approved" must not follow "Done".
+    emit(.resolved(id: id, label: allow ? "Approved" : "Denied"))
     emit(.phase(.working, allow ? "Approved" : "Denied"))
-    try? await confirm(sid, id, allow: allow)
+    for wait in [0, 1, 3] as [UInt64] {
+      try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
+      do { try await confirm(sid, id, allow: allow); return } catch {}
+    }
+    // The agent never heard. Ask again rather than leave it waiting for good.
+    guard await state.reopenDecision(id) else { return }
+    emit(.note("Couldn't send your answer. Try again."))
+    await askWearer(id: id, name: name, input: input)
   }
 
   private func confirm(_ sid: String, _ id: String, allow: Bool) async throws {
@@ -706,7 +739,7 @@ actor RunState {
   private var started = Date()
   private var seen = Set<String>()
   private var previews: [String: String] = [:]
-  private var pending: [String: CheckedContinuation<Bool, Never>] = [:]
+  private var pending: [String: CheckedContinuation<Bool?, Never>] = [:]
   private var early: [String: Bool] = [:]
   private var resolved = Set<String>()
   private var questions: [String: Question] = [:]
@@ -738,7 +771,15 @@ actor RunState {
   func setSession(_ id: String) { sessionId = id }
   func beginTurn() { turnOver = false; wrote = false; started = Date() }
   /// Returns true only the first time a turn ends.
-  @discardableResult func endTurn() -> Bool { defer { turnOver = true }; return !turnOver }
+  @discardableResult func endTurn() -> Bool {
+    for id in Array(pending.keys) { cancelDecision(id) }
+    defer { turnOver = true }
+    return !turnOver
+  }
+  func isOver() -> Bool { turnOver }
+  func hasSeen(_ id: String) -> Bool { seen.contains(id) }
+  func cancelDecision(_ id: String) { if let c = pending.removeValue(forKey: id) { resolved.insert(id); c.resume(returning: nil) } }
+  func reopenDecision(_ id: String) -> Bool { resolved.remove(id); return !turnOver }
   func claimFollower() -> Bool { if following { return false }; following = true; return true }
   func releaseFollower() { following = false }
   func firstSighting(_ id: String, processed: Bool) -> Bool {
@@ -752,7 +793,7 @@ actor RunState {
   /// Returns true if text was already written this turn.
   func markWrote() -> Bool { defer { wrote = true }; return wrote }
 
-  func waitForDecision(_ id: String, timeout: Double) async -> Bool {
+  func waitForDecision(_ id: String, timeout: Double) async -> Bool? {
     if let v = early.removeValue(forKey: id) { resolved.insert(id); return v }
     Task { [weak self] in
       try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))

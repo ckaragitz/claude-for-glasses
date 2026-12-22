@@ -64,9 +64,13 @@ public struct AccountCleanup: Sendable {
   /// A session has to stop before it can be deleted, and stopping takes a moment.
   private func session(_ sid: String) async -> Bool {
     _ = try? await http.send("POST", "/v1/sessions/\(sid)/events", body: ["events": [["type": "user.interrupt"]]], betas: agentsBeta, timeout: 30)
-    if let made = try? await http.send("GET", "/v1/files", betas: agentsBeta, query: [URLQueryItem(name: "scope_id", value: sid)], timeout: 30) {
-      for f in made["data"]?.array ?? [] where f["downloadable"]?.bool == true { if let id = f["id"]?.string { _ = await gone("DELETE", "/v1/files/\(id)") } }
-    }
+    // Its files first. Once the session is gone they can't be found from here.
+    do {
+      let made = try await http.send("GET", "/v1/files", betas: agentsBeta, query: [URLQueryItem(name: "scope_id", value: sid)], timeout: 30)
+      for f in made["data"]?.array ?? [] where f["downloadable"]?.bool == true {
+        if let id = f["id"]?.string, !(await gone("DELETE", "/v1/files/\(id)")) { return false }
+      }
+    } catch let e as ClaudeAPIError where e.status == 404 {} catch { return false }
     for n in 0..<12 {
       if await gone("DELETE", "/v1/sessions/\(sid)") { return true }
       if n < 11 { try? await Task.sleep(nanoseconds: pause * UInt64(min(n + 1, 4))) }

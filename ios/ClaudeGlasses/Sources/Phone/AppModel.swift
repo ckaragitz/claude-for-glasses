@@ -16,6 +16,10 @@ struct AppSettings: Codable, Equatable {
   var autoApproveComputer = false
   /// The most one agent job may cost before it stops and asks, in cents. Zero is no limit.
   var budgetCents = 500
+  /// The most all of it may cost in a day, in cents. Zero is no limit.
+  var dailyCents = 0
+  /// A word before a meeting, an offer to remind them of a promise, and a good morning.
+  var headsUps = true
   /// Who and where they are, if they've said.
   var situation = Situation()
   /// Reads the iPhone's calendar when a question is about it.
@@ -54,6 +58,8 @@ struct AppSettings: Codable, Equatable {
     autoApprove = try c.decodeIfPresent(Bool.self, forKey: .autoApprove) ?? d.autoApprove
     autoApproveComputer = try c.decodeIfPresent(Bool.self, forKey: .autoApproveComputer) ?? d.autoApproveComputer
     budgetCents = try c.decodeIfPresent(Int.self, forKey: .budgetCents) ?? d.budgetCents
+    dailyCents = try c.decodeIfPresent(Int.self, forKey: .dailyCents) ?? d.dailyCents
+    headsUps = try c.decodeIfPresent(Bool.self, forKey: .headsUps) ?? d.headsUps
     situation = try c.decodeIfPresent(Situation.self, forKey: .situation) ?? d.situation
     calendar = try c.decodeIfPresent(Bool.self, forKey: .calendar) ?? d.calendar
     largeText = try c.decodeIfPresent(Bool.self, forKey: .largeText) ?? d.largeText
@@ -96,6 +102,10 @@ final class RunModel: Identifiable {
   var feed: Feed
   /// What the agent made, once it's on this iPhone.
   var files: [RunFile] = []
+  /// Ones that couldn't be fetched yet. The agent's copy is kept until they are.
+  var missing: [MadeFile] = []
+  @ObservationIgnored var fileIds: [String] = []
+  @ObservationIgnored var ended: Date?
   @ObservationIgnored var saving: Task<Void, Never>?
 
   init(run: any AgentRunning, mode: Mode = .agents, title: String? = nil, place: RunRecord.Place? = nil, started: Date = Date()) {
@@ -125,13 +135,16 @@ final class AppModel {
     didSet {
       guard settings != oldValue else { return }
       UserDefaults.standard.set(try? JSONEncoder().encode(settings), forKey: "settings")
-      if settings.simulatedGlasses, !oldValue.simulatedGlasses { glasses.useSimulatedGlasses() }
+      if settings.simulatedGlasses != oldValue.simulatedGlasses {
+        if settings.simulatedGlasses { glasses.useSimulatedGlasses() } else { microphoneAllowed = false; glasses.stopSimulating() }
+      }
       // A new engine forgets the conversation, so only rebuild for settings an engine uses.
       if settings.chatWebSearch != oldValue.chatWebSearch || settings.agentWebAccess != oldValue.agentWebAccess
           || settings.autoApprove != oldValue.autoApprove || settings.autoApproveComputer != oldValue.autoApproveComputer
-          || settings.budgetCents != oldValue.budgetCents || settings.situation.city != oldValue.situation.city || settings.deleteAgentSessions != oldValue.deleteAgentSessions
+          || settings.budgetCents != oldValue.budgetCents || settings.situation.here != oldValue.situation.here || settings.deleteAgentSessions != oldValue.deleteAgentSessions
           || settings.workBrand != oldValue.workBrand || settings.code != oldValue.code { rebuildEngines() }
       if settings.code.targets != oldValue.code.targets { followAlerts() }
+      if settings.calendar != oldValue.calendar || settings.headsUps != oldValue.headsUps || settings.memory != oldValue.memory { watchCalendar() }
       updateMicrophone()
       scheduleRender()
     }
@@ -148,6 +161,8 @@ final class AppModel {
     didSet {
       // A new screen starts at its first page. Listening is only a visit.
       if screen != .listening, screen != pageOwner { page = 0; pageOwner = screen }
+      // Moving on from a reminder puts it down, so the next one can ring.
+      if screen != .reminder, screen != .listening { ringing = nil }
       scheduleRender()
     }
   }
@@ -170,6 +185,25 @@ final class AppModel {
   var ringing: Reminder?
   var beforeReminder: GlassesScreen = .home
   var reminderClock: Task<Void, Never>?
+  var rangAt = Date.distantPast
+  /// Ones that went off and weren't settled, for their notification and "what did I miss?".
+  var rung: [String: Reminder] = [:]
+  /// Where a card found them, to go back to.
+  var beforeCard: GlassesScreen = .home
+  /// When the card on the display appeared or turned a page. A pinch meant for the screen before it doesn't count.
+  var cardSince = ContinuousClock.now - .seconds(5)
+  var offer: Offer? { didSet { scheduleRender() } }
+  var offered: (() -> Void)?
+  var headsUp: DayPlan.HeadsUp?
+  var calendarClock: Task<Void, Never>?
+  /// The day's first look, until they ask for something.
+  var greeting: (title: String, line: String)? { didSet { scheduleRender() } }
+  /// A question asked without a signal, to answer once it's back.
+  var waitingQuestion: (text: String, photo: UIImage?, at: Date)?
+  let signal = SignalWatcher()
+  let calls = CallWatcher()
+  /// Goes up when everything is erased, so work that was already under way doesn't bring any of it back.
+  var epoch = 0
   /// What "undo that" takes back.
   var undo: (() -> String)?
   let calendar = CalendarReader()
@@ -179,6 +213,19 @@ final class AppModel {
   // Voice
   /// The microphone may be used. Asked once, from a tap.
   var microphoneAllowed = false
+  /// They asked for quiet. Only the button ends it.
+  var quiet = false
+  var onCall = false
+  /// The recognizer hasn't settled on whether they're talking to Claude or about Claude.
+  var calledByName = false
+  /// The words since the last finished phrase, so a stop halfway doesn't lose them.
+  var unfinished = ""
+  var micRetry: Task<Void, Never>?
+  /// False when the glasses keep refusing to listen.
+  var micWorks = true
+  var disconnectClock: Task<Void, Never>?
+  /// What's being typed in each place, so nothing that happens on the glasses loses it.
+  var drafts: [String: String] = [:]
   /// The screen to go back to when listening ends.
   var before: GlassesScreen = .home
   /// A phrase that was acted on before the recognizer finished with it, so it isn't acted on twice.
@@ -206,6 +253,8 @@ final class AppModel {
   var alertTasks: [String: Task<Void, Never>] = [:]
   /// A task that couldn't be sent because the computer is asleep. It goes out after a switch.
   var waitingTask: String?
+  /// Replies from a notification to something that hasn't loaded yet.
+  var pendingReplies: [String: (reply: Notifier.Reply, at: Date)] = [:]
   /// A Mac or VM asking to be connected (from its QR code).
   var pairing: PairingLink?
   let notifier = Notifier()
@@ -224,6 +273,8 @@ final class AppModel {
   var introPlayed = false
 
   var chatEngine: any ChatAnswering = DemoChat()
+  /// What the engine was made with. It remembers the conversation, so it's only replaced when this changes.
+  var chatMadeWith = ""
   var driveConnected = KeyStore.load(.google) != nil
   var agentEngine: any AgentStarting = DemoAgents()
   /// Nil until Code mode is set up (it's optional).
@@ -247,6 +298,13 @@ final class AppModel {
     recoverDraft()
     reopenRuns()
     watchReminders()
+    watchCalendar()
+    calls.onChange = { [weak self] on in self?.callChanged(on) }
+    calls.start()
+    signal.onBack = { [weak self] in self?.answerWaiting() }
+    signal.start()
+    // Anything an older version left in the shared web cache.
+    emptyWebCache()
     Task { await tidy() }
   }
 
@@ -259,8 +317,17 @@ final class AppModel {
     guard !k.isEmpty else { return "Paste your key first." }
     let problem = await ClaudeHTTP(config: ClaudeConfig(apiKey: k)).problemWithKey()
     if let problem, problem.contains("didn't accept") { return problem }
+    let wasDemo = isDemo
     guard KeyStore.save(k) else { return "Couldn't save the key on this iPhone." }
     rebuildEngines()
+    if wasDemo {
+      // Nothing made up carries over into the real thing.
+      if assisting is DemoAssistant { discardAssistant() }
+      runs.removeAll { !$0.recorded }
+      newConversation()
+      turns = []
+      reopenRuns()
+    }
     scheduleRender()
     return problem.map { "Saved. \($0)" }
   }
@@ -281,14 +348,19 @@ final class AppModel {
   func rebuildEngines() {
     if let key = KeyStore.load() {
       hasKey = true
-      let config = ClaudeConfig(apiKey: key, webSearch: settings.chatWebSearch, city: settings.situation.city)
-      chatEngine = ChatEngine(config: config)
+      let config = ClaudeConfig(apiKey: key, webSearch: settings.chatWebSearch, city: settings.situation.here)
+      let with = "\(key)|\(settings.chatWebSearch)|\(settings.situation.here)"
+      if with != chatMadeWith {
+        chatMadeWith = with
+        chatEngine = ChatEngine(config: config)
+      }
       let saved = UserDefaults.standard.data(forKey: "agentSetup").flatMap { try? JSONDecoder().decode(AgentSetup.self, from: $0) }
       agentEngine = AgentEngine(config: config, settings: agentSettings, setup: saved, brand: brandKit) { setup in
         UserDefaults.standard.set(try? JSONEncoder().encode(setup), forKey: "agentSetup")
       }
     } else {
       hasKey = false
+      chatMadeWith = ""
       chatEngine = DemoChat()
       agentEngine = DemoAgents(autoApprove: settings.autoApprove)
     }
@@ -300,19 +372,19 @@ final class AppModel {
   func wireGlasses() {
     glasses.onStatus = { [weak self] s in
       guard let self else { return }
+      let was = self.glassesStatus
       self.glassesStatus = s
-      guard s == .connected else { return }
+      guard s == .connected else {
+        if was == .connected { self.glassesLeft() }
+        return
+      }
+      if was != .connected { self.glassesBack() }
       Task { @MainActor in
         self.microphoneAllowed = self.settings.simulatedGlasses ? true : await self.glasses.microphoneAllowed()
         self.updateMicrophone()
       }
     }
-    glasses.onSpeechStopped = { [weak self] in
-      Task { @MainActor in
-        try? await Task.sleep(for: .seconds(1))
-        self?.updateMicrophone()
-      }
-    }
+    glasses.onSpeechStopped = { [weak self] in self?.microphoneStopped() }
     glasses.onDisplayReady = { [weak self] in
       guard let self else { return }
       self.renderNow()
@@ -323,11 +395,9 @@ final class AppModel {
     }
     glasses.onTranscript = { [weak self] text, isFinal in self?.heard(text, isFinal: isFinal) }
     glasses.onVoiceLaunch = { [weak self] in
-      guard let self else { return }
-      Task { @MainActor in
-        if self.settings.glassesAnimations { await self.glasses.play(.intro) }
-        self.listen(.command)
-      }
+      // The glasses just said "Claude is listening", so it has to be.
+      self?.introPlayed = true
+      self?.listen(.command)
     }
     glasses.onInput = { [weak self] input in self?.handle(input) }
     glasses.start()
@@ -343,11 +413,13 @@ final class AppModel {
   func handle(_ input: GlassesInput) {
     switch input {
     case .action: screen == .listening ? finishListening(partial) : listen(.command)
-    case .capture where !settings.lookEnabled: hint = "Turn on Look in the app to use the camera"
     case .capture where assistant?.result == nil && assistant != nil: capture()
+    case .capture where !settings.lookEnabled: tell(nil, Self.lookIsOff)
     case .capture: look()
-    case .left where hasPages: turnPage(-1)
-    case .right where hasPages: turnPage(1)
+    // On a request, left and right belong to the buttons. A swipe toward Deny must never bring up Allow.
+    case .left where hasPages && requestInView == nil, .up where hasPages: turnPage(-1)
+    case .right where hasPages && requestInView == nil, .down where hasPages: turnPage(1)
+    case .select where screen == .quiet: wake()
     case .back: goBack()
     default: break
     }
@@ -356,19 +428,39 @@ final class AppModel {
   func goBack() {
     switch screen {
     case .listening: cancelListening(); screen = before
-    case .chat, .run, .approval, .question, .alert, .agents, .code: show(assistant?.result == nil && assistant != nil ? .assistant : .home)
+    case .quiet: wake()
+    case .headsUp: endHeadsUp()
+    case .approval, .question, .alert: later()
+    case .assistant where assistant?.confirmingWrap == true: assistant?.confirmingWrap = false
+    case .wrapUp where assisting != nil: if assistant?.writing != true { assistant?.problem = nil; screen = .assistant }
+    case .chat, .run, .agents, .code: show(assistant?.result == nil && assistant != nil ? .assistant : .home)
     case .destinations: show(.code)
     case .reminder: settleReminder(again: false)
     default: show(.home)
     }
   }
 
+  /// Puts a card away for now, back to whatever it interrupted.
+  func later() {
+    let back = beforeCard
+    beforeCard = .home
+    show(assisting != nil ? .assistant : back == .chat ? .chat : .home)
+  }
+
+  /// A card needs a moment on the display before a pinch can allow it. The pinch may have been for what was there before.
+  private var tooSoon: Bool { ContinuousClock.now - cardSince < .seconds(1) }
+
+  static let lookIsOff = "I can't see right now because Look is off. Turn it on in the app's Settings and ask me again."
+
   var actions: GlassesActions {
     GlassesActions(
       listen: { [weak self] in self?.listen($0) },
       look: { [weak self] in self?.look() },
       show: { [weak self] in self?.show($0) },
-      decide: { [weak self] run, approval, allow in self?.decide(runId: run, approvalId: approval, allow: allow) },
+      decide: { [weak self] run, approval, allow in
+        guard let self, !(allow && self.tooSoon) else { return }
+        self.decide(runId: run, approvalId: approval, allow: allow)
+      },
       answer: { [weak self] run, question, answer in self?.answer(runId: run, questionId: question, with: answer) },
       stopRun: { [weak self] in self?.stop(runId: $0) },
       page: { [weak self] in self?.turnPage($0) },
@@ -376,10 +468,19 @@ final class AppModel {
       startAssistant: { [weak self] in self?.startAssistant() },
       capture: { [weak self] in self?.capture() },
       wrapUp: { [weak self] in self?.wrapUp($0) },
-      alert: { [weak self] in self?.settleAlert($0, allow: $1) },
+      alert: { [weak self] id, allow in
+        guard let self, !(allow == true && self.tooSoon) else { return }
+        self.settleAlert(id, allow: allow)
+      },
       retry: { [weak self] in self?.retry() },
       reminder: { [weak self] in self?.settleReminder(again: $0) },
-      keepGoing: { [weak self] in self?.keepGoing() })
+      keepGoing: { [weak self] in self?.keepGoing() },
+      askToWrapUp: { [weak self] in self?.assistant?.confirmingWrap = true },
+      saveAsIs: { [weak self] in self?.saveAsIs() },
+      back: { [weak self] in self?.goBack() },
+      stopChat: { [weak self] in self?.stopChat() },
+      later: { [weak self] in self?.later() },
+      offer: { [weak self] in self?.settleOffer($0) })
   }
 
   var snapshot: GlassesSnapshot {
@@ -390,7 +491,11 @@ final class AppModel {
     s.assistant = assistant
     s.alert = alerts.first?.attention
     s.agentNames = settings.agents.map(\.name)
-    s.handsFree = handsFreeOn
+    s.handsFree = handsFreeOn && micWorks
+    s.offer = offer
+    s.headsUp = headsUp
+    s.greeting = greeting?.title
+    s.greetingLine = greeting.flatMap { $0.line.isEmpty ? nil : $0.line }
     s.hint = hint
     s.largeText = settings.largeText
     s.ringing = ringing
@@ -418,8 +523,13 @@ final class AppModel {
   func renderNow() {
     if requestInView != pagedRequest {
       pagedRequest = requestInView
-      if requestInView != nil, page != 0 { page = 0 }
+      if requestInView != nil {
+        cardSince = .now
+        if page != 0 { page = 0 }
+      }
     }
+    // Everything rests on its first frame, so nothing is left hanging in the air.
+    if !somethingMoving, tick != 0 { tick = 0 }
     glasses.show(snapshot, actions)
     updateTicker()
   }
@@ -429,7 +539,7 @@ final class AppModel {
     case .listening: true
     case .chat: chat.isBusy
     // Still while it listens: nothing should twitch in the corner of your eye during a meeting.
-    case .assistant: assistant?.thinking ?? false
+    case .assistant: assistant?.thinking == true && assistant?.checkingIn == false
     case .wrapUp: assistant?.writing ?? false
     case .run(let id): runs.first { $0.id == id }?.feed.isBusy ?? false
     default: false
@@ -465,19 +575,26 @@ final class AppModel {
   func show(_ s: GlassesScreen) {
     if screen == .listening { cancelListening() }
     if s == .code { refreshCodeSessions() }
-    if s != .reminder { ringing = nil }
+    // A task that was waiting for somewhere to run goes when they do something else.
+    if s != .code, s != .destinations { waitingTask = nil }
     hint = nil
+    greeting = nil
+    if s != .wrapUp, s != .headsUp { offer = nil; offered = nil }
     // Finished notes are saved, so moving on puts them away.
     if assistant?.result != nil, s != .wrapUp { assistant = nil }
-    screen = s
+    screen = quiet && s == .home ? .quiet : s
   }
 
-  private var hasPages: Bool { [.chat, .wrapUp, .alert].contains(screen) || requestInView != nil }
+  private var hasPages: Bool {
+    if case .run = screen { return true }
+    return [.chat, .wrapUp, .alert].contains(screen) || requestInView != nil
+  }
 
   /// The approval on the display right now, by its own id. While listening, it's the one underneath.
   var requestInView: String? {
     switch screen == .listening ? before : screen {
-    case .run(let id), .approval(let id), .question(let id): runs.first { $0.id == id }?.feed.approval?.id
+    // Only once it's really on the display: a yes can't be for something they haven't seen.
+    case .approval(let id): runs.first { $0.id == id }?.feed.approval?.id
     case .alert: alerts.first.flatMap { $0.attention.kind == .approval ? $0.id : nil }
     default: nil
     }
@@ -486,15 +603,22 @@ final class AppModel {
   /// How many screenfuls there are to turn through.
   func pageCount(of s: GlassesScreen) -> Int {
     switch s {
-    case .wrapUp: paginate(parseMarkdown(assistant?.result ?? ""), budget: 300).count
+    case .wrapUp: GlassesScreens.notePages(assistant ?? AssistantPanel(), large: settings.largeText).count
     case .chat: paginate(parseMarkdown(chat.text), budget: GlassesScreens.budget(large: settings.largeText), fit: settings.largeText ? .large : .regular).count
-    case .run(let id), .approval(let id): runs.first { $0.id == id }?.feed.approval.map { approvalPages($0.code, lang: codeLang(tool: $0.tool)).count } ?? 1
+    case .run(let id): runs.first { $0.id == id }.map { GlassesScreens.report($0.feed, large: settings.largeText).count } ?? 1
+    case .approval(let id): runs.first { $0.id == id }?.feed.approval.map { approvalPages($0.code, lang: codeLang(tool: $0.tool)).count } ?? 1
     case .alert: alerts.first.flatMap { $0.attention.kind == .approval ? approvalPages($0.attention.text, lang: codeLang(tool: $0.attention.tool)).count : nil } ?? 1
     default: 1
     }
   }
 
-  func turnPage(_ delta: Int) { page = min(max(page + delta, 0), max(pageCount(of: screen), 1) - 1) }
+  func turnPage(_ delta: Int) {
+    let to = min(max(page + delta, 0), max(pageCount(of: screen), 1) - 1)
+    guard to != page else { return }
+    page = to
+    // Allow only appears on the last page. Give them a moment to see it.
+    if requestInView != nil { cardSince = .now }
+  }
 
   // MARK: Requests
 
@@ -517,9 +641,15 @@ final class AppModel {
       startAgent(text)
     case .followUp(let id):
       guard !text.isEmpty, let r = runs.first(where: { $0.id == id }) else { screen = .run(id); return }
+      // It's waiting on an answer, and this isn't one.
+      if r.feed.needsYou { screen = r.feed.approval != nil ? .approval(id) : .question(id); return }
       r.feed = Feed(phase: .thinking, phaseLabel: "Sending")
       screen = .run(id)
-      Task { await r.run.send(text) }
+      finishing {
+        // Written down first, so it's picked up again if the app closes now.
+        await self.record(r)
+        await r.run.send(text)
+      }
     case .codeTask:
       guard !text.isEmpty else { screen = .code; return }
       startCode(text)
@@ -534,6 +664,7 @@ final class AppModel {
   /// Puts the last question and its answer with the earlier ones.
   private func putAwayTurn() {
     chatTask?.cancel()
+    greeting = nil
     if let p = prompt, !chat.text.isEmpty { turns.insert(ChatTurn(prompt: p, photo: photo, feed: chat), at: 0) }
   }
 
@@ -559,6 +690,13 @@ final class AppModel {
     chat.apply(.error(message, retryable: retry != nil))
     again = retry
     screen = .chat
+  }
+
+  /// A job that didn't start. If they've moved on since, it doesn't take the display back.
+  func couldnt(_ said: String, _ message: String, askedFrom: GlassesScreen, again retry: (() -> Void)?) {
+    guard screen != askedFrom else { return failed(said, message, again: retry) }
+    hint = "“\(titleFor(said))” didn't start. \(message)"
+    notifier.post(kind: "app", id: "failed", category: "done", title: "That didn't start", subtitle: titleFor(said), body: message)
   }
 
   func retry() {
@@ -589,20 +727,29 @@ final class AppModel {
     chat.done = true
   }
 
-  func ask(_ text: String, photo image: UIImage? = nil) {
+  /// What today's limit has to say about it, if it's been reached.
+  var overToday: String? {
+    guard hasKey, settings.dailyCents > 0, library.spend.today() * 100 >= Double(settings.dailyCents) else { return nil }
+    return "You've reached the \(Spend.dollars(Double(settings.dailyCents) / 100)) you set for a day. You can raise it in the app's Settings, or ask me tomorrow. Timers, reminders and your list still work."
+  }
+
+  /// `quietly` is for one that was waiting for a signal: they've moved on, so it doesn't take the display.
+  func ask(_ text: String, photo image: UIImage? = nil, quietly: Bool = false) {
+    waitingQuestion = nil
+    if let over = overToday { return tell(text, over) }
     putAwayTurn()
     prompt = text
     photo = image
     page = 0
     again = { [weak self] in self?.ask(text, photo: image) }
     chat = Feed(phase: .thinking, phaseLabel: image == nil ? "Thinking" : "Looking")
-    screen = .chat
+    if !quietly { screen = .chat }
     let jpeg = image.flatMap { Self.jpeg($0) }
     let engine = chatEngine
     let live = assistant?.result == nil ? assisting : nil
     // What Claude remembers about this goes along with the question.
     let known = context(for: text)
-    chatTask = Task { @MainActor [weak self] in
+    let task = Task { @MainActor [weak self] in
       let sofar = await live?.context()
       let context = [known, sofar].compactMap { $0 }.joined(separator: "\n\n")
       for await e in engine.ask(text, photo: jpeg, context: context.isEmpty ? nil : context) {
@@ -614,9 +761,35 @@ final class AppModel {
         if case .done = e {
           self.answerLanded += 1
           Self.haptic(.success)
+          if quietly { self.answerIsReady(text) }
         }
       }
+      guard let self, !Task.isCancelled else { return }
+      // Without a signal, the question waits for one instead of being asked twice.
+      if self.chat.error != nil, self.chat.retryable, !self.signal.online {
+        self.waitingQuestion = (text, image, Date())
+        self.chat.error = "No signal. I'll answer when you're back online. Timers, reminders and your list still work."
+      }
     }
+    chatTask = task
+    finishing { await task.value }
+  }
+
+  /// The signal's back: answers the question that was waiting, unless it's old news by now.
+  func answerWaiting() {
+    guard let q = waitingQuestion, Date().timeIntervalSince(q.at) < 1800 else { waitingQuestion = nil; return }
+    let stillThere = screen == .chat && prompt == q.text
+    Task { @MainActor in
+      try? await Task.sleep(for: .seconds(2))
+      guard waitingQuestion?.at == q.at else { return }
+      ask(q.text, photo: q.photo, quietly: !stillThere)
+    }
+  }
+
+  private func answerIsReady(_ question: String) {
+    guard screen != .chat else { return }
+    hint = "Your answer's ready. Say “Claude, show me that again.”"
+    notifier.post(kind: "answer", id: "later", category: "done", title: "Your answer's ready", subtitle: question, body: chat.text)
   }
 
   func newConversation() {
@@ -639,26 +812,26 @@ final class AppModel {
     again = { [weak self] in self?.look(question: question) }
     chat = Feed(phase: .thinking, phaseLabel: "Taking a photo")
     screen = .chat
-    Task { @MainActor in
+    chatTask = Task { @MainActor in
+      // It can take a while. If they've asked something else or gone home by then, it's dropped.
       do {
         let data = try await glasses.capturePhoto()
+        guard !Task.isCancelled, screen == .chat else { return }
         guard let image = UIImage(data: data) else { throw GlassesController.LookError.failed("Unreadable photo") }
         photo = image
         if let question { ask(question, photo: image) } else { listen(.look) }
       } catch {
+        guard !Task.isCancelled, screen == .chat else { return }
         chat.apply(.error(error.localizedDescription, retryable: true))
       }
     }
   }
 
   /// Turn Look on (asks for the glasses camera permission once).
-  func setLook(_ on: Bool) async {
-    if on {
-      let granted = settings.simulatedGlasses ? true : await glasses.requestCameraPermission()
-      settings.lookEnabled = granted
-    } else {
-      settings.lookEnabled = false
-    }
+  @discardableResult
+  func setLook(_ on: Bool) async -> Bool {
+    settings.lookEnabled = on ? (settings.simulatedGlasses ? true : await glasses.requestCameraPermission()) : false
+    return settings.lookEnabled == on
   }
 
   /// Downscaled JPEG (long side ≤ 1280 px) for Claude vision.
@@ -674,20 +847,24 @@ final class AppModel {
   // MARK: Agents
 
   func startAgent(_ task: String, with agent: ConnectedAgent? = nil) {
-    let engine = agentEngine
+    if let over = overToday { return tell(task, over) }
+    let engine = agentEngine, mine = epoch
     screen = .agents
-    Task { @MainActor in
+    finishing { [self] in
       do {
         // The built-in agent gets who they are and where. Their own agents get exactly what was said.
         let s = settings.situation
         let told = agent != nil || s == Situation() ? task : "\(task)\n\n<context>\n\(s.text())\n</context>"
         let run = try await engine.start(told, with: agent)
+        guard epoch == mine else { _ = await run.dismiss(); return }
         let model = RunModel(run: run, title: agent.map { "\($0.name): \(titleFor(task))" }, place: .agent)
         runs.insert(model, at: 0)
-        screen = .run(model.id)
+        // Only if they're still waiting for it.
+        if screen == .agents { screen = .run(model.id) }
         follow(model)
       } catch {
-        failed(task, "Couldn't start the agent: \((error as? ClaudeAPIError)?.description ?? error.localizedDescription)") { [weak self] in
+        guard epoch == mine else { return }
+        couldnt(task, "Couldn't start the agent: \((error as? ClaudeAPIError)?.description ?? error.localizedDescription)", askedFrom: .agents) { [weak self] in
           self?.startAgent(task, with: agent)
         }
       }
@@ -698,7 +875,7 @@ final class AppModel {
   /// or a meeting it waits as a line on the screen instead.
   var canInterrupt: Bool {
     // A card that's being read stays put, so nobody allows one thing and gets another.
-    if requestInView != nil || screen == .alert || screen == .reminder { return false }
+    if requestInView != nil || [.alert, .reminder, .headsUp].contains(screen) { return false }
     if case .question(let id) = screen, runs.contains(where: { $0.id == id && $0.feed.question != nil }) { return false }
     if screen == .listening || chat.isBusy && screen == .chat { return false }
     return assistant == nil || assistant?.result != nil && screen != .wrapUp
@@ -707,8 +884,12 @@ final class AppModel {
   func follow(_ model: RunModel) {
     Task { @MainActor [weak self] in
       for await e in model.run.events {
+        // Its session was opened again, and that one is being followed now.
+        guard let self, self.runs.contains(where: { $0 === model }) else { return }
+        let waited = model.feed.needsYou
         model.feed.apply(e)
-        guard let self else { continue }
+        // It answered itself, or ran out of time. Its notification can't do anything any more.
+        if waited, !model.feed.needsYou { self.notifier.clear(kind: "run", id: model.id) }
         if !model.recorded { await self.record(model) }
         switch e {
         case .spent(let d):
@@ -718,9 +899,11 @@ final class AppModel {
         case .approval, .question: self.raise(model)
         case .files(let made): self.save(made, from: model)
         case .resolved:
-          self.notifier.clear(kind: "run", id: model.id)
           if self.screen == .approval(model.id) || self.screen == .question(model.id) { self.screen = .run(model.id) }
+          // It may have more than one thing to ask.
+          if model.feed.needsYou { self.raise(model) }
         case .done(let reason, _):
+          model.ended = Date()
           if self.screen == .approval(model.id) || self.screen == .question(model.id) { self.screen = .run(model.id) }
           // Opening an older session replays its past, which isn't news.
           await self.record(model)
@@ -730,7 +913,8 @@ final class AppModel {
             Self.haptic(.success)
             self.notifier.post(kind: "run", id: model.id, category: "done", title: "Done", subtitle: model.title, body: model.feed.text)
             // Celebrate on the glasses unless the wearer is in the middle of something.
-            if self.canInterrupt {
+            // or reading something.
+            if self.canInterrupt, self.screen != .chat, self.screen != .quiet {
               self.playMoment(.done)
               self.screen = .run(model.id)
             }
@@ -749,15 +933,33 @@ final class AppModel {
       let asked = model.feed.approval?.id ?? model.feed.question?.id
       try? await Task.sleep(for: .milliseconds(350))
       guard asked != nil, asked == model.feed.approval?.id ?? model.feed.question?.id, runs.contains(where: { $0.id == model.id }) else { return }
+      // Answered from the notification before it had loaded.
+      if let asked, let early = pendingReplies.removeValue(forKey: asked), Date().timeIntervalSince(early.at) < 120 {
+        return reply(early.reply, to: model, request: asked)
+      }
       approvalsRaised += 1
       Self.haptic(.warning)
+      let free = canInterrupt || screen == .run(model.id)
+      if free { beforeCard = screen }
       if let a = model.feed.approval {
-        if canInterrupt { screen = .approval(model.id) }
-        notifier.post(kind: "run", id: model.id, request: a.id, category: "approval", title: a.action, subtitle: model.title, body: a.code ?? a.summary)
+        if free { screen = .approval(model.id) }
+        let notice = approvalNotice(a.code)
+        notifier.post(kind: "run", id: model.id, request: a.id, category: notice.whole ? "approval" : "approval-long", title: a.action, subtitle: model.title, body: notice.text)
       } else if let q = model.feed.question {
-        if canInterrupt { screen = .question(model.id) }
+        if free { screen = .question(model.id) }
         notifier.post(kind: "run", id: model.id, request: q.id, category: "question", title: "Claude has a question", subtitle: model.title, body: q.text)
       }
+    }
+  }
+
+  /// An answer that came in from a notification.
+  func reply(_ r: Notifier.Reply, to model: RunModel, request: String) {
+    switch r {
+    case .open: show(model.feed.approval != nil ? .approval(model.id) : model.feed.question != nil ? .question(model.id) : .run(model.id))
+    // Only the request in the notification, in case a newer one has taken its place.
+    case .allow: if model.feed.approval?.id == request { decide(runId: model.id, approvalId: request, allow: true) }
+    case .deny: if model.feed.approval?.id == request { decide(runId: model.id, approvalId: request, allow: false) }
+    case .say(let t): if model.feed.question?.id == request { answer(runId: model.id, questionId: request, with: t) }
     }
   }
 
@@ -770,11 +972,15 @@ final class AppModel {
       hint = r.feed.approval == nil ? nil : "That request changed. Check it and tap Allow."
       return
     }
+    if allow, !canAllow(r.feed.approval?.code) {
+      hint = "I can't show all of this one, so it can't be allowed from here."
+      return
+    }
     r.feed.approval = nil
     hint = nil
     notifier.clear(kind: "run", id: runId)
     afterCard(runId)
-    Task { await r.run.decide(approvalId, allow: allow) }
+    finishing { await r.run.decide(approvalId, allow: allow) }
   }
 
   func answer(runId: String, questionId: String, with text: String) {
@@ -783,14 +989,18 @@ final class AppModel {
     r.feed.question = nil
     notifier.clear(kind: "run", id: runId)
     afterCard(runId)
-    Task { await r.run.answer(questionId, with: text) }
+    finishing { await r.run.answer(questionId, with: text) }
   }
 
   /// Back to the job, or on to the next one that's waiting.
   private func afterCard(_ runId: String) {
     if assisting != nil { return show(.assistant) }
-    if let next = runs.first(where: { $0.id != runId && $0.feed.needsYou }) { return show(next.feed.approval != nil ? .approval(next.id) : .question(next.id)) }
-    show(.run(runId))
+    let waiting = runs.first { $0.id == runId && $0.feed.needsYou } ?? runs.first { $0.feed.needsYou }
+    if let next = waiting { return show(next.feed.approval != nil ? .approval(next.id) : .question(next.id)) }
+    let back = beforeCard
+    beforeCard = .home
+    // It came up over an answer they were reading.
+    show(back == .chat ? .chat : .run(runId))
   }
 
   func stop(runId: String) {

@@ -43,13 +43,15 @@ enum GlassesScreens {
     case .listening: listening(s, act)
     case .chat: chat(s, act)
     case .assistant: assistant(s, act)
+    case .headsUp: headsUp(s, act)
+    case .quiet: quiet(s, act)
     case .wrapUp: wrapUp(s, act)
     case .agents: agents(s, act)
     case .code: code(s, act)
     case .destinations: destinations(s, act)
-    case .run(let id): s.run(id).map { run($0, act, tick: s.tick, large: s.largeText) } ?? agents(s, act)
+    case .run(let id): s.run(id).map { run($0, act, tick: s.tick, large: s.largeText, page: s.page, hint: s.hint) } ?? agents(s, act)
     case .approval(let id): s.run(id).map { approval($0, act, tick: s.tick, hint: s.hint, page: s.page) } ?? agents(s, act)
-    case .question(let id): s.run(id).map { question($0, act, tick: s.tick) } ?? agents(s, act)
+    case .question(let id): s.run(id).map { question($0, act, tick: s.tick, hint: s.hint) } ?? agents(s, act)
     case .alert: alert(s, act)
     case .help: help(s, act)
     case .reminder: reminder(s, act)
@@ -128,6 +130,41 @@ enum GlassesScreens {
     return "…" + (cut.split(separator: " ", maxSplits: 1).last.map(String.init) ?? String(cut))
   }
 
+  /// The start of something, cut at a word.
+  static func head(_ s: String, _ n: Int) -> String {
+    let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard t.count > n else { return t }
+    let cut = t.prefix(n)
+    return (cut.lastIndex(of: " ").map { String(cut[..<$0]) } ?? String(cut)) + "…"
+  }
+
+  /// A short explanation, above the buttons.
+  @MainActor
+  static func note(_ hint: String?) -> [any ViewComponent] { hint.map { [Text($0, style: .meta, color: .secondary)] } ?? [] }
+
+  @MainActor
+  static func warning(_ text: String) -> any ViewComponent {
+    FlexBox(direction: .row, spacing: 10, crossAlignment: .center) {
+      Icon(name: .exclamationTriangle)
+      Text(text, style: .body).flexShrink(1)
+    }
+  }
+
+  /// What needs them first, then what's running, then what's finished.
+  static func sorted(_ runs: [RunSummary]) -> [RunSummary] {
+    runs.filter(\.feed.needsYou) + runs.filter { !$0.feed.needsYou && $0.feed.isBusy } + runs.filter { !$0.feed.needsYou && !$0.feed.isBusy }
+  }
+
+  static func tally(_ runs: [RunSummary]) -> String? {
+    let asking = runs.filter(\.feed.needsYou).count, busy = runs.filter { $0.feed.isBusy && !$0.feed.needsYou }.count
+    return asking > 0 ? "\(asking) need\(asking == 1 ? "s" : "") you" : busy > 0 ? "\(busy) running" : nil
+  }
+
+  /// A job's report, in pages.
+  static func report(_ f: Feed, large: Bool) -> [[MDBlock]] {
+    paginate(parseMarkdown(f.text), budget: budget(large: large), fit: large ? .large : .regular)
+  }
+
   /// How much fits on a page of an answer.
   static func budget(large: Bool) -> Int { large ? 130 : 320 }
 
@@ -185,23 +222,24 @@ enum GlassesScreens {
   @MainActor
   static func home(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
     let working = s.runs.filter { $0.feed.isBusy }.count
+    let title = s.greeting ?? (s.handsFree ? "“Claude, …”" : "Hi, I'm Claude")
+    let line = s.hint ?? s.greetingLine ?? (s.demo ? "Demo mode · add your key on the phone"
+      : s.handsFree ? "Just say it, or press the action button" : "Press the action button to talk")
     return FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
       FlexBox(direction: .row, spacing: 14, crossAlignment: .center) {
         mark(starburst)
         FlexBox(direction: .column, spacing: 2) {
-          Text(s.handsFree ? "“Claude, …”" : "Hi, I'm Claude", style: .heading)
-          Text(s.demo ? "Demo mode · add your key on the phone"
-               : s.handsFree ? "Just say it, or press the action button" : "Press the action button to talk", style: .meta, color: .secondary)
+          Text(title, style: .heading)
+          Text(line, style: s.greeting == nil || s.hint != nil ? .meta : .body, color: .secondary)
         }.flexShrink(1)
       }
-      if let hint = s.hint { Text(hint, style: .meta, color: .secondary) }
       if s.waiting == nil, s.alert != nil {
         nudge(s, act)
       } else if let r = s.waiting ?? s.runs.first(where: { $0.feed.isBusy }) {
         FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
           status(r.feed)
           FlexBox(direction: .column, spacing: 2) {
-            Text(r.title, style: .body)
+            Text(head(r.title, 34), style: .body)
             Text(label(r.feed) + (working > 1 ? " · \(working) running" : ""), style: .meta, color: .secondary)
           }.flexShrink(1)
         }
@@ -226,7 +264,15 @@ enum GlassesScreens {
 
   @MainActor
   static func listening(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
-    let said = s.partialTranscript.isEmpty ? "Listening…" : "“\(s.partialTranscript)”"
+    let looking = s.listenIntent == .look && s.photo != nil
+    // Only the end of a long one, so the wave and the way out stay in view.
+    let said = s.partialTranscript.isEmpty ? "Go ahead…" : "“\(tail(s.partialTranscript, looking ? 40 : 110))”"
+    // What they're answering stays up while they answer it.
+    var about = s.listenIntent == .command ? "" : s.listenIntent.prompt, choices = ""
+    if case .answer(let id, _) = s.listenIntent, let q = s.run(id)?.feed.question {
+      about = q.text
+      choices = q.options.prefix(4).map { head($0, 40) }.joined(separator: " · ")
+    } else if case .followUp(let id) = s.listenIntent, let r = s.run(id) { about = r.title }
     return FlexBox(direction: .column, spacing: 18, padding: EdgeInsets(all: 24)) {
       header("Listening", trailing: s.code != nil && s.mode == .code ? s.code?.label : nil, image: mark(for: s.mode, s.tick))
       if s.listenIntent == .look, let photo = s.photo {
@@ -238,12 +284,13 @@ enum GlassesScreens {
           }.flexGrow(1)
         }
       } else {
-        Text(s.listenIntent.prompt, style: .meta, color: .secondary)
+        if !about.isEmpty { Text(about, style: choices.isEmpty ? .meta : .body, color: .secondary) }
+        if !choices.isEmpty { Text(choices, style: .meta, color: .secondary) }
         Text(said, style: .heading)
       }
       if let wave = (s.partialTranscript.isEmpty ? calmWave : liveWave)[s.tick % 8] { Image(image: wave, sizePreset: .fill) }
       ButtonGroup(alignment: .start) {
-        Button(label: "Cancel", style: .outline, iconName: .x) { Task { @MainActor in act.show(s.assistant == nil ? .home : .assistant) } }
+        Button(label: "Cancel", style: .outline, iconName: .x) { Task { @MainActor in act.back() } }
       }
     }
   }
@@ -271,12 +318,13 @@ enum GlassesScreens {
   static func assistant(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
     let p = s.assistant ?? AssistantPanel()
     if p.checkingIn { return checkIn(p, act) }
+    if p.confirmingWrap { return confirmWrapUp(p, act) }
     let b = p.board
     // The newest settled things, a few lines at most: this is read at a glance.
     var lines: [(IconName, String)] = []
     lines += b.decisions.suffix(1).map { (.checkmarkCircle, $0) }
     lines += b.todos.suffix(2).map { (.arrowRight, $0.owner.isEmpty ? $0.text : "\($0.owner): \($0.text)") }
-    if b.suggestion.isEmpty { lines += b.points.prefix(max(0, 3 - lines.count)).map { (.pencil, $0) } }
+    if s.largeText { lines = Array(lines.suffix(2)) } else if b.suggestion.isEmpty { lines += b.points.prefix(max(0, 3 - lines.count)).map { (.pencil, $0) } }
     return FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
       header(p.thinking ? "Thinking along" : "Listening", trailing: "\(p.minutes) min", image: mark(for: .assistant, p.thinking ? s.tick : 0))
       Text(b.now.isEmpty ? (b.title.isEmpty ? "I'm with you. Just talk." : b.title) : b.now, style: .heading)
@@ -284,7 +332,7 @@ enum GlassesScreens {
       for (icon, line) in lines {
         FlexBox(direction: .row, spacing: 10, crossAlignment: .center) {
           Icon(name: icon, style: .outline)
-          Text(line, style: .body).flexShrink(1)
+          Text(line, style: s.largeText ? .heading : .body).flexShrink(1)
         }
       }
       if s.waiting != nil || s.alert?.kind == .approval || s.alert?.kind == .question {
@@ -297,16 +345,69 @@ enum GlassesScreens {
         .padding(14).background(.card).alignSelf(.stretch)
       }
       if let problem = p.problem {
-        Text("\(problem) I'm still listening.", style: .meta, color: .secondary)
+        Text(problem.contains("disconnected") ? problem : "\(problem) I'm still listening.", style: .meta, color: .secondary)
       } else if !p.hearing.isEmpty {
         Text("“\(tail(p.hearing, 60))”", style: .meta, color: .secondary)
       }
       ButtonGroup(alignment: .start) {
-        Button(label: "Wrap up", iconName: .checkmark) { Task { @MainActor in act.wrapUp(nil) } }.actionRole(.primary)
+        Button(label: "Wrap up", iconName: .checkmark) { Task { @MainActor in act.askToWrapUp() } }.actionRole(.primary)
         if s.visionEnabled {
           Button(label: "Capture", style: .secondary, iconName: .eye) { Task { @MainActor in act.capture() } }
         }
       }
+    }
+  }
+
+  /// A stray pinch shouldn't end a meeting.
+  @MainActor
+  static func confirmWrapUp(_ p: AssistantPanel, _ act: GlassesActions) -> FlexBox {
+    FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
+      header("Assistant", trailing: "\(p.minutes) min", image: mark(for: .assistant))
+      Text("Wrap up now?", style: .heading)
+      Text("I'll stop listening and write your notes.", style: .body)
+      ButtonGroup(alignment: .start) {
+        Button(label: "Keep going") { Task { @MainActor in act.keepGoing() } }.actionRole(.primary)
+        Button(label: "Wrap up", style: .secondary, iconName: .checkmark) { Task { @MainActor in act.wrapUp(nil) } }
+      }
+    }
+  }
+
+  /// Why it stopped listening.
+  static func paused(_ p: AssistantPanel) -> (title: String, detail: String) {
+    switch p.pause {
+    case .unsure: ("Still going?", "I've stopped listening for now. Your notes are safe.")
+    case .asked: ("Off the record", "I'm not listening, and nothing is being sent.")
+    case .glassesOff: ("Pick up where you left off?", "Your glasses disconnected, so I stopped. Your notes are safe.")
+    case .call: ("On hold for your call", "I'll listen again when it ends. None of the call is heard.")
+    }
+  }
+
+  /// A meeting's about to start, and there's something open with who's in it.
+  @MainActor
+  static func headsUp(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
+    guard let h = s.headsUp else { return home(s, act) }
+    let minutes = max(0, Int((h.start.timeIntervalSinceNow / 60).rounded()))
+    return FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
+      header(h.title, trailing: minutes == 0 ? "Now" : "In \(minutes) min", image: mark(for: .assistant))
+      Text("Before you see \(h.with)", style: .heading)
+      for line in h.lines.prefix(3) {
+        FlexBox(direction: .row, spacing: 10) {
+          Text("•", style: .body, color: .secondary)
+          Text(line, style: .body).flexShrink(1)
+        }
+      }
+      ButtonGroup(alignment: .start) {
+        Button(label: "Got it", iconName: .checkmark) { Task { @MainActor in act.back() } }.actionRole(.primary)
+        if let o = s.offer { Button(label: o.yes, style: .secondary, iconName: .pencil) { Task { @MainActor in act.offer(true) } } }
+      }
+    }
+  }
+
+  @MainActor
+  static func quiet(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
+    FlexBox(direction: .column, spacing: 8, padding: EdgeInsets(all: 24)) {
+      Text("Quiet", style: .body, color: .secondary)
+      Text("Press the action button to talk.", style: .meta, color: .secondary)
     }
   }
 
@@ -315,10 +416,10 @@ enum GlassesScreens {
   static func checkIn(_ p: AssistantPanel, _ act: GlassesActions) -> FlexBox {
     FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
       header("Paused", trailing: "\(p.minutes) min", image: mark(for: .assistant))
-      Text("Still going?", style: .heading)
-      Text("I've stopped listening for now. Your notes are safe.", style: .body)
+      Text(paused(p).title, style: .heading)
+      Text(paused(p).detail, style: .body)
       ButtonGroup(alignment: .start) {
-        Button(label: "Keep going", iconName: .checkmark) { Task { @MainActor in act.keepGoing() } }.actionRole(.primary)
+        Button(label: p.pause == .asked ? "Resume" : "Keep going", iconName: .checkmark) { Task { @MainActor in act.keepGoing() } }.actionRole(.primary)
         Button(label: "Wrap up", style: .secondary) { Task { @MainActor in act.wrapUp(nil) } }
       }
     }
@@ -328,7 +429,7 @@ enum GlassesScreens {
   @MainActor
   static func help(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
     FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
-      header("Say “Claude,” then…")
+      header(s.handsFree ? "Say “Claude,” then…" : "Press the action button, then say…")
       for (icon, line) in helpLines(s) {
         FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
           Icon(name: icon, style: .outline)
@@ -356,7 +457,7 @@ enum GlassesScreens {
   static func reminder(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
     let r = s.ringing
     return FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
-      header(r?.text.isEmpty == false ? "Reminder" : "Timer")
+      header(r?.isTimer == true ? "Timer" : "Reminder", trailing: r?.at.formatted(date: .omitted, time: .shortened))
       Text(r?.title ?? "", style: .heading)
       ButtonGroup(alignment: .start) {
         Button(label: "Done", iconName: .checkmark) { Task { @MainActor in act.reminder(false) } }.actionRole(.primary)
@@ -368,31 +469,50 @@ enum GlassesScreens {
   @MainActor
   static func wrapUp(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
     let p = s.assistant ?? AssistantPanel()
-    let pages = paginate(parseMarkdown(p.result ?? ""), budget: 300)
-    let page = min(s.page, max(pages.count - 1, 0))
+    let pages = notePages(p, large: s.largeText)
+    let page = min(s.page, max(pages.count - 1, 0)), last = page >= pages.count - 1
     return FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
-      header(p.writing ? "Writing it up" : "Saved to your notes", trailing: pages.count > 1 ? "\(page + 1)/\(pages.count)" : nil,
+      header(p.writing ? "Writing it up" : p.problem == nil ? "Saved to your notes" : p.result == nil ? "Not written yet" : "Not saved", trailing: pages.count > 1 ? "\(page + 1)/\(pages.count)" : nil,
              image: mark(for: .assistant, p.writing ? s.tick : 0))
       Text(p.board.title.isEmpty ? "Notes" : p.board.title, style: .heading)
       if let problem = p.problem {
-        Text(problem, style: .body)
+        warning(problem)
       } else if pages.indices.contains(page) {
-        for c in blocks(pages[page], leadWithKeyFact: false) { c }
+        for c in blocks(pages[page], leadWithKeyFact: false, large: s.largeText) { c }
       }
       if !p.writing {
-        if !p.handoffs.isEmpty, p.problem == nil { Text("WHAT NEXT?", style: .meta, color: .secondary) }
-        ButtonGroup(alignment: .start) {
-          if p.problem != nil {
+        if p.problem != nil, p.result == nil {
+          ButtonGroup(alignment: .start) {
             Button(label: "Try again", iconName: .twoArrowsClockwise) { Task { @MainActor in act.wrapUp(nil) } }.actionRole(.primary)
-          } else {
+            Button(label: "Save as is", style: .secondary) { Task { @MainActor in act.saveAsIs() } }
+            Button(label: "Back", style: .outline) { Task { @MainActor in act.back() } }
+          }
+        } else if !last {
+          ButtonGroup(alignment: .start) {
+            Button(label: "More", iconName: .arrowRight) { Task { @MainActor in act.page(1) } }.actionRole(.primary)
+            Button(label: "Done", style: .secondary) { Task { @MainActor in act.show(.home) } }
+          }
+        } else if let o = s.offer {
+          Text(o.text, style: .body)
+          ButtonGroup(alignment: .start) {
+            Button(label: o.yes, iconName: .checkmark) { Task { @MainActor in act.offer(true) } }.actionRole(.primary)
+            Button(label: "No thanks", style: .secondary) { Task { @MainActor in act.offer(false) } }
+          }
+        } else {
+          for c in note(s.hint ?? (p.remembered > 0 ? "Remembered \(p.remembered) thing\(p.remembered == 1 ? "" : "s") from this." : nil)) { c }
+          ButtonGroup(alignment: .start) {
+            Button(label: "Done", iconName: .checkmark) { Task { @MainActor in act.show(.home) } }.actionRole(.primary)
             for h in p.handoffs.prefix(2) {
               Button(label: name(h), style: .secondary, iconName: h == .agent ? .magicWand : .pencil) { Task { @MainActor in act.wrapUp(h) } }
             }
           }
-          Button(label: "Done", style: .outline) { Task { @MainActor in act.show(.home) } }
         }
       }
     }
+  }
+
+  static func notePages(_ p: AssistantPanel, large: Bool) -> [[MDBlock]] {
+    paginate(parseMarkdown(p.result ?? ""), budget: large ? 130 : 260, fit: large ? .large : .regular)
   }
 
   static func name(_ h: Handoff) -> String {
@@ -410,7 +530,9 @@ enum GlassesScreens {
     let feed = s.chat
     // A cursor while Claude is still writing.
     let writing = feed.phase == .writing && !feed.done
-    let pages = paginate(parseMarkdown(feed.text + (writing ? " ▍" : "")), budget: budget(large: s.largeText), fit: s.largeText ? .large : .regular)
+    // Bold that hasn't been closed yet is closed here, so no stars flash by.
+    let open = writing && feed.text.components(separatedBy: "**").count % 2 == 0
+    let pages = paginate(parseMarkdown(feed.text + (open ? "**" : "") + (writing ? " ▍" : "")), budget: budget(large: s.largeText), fit: s.largeText ? .large : .regular)
     let page = min(s.page, max(pages.count - 1, 0))
     let counter = pages.count > 1 ? "\(page + 1)/\(pages.count)" : (s.demo ? "DEMO" : nil)
     let step = feed.steps.last { $0.status == .running } ?? feed.steps.last
@@ -422,10 +544,7 @@ enum GlassesScreens {
         Text("“\(tail(prompt, 70))”", style: .meta, color: .secondary)
       }
       if let error = feed.error {
-        FlexBox(direction: .row, spacing: 10, crossAlignment: .center) {
-          Icon(name: .exclamationTriangle)
-          Text(error, style: .body).flexShrink(1)
-        }
+        warning(error)
       } else if feed.text.isEmpty {
         if s.photo != nil, page == 0, let photo = s.photo {
           Image(image: photo, sizePreset: .fill, cornerRadius: .medium)
@@ -454,15 +573,20 @@ enum GlassesScreens {
         if page == pages.count - 1 || pages.isEmpty, !sources.isEmpty {
           Text(sources, style: .meta, color: .secondary)
         }
+        for c in note(s.hint) { c }
         ButtonGroup(alignment: .start) {
           if feed.error != nil, s.canRetry {
             Button(label: "Try again", iconName: .twoArrowsClockwise) { Task { @MainActor in act.retry() } }.actionRole(.primary)
           } else if page < pages.count - 1 {
             Button(label: "More", iconName: .arrowRight) { Task { @MainActor in act.page(1) } }.actionRole(.primary)
           } else {
-            Button(label: "Ask again", iconName: .speechBubble) { Task { @MainActor in act.listen(.ask) } }.actionRole(.primary)
+            Button(label: "Ask more", iconName: .speechBubble) { Task { @MainActor in act.listen(.command) } }.actionRole(.primary)
           }
           Button(label: s.assistant == nil ? "Home" : "Back", style: .secondary) { Task { @MainActor in act.show(s.assistant == nil ? .home : .assistant) } }
+        }
+      } else if feed.isBusy {
+        ButtonGroup(alignment: .start) {
+          Button(label: "Stop", style: .outline, iconName: .x) { Task { @MainActor in act.stopChat() } }
         }
       }
     }
@@ -470,22 +594,20 @@ enum GlassesScreens {
 
   @MainActor
   static func agents(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
-    FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
-      header("Agents", trailing: s.agentRuns.isEmpty ? nil : "\(s.agentRuns.filter { $0.feed.isBusy }.count) running", image: clawd)
-      if s.agentRuns.isEmpty {
-        FlexBox(direction: .row, spacing: 14, crossAlignment: .center) {
-          mark(clawd)
-          FlexBox(direction: .column, spacing: 4) {
-            Text("What should we hand off?", style: .heading)
-            Text("Give an agent a job and keep going. I'll ping you if it needs you.", style: .meta, color: .secondary)
-          }.flexShrink(1)
-        }
+    let runs = sorted(s.agentRuns)
+    return FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
+      header("Agents", trailing: tally(runs), image: clawd)
+      if runs.isEmpty {
+        Text("What should we hand off?", style: .heading)
+        Text("Give an agent a job and keep going. I'll ping you if it needs you.", style: .body, color: .secondary)
       } else {
-        for r in s.agentRuns.prefix(3) {
+        for r in runs.prefix(3) {
           runRow(r, act)
         }
+        if runs.count > 3 { Text("and \(runs.count - 3) more on your iPhone", style: .meta, color: .secondary) }
       }
-      if let first = s.agentNames.first {
+      for c in note(s.hint) { c }
+      if s.handsFree, s.hint == nil, runs.count < 3, let first = s.agentNames.first {
         Text("“Claude, ask \(first) to…”", style: .meta, color: .secondary)
       }
       ButtonGroup(alignment: .start) {
@@ -500,7 +622,7 @@ enum GlassesScreens {
     FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
       status(r.feed)
       FlexBox(direction: .column, spacing: 2) {
-        Text(r.title, style: .body)
+        Text(head(r.title, 60), style: .body)
         Text(label(r.feed), style: .meta, color: .secondary)
       }.flexShrink(1)
     }
@@ -520,22 +642,23 @@ enum GlassesScreens {
 
   @MainActor
   static func code(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
-    let runs = s.codeRuns
+    let runs = sorted(s.codeRuns)
     let pickUp = (s.code?.pickUp ?? []).filter { row in !runs.contains { $0.id == row.id } }
     return FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
-      header("claude", trailing: s.code.map { $0.offline ? "\($0.label), asleep" : $0.label }, image: mark(for: .code, s.tick))
+      header("Code", trailing: tally(runs) ?? s.code.map { $0.offline ? "\($0.label), asleep" : $0.label }, image: mark(for: .code, s.tick))
       if s.code?.offline == true {
         FlexBox(direction: .column, spacing: 4) {
           Text("\(s.code?.label ?? "Your computer") isn't answering", style: .heading)
           Text("It may be asleep. Send code somewhere else for now?", style: .meta, color: .secondary)
         }
       } else if runs.isEmpty && pickUp.isEmpty {
-        Text("Ship something", style: .heading)
+        Text("What should we build?", style: .heading)
         promptLine("name the project and what to fix")
       }
       for r in runs.prefix(pickUp.isEmpty ? 3 : 2) {
         runRow(r, act)
       }
+      if runs.count > (pickUp.isEmpty ? 3 : 2) { Text("and \(runs.count - (pickUp.isEmpty ? 3 : 2)) more on your iPhone", style: .meta, color: .secondary) }
       if !pickUp.isEmpty {
         Text("PICK UP WHERE YOU LEFT OFF", style: .meta, color: .secondary)
         for row in pickUp.prefix(runs.isEmpty ? 3 : 1) {
@@ -550,6 +673,7 @@ enum GlassesScreens {
           .onTap { Task { @MainActor in act.listen(.codePickup(sessionId: row.id)) } }
         }
       }
+      for c in note(s.hint) { c }
       ButtonGroup(alignment: .start) {
         if s.code?.offline == true, (s.code?.targets.count ?? 0) > 1 {
           Button(label: "Switch", iconName: .twoArrowsClockwise) { Task { @MainActor in act.show(.destinations) } }.actionRole(.primary)
@@ -568,7 +692,7 @@ enum GlassesScreens {
   @MainActor
   static func destinations(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
     FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
-      header("claude", image: mark(for: .code, s.tick))
+      header("Code", image: mark(for: .code, s.tick))
       Text("Send code to", style: .heading)
       for t in (s.code?.targets ?? []).prefix(4) {
         FlexBox(direction: .row, spacing: 16, crossAlignment: .center) {
@@ -582,7 +706,7 @@ enum GlassesScreens {
         .padding(12).background(.card).alignSelf(.stretch)
         .onTap { Task { @MainActor in act.useTarget(t.id) } }
       }
-      Text("Or say “Claude, switch to…”", style: .meta, color: .secondary)
+      if s.handsFree { Text("Or say “Claude, switch to…”", style: .meta, color: .secondary) }
       ButtonGroup(alignment: .start) {
         Button(label: "Back", style: .secondary) { Task { @MainActor in act.show(.code) } }
       }
@@ -597,38 +721,47 @@ enum GlassesScreens {
     let pages = a.kind == .approval ? approvalPages(a.text, lang: lang) : []
     let page = min(s.page, max(pages.count - 1, 0)), last = page >= pages.count - 1
     return FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
-      header(a.headline, trailing: a.project, image: mark(for: .code))
-      Text(a.title, style: .heading)
+      if a.kind == .approval {
+        asks("CLAUDE CODE WANTS TO", approvalAction((a.tool ?? "bash").lowercased()), mark(for: .code))
+      } else {
+        header(a.headline, trailing: a.project, image: mark(for: .code))
+        Text(head(a.title, 70), style: .heading)
+      }
       if pages.indices.contains(page) {
         codeCard(pages[page], label: toolName(a.tool), trailing: pages.count > 1 ? "\(page + 1) of \(pages.count)" : nil, shell: isShell(lang))
-      } else if !a.text.isEmpty {
+      } else if a.kind != .approval, !a.text.isEmpty {
         Text(tail(a.text, 220), style: .body)
       }
-      if let hint = s.hint { Text(hint, style: .meta, color: .secondary) }
+      let from = a.kind == .approval ? [a.project, a.title].filter { !$0.isEmpty }.joined(separator: " · ") : nil
+      for c in note(s.hint ?? (a.kind == .approval && !canAllow(a.text) ? nothingToShow : from)) { c }
       ButtonGroup(alignment: .start) {
         if a.kind == .approval {
-          if last {
+          if last, !canAllow(a.text) {} else if last {
             Button(label: "Allow", iconName: .checkmark) { Task { @MainActor in act.alert(a.id, true) } }.actionRole(.primary)
           } else {
             Button(label: "See the rest", iconName: .arrowRight) { Task { @MainActor in act.page(1) } }.actionRole(.primary)
           }
           Button(label: "Deny", style: .outline, iconName: .x) { Task { @MainActor in act.alert(a.id, false) } }
         } else {
-          Button(label: a.kind == .finished ? "Follow up" : "Answer") { Task { @MainActor in act.alert(a.id, nil) } }.actionRole(.primary)
+          Button(label: a.kind == .finished ? "Follow up" : "Answer", iconName: .speechBubble) { Task { @MainActor in act.alert(a.id, nil) } }.actionRole(.primary)
         }
-        Button(label: "Later", style: .secondary) { Task { @MainActor in act.show(s.assistant == nil ? .home : .assistant) } }
+        Button(label: "Later", style: .secondary) { Task { @MainActor in act.later() } }
       }
     }
   }
 
   @MainActor
-  static func run(_ r: RunSummary, _ act: GlassesActions, tick: Int = 0, large: Bool = false) -> FlexBox {
+  static func run(_ r: RunSummary, _ act: GlassesActions, tick: Int = 0, large: Bool = false, page: Int = 0, hint: String? = nil) -> FlexBox {
     let feed = r.feed
-    let steps = feed.steps.suffix(feed.text.isEmpty ? 3 : 1)
-    let report = paginate(parseMarkdown(feed.text), budget: large ? 130 : 260).first ?? []
+    // Once it's done, the result is what matters.
+    let over = feed.done || feed.error != nil
+    let steps = over ? [] : feed.steps.suffix(feed.text.isEmpty ? 3 : 1)
+    let pages = report(feed, large: large), at = min(page, max(pages.count - 1, 0)), last = at >= pages.count - 1
+    let took = feed.elapsedMs.flatMap { $0 >= 60_000 ? "\($0 / 60_000) min" : $0 >= 1000 ? "\($0 / 1000)s" : nil }
     return FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
-      header(feed.phaseLabel, trailing: feed.elapsedMs.flatMap { $0 >= 1000 ? "\($0 / 1000)s" : nil }, image: mark(for: r.mode, feed.isBusy ? tick : 0))
-      if r.isCode && feed.text.isEmpty { promptLine(r.title) } else { Text(r.title, style: .heading) }
+      header(feed.phaseLabel, trailing: pages.count > 1 ? "\(at + 1)/\(pages.count)" : took, image: mark(for: r.mode, feed.isBusy ? tick : 0))
+      if over, !pages.isEmpty { Text(head(r.title, 60), style: .meta, color: .secondary) }
+      else if r.isCode && feed.text.isEmpty { promptLine(head(r.title, 90)) } else { Text(head(r.title, 70), style: .heading) }
       for st in steps {
         FlexBox(direction: .row, spacing: 10, crossAlignment: .center) {
           Icon(name: st.status == .done ? .checkmarkCircle : st.status == .failed ? .x : icon(st.icon),
@@ -637,18 +770,20 @@ enum GlassesScreens {
           if let d = st.detail { Text(d, style: .meta, color: .secondary).flexShrink(1) }
         }
       }
-      if !report.isEmpty {
+      if pages.indices.contains(at) {
         FlexBox(direction: .column, spacing: 8) {
-          for c in blocks(report, leadWithKeyFact: true, large: large) { c }
+          for c in blocks(pages[at], leadWithKeyFact: at == 0, large: large) { c }
         }
       }
-      if let error = feed.error { Text(error, style: .body) }
-      if let note = feed.note { Text(note, style: .meta, color: .secondary) }
+      if last, let error = feed.error { warning(error) }
+      for c in note(hint ?? (last ? feed.note : nil)) { c }
       ButtonGroup(alignment: .start) {
         if feed.isBusy {
           Button(label: "Stop", style: .outline, iconName: .x) { Task { @MainActor in act.stopRun(r.id) } }
+        } else if !last {
+          Button(label: "More", iconName: .arrowRight) { Task { @MainActor in act.page(1) } }.actionRole(.primary)
         } else {
-          Button(label: "Follow up") { Task { @MainActor in act.listen(.followUp(runId: r.id)) } }.actionRole(.primary)
+          Button(label: "Follow up", iconName: .speechBubble) { Task { @MainActor in act.listen(.followUp(runId: r.id)) } }.actionRole(.primary)
         }
         if feed.needsYou {
           Button(label: "Answer", iconName: .exclamationTriangle) { Task { @MainActor in act.show(screen(for: r)) } }.actionRole(.primary)
@@ -658,51 +793,58 @@ enum GlassesScreens {
     }
   }
 
+  /// Who's asking, and for what.
+  static func asks(_ who: String, _ what: String, _ image: UIImage?) -> FlexBox {
+    FlexBox(direction: .row, spacing: 14, crossAlignment: .center) {
+      mark(image)
+      FlexBox(direction: .column, spacing: 4) {
+        Text(who, style: .meta, color: .secondary)
+        Text(what, style: .heading)
+      }.flexShrink(1)
+    }
+  }
+
   @MainActor
   static func approval(_ r: RunSummary, _ act: GlassesActions, tick: Int = 0, hint: String? = nil, page: Int = 0) -> FlexBox {
     guard let a = r.feed.approval else { return run(r, act) }
     let lang = codeLang(tool: a.tool), pages = approvalPages(a.code, lang: lang), at = min(page, max(pages.count - 1, 0)), last = at >= pages.count - 1
     return FlexBox(direction: .column, spacing: 16, padding: EdgeInsets(all: 24)) {
-      FlexBox(direction: .row, spacing: 14, crossAlignment: .center) {
-        mark(mark(for: r.mode, tick))
-        FlexBox(direction: .column, spacing: 4) {
-          Text(r.isCode ? "CLAUDE CODE WANTS TO" : "THE AGENT WANTS TO", style: .meta, color: .secondary)
-          Text(a.action, style: .heading)
-        }.flexShrink(1)
-      }
+      asks(r.isCode ? "CLAUDE CODE WANTS TO" : "THE AGENT WANTS TO", a.action, mark(for: r.mode, tick))
       if pages.indices.contains(at) {
         codeCard(pages[at], label: toolName(a.tool), trailing: pages.count > 1 ? "\(at + 1) of \(pages.count)" : nil, shell: isShell(lang))
       }
-      Text(hint ?? r.title, style: .meta, color: .secondary)
+      Text(hint ?? (canAllow(a.code) ? head(r.title, 60) : nothingToShow), style: .meta, color: .secondary)
       ButtonGroup(alignment: .start) {
         // Allow only shows up once there's nothing left to read.
-        if last {
+        if last, !canAllow(a.code) {} else if last {
           Button(label: "Allow", iconName: .checkmark) { Task { @MainActor in act.decide(r.id, a.id, true) } }.actionRole(.primary)
         } else {
           Button(label: "See the rest", iconName: .arrowRight) { Task { @MainActor in act.page(1) } }.actionRole(.primary)
         }
         Button(label: "Deny", style: .outline, iconName: .x) { Task { @MainActor in act.decide(r.id, a.id, false) } }
+        Button(label: "Later", style: .secondary) { Task { @MainActor in act.later() } }
       }
     }
   }
 
   @MainActor
-  static func question(_ r: RunSummary, _ act: GlassesActions, tick: Int = 0) -> FlexBox {
+  static func question(_ r: RunSummary, _ act: GlassesActions, tick: Int = 0, hint: String? = nil) -> FlexBox {
     guard let q = r.feed.question else { return run(r, act) }
-    return FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
-      header(r.title, image: mark(for: r.mode, tick))
-      Text(q.text, style: .heading)
-      for o in q.options.prefix(3) {
+    return FlexBox(direction: .column, spacing: 10, padding: EdgeInsets(all: 24)) {
+      header(head(r.title, 40), image: mark(for: r.mode, tick))
+      Text(q.text, style: q.text.count > 110 ? .body : .heading)
+      for o in q.options.prefix(4) {
         FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
           Icon(name: .arrowRight, style: .outline)
-          Text(o, style: .body).flexShrink(1)
+          Text(head(o, 40), style: .body).flexShrink(1)
         }
-        .padding(14).background(.card).alignSelf(.stretch)
+        .padding(12).background(.card).alignSelf(.stretch)
         .onTap { Task { @MainActor in act.answer(r.id, q.id, o) } }
       }
+      for c in note(hint) { c }
       ButtonGroup(alignment: .start) {
         Button(label: "Say it", iconName: .speechBubble) { Task { @MainActor in act.listen(.answer(runId: r.id, questionId: q.id)) } }.actionRole(.primary)
-        Button(label: "Later", style: .secondary) { Task { @MainActor in act.show(r.isCode ? .code : .agents) } }
+        Button(label: "Later", style: .secondary) { Task { @MainActor in act.later() } }
       }
     }
   }

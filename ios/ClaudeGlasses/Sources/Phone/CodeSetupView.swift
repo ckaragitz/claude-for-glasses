@@ -68,6 +68,7 @@ struct TargetEditor: View {
   @State private var testResult: String?
   @State private var testOK = false
   @State private var choosing: ConnectedAgent?
+  @State private var confirming = false
 
   var body: some View {
     Form {
@@ -76,7 +77,10 @@ struct TargetEditor: View {
       Section {
         Button { save() } label: { SwiftUI.Text(isNew ? "Add" : "Save").frame(maxWidth: .infinity).bold() }.disabled(!canSave)
         if !isNew {
-          Button("Remove", role: .destructive) { model.removeTarget(target.id); dismiss() }
+          Button("Remove", role: .destructive) { confirming = true }
+            .confirmationDialog("Remove \(target.name)?", isPresented: $confirming, titleVisibility: .visible) {
+              Button("Remove", role: .destructive) { model.removeTarget(target.id); dismiss() }
+            } message: { SwiftUI.Text("Its token is deleted from this iPhone, and so is anything this app made for it in your Anthropic account.") }
         }
       } footer: { SwiftUI.Text("Tokens are saved only in this iPhone's Keychain (never iCloud).") }
     }

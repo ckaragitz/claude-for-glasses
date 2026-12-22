@@ -4,7 +4,8 @@ import SwiftUI
 /// Assistant on the phone: start it, follow the board, and find what it wrote.
 struct AssistantSection: View {
   @Environment(AppModel.self) private var model
-  @State private var about = ""
+  @State private var confirming = false
+  private var about: Binding<String> { Binding(get: { model.drafts["assistant"] ?? "" }, set: { model.drafts["assistant"] = $0 }) }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
@@ -19,16 +20,15 @@ struct AssistantSection: View {
               .font(.footnote.weight(.semibold)).tint(Theme.ice)
           }
         }
-        ForEach(model.library.notes.prefix(20)) { note in
+        ForEach(model.library.notes.prefix(5)) { note in
           NavigationLink { NoteView(note: note) } label: {
-            VStack(alignment: .leading, spacing: 4) {
-              SwiftUI.Text(note.title).font(.subheadline.weight(.semibold))
-              SwiftUI.Text(note.date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(Theme.secondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading).padding(14)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            NoteRow(note: note).padding(14).background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
           }
           .buttonStyle(.plain)
+        }
+        if model.library.notes.count > 5 {
+          NavigationLink { NotesView() } label: { SwiftUI.Text("All notes (\(model.library.notes.count))").hitTarget() }
+            .font(.footnote.weight(.semibold)).tint(Theme.ice)
         }
       }
     }
@@ -44,12 +44,14 @@ struct AssistantSection: View {
             .font(.footnote).foregroundStyle(Theme.secondary)
         }
       }
-      TextField("What are you working on? (optional)", text: $about)
+      TextField("What are you working on? (optional)", text: about)
         .padding(12).background(Theme.raised, in: RoundedRectangle(cornerRadius: 12))
-      Button { model.startAssistant(about: about.isEmpty ? nil : about); about = "" } label: {
+      Button { model.startAssistant(about: about.wrappedValue.isEmpty ? nil : about.wrappedValue); about.wrappedValue = "" } label: {
         SwiftUI.Text("Start").font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity).padding(.vertical, 14)
-          .background(Theme.ice, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+          .background(model.deaf ? Theme.raised : Theme.ice, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
       }
+      .disabled(model.deaf)
+      if model.deaf { Label("Put your glasses on first. Assistant listens through them.", systemImage: "eyeglasses").font(.footnote).foregroundStyle(.orange) }
       SwiftUI.Text("With other people around, let them know first: recording rules vary by place. Words go to Claude to keep the board. Only the notes are saved on this iPhone, never what was said.")
         .font(.caption).foregroundStyle(Theme.secondary)
     }
@@ -61,8 +63,9 @@ struct AssistantSection: View {
     let p = model.assistant ?? AssistantPanel()
     return VStack(alignment: .leading, spacing: 12) {
       HStack {
-        Label(p.checkingIn ? "Paused. Still going?" : "Listening", systemImage: p.checkingIn ? "pause.circle" : "waveform")
-          .symbolEffect(.variableColor.iterative, isActive: !p.checkingIn).foregroundStyle(Theme.ice)
+        Label(p.checkingIn ? "Paused" : model.deaf ? "Can't hear. Glasses aren't connected" : "Listening",
+              systemImage: p.checkingIn ? "pause.circle" : model.deaf ? "exclamationmark.triangle.fill" : "waveform")
+          .symbolEffect(.variableColor.iterative, isActive: !p.checkingIn && !model.deaf).foregroundStyle(model.deaf && !p.checkingIn ? .orange : Theme.ice)
         Spacer()
         SwiftUI.Text("\(p.minutes) min").foregroundStyle(Theme.secondary)
       }
@@ -72,12 +75,17 @@ struct AssistantSection: View {
       } else {
         MarkdownText(text: p.board.markdown, size: 15)
       }
+      if p.checkingIn { SwiftUI.Text(GlassesScreens.paused(p).detail).font(.footnote).foregroundStyle(Theme.secondary) }
       if let problem = p.problem { SwiftUI.Text(problem).font(.caption).foregroundStyle(.orange) }
       HStack {
-        if p.checkingIn { Button("Keep going") { model.keepGoing() }.buttonStyle(.borderedProminent).tint(Theme.ice).foregroundStyle(.black) }
+        if p.checkingIn { Button("Resume") { model.keepGoing() }.buttonStyle(.borderedProminent).tint(Theme.ice).foregroundStyle(.black) }
+        else { Button { model.pauseAssistant() } label: { SwiftUI.Image(systemName: "pause.fill") }.buttonStyle(.bordered).accessibilityLabel("Pause") }
         Button("Wrap up") { model.wrapUp() }.buttonStyle(.borderedProminent).tint(Theme.ice).foregroundStyle(.black).disabled(p.writing)
         Spacer()
-        Button("Discard", role: .destructive) { model.discardAssistant() }.buttonStyle(.bordered)
+        Button("Discard", role: .destructive) { confirming = true }.buttonStyle(.bordered)
+          .confirmationDialog("Discard this session?", isPresented: $confirming, titleVisibility: .visible) {
+            Button("Discard", role: .destructive) { model.discardAssistant() }
+          } message: { SwiftUI.Text("The notes so far will be deleted.") }
       }
     }
     .padding(16)
@@ -86,9 +94,48 @@ struct AssistantSection: View {
   }
 }
 
+struct NoteRow: View {
+  var note: SavedNote
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      SwiftUI.Text(note.title).font(.subheadline.weight(.semibold))
+      SwiftUI.Text(note.date.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(Theme.secondary)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+/// Every note, to look through and tidy up.
+struct NotesView: View {
+  @Environment(AppModel.self) private var model
+  @State private var search = ""
+  @State private var deleting: SavedNote?
+
+  private var found: [SavedNote] {
+    search.isEmpty ? model.library.notes : model.library.notes.filter { ($0.title + " " + $0.text).localizedCaseInsensitiveContains(search) }
+  }
+
+  var body: some View {
+    List {
+      ForEach(found) { note in
+        NavigationLink { NoteView(note: note) } label: { NoteRow(note: note) }
+          .swipeActions { Button("Delete") { deleting = note }.tint(Color.red) }
+      }
+    }
+    .overlay { if found.isEmpty { ContentUnavailableView.search(text: search) } }
+    .searchable(text: $search)
+    .scrollContentBackground(.hidden).background(Theme.background)
+    .navigationTitle("Notes").navigationBarTitleDisplayMode(.inline)
+    .confirmationDialog("Delete this note?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+      Button("Delete Note", role: .destructive) { if let d = deleting { model.deleteNote(d.id) }; deleting = nil }
+    }
+  }
+}
+
 struct NoteView: View {
   @Environment(AppModel.self) private var model
   @Environment(\.dismiss) private var dismiss
+  @State private var confirming = false
   var note: SavedNote
 
   var body: some View {
@@ -112,8 +159,11 @@ struct NoteView: View {
     .toolbar {
       ToolbarItemGroup(placement: .topBarTrailing) {
         ShareLink(item: note.text)
-        Button(role: .destructive) { model.deleteNote(note.id); dismiss() } label: { SwiftUI.Image(systemName: "trash") }
+        Button(role: .destructive) { confirming = true } label: { SwiftUI.Image(systemName: "trash") }
           .accessibilityLabel("Delete note")
+          .confirmationDialog("Delete this note?", isPresented: $confirming, titleVisibility: .visible) {
+            Button("Delete Note", role: .destructive) { model.deleteNote(note.id); dismiss() }
+          }
       }
     }
   }
@@ -136,34 +186,32 @@ struct MemoryView: View {
   private var graph: MemoryGraph { model.library.memory }
 
   var body: some View {
+    if graph.nodes.isEmpty {
+      ContentUnavailableView("Nothing remembered yet", systemImage: "point.3.connected.trianglepath.dotted",
+                             description: SwiftUI.Text("Say “Claude, remember that…”, or wrap up an Assistant session."))
+        .background(Theme.background)
+        .navigationTitle("Memory").navigationBarTitleDisplayMode(.inline)
+    } else { list }
+  }
+
+  private var list: some View {
     List {
       Section {
         MemoryMap(graph: graph, picked: $picked).frame(height: 300).listRowInsets(EdgeInsets()).listRowBackground(Color.black.opacity(0.3))
       } footer: {
         SwiftUI.Text("Kept only on this iPhone. What relates to a question goes to Claude along with it. Say “Claude, remember that…” or “Claude, forget…” any time.")
       }
-      if let node = graph.nodes.first(where: { $0.id == picked }) {
-        Section(node.name) {
-          SwiftUI.Text(node.note)
-          if let o = node.owner { LabeledContent("Who", value: o == "me" ? "You" : o) }
-          if let d = node.due { LabeledContent("When", value: d) }
-          if node.kind == .todo { Button(node.done == nil ? "Mark done" : "Open it again") { model.setDone(node.id, node.done == nil) } }
-          ForEach(graph.linked(to: node.id), id: \.node.id) { l in
-            LabeledContent(l.label, value: l.node.name)
-          }
-          Button("Forget \(node.name)", role: .destructive) { model.forget(node.id); picked = nil }
-        }
-      }
       ForEach(MemoryNode.Kind.allCases, id: \.self) { kind in
         let nodes = graph.nodes.filter { $0.kind == kind }
         if !nodes.isEmpty {
           Section(MemoryMap.title(kind)) {
             ForEach(nodes) { n in
-              VStack(alignment: .leading, spacing: 2) {
+              Button { picked = n.id } label: { VStack(alignment: .leading, spacing: 2) {
                 SwiftUI.Text(n.name).font(.subheadline.weight(.semibold)).strikethrough(n.done != nil)
                 SwiftUI.Text([n.note, n.due.map { "Due \($0)" }].compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.secondary)
               }
-              .contentShape(Rectangle()).onTapGesture { picked = n.id }
+              .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }
+              .buttonStyle(.plain)
               .swipeActions { Button("Forget", role: .destructive) { model.forget(n.id) } }
               .swipeActions(edge: .leading) { if n.kind == .todo { Button(n.done == nil ? "Done" : "Reopen") { model.setDone(n.id, n.done == nil) }.tint(Theme.green) } }
             }
@@ -176,6 +224,28 @@ struct MemoryView: View {
     .navigationTitle("Memory").navigationBarTitleDisplayMode(.inline)
     .confirmationDialog("Delete every note and memory from this iPhone?", isPresented: $confirming, titleVisibility: .visible) {
       Button("Delete all", role: .destructive) { model.forgetEverything() }
+    }
+    .sheet(isPresented: Binding(get: { picked != nil }, set: { if !$0 { picked = nil } })) { detail.presentationDetents([.medium, .large]) }
+  }
+
+  @ViewBuilder private var detail: some View {
+    if let node = graph.nodes.first(where: { $0.id == picked }) {
+      NavigationStack {
+        Form {
+          Section {
+            SwiftUI.Text(node.note.isEmpty ? node.name : node.note)
+            if let o = node.owner { LabeledContent("Who", value: o == "me" ? "You" : o) }
+            if let d = node.due { LabeledContent("When", value: d) }
+            if node.kind == .todo { Button(node.done == nil ? "Mark done" : "Open it again") { model.setDone(node.id, node.done == nil) } }
+          }
+          let ties = graph.linked(to: node.id)
+          if !ties.isEmpty { Section("Connected to") { ForEach(ties, id: \.node.id) { l in LabeledContent(l.label, value: l.node.name) } } }
+          Section { Button("Forget this", role: .destructive) { picked = nil; model.forget(node.id) } }
+        }
+        .scrollContentBackground(.hidden).background(Theme.background)
+        .navigationTitle(node.name).navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { picked = nil } } }
+      }
     }
   }
 }

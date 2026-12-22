@@ -36,18 +36,19 @@ struct PhaseGlow: ViewModifier {
   var flash: Int
   var tint: Color
   @State private var flashLevel = 0.0
+  @State private var turning = Turning()
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   func body(content: Content) -> some View {
     content.overlay {
-      TimelineView(.animation(paused: reduceMotion)) { ctx in
+      TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { ctx in
         let t = ctx.date.timeIntervalSinceReferenceDate
-        let breath = style.breathe ? 0.55 + 0.45 * sin(t * 2.4) : 1
+        let breath = style.breathe && !reduceMotion ? 0.55 + 0.45 * sin(t * 2.4) : 1
         let level = min(1, style.intensity * breath + flashLevel)
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let ring = AngularGradient(
           colors: [tint, tint.opacity(0.05), Theme.accent, tint.opacity(0.05), tint],
-          center: .center, angle: .degrees((t * style.speed).truncatingRemainder(dividingBy: 360)))
+          center: .center, angle: .degrees(turning.to(ctx.date, rate: style.speed).truncatingRemainder(dividingBy: 360)))
         ZStack {
           shape.strokeBorder(ring, lineWidth: 6).blur(radius: 18).opacity(level * 0.9)
           shape.strokeBorder(ring, lineWidth: 1.5).opacity(0.35 + level * 0.65)
@@ -128,12 +129,22 @@ struct StreamingText: View {
   var size: CGFloat = 16
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+  /// Bold that isn't finished yet is closed, so no stars flash by.
+  private var closed: String { text.components(separatedBy: "**").count % 2 == 0 ? text + "**" : text }
+
   var body: some View {
-    TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
-      let blink = writing && (reduceMotion || Int(ctx.date.timeIntervalSinceReferenceDate * 2) % 2 == 0)
-      MarkdownText(text: text + (blink ? " ▍" : ""), size: size)
+    if writing {
+      TimelineView(.periodic(from: .now, by: 0.5)) { ctx in
+        let on = reduceMotion || Int(ctx.date.timeIntervalSinceReferenceDate * 2) % 2 == 0
+        // A space as wide as the cursor, so the last line doesn't move as it blinks.
+        MarkdownText(text: closed + (on ? " ▍" : " \u{2007}"), size: size)
+      }
+      .animation(.easeOut(duration: 0.2), value: text)
+      // It's read out once it's finished.
+      .accessibilityHidden(true)
+    } else {
+      MarkdownText(text: text, size: size)
     }
-    .animation(.easeOut(duration: 0.2), value: text)
   }
 }
 
@@ -192,11 +203,12 @@ struct AmbientBackdrop: View {
   var energy: Double   // 0…1
   /// The current mode's light.
   var tint: Color = Theme.accent
+  @State private var turning = Turning()
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { ctx in
-      let t = ctx.date.timeIntervalSinceReferenceDate * (0.08 + 0.25 * energy)
+      let t = turning.to(ctx.date, rate: 0.08 + 0.25 * energy)
       GeometryReader { geo in
         let w = geo.size.width, h = geo.size.height
         ZStack {
@@ -225,9 +237,10 @@ struct PulsingDot: View {
   var color: Color
   var pulsing: Bool
   @State private var on = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var body: some View {
     ZStack {
-      if pulsing {
+      if pulsing, !reduceMotion {
         Circle().fill(color.opacity(0.5)).frame(width: 7, height: 7)
           .scaleEffect(on ? 2.4 : 1).opacity(on ? 0 : 0.8)
           .animation(.easeOut(duration: 1.6).repeatForever(autoreverses: false), value: on)

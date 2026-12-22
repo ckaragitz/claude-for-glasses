@@ -23,7 +23,37 @@ enum Theme {
     }
   }
 
-  static func title(_ size: CGFloat = 28) -> Font { .system(size: size, weight: .semibold, design: .serif) }
+  /// Grows with the iPhone's text size.
+  static func title(_ size: CGFloat = 28) -> Font {
+    .system(size: UIFontMetrics(forTextStyle: .title2).scaledValue(for: size), weight: .semibold, design: .serif)
+  }
+}
+
+/// How far something has turned. It adds up as time passes, so a change of speed never makes it jump.
+@MainActor
+final class Turning {
+  private var last: Date?
+  private var value = 0.0
+  func to(_ now: Date, rate: Double) -> Double {
+    if let last { value += min(max(now.timeIntervalSince(last), 0), 0.1) * rate }
+    last = now
+    return value
+  }
+}
+
+extension View {
+  /// Room for a fingertip around a small icon.
+  func hitTarget() -> some View { frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
+
+  /// The return key sends. A field that grows with its text would add a line instead.
+  func sends(_ text: Binding<String>, _ send: @escaping () -> Void) -> some View {
+    onChange(of: text.wrappedValue) { old, new in
+      // One new line and nothing else is the return key. Pasting several lines still works.
+      guard new.count == old.count + 1, new.filter(\.isNewline).count == old.filter(\.isNewline).count + 1 else { return }
+      text.wrappedValue = old
+      if !old.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { send() }
+    }
+  }
 }
 
 /// Clawd, the pixel crab. His poses are stepped at a low frame rate on purpose, like a sprite.
@@ -49,7 +79,7 @@ struct ClawdView: View {
           if mood == .sleepy { Zzz(t: ctx.date.timeIntervalSinceReferenceDate, size: size) }
         }
     }
-    .accessibilityLabel("Clawd")
+    .accessibilityHidden(true)
   }
 
   struct Pose {
@@ -101,6 +131,7 @@ struct Zzz: View {
 struct StarburstView: View {
   var active = false
   var size: CGFloat = 22
+  @State private var turning = Turning()
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
@@ -110,7 +141,7 @@ struct StarburstView: View {
         .resizable()
         .aspectRatio(contentMode: .fit)
         .frame(width: size, height: size)
-        .rotationEffect(.degrees(active ? (t * 75).truncatingRemainder(dividingBy: 360) : 0))
+        .rotationEffect(.degrees(turning.to(ctx.date, rate: active ? 75 : 0).truncatingRemainder(dividingBy: 360)))
         .scaleEffect(active ? 1 + 0.07 * sin(t * 3.2) : 0.94)
         .shadow(color: Theme.accent.opacity(active ? 0.75 : 0), radius: active ? size * 0.35 : 0)
     }
@@ -132,7 +163,7 @@ struct ModeMark: View {
     case .chat: StarburstView(active: active, size: size)
     case .agents: ClawdView(mood: mood ?? (active ? .working : .idle), size: size)
     case .code: frames("mark-code", count: 2, every: 0.53)
-    case .assistant: frames("mark-assistant", count: active ? 8 : 1, every: active ? 0.12 : 60)
+    case .assistant: frames("mark-assistant", count: active ? 8 : 1, every: active ? 0.25 : 60)
     }
   }
 
@@ -159,9 +190,11 @@ struct CodeText: View {
   var code: String
   var lang: String?
   var size: CGFloat = 14
+  @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
   var body: some View {
-    SwiftUI.Text(colored).font(.system(size: size, design: .monospaced)).textSelection(.enabled)
+    // Every sign is read aloud: in a command, they're the part that matters.
+    SwiftUI.Text(colored).speechAlwaysIncludesPunctuation().font(.system(size: size * scale, design: .monospaced)).textSelection(.enabled)
       .frame(maxWidth: .infinity, alignment: .leading)
   }
 
@@ -185,6 +218,7 @@ struct CodeText: View {
 struct MarkdownText: View {
   var text: String
   var size: CGFloat = 17
+  @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
@@ -199,7 +233,7 @@ struct MarkdownText: View {
           }
         case .numbered(let n, let b):
           HStack(alignment: .firstTextBaseline, spacing: 8) {
-            SwiftUI.Text("\(n).").font(.system(size: size, weight: .semibold)).foregroundStyle(Theme.accent).monospacedDigit()
+            SwiftUI.Text("\(n).").font(.system(size: size * scale, weight: .semibold)).foregroundStyle(Theme.accent).monospacedDigit()
             inline(b)
           }
         case .heading(let h):
@@ -226,9 +260,9 @@ struct MarkdownText: View {
       attributed[run.range].foregroundColor = Theme.accent
     }
     for run in attributed.runs where run.inlinePresentationIntent?.contains(.code) == true {
-      attributed[run.range].font = .system(size: size - 1, design: .monospaced)
+      attributed[run.range].font = .system(size: (size - 1) * scale, design: .monospaced)
     }
-    return SwiftUI.Text(attributed).font(.system(size: size)).fixedSize(horizontal: false, vertical: true)
+    return SwiftUI.Text(attributed).font(.system(size: size * scale)).fixedSize(horizontal: false, vertical: true)
   }
 }
 

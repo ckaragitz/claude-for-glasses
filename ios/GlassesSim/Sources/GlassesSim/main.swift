@@ -33,6 +33,7 @@ var frames: [String: String] = [:]
   for (shot, seconds) in cuts {
     for _ in 0..<max(1, Int((seconds * 4).rounded())) {
       var s = shot
+      if !moves(s) { tick = 0 }
       s.tick = tick
       tick += 1
       let html = GlassesScreens.view(s, noop).html
@@ -44,6 +45,17 @@ var frames: [String: String] = [:]
   try! list.write(toFile: "\(out)/frames/\(name).txt", atomically: true, encoding: .utf8)
 }
 @MainActor func show(_ names: String..., for seconds: Double = 2.2) -> [(GlassesSnapshot, Double)] { names.map { (shots[$0]!, seconds) } }
+/// The screens the app itself keeps moving. On any other, the marks stand still.
+func moves(_ s: GlassesSnapshot) -> Bool {
+  switch s.screen {
+  case .listening: true
+  case .chat: s.chat.isBusy
+  case .assistant: s.assistant?.thinking ?? false
+  case .wrapUp: s.assistant?.writing ?? false
+  case .run(let id): s.run(id)?.feed.isBusy ?? false
+  default: false
+  }
+}
 /// Someone talking: the words arrive one at a time.
 @MainActor func saying(_ words: String, _ s: GlassesSnapshot) -> [(GlassesSnapshot, Double)] {
   var quiet = s; quiet.partialTranscript = ""
@@ -170,6 +182,32 @@ var still = AssistantPanel(); still.checkingIn = true; still.minutes = 61
 write("36-still-going", "Assistant never runs on unnoticed", snap(.assistant, assistant: still))
 var bigger = told("What's the weather this afternoon?", "**71° and clear until 7.** No coat needed. It gets windy after dark.")
 bigger.largeText = true
+// The app's own logic, on a made-up day.
+func at(_ h: Int, _ m: Int = 0) -> Date { Calendar.current.date(bySettingHour: h, minute: m, second: 0, of: Date())! }
+let review = CalendarItem(title: "Launch review", start: at(14), end: at(15), people: ["Priya Shah"])
+let day = [review, CalendarItem(title: "Dentist", start: at(16, 30), end: at(17))]
+var graph = MemoryGraph()
+graph.merge(MemoryDelta(entries: [.init(kind: .person, name: "Priya Shah", note: "Runs the launch"),
+                                  .init(kind: .todo, name: "Send the pricing sheet", note: "Promised on Monday", owner: "me", due: "today"),
+                                  .init(kind: .todo, name: "Book the venue", note: "For October 14", owner: "Priya Shah")],
+                        ties: [.init(from: "Send the pricing sheet", to: "Priya Shah", label: "for"), .init(from: "Book the venue", to: "Priya Shah", label: "owns")]))
+var morning = snap(.home); morning.greeting = "Good morning, Alex"
+morning.greetingLine = DayPlan.morning(day, todos: graph.nodes.filter { $0.kind == .todo }, reminders: [], at: at(8))
+write("40-morning", "The first time you put them on", morning)
+var before = snap(.headsUp); before.headsUp = DayPlan.headsUp([CalendarItem(title: review.title, start: Date().addingTimeInterval(8 * 60 + 5), end: Date().addingTimeInterval(4000), people: review.people)], memory: graph)
+write("41-heads-up", "Ten minutes before you meet", before)
+var promised = live; promised.board = DemoAssistant.boards[1]; promised.board.title = "Launch planning"; promised.minutes = 24
+promised.result = "**Ship October 14.** Sam gets two more weeks of testing.\n\n- **You:** send Priya the pricing sheet by Friday"
+promised.handoffs = [.slides, .document]
+var offered = snap(.wrapUp, assistant: promised); offered.offer = Offer(text: "Remind you Friday at 9 to send Priya the pricing sheet?", yes: "Remind me")
+write("42-offer", "You promised something. It noticed", offered)
+var onCall = AssistantPanel(); onCall.checkingIn = true; onCall.pause = .call; onCall.minutes = 18
+write("43-on-a-call", "Your phone rings, it stops listening", snap(.assistant, assistant: onCall))
+var sure = AssistantPanel(board: DemoAssistant.boards[1]); sure.confirmingWrap = true; sure.minutes = 24
+write("44-wrap-sure", "One tap is never the end of a meeting", snap(.assistant, assistant: sure))
+write("45-quiet", "“Claude, go quiet”", snap(.quiet))
+var failed = AssistantPanel(board: DemoAssistant.boards[1]); failed.problem = "Claude is busy right now."
+write("46-wrap-failed", "Nothing said is lost", snap(.wrapUp, assistant: failed))
 write("37-large", "Bigger text", bigger)
 var down = Feed(); down.apply(.error("Claude is busy right now. Try again in a moment.", retryable: true))
 var retry = snap(.chat, prompt: "What's the weather?", chat: down); retry.canRetry = true
@@ -209,8 +247,8 @@ movie("look", saying("what plant is this", snap(.listening, intent: .look, photo
 movie("agents", show("11-agents-empty", "12-agent-working", "13-approval", "14-agent-done", "16-home-agents"))
 movie("code", show("17-home-code", "18-code-pickup") + saying("can you look into this middleware for auth", snap(.listening, intent: .codePickup(sessionId: "k1"), code: panel))
   + show("20-code-working", "21b-code-edit", "24-question", "22-code-done"))
-movie("assistant", show("25-assistant", "26-assistant-nudge", "27-assistant-wrap", "27b-work-or-personal", "28-deck-working", "29-deck-done", for: 2.5))
-movie("everyday", saying("brief me", snap(.listening)) + show("34-brief", "35-promises", "33-remind-set", "32-reminder", "31-help", for: 2.5))
+movie("assistant", show("25-assistant", "26-assistant-nudge", "42-offer", "27-assistant-wrap", "27b-work-or-personal", "28-deck-working", "29-deck-done", for: 2.5))
+movie("everyday", show("40-morning", for: 2.5) + saying("brief me", snap(.listening)) + show("34-brief", "41-heads-up", "35-promises", "33-remind-set", "32-reminder", for: 2.5))
 movie("away", show("23-alert", "23b-alert-long", "23c-alert-end", "18c-code-offline", "18b-code-switch", for: 2.5))
 try! scenes.map { "\($0.0)\t\($0.1)" }.joined(separator: "\n").write(toFile: "\(out)/scenes.tsv", atomically: true, encoding: .utf8)
 print("wrote \(scenes.count) scenes")

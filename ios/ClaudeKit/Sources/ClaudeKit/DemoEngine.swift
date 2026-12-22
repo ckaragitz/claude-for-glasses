@@ -57,6 +57,11 @@ public struct DemoChat: ChatAnswering {
       answer: "Happy to help. I'm in **demo mode** right now, so this is a sample answer. Add your Claude API key on the phone and you'll get live answers right here.")
   }
 
+  public func describe(_ photo: Data, about: String) async throws -> (text: String, cost: Double) {
+    try await Task.sleep(nanoseconds: UInt64(900_000_000 * speed))
+    return ("The car is on level 3 of the garage, space B12, by the blue stairwell.", 0)
+  }
+
   public func ask(_ text: String, photo: Data?, context: String?) -> AsyncStream<HudEvent> {
     let speed = self.speed
     return AsyncStream { c in

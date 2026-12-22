@@ -7,14 +7,30 @@ public struct Spend: Codable, Sendable, Equatable {
   public private(set) var days: [String: Double] = [:]
   public init() {}
 
-  /// Dollars per million tokens for the default model, and a dollar cent for each web search.
-  static let input = 4.0, output = 20.0, cacheRead = 0.2, cacheWrite = 5.0, search = 0.01
+  /// Dollars per million tokens: input, output, cache read. The first name that fits wins.
+  /// From platform.claude.com/docs/en/about-claude/pricing. A cent for each web search.
+  static let prices: [(name: String, input: Double, output: Double, read: Double)] = [
+    ("claude-haiku-5-5", 0.1, 0.5, 0.01), ("claude-sonnet-5-", 2, 10, 0.1), ("claude-sonnet-5", 2, 10, 0.2),
+    ("claude-opus-5-", 4, 20, 0.2), ("claude-opus-", 5, 25, 0.5),
+    ("claude-sonnet-", 3, 15, 0.3), ("claude-haiku-", 1, 5, 0.1), ("claude-fable-5-2", 8, 40, 0.2), ("claude-fable-", 10, 50, 1),
+  ]
+  static let search = 0.01
 
-  static func cost(of usage: JSON?) -> Double {
+  static func cost(of usage: JSON?, model: String? = nil) -> Double {
     guard let u = usage else { return 0 }
-    func n(_ k: String) -> Double { u[k]?.double ?? 0 }
-    return (n("input_tokens") * input + n("output_tokens") * output + n("cache_read_input_tokens") * cacheRead
-      + n("cache_creation_input_tokens") * cacheWrite) / 1_000_000 + (u["server_tool_use"]?["web_search_requests"]?.double ?? 0) * search
+    // When Claude hands a question to another model, both tries are listed here and the totals leave the first out.
+    let tries = u["iterations"]?.array ?? []
+    let handedOver = tries.contains { $0["type"]?.string == "fallback_message" }
+    let tokens = handedOver ? tries.reduce(0) { $0 + Self.tokens($1, $1["model"]?.string ?? model) } : Self.tokens(u, model)
+    return tokens + (u["server_tool_use"]?["web_search_requests"]?.double ?? 0) * search
+  }
+
+  private static func tokens(_ u: JSON, _ model: String?) -> Double {
+    func n(_ j: JSON?, _ k: String) -> Double { j?[k]?.double ?? 0 }
+    let p = prices.first { model?.hasPrefix($0.name) == true } ?? ("", 4, 20, 0.2)
+    let hour = n(u["cache_creation"], "ephemeral_1h_input_tokens"), written = n(u, "cache_creation_input_tokens")
+    return (n(u, "input_tokens") * p.input + n(u, "output_tokens") * p.output + n(u, "cache_read_input_tokens") * p.read
+      + max(0, written - hour) * p.input * 1.25 + hour * p.input * 2) / 1_000_000
   }
 
   static func key(_ d: Date, _ cal: Calendar) -> String {

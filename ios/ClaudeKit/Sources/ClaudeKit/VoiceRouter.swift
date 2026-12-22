@@ -19,9 +19,24 @@ public enum VoiceCommand: Sendable, Equatable {
   case lookIsOff
   /// Assistant asked if it's still needed.
   case keepGoing
-  /// Rings on the phone. `at` is nil when they didn't say when.
-  case remind(String, at: Date?)
+  /// Rings on the phone. Its `at` is nil when they didn't say when.
+  case remind(Reminder.Parsed)
   case cancelReminder
+  /// The one that's going off: put away, or again in ten minutes.
+  case reminderDone, reminderAgain
+  /// Yes or no to something the app offered.
+  case offer(Bool)
+  /// Hears nothing and shows nothing until the action button.
+  case quiet
+  /// Keeps the answer on the display in their notes.
+  case saveAnswer
+  case newChat
+  /// What happened while the glasses were off.
+  case missed
+  /// Look at this, and remember it in a sentence. `hint` is what they called it, or empty.
+  case rememberSeen(String)
+  /// Where they are for now. Nil when they're home again.
+  case away(String?)
   case remember(String)
   case todo(String)
   /// Forgets what they name, or the last thing remembered when it's empty.
@@ -69,6 +84,10 @@ public struct VoiceContext: Sendable {
   public var approvalUnread = false
   /// A different request took its place while they were talking.
   public var approvalChanged = false
+  /// A reminder is going off, the app is offering something, or an answer is up.
+  public var reminderUp = false
+  public var offerUp = false
+  public var answerUp = false
   public var runUp = false
   /// The run on the display is finished, so a new question may have nothing to do with it.
   public var runDone = false
@@ -127,9 +146,17 @@ public enum VoiceRouter {
       }
     }
 
+    if ctx.reminderUp {
+      if ["done", "got it", "ok", "okay", "stop", "dismiss", "thanks", "thank you", "i did it", "did it", "yes", "alright"].contains(t) { return .reminderDone }
+      if t.range(of: #"^(snooze|later|not now|not yet|remind me (again|later)|(ten|10) more minutes|in (ten|10) minutes)( for)?( ten minutes| 10 minutes)?$"#, options: .regularExpression) != nil { return .reminderAgain }
+    }
+    if ctx.offerUp {
+      if ["yes", "yeah", "yep", "sure", "ok", "okay", "remind me", "do it", "yes please", "please do", "take notes", "go ahead"].contains(t) { return .offer(true) }
+      if ["no", "nope", "no thanks", "no thank you", "not now", "skip", "skip it", "don't"].contains(t) { return .offer(false) }
+    }
     if ctx.checkingIn, ["yes", "yeah", "yep", "keep going", "yes keep going", "still going", "carry on", "keep listening", "i'm still here", "still here", "yes i am", "yes please", "sure", "continue", "go on"].contains(t) { return .keepGoing }
     if ctx.checkingIn, ["no", "nope", "no thanks", "no thank you", "no we're done", "no i'm done"].contains(t) { return .wrapUp(nil) }
-    if let options = ctx.options, let exact = options.first(where: { normalize($0) == t }) { return .answer(exact) }
+    if let options = ctx.options, let exact = options.first(where: { normalize($0) == t }) { return ctx.assistantOn ? .confirmByTap : .answer(exact) }
     if ["help", "what can i say", "what can i ask", "what can you do", "what can i ask you", "what do i say", "how does this work"].contains(t), !(ctx.assistantOn && t == "what do i say") { return .help }
     if ["show that again", "show me that again", "say that again", "repeat that", "what did you say", "what was that", "last answer", "show the last answer",
         "show me the last answer", "what was the answer", "bring that back"].contains(t) { return .showLast }
@@ -137,7 +164,21 @@ public enum VoiceRouter {
       return .textSize(bigger: !t[m].contains("smaller"))
     }
 
-    if ["stop", "stop it", "cancel", "never mind", "nevermind", "forget it", "forget about it", "never mind that", "stop talking", "stop that", "stop working", "stop doing that", "no stop", "never mind stop", "cancel that", "hold on", "pause", "that's enough", "be quiet", "quiet"].contains(t) { return .stop }
+    if ["stop", "stop it", "cancel", "never mind", "nevermind", "forget it", "forget about it", "never mind that", "stop talking", "stop that", "stop working", "stop doing that", "no stop", "never mind stop", "cancel that", "hold on", "pause", "that's enough"].contains(t) {
+      return t == "pause" && (!ctx.runUp || ctx.runDone) ? .quiet : .stop
+    }
+    // Keeping it to themselves. In a meeting this pauses the notes instead of ending them.
+    if ["be quiet", "go quiet", "quiet", "hide", "hide everything", "clear the screen", "mute", "pause listening", "stop recording", "stop recording this", "don't record this",
+        "go off the record", "off the record", "this is off the record", "privacy", "privacy please", "some privacy please"].contains(t)
+        || !ctx.assistantOn && ["stop listening", "don't listen"].contains(t) { return .quiet }
+    if ["thanks", "thank you", "thanks a lot", "thank you very much", "that's all", "that's it", "got it", "ok", "okay", "great", "perfect", "cool", "nice", "never mind thanks", "all good", "i'm good", "good job"].contains(t),
+       ctx.options == nil { return .home }
+    if ["save that", "save this", "save it", "save this answer", "save that answer", "save the answer", "keep that", "keep this", "send that to my phone", "put that in my notes", "add that to my notes"].contains(t)
+        || ctx.answerUp && ["remember that", "remember this"].contains(t) && !(ctx.lookOn && t == "remember this") { return .saveAnswer }
+    if ["start over", "new conversation", "new chat", "start a new conversation", "start a new chat", "new topic", "clear the chat"].contains(t) { return .newChat }
+    if !ctx.assistantOn, ["what did i miss", "what'd i miss", "did i miss anything", "what have i missed", "anything new", "catch me up"].contains(t) { return .missed }
+    if ["i'm home", "i'm back home", "i'm home again", "i'm back"].contains(t), !ctx.runUp { return .away(nil) }
+    if let place = visiting(text) { return .away(place) }
     if ["home", "go home", "go back home", "close"].contains(t) { return .home }
     if ["next", "more", "next page", "keep going"].contains(t) { return .next }
     if ["back", "previous", "go back", "previous page"].contains(t) { return .back }
@@ -146,13 +187,13 @@ public enum VoiceRouter {
 
     // Reminders and timers
     if t.range(of: #"^(cancel|stop|turn off|clear) (the |my |that |this )?(\S+ ){0,3}(timer|reminder|alarm)$"#, options: .regularExpression) != nil { return .cancelReminder }
-    if let r = Reminder.parse(text, now: now) { return .remind(r.text, at: r.at) }
+    if let r = Reminder.parse(text, now: now) { return .remind(r) }
 
-    if let options = ctx.options { return isNewQuestion(t) ? .ask(text) : .answer(match(text, options)) }
+    if let options = ctx.options { return isNewQuestion(t) ? .ask(text) : ctx.assistantOn ? .confirmByTap : .answer(match(text, options)) }
 
     // Assistant
     if ctx.assistantOn {
-      if let r = after(t, ["wrap up", "wrap it up", "wrap this up", "we're done", "we're done here", "that's a wrap", "stop listening", "stop taking notes", "stop recording", "end assistant"]),
+      if let r = after(t, ["wrap up", "wrap it up", "wrap this up", "we're done", "we're done here", "that's a wrap", "stop listening", "stop taking notes", "end assistant", "end the meeting", "end meeting", "the meeting's over", "meeting's over"]),
          r.isEmpty || r.range(of: #"^(and|then|as|into|now|here|for me)\b"#, options: .regularExpression) != nil {
         return .wrapUp(handoff(in: r))
       }
@@ -174,9 +215,14 @@ public enum VoiceRouter {
       }
     }
 
+    // "Remember this wine", "remember where I parked": one photo, kept as a sentence.
+    if !ctx.assistantOn, let r = after(t, ["remember"]), r.range(of: #"^(this(?! (is|was|will|one time))|where i('m)? ?parked|where i left (this|it|the car)|my (parking )?spot)( \w+){0,3}$"#, options: .regularExpression) != nil {
+      return ctx.lookOn ? .rememberSeen(strip(r, ["this "]) == "this" ? "" : original(strip(r, ["this "]), in: text)) : .lookIsOff
+    }
+
     // Memory and the to-do list
     if let r = after(t, ["remember to"]), !r.isEmpty {
-      if let timed = Reminder.parse("remind me to " + original(r, in: text), now: now), timed.at != nil { return .remind(timed.text, at: timed.at) }
+      if let timed = Reminder.parse("remind me to " + original(r, in: text), now: now), timed.at != nil { return .remind(timed) }
       return .todo(original(r, in: text))
     }
     let asks = text.contains("?") || t.range(of: #" (what|who|when|where|which|how) (was|is|did|directed|should|do|can)\b| can you | tell me "#, options: .regularExpression) != nil
@@ -231,9 +277,12 @@ public enum VoiceRouter {
     // Look. "What's this week's weather" isn't about what's in front of them.
     let bare = ["look", "look at this", "look at that", "take a look", "see this"].contains(t)
     let time = "(week|weekend|month|year|morning|afternoon|evening|season|quarter|time)"
+    // Asked about the answer they're reading, "that" is the answer, and "this" needs a thing after it.
+    let that = ctx.answerUp ? "(this|these)(?= \\w)" : "(this|that|these|those)", this = ctx.answerUp ? "(this|these)(?= \\w)" : "(this|these)"
     if ctx.lookOn {
       if bare { return .look(nil) }
-      if t.range(of: "^(what|who|which|where)('s| is| are| was)? (this|that|these|those|i looking|am i looking)\\b(?! (\(time)|(thing |stuff )?(i hear|called)|\\w+ (\\w+ mentioned|from|with|who|that)))|^what (does|do) (this|these)( \\w+){0,2} (say|mean|do)\\b|^(what kind of|what type of|how much|how old|is|are)( \\w+){0,3} (this|these)\\b(?! (\(time)|true|right|correct|idea|a good idea|because))", options: .regularExpression) != nil
+      if t.range(of: "^(how do i|can i|should i|how does|how should i)( \\w+){0,4} \(this)\\b(?! (\(time)|again|way|one time))|^how (big|heavy|far|tall) (is|are) (this|that)\\b|^translate (this|that) \\w+", options: .regularExpression) != nil { return .look(text) }
+      if t.range(of: "^(what|who|which|where)('s| is| are| was)? (\(that)|i looking|am i looking)\\b(?! (\(time)|(thing |stuff )?(i hear|called)|\\w+ (\\w+ mentioned|from|with|who|that)))|^what (does|do) (this|these)( \\w+){0,2} (say|mean|do)\\b|^(what kind of|what type of|how much|how old|is|are)( \\w+){0,3} (this|these)\\b(?! (\(time)|true|right|correct|idea|a good idea|because))", options: .regularExpression) != nil
           || t.hasPrefix("read this") || t.hasPrefix("translate this") {
         return .look(text)
       }
@@ -268,6 +317,16 @@ public enum VoiceRouter {
     t.range(of: #"^(what|who|when|where|how|which|whose|is|are|will|does|do|did|should|tell me|explain|define|convert)('s|'re)?\b"#, options: .regularExpression) != nil
       && t.range(of: #"\b(it|its|that|this|them|those|these|they|you|your|again|instead|else|the (report|pr|pull request|branch|files?|changes?|code|results?|list|table|draft|summary|tests?|agent|deck|slides?|document))\b"#,
                  options: .regularExpression) == nil
+  }
+
+  /// "I'm in Rome this week". Only when speech recognition heard a name, so "I'm in a meeting" is nothing.
+  static func visiting(_ said: String) -> String? {
+    let s = said.replacingOccurrences(of: "’", with: "'").trimmingCharacters(in: CharacterSet(charactersIn: " .!"))
+    guard let m = s.wholeMatch(of: /I'm (?:in|visiting|staying in|traveling in) ((?:[A-Z][\p{L}'.-]+)(?:,? [A-Z][\p{L}'.-]+){0,3})(?: (?:this|until|till|for|right now|now|today|tonight|through|with)\b.*)?/) else { return nil }
+    let not: Set<String> = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
+                            "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "Zoom", "Teams", "Code", "Claude", "Assistant", "Slack", "I"]
+    let place = String(m.1)
+    return not.contains(place.split(separator: " ").first.map(String.init) ?? place) ? nil : place
   }
 
   // MARK: Pieces

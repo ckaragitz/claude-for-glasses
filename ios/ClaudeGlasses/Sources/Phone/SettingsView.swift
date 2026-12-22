@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsView: View {
   @Environment(AppModel.self) private var model
   @Environment(\.dismiss) private var dismiss
+  @State private var voiceRefused = false
 
   var body: some View {
     @Bindable var model = model
@@ -24,11 +25,11 @@ struct SettingsView: View {
           NavigationLink { AgentsSetupView() } label: {
             setupRow(.agents, "My agents", model.settings.agents.isEmpty ? "Connect the ones you've built" : model.settings.agents.map(\.name).joined(separator: ", "))
           }
-          NavigationLink { CodeSetupView() } label: { setupRow(.code, "Where code runs", codeStatus) }
           NavigationLink { MemoryView() } label: {
             setupRow(.assistant, "Memory", model.library.memory.nodes.isEmpty ? "Nothing yet" : "\(model.library.memory.nodes.count) things, on this iPhone")
           }
           Toggle(isOn: $model.settings.memory) { Label("Remember people and projects", systemImage: "point.3.connected.trianglepath.dotted") }
+          NavigationLink { CodeSetupView() } label: { setupRow(.code, "Code", codeStatus) }
         } header: {
           SwiftUI.Text("My Claude")
         }
@@ -37,8 +38,10 @@ struct SettingsView: View {
           if model.microphoneAllowed {
             Toggle(isOn: $model.settings.handsFree) { Label("“Claude, …” hands-free", systemImage: "waveform") }
           } else {
-            Button { Task { await model.allowMicrophone() } } label: { Label("Turn on voice", systemImage: "waveform") }
+            Button { Task { voiceRefused = await !model.allowMicrophone() } } label: { Label("Turn on voice", systemImage: "waveform") }
+            if voiceRefused { SwiftUI.Text(AskingToggle.microphone).font(.footnote).foregroundStyle(.orange) }
           }
+          Toggle(isOn: $model.settings.headsUps) { Label("Heads-ups", systemImage: "sparkles") }
           if model.notificationsOn == false {
             Button { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } } label: {
               Label("Notifications are off. Turn them on in iOS Settings", systemImage: "bell.slash").foregroundStyle(.orange)
@@ -51,9 +54,9 @@ struct SettingsView: View {
         } header: {
           SwiftUI.Text("Voice and alerts")
         } footer: {
-          SwiftUI.Text(model.settings.handsFree
+          SwiftUI.Text("Heads-ups are a good morning, a word before you meet someone you owe something, and an offer to remind you of what you promised. They're worked out on this iPhone. " + (model.settings.handsFree
             ? "The glasses' microphone stays on while they're connected to this app, which uses more battery. Anything that doesn't start with “Claude” is thrown away on this phone."
-            : "The microphone is off until you press the action button or tap Talk.")
+            : "The microphone is off until you press the action button or tap Talk."))
         }
 
         Section {
@@ -64,21 +67,13 @@ struct SettingsView: View {
           if model.glassesStatus != .connected, model.glassesStatus != .needsRegistration { Button("Try to connect again") { model.glasses.reconnect() } }
           Toggle("Bigger text in answers", isOn: $model.settings.largeText)
           Toggle("Intro and celebration animations", isOn: $model.settings.glassesAnimations)
-          Toggle("Use simulated glasses", isOn: $model.settings.simulatedGlasses)
-          if model.settings.simulatedGlasses {
-            SimulatedGlassesPreview(controller: model.glasses)
-              .frame(height: 320)
-              .listRowInsets(EdgeInsets())
-            Button("Simulate saying “what's the weather”") { model.glasses.simulateSpeech("Claude, what's the weather today") }
-          }
+          NavigationLink("Try it without glasses") { SimulatedGlassesView() }
         } header: {
           SwiftUI.Text("Glasses")
         }
 
         Section {
-          Toggle(isOn: Binding(get: { model.settings.lookEnabled }, set: { on in Task { await model.setLook(on) } })) {
-            Label("Look", systemImage: "eye")
-          }
+          AskingToggle(title: "Look", icon: "eye", isOn: model.settings.lookEnabled, refused: AskingToggle.camera) { await model.setLook($0) }
           Toggle(isOn: $model.settings.chatWebSearch) { Label("Web search in answers", systemImage: "globe") }
           Toggle(isOn: $model.settings.agentWebAccess) { Label("Agents can use the web", systemImage: "network") }
           Toggle(isOn: $model.settings.deleteAgentSessions) { Label("Delete agent history when dismissed", systemImage: "trash") }
@@ -102,12 +97,16 @@ struct SettingsView: View {
             ForEach([200, 500, 1000, 2500], id: \.self) { SwiftUI.Text("$\($0 / 100)").tag($0) }
             SwiftUI.Text("No limit").tag(0)
           } label: { Label("Most one agent job can cost", systemImage: "dollarsign.circle") }
+          Picker(selection: $model.settings.dailyCents) {
+            SwiftUI.Text("No limit").tag(0)
+            ForEach([100, 200, 500, 1000, 2500], id: \.self) { SwiftUI.Text("$\($0 / 100)").tag($0) }
+          } label: { Label("Most a day can cost", systemImage: "calendar.badge.clock") }
           LabeledContent("Today", value: "About \(Spend.dollars(model.library.spend.today()))")
           LabeledContent("This month", value: "About \(Spend.dollars(model.library.spend.month()))")
         } header: {
           SwiftUI.Text("Spending")
         } footer: {
-          SwiftUI.Text("At the limit a job stops and asks if it can spend more. These totals are an estimate for this iPhone. console.anthropic.com has the real bill, and is where to set a monthly limit. Work on your own computer uses your Claude plan and isn't counted.")
+          SwiftUI.Text("At its limit a job stops and asks if it can spend more. At the day's limit, Claude tells you instead of answering. These totals are an estimate for this iPhone. platform.claude.com has the real bill, and is where to set a monthly limit. Work on your own computer uses your Claude plan and isn't counted.")
         }
 
         Section("What leaves this phone") {
@@ -150,7 +149,7 @@ extension SettingsView {
 
   var codeStatus: String {
     let names = model.settings.code.targets.map(\.name)
-    if names.isEmpty { return "Optional. Send coding work to an agent or your own computer" }
+    if names.isEmpty { return "Optional. For building software" }
     return model.codeReady ? "On \(model.codeLabel)" + (names.count > 1 ? " · \(names.count) set up" : "") : "Needs setup"
   }
 
@@ -164,7 +163,7 @@ extension SettingsView {
       SwiftUI.Image(systemName: icon).foregroundStyle(color).frame(width: 28)
       VStack(alignment: .leading, spacing: 2) {
         SwiftUI.Text(title).font(.body.weight(.semibold))
-        SwiftUI.Text(detail).font(.footnote).foregroundStyle(Theme.secondary).lineLimit(1)
+        SwiftUI.Text(detail).font(.footnote).foregroundStyle(Theme.secondary).lineLimit(2)
       }
     }
   }
@@ -174,7 +173,7 @@ extension SettingsView {
       ModeMark(mode: mode, size: 28)
       VStack(alignment: .leading, spacing: 2) {
         SwiftUI.Text(title).font(.body.weight(.semibold))
-        SwiftUI.Text(detail).font(.footnote).foregroundStyle(Theme.secondary).lineLimit(1)
+        SwiftUI.Text(detail).font(.footnote).foregroundStyle(Theme.secondary).lineLimit(2)
       }
     }
   }
@@ -193,6 +192,25 @@ struct PrivacyRow: View {
       }
     }
     .padding(.vertical, 2)
+  }
+}
+
+/// The app without a pair of glasses in hand.
+struct SimulatedGlassesView: View {
+  @Environment(AppModel.self) private var model
+  var body: some View {
+    @Bindable var model = model
+    Form {
+      Section {
+        Toggle("Use simulated glasses", isOn: $model.settings.simulatedGlasses)
+        if model.settings.simulatedGlasses {
+          SimulatedGlassesPreview(controller: model.glasses).frame(height: 320).listRowInsets(EdgeInsets())
+          Button("Say “what's the weather”") { model.glasses.simulateSpeech("Claude, what's the weather today") }
+        }
+      } footer: { SwiftUI.Text("Shows what the glasses would show, right here. Turn it off to use real ones.") }
+    }
+    .scrollContentBackground(.hidden).background(Theme.background)
+    .navigationTitle("Try it without glasses").navigationBarTitleDisplayMode(.inline)
   }
 }
 

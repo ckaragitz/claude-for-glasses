@@ -5,6 +5,43 @@ import SwiftUI
 
 // Settings → My Claude: the key, the Mac and Google Drive, each on its own screen.
 
+/// A switch that needs a permission somewhere else. It says why when it won't stay on.
+struct AskingToggle: View {
+  var title: String
+  var icon: String
+  var isOn: Bool
+  var refused: String
+  /// iOS only asks once, so after a no it has to be changed in its Settings.
+  var inSettings = false
+  var turn: (Bool) async -> Bool
+  @State private var failed = false
+
+  var body: some View {
+    Toggle(isOn: Binding(get: { isOn }, set: { on in Task { failed = await !turn(on) } })) { Label(title, systemImage: icon) }
+    if failed, !isOn {
+      if inSettings {
+        Button { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } } label: { SwiftUI.Text(refused).font(.footnote) }.tint(Color.orange)
+      } else { SwiftUI.Text(refused).font(.footnote).foregroundStyle(.orange) }
+    }
+  }
+
+  static let camera = "Look didn't turn on. With your glasses connected, allow the camera for Claude in the Meta AI app, then try again."
+  static let microphone = "Voice didn't turn on. With your glasses connected, allow the microphone for Claude in the Meta AI app, then try again."
+}
+
+/// Where a key comes from, and an easy way to put it in.
+struct KeyHelp: View {
+  @Binding var key: String
+  var body: some View {
+    HStack {
+      Link("Get a key", destination: URL(string: "https://platform.claude.com/settings/keys")!).font(.subheadline.weight(.semibold))
+      Spacer()
+      PasteButton(payloadType: String.self) { s in Task { @MainActor in key = (s.first ?? "").trimmingCharacters(in: .whitespacesAndNewlines) } }
+        .buttonBorderShape(.capsule).tint(Theme.raised)
+    }
+  }
+}
+
 struct KeySetupView: View {
   @Environment(AppModel.self) private var model
   @State private var draft = ""
@@ -23,6 +60,7 @@ struct KeySetupView: View {
             } message: { SwiftUI.Text("Claude goes back to demo mode. Agents and files in your Anthropic account stay there. To delete those too, use Erase everything in Settings.") }
         } else {
           SecureField("sk-ant-…", text: $draft).textInputAutocapitalization(.never).autocorrectionDisabled()
+          KeyHelp(key: $draft)
           Button(checking ? "Checking…" : "Save key") {
             checking = true
             Task {
@@ -35,7 +73,7 @@ struct KeySetupView: View {
         }
         if let problem { SwiftUI.Text(problem).font(.footnote).foregroundStyle(.orange) }
       } footer: {
-        SwiftUI.Text("Create one at console.anthropic.com. It stays on this phone (never iCloud) and is only sent to api.anthropic.com.")
+        SwiftUI.Text("Create one at platform.claude.com. It stays on this phone (never iCloud) and is only sent to api.anthropic.com.")
       }
     }
     .scrollContentBackground(.hidden).background(Theme.background)
@@ -55,12 +93,14 @@ struct AboutYouView: View {
         TextField("What you do, and anything Claude should know", text: $me.about, axis: .vertical).lineLimit(2...5)
         TextField("City", text: $me.city).textContentType(.addressCity)
       } footer: {
+        if !me.away.isEmpty { Button("You're in \(me.away) for now. Tap when you're home") { me.away = "" }.font(.footnote) }
         SwiftUI.Text("Kept on this iPhone and sent to Claude with your questions. Your city also helps web searches. The app never looks up where you are.")
       }
       Section {
-        Toggle(isOn: Binding(get: { model.settings.calendar }, set: { on in Task { await model.setCalendar(on) } })) { Label("Use my calendar", systemImage: "calendar") }
+        AskingToggle(title: "Use my calendar", icon: "calendar", isOn: model.settings.calendar,
+                     refused: "Calendar access is off. Turn it on in iOS Settings", inSettings: true) { await model.setCalendar($0) }
       } footer: {
-        SwiftUI.Text("Then you can say “Claude, brief me” or “prep me for my next meeting”. The next two days go to Claude only with a question about your schedule. Assistant gets the name of the meeting you're in and who's invited.")
+        SwiftUI.Text("Then you can say “Claude, brief me” or “prep me for my next meeting”. The next week goes to Claude only with a question about your schedule. Assistant gets the name of the meeting you're in and who's invited.")
       }
     }
     .scrollContentBackground(.hidden).background(Theme.background)
@@ -76,6 +116,7 @@ struct EraseView: View {
   @State private var confirming = false
   @State private var working = false
   @State private var left: [String]?
+  @AppStorage("onboarded") private var onboarded = false
 
   var body: some View {
     Form {
@@ -88,8 +129,11 @@ struct EraseView: View {
         Button(role: .destructive) { confirming = true } label: { if working { HStack { ProgressView(); SwiftUI.Text("Erasing…") } } else { SwiftUI.Text("Erase everything") } }
           .disabled(working)
         if let left {
-          if left.isEmpty { Label("All erased", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.green) } else {
-            SwiftUI.Text("This iPhone is clear, but these are still in your Anthropic account: \(left.joined(separator: ", ")). \(model.hasKey ? "Your key is still here so you can try again." : "Deleting them takes your key, so add it back and try again.") You can also delete them at console.anthropic.com.")
+          if left.isEmpty {
+            Label("All erased", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.green)
+            Button("Start over") { onboarded = false }
+          } else {
+            SwiftUI.Text("This iPhone is clear, but these are left: \(left.joined(separator: ", ")). \(model.hasKey ? "Your key is still here so you can try again." : "If any are in your Anthropic account, deleting them takes your key, so add it back and try again.") You can also delete those at platform.claude.com.")
               .font(.footnote).foregroundStyle(.orange)
           }
         }
@@ -150,7 +194,7 @@ struct DriveSetupView: View {
       if model.driveConnected {
         Section {
           Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.green)
-          Button("Disconnect", role: .destructive) { model.disconnectDrive() }
+          Button("Disconnect", role: .destructive) { Task { if await !model.disconnectDrive() { problem = "Signed out here, but Google couldn't be told. You can remove Claude at myaccount.google.com/permissions." } } }
         } footer: {
           SwiftUI.Text("Files your agents make are saved in your Drive. This app can only see files it put there.")
         }

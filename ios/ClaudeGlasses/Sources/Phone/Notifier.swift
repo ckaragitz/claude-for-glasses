@@ -8,7 +8,8 @@ import UserNotifications
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
   enum Reply: Sendable { case open, allow, deny, say(String) }
   /// `kind` is "run" or "alert"; `id` names which one.
-  var onReply: ((_ kind: String, _ id: String, _ request: String, _ reply: Reply) -> Void)?
+  /// iOS keeps the app awake until this returns, so it waits for the answer to be sent.
+  var onReply: (@MainActor (_ kind: String, _ id: String, _ request: String, _ reply: Reply) async -> Void)?
 
   func start() {
     let center = UNUserNotificationCenter.current()
@@ -20,6 +21,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                                             textInputButtonTitle: "Send", textInputPlaceholder: "Your answer")
     center.setNotificationCategories([
       UNNotificationCategory(identifier: "approval", actions: [allow, deny], intentIdentifiers: []),
+      // Too long to read here, so it can't be allowed from here.
+      UNNotificationCategory(identifier: "approval-long", actions: [deny], intentIdentifiers: []),
       UNNotificationCategory(identifier: "question", actions: [say], intentIdentifiers: []),
       UNNotificationCategory(identifier: "reminder", actions: [
         UNNotificationAction(identifier: "reminded", title: "Done", options: []),
@@ -34,7 +37,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
   }
 
   /// False when they're switched off in iOS Settings. Nil if never asked.
-  func allowed() async -> Bool? {
+  nonisolated func allowed() async -> Bool? {
     switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
     case .denied: false
     case .notDetermined: nil
@@ -45,21 +48,36 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
   /// iOS rings at the time, whether or not the app is open.
   func schedule(_ r: Reminder) {
     let c = UNMutableNotificationContent()
-    c.title = r.text.isEmpty ? "Timer" : "Reminder"
+    c.title = r.isTimer ? "Timer" : "Reminder"
     c.body = r.title
     c.categoryIdentifier = "reminder"
     c.sound = .default
     c.interruptionLevel = .timeSensitive
     c.userInfo = ["kind": "reminder", "id": r.id]
-    let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, r.at.timeIntervalSinceNow), repeats: false)
-    UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "reminder.\(r.id)", content: c, trigger: trigger))
+    let center = UNUserNotificationCenter.current()
+    guard let every = r.every else {
+      let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, r.at.timeIntervalSinceNow), repeats: false)
+      return center.add(UNNotificationRequest(identifier: "reminder.\(r.id)", content: c, trigger: trigger))
+    }
+    var time = Calendar.current.dateComponents([.hour, .minute], from: r.at)
+    let days: [Int?] = switch every { case .daily: [nil]; case .weekdays: [2, 3, 4, 5, 6]; case .weekly(let d): [d] }
+    for (i, day) in days.enumerated() {
+      time.weekday = day
+      center.add(UNNotificationRequest(identifier: i == 0 ? "reminder.\(r.id)" : "reminder.\(r.id).\(i)", content: c,
+                                       trigger: UNCalendarNotificationTrigger(dateMatching: time, repeats: true)))
+    }
+  }
+
+  /// Takes a repeating one off the lock screen without ending it.
+  func seen(reminder id: String) {
+    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: Self.ids("reminder", id))
   }
 
   func post(kind: String, id: String, request: String = "", category: String, title: String, subtitle: String = "", body: String) {
     let c = UNMutableNotificationContent()
     c.title = title
     c.subtitle = subtitle
-    c.body = String(body.prefix(240))
+    c.body = String(body.prefix(400))
     c.categoryIdentifier = category
     c.threadIdentifier = id
     c.sound = .default
@@ -70,13 +88,24 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
   func clear(kind: String, id: String) {
     let c = UNUserNotificationCenter.current()
-    c.removePendingNotificationRequests(withIdentifiers: ["\(kind).\(id)"])
-    c.removeDeliveredNotifications(withIdentifiers: ["\(kind).\(id)"])
+    c.removePendingNotificationRequests(withIdentifiers: Self.ids(kind, id))
+    c.removeDeliveredNotifications(withIdentifiers: Self.ids(kind, id))
   }
 
-  nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+  func clearAll() {
+    let c = UNUserNotificationCenter.current()
+    c.removeAllPendingNotificationRequests()
+    c.removeAllDeliveredNotifications()
+  }
+
+  private static func ids(_ kind: String, _ id: String) -> [String] { ["\(kind).\(id)"] + (kind == "reminder" ? (1...4).map { "reminder.\(id).\($0)" } : []) }
+
+  // These use the completion handler on purpose: iOS wants it called on the main thread, which the
+  // async versions don't promise.
+  nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                          withCompletionHandler done: @escaping () -> Void) {
     let info = response.notification.request.content.userInfo
-    guard let kind = info["kind"] as? String, let id = info["id"] as? String else { return }
+    guard let kind = info["kind"] as? String, let id = info["id"] as? String else { return done() }
     let request = info["request"] as? String ?? ""
     let reply: Reply = switch response.actionIdentifier {
     case "allow": .allow
@@ -85,11 +114,16 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     case "say": .say((response as? UNTextInputNotificationResponse)?.userText ?? "")
     default: .open
     }
-    await MainActor.run { onReply?(kind, id, request, reply) }
+    nonisolated(unsafe) let finish = done
+    Task { @MainActor in
+      await onReply?(kind, id, request, reply)
+      finish()
+    }
   }
 
   // With the app open, the card on the glasses and in the app is enough. A reminder still makes its sound.
-  nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-    notification.request.content.categoryIdentifier == "reminder" ? [.banner, .sound] : []
+  nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                          withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+    done(notification.request.content.categoryIdentifier == "reminder" ? [.banner, .sound] : [])
   }
 }

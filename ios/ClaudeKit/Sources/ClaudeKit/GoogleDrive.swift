@@ -65,9 +65,11 @@ public struct GoogleDrive: Sendable {
     return refresh
   }
 
-  /// Takes the permission back on Google's side.
-  public func revoke(_ refreshToken: String) async {
-    _ = try? await perform(form(revokeURL, ["token": refreshToken]))
+  /// Takes the permission back on Google's side. False if Google couldn't be asked.
+  @discardableResult public func revoke(_ refreshToken: String) async -> Bool {
+    guard let (_, http) = try? await perform(form(revokeURL, ["token": refreshToken])) else { return false }
+    // 400 means it was no longer good for anything.
+    return http.statusCode == 200 || http.statusCode == 400
   }
 
   // MARK: Saving
@@ -129,7 +131,7 @@ public struct GoogleDrive: Sendable {
 
   private func perform(_ req: URLRequest) async throws -> (Data, HTTPURLResponse) {
     try await withCheckedThrowingContinuation { cont in
-      URLSession.shared.dataTask(with: req) { data, response, _ in
+      quietSession.dataTask(with: req) { data, response, _ in
         guard let http = response as? HTTPURLResponse else { cont.resume(throwing: GoogleDriveError("Can't reach Google Drive.")); return }
         cont.resume(returning: (data ?? Data(), http))
       }.resume()

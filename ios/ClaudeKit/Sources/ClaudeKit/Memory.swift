@@ -40,7 +40,10 @@ public struct MemoryDelta: Sendable, Equatable {
     public var note: String
     public var owner: String?
     public var due: String?
-    public init(kind: MemoryNode.Kind, name: String, note: String, owner: String? = nil, due: String? = nil) {
+    /// It got done, by what was said.
+    public var done: Bool
+    public init(kind: MemoryNode.Kind, name: String, note: String, owner: String? = nil, due: String? = nil, done: Bool = false) {
+      self.done = done
       self.kind = kind
       self.name = name
       self.note = note
@@ -74,9 +77,9 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
         nodes[i].updated = date
         if let o = e.owner, !o.isEmpty { nodes[i].owner = o }
         if let d = e.due, !d.isEmpty { nodes[i].due = d }
-        // It came up again, so it's open again.
-        nodes[i].done = nil
-      } else {
+        // Coming up again doesn't reopen something that's finished.
+        if e.done, nodes[i].done == nil { nodes[i].done = date }
+      } else if !(e.kind == .todo && e.done) {
         nodes.append(MemoryNode(kind: e.kind, name: e.name, note: e.note, updated: date,
                                 owner: e.owner.flatMap { $0.isEmpty ? nil : $0 }, due: e.due.flatMap { $0.isEmpty ? nil : $0 }))
       }
@@ -93,6 +96,8 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
   @discardableResult
   public mutating func remember(_ said: String, kind: MemoryNode.Kind = .fact, at date: Date = Date()) -> MemoryNode {
     let text = said.prefix(1).uppercased() + said.dropFirst()
+    // Saying the same thing twice doesn't make two of it.
+    if let i = nodes.firstIndex(where: { $0.kind == kind && $0.done == nil && Self.key($0.note) == Self.key(text) }) { nodes[i].updated = date; return nodes[i] }
     let words = text.split(separator: " ")
     let node = MemoryNode(kind: kind, name: words.prefix(6).joined(separator: " ") + (words.count > 6 ? "…" : ""), note: text, updated: date)
     nodes.append(node)
@@ -118,16 +123,30 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
     links += ties.filter { l in [l.from, l.to].allSatisfy { id in nodes.contains { $0.id == id } } }
   }
 
-  /// The one thing a phrase clearly points at, or nil when nothing does or it could be more than one.
+  /// The thing a phrase clearly points at: the newest, if a few fit. Nil when nothing does.
   public func find(_ said: String, kind: MemoryNode.Kind? = nil) -> MemoryNode? {
     let want = Self.words(said)
     guard !want.isEmpty else { return nil }
-    var best: MemoryNode?, top = want.count / 2, tied = false
-    for n in nodes where kind == nil || n.kind == kind && n.done == nil {
+    var best: MemoryNode?, top = want.count / 2
+    // Newest first, so of two that fit equally well it's the one they said last.
+    for n in nodes.sorted(by: { $0.updated > $1.updated }) where n.done == nil && (kind == nil || n.kind == kind) {
       let hits = Self.words(n.name + " " + n.note).intersection(want).count
-      if hits > top { best = n; top = hits; tied = false } else if hits == top, best != nil { tied = true }
+      if hits > top { best = n; top = hits }
     }
-    return tied ? nil : best
+    return best
+  }
+
+  /// Open to-dos that are about someone: linked to them, naming them, or theirs.
+  public func open(with person: String) -> [MemoryNode] {
+    let full = Self.key(person), first = person.split(separator: " ").first.map { Self.key(String($0)) } ?? full
+    // A first name alone counts only when just one person here has it.
+    let known = nodes.filter { n in n.kind == .person && (Self.key(n.name) == full || Self.key(n.name) == first) }
+    guard first.count > 1, known.count <= 1 else { return [] }
+    let ids = Set(known.flatMap { linked(to: $0.id).map(\.node.id) })
+    return openTodos.filter { t in
+      ids.contains(t.id) || t.owner.map { Self.key($0) == full || Self.key($0) == first } == true
+        || (t.name + " " + t.note).split { !$0.isLetter }.contains { Self.key(String($0)) == first }
+    }.sorted { ($0.due == nil ? 1 : 0, $1.updated) < ($1.due == nil ? 1 : 0, $0.updated) }
   }
 
   private static func words(_ s: String) -> Set<String> {
@@ -163,12 +182,12 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
     let want = words(text)
     guard !want.isEmpty else { return [] }
     var score: [String: Double] = [:]
-    for n in nodes {
+    for n in nodes where n.done == nil {
       let hit = Double(words(n.name).intersection(want).count) * 3 + Double(words(n.note).intersection(want).count)
       if hit > 0 { score[n.id] = hit }
     }
     for (id, s) in score where s >= 3 {
-      for (n, _) in linked(to: id) { score[n.id, default: 0] += 1.5 }
+      for (n, _) in linked(to: id) where n.done == nil { score[n.id, default: 0] += 1.5 }
     }
     return nodes.filter { score[$0.id] != nil }
       .sorted { (score[$0.id]!, $0.updated) > (score[$1.id]!, $1.updated) }
@@ -177,14 +196,17 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
 
   /// Memory as Claude reads it, or nil when nothing bears on the text.
   public func context(for text: String, limit: Int = 12) -> String? {
-    var picked = relevant(to: text, limit: limit).filter { $0.done == nil }
+    var picked = relevant(to: text, limit: limit)
     // Asked about promises or the list, every open to-do bears on it.
     if Self.isAboutTodos(text) { picked += openTodos.prefix(20).filter { t in !picked.contains { $0.id == t.id } } }
     guard !picked.isEmpty else { return nil }
+    let day = DateFormatter()
+    day.locale = Locale(identifier: "en_US_POSIX")
+    day.dateFormat = "MMM d"
     return "What you remember that may help:\n" + picked.map { n in
       let ties = linked(to: n.id).prefix(4).map { "\($0.label) \($0.node.name)" }.joined(separator: "; ")
       let who = [n.owner.map { "owner: \($0)" }, n.due.map { "due: \($0)" }].compactMap { $0 }.joined(separator: ", ")
-      return "- [\(n.kind.rawValue)] \(n.name): \(n.note)" + (who.isEmpty ? "" : " [\(who)]") + (ties.isEmpty ? "" : " (\(ties))")
+      return "- [\(n.kind.rawValue)] \(n.name): \(n.note)" + (who.isEmpty ? "" : " [\(who)]") + (ties.isEmpty ? "" : " (\(ties))") + " (noted \(day.string(from: n.updated)))"
     }.joined(separator: "\n")
   }
 }

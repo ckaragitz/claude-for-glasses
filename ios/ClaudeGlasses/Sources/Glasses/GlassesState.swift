@@ -29,6 +29,16 @@ enum GlassesScreen: Equatable, Sendable {
   case help
   /// A reminder or a timer that just went off.
   case reminder
+  /// A meeting is about to start, and there's something open with who's in it.
+  case headsUp
+  /// Nothing to see, and nothing is heard, until they press the button.
+  case quiet
+}
+
+/// Something the app can do for them, one tap or a "yes" away.
+struct Offer: Equatable, Sendable {
+  var text: String
+  var yes: String
 }
 
 /// What a spoken request is for.
@@ -122,8 +132,15 @@ struct AssistantPanel: Equatable, Sendable {
   /// The finished notes.
   var result: String?
   var writing = false
-  /// It's been a long time, or quiet for a while. Nothing goes to Claude until they answer.
+  /// Stopped for now. Nothing is heard or sent until they say so.
   var checkingIn = false
+  /// Why it stopped.
+  var pause = Pause.unsure
+  enum Pause: Sendable { case unsure, asked, glassesOff, call }
+  /// Making sure before it ends the session, since a stray pinch could do it.
+  var confirmingWrap = false
+  /// How many things from this session were remembered.
+  var remembered = 0
   /// Where the notes can go from here.
   var handoffs: [Handoff] = []
 }
@@ -159,6 +176,11 @@ struct GlassesSnapshot: Sendable {
   var ringing: Reminder? = nil
   /// Something went wrong that trying again could fix.
   var canRetry = false
+  var offer: Offer? = nil
+  var headsUp: DayPlan.HeadsUp? = nil
+  /// The first look of the day: "Good morning, Sam", and what's first.
+  var greeting: String? = nil
+  var greetingLine: String? = nil
 
   /// Something is waiting for the wearer while they're busy with something else.
   var waiting: RunSummary? { runs.first { $0.feed.needsYou } }
@@ -170,9 +192,9 @@ struct GlassesSnapshot: Sendable {
 
   var mode: Mode {
     switch screen {
-    case .home, .chat, .help, .reminder: .chat
+    case .home, .chat, .help, .reminder, .quiet: .chat
     case .listening: listenIntent == .command && assistant != nil ? .assistant : listenIntent.mode
-    case .assistant, .wrapUp: .assistant
+    case .assistant, .wrapUp, .headsUp: .assistant
     case .agents: .agents
     case .code, .destinations, .alert: .code
     case .run(let id), .approval(let id), .question(let id): run(id)?.mode ?? .agents
@@ -202,4 +224,14 @@ struct GlassesActions: Sendable {
   var reminder: @Sendable @MainActor (_ again: Bool) -> Void = { _ in }
   /// Assistant carries on after asking.
   var keepGoing: @Sendable @MainActor () -> Void = {}
+  /// Asks before ending an Assistant session.
+  var askToWrapUp: @Sendable @MainActor () -> Void = {}
+  /// Keeps the board as the notes when they can't be written up.
+  var saveAsIs: @Sendable @MainActor () -> Void = {}
+  /// Back to wherever they were.
+  var back: @Sendable @MainActor () -> Void = {}
+  var stopChat: @Sendable @MainActor () -> Void = {}
+  /// Puts a card away for now. It stays on Home until it's settled.
+  var later: @Sendable @MainActor () -> Void = {}
+  var offer: @Sendable @MainActor (Bool) -> Void = { _ in }
 }

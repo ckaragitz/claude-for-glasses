@@ -21,20 +21,39 @@ extension AppModel {
     driveConnected = KeyStore.save(refreshToken, .google)
   }
 
-  func disconnectDrive() {
-    if let drive, let token = KeyStore.load(.google) { Task { await drive.revoke(token) } }
+  /// False when Google couldn't be told, so its side still lists this app.
+  @discardableResult
+  func disconnectDrive() async -> Bool {
+    var told = true
+    if let drive, let token = KeyStore.load(.google) { told = await drive.revoke(token) }
     KeyStore.delete(.google)
     driveConnected = false
+    return told
+  }
+
+  /// Puts a file in Drive that didn't make it the first time.
+  func saveToDrive(_ file: RunFile, from model: RunModel) {
+    guard let drive, let token = KeyStore.load(.google), let data = try? Data(contentsOf: file.url) else { return }
+    finishing { [self] in
+      do {
+        let s = try await drive.save(data, name: file.name, type: Self.type(of: file.name), replacing: file.driveId, refreshToken: token)
+        if let i = model.files.firstIndex(where: { $0.name == file.name }) { model.files[i].driveId = s.id; model.files[i].driveLink = s.link }
+        model.feed.apply(.note("In your Google Drive: \(file.name)"))
+        await record(model)
+      } catch { model.feed.apply(.note("Not in Drive yet. \(error.localizedDescription)")) }
+    }
   }
 
   /// Fetches what an agent made. Files with a name this run used before are new versions of it.
   func save(_ files: [MadeFile], from model: RunModel) {
     let before = model.saving
+    let mine = epoch
     model.saving = Task { @MainActor in
       await before?.value
       for f in files {
         do {
-          let data = try await model.run.download(f)
+          let data = try await fetch(f, from: model)
+          guard epoch == mine else { return }
           let name = Self.safeName(f.name)
           let old = model.files.first { $0.name == name }
           var saved = RunFile(name: name, url: try Self.keep(data, name: name, at: old?.url), driveId: old?.driveId, driveLink: old?.driveLink)
@@ -49,12 +68,25 @@ extension AppModel {
           }
           model.files.removeAll { $0.name == name }
           model.files.append(saved)
+          model.fileIds.append(f.id)
+          model.missing.removeAll { $0.id == f.id }
           await record(model)
           model.feed.apply(.note(note))
-        } catch { model.feed.apply(.note("Couldn't get \(f.name) from the agent")) }
+        } catch {
+          if !model.missing.contains(where: { $0.id == f.id }) { model.missing.append(f) }
+          model.feed.apply(.note("Couldn't get \(f.name) yet. It's safe with the agent, and you can fetch it from the app."))
+        }
         scheduleRender()
       }
     }
+  }
+
+  private func fetch(_ f: MadeFile, from model: RunModel) async throws -> Data {
+    for wait in [2.0, 6] {
+      if let data = try? await model.run.download(f) { return data }
+      try? await Task.sleep(for: .seconds(wait))
+    }
+    return try await model.run.download(f)
   }
 
   /// The name came from an agent, so it never gets to pick a folder.

@@ -243,3 +243,22 @@ public enum CodeColors {
     }
   }
 }
+
+/// Whether an approval can be read in full. What can't be shown can't be allowed from here.
+public func canAllow(_ code: String?) -> Bool {
+  guard let code, !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+  return !code.hasSuffix("not shown")
+}
+
+/// Said in place of a request that came without its details.
+public let nothingToShow = "Claude didn't say what this will do, so it can't be allowed from here."
+
+/// An approval as a notification: word for word when it's short enough to be read there. Otherwise
+/// it can only be denied or opened.
+public func approvalNotice(_ code: String?) -> (text: String, whole: Bool) {
+  guard canAllow(code), let code else { return (code.map { String(spelledOut($0, strict: true).prefix(140)) + "… Open to read the rest." } ?? nothingToShow, false) }
+  let text = spelledOut(code, strict: true)
+  if text.count <= 150, text.filter(\.isNewline).count < 3 { return (text, true) }
+  let short = text.split(separator: "\n", omittingEmptySubsequences: false).prefix(3).joined(separator: "\n").prefix(140)
+  return ("\(short)… Open to read the rest.", false)
+}
