@@ -270,7 +270,9 @@ public actor AssistantEngine: Assisting {
 
 /// What to ask Claude to make. In Cowork it lands in the wearer's own message box, so it reads like
 /// something they'd write. An agent gets the background it needs.
-public func makePrompt(_ kind: Handoff, request: String, notes: String?, inCowork: Bool) -> String {
+///
+/// `brand` is their work brand if this is for work. `personal` says that it isn't.
+public func makePrompt(_ kind: Handoff, request: String, notes: String?, inCowork: Bool, brand: Brand? = nil, personal: Bool = false) -> String {
   if inCowork {
     let how = switch kind {
     case .slides: "\n\nUse Claude Slides if you can. A clear story, one idea a slide, short text."
@@ -278,8 +280,13 @@ public func makePrompt(_ kind: Handoff, request: String, notes: String?, inCowor
     case .design: "\n\nMake it one page, with one thing that stands out."
     case .agent, .cowork: ""
     }
-    return request + how + (notes.map { "\n\nMy notes so far:\n\n\($0)" } ?? "")
+    let look = brand.map {
+      "\n\nThis is for my work at \($0.name). Use the company template or brand kit if I have one. If not, use #\($0.accent) as the main color, #\($0.dark) for dark backgrounds, and the official logo from the company's own site, never redrawn."
+    } ?? (personal ? "\n\nThis is personal, not for work." : "")
+    return request + how + look + (notes.map { "\n\nMy notes so far:\n\n\($0)" } ?? "")
   }
+  let look = brand.map { "\n\nThis is for their work at \($0.name). Follow the skill's work brand rules." }
+    ?? (personal ? "\n\nThis is personal, not for work. Leave their company and its brand out of it." : "")
   let source = notes.map { "\n\nHere's what we have so far:\n<notes>\n\($0)\n</notes>" } ?? ""
   let task = switch kind {
   case .slides: "Make a presentation for the wearer: a clear story, one idea a slide, short text, speaker notes."
@@ -296,7 +303,7 @@ public func makePrompt(_ kind: Handoff, request: String, notes: String?, inCowor
   return """
     \(task) They're talking to you through their smart glasses, so their words come from speech recognition and they'll keep asking for changes.
 
-    They said: "\(request)"\(source)\(kind == .agent ? "" : "\n\nUse the glasses-studio skill if you have it. Save the result as \(file) in /mnt/session/outputs/, named after the topic. Keep that name when you change it. The app picks it up from there.")
+    They said: "\(request)"\(source)\(look)\(kind == .agent ? "" : "\n\nUse the glasses-studio skill if you have it. Save the result as \(file) in /mnt/session/outputs/, named after the topic. Keep that name when you change it. The app picks it up from there.")
 
     \(file.isEmpty ? "Get a good first version up quickly, then report" : "Take the time to get it right: they'll see it finished, not in progress. Then report") back in one or two short sentences with the one thing you most need from them.
     """

@@ -6,24 +6,25 @@ enum Studio {
   static let name = "glasses-studio"
 
   /// Every file of the skill, with the path it's uploaded under.
-  static func files() -> [(path: String, data: Data)] {
+  static func files(_ brand: BrandKit? = nil) -> [(path: String, data: Data)] {
     guard let folder = Bundle.module.url(forResource: "Studio", withExtension: nil),
       let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return [] }
     return names.sorted().filter { $0.contains(".") && !$0.hasPrefix(".") }.compactMap { n in
       (try? Data(contentsOf: folder.appendingPathComponent(n))).map { ("\(name)/\(n)", $0) }
-    }
+    } + (brand?.files() ?? [])
   }
 }
 
 /// What a separate reviewer on Anthropic's side checks before the wearer hears "it's ready".
 /// `nil` for open-ended work, which has no single finished file to check.
-public func makeRubric(_ kind: Handoff) -> String? {
+public func makeRubric(_ kind: Handoff, brand: Brand? = nil) -> String? {
+  let look = brand.map { "\n- It uses the \($0.name) brand theme or company template throughout. Any logo is the official file, not stretched, recolored or redrawn." } ?? ""
   let shared = """
     - Every number, name, date and quote comes from the request, the notes, or a source the agent read. Nothing is invented, and there is no placeholder text.
     - Totals add up, and a fact that appears twice is the same both times.
     - The wording is plain, specific and free of typos. No buzzwords, no emoji.
     - The agent looked at a picture of every page or slide after its last change, and nothing is cut off, overlapping, crowded or oddly empty.
-    - The builder's last run listed no problem that was left unexplained.
+    - The builder's last run listed no problem that was left unexplained.\(look)
     """
   switch kind {
   case .slides: return """

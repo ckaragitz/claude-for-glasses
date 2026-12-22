@@ -27,7 +27,9 @@ ROLE = dict(bg=TC.BACKGROUND_1, ink=TC.TEXT_1, dark=TC.TEXT_2, surface=TC.BACKGR
 class Deck:
     def __init__(self, plan):
         self.plan, self.t = plan, style.theme(plan.get("theme"))
-        self.t["on_accent"] = style.on(self.t["accent"])
+        self.t["on_accent"] = style.on(self.t["accent"]); self.logo = style.logo(plan, plan.get("theme"))
+        # Colored words on dark slides use whichever accent reads better there.
+        self.glow = max(("accent", "accent2"), key=lambda k: style.contrast(self.t[k], self.t["dark"])) if style.contrast(self.t["accent"], self.t["dark"]) < 4.5 else "accent"
         self.problems, self.n, self.dark = [], 0, False
         self.p = Presentation()
         self.p.slide_width, self.p.slide_height = Inches(W), Inches(H)
@@ -83,7 +85,8 @@ class Deck:
         elif spec["layout"] not in ("cover", "section"): self.bad("no speaker notes")
         if not self.dark:
             self.text(str(self.n), W - M - 1, 7.0, 1, .25, 10, "muted", align="r", field="slidenum")
-            if self.plan.get("footer"): self.text(self.plan["footer"], M, 7.0, 7, .25, 10, "muted")
+            lw = self.mark(M, 7.01, .23) if self.logo else 0
+            if self.plan.get("footer"): self.text(self.plan["footer"], M + (lw + .12 if lw else 0), 7.0, 7, .25, 10, "muted")
         return self.s
 
     def paint(self, frame, text, pt, color, bold, font, align, leading, field=None, hot=None):
@@ -136,6 +139,7 @@ class Deck:
         while n > 1 and bw > w * .55 and len(style.lines(text, self.t["head"], True, pt, bw - .1)) == n: bw -= .1
         if n > 1: bw = min(w, bw + .06)
         self.top = 1.95 if n == 1 else TOP
+        if self.fg == "on_dark" and hot == "accent": hot = self.glow
         ph = self.s.shapes.title; self._box(ph, x, y, bw, h)
         ph.text_frame.vertical_anchor = {"t": AN.TOP, "m": AN.MIDDLE, "b": AN.BOTTOM}[anchor]
         self.paint(ph.text_frame, text, pt, color or self.fg, True, "head", "l", leading, hot=hot)
@@ -190,6 +194,11 @@ class Deck:
         if not alt: self.bad(f"{path} needs alt text")
         p._element.nvPicPr.cNvPr.set("descr", alt or ""); return p
 
+    def mark(self, x, y, h):
+        """The logo, never stretched. Returns its width."""
+        p = self.s.shapes.add_picture(self.logo, Inches(x), Inches(y), height=Inches(h))
+        p.name = "Logo"; p._element.nvPicPr.cNvPr.set("descr", f"{self.plan.get('company', 'Company')} logo"); return p.width / Inches(1)
+
     def motif(self):
         """Quiet artwork for the big moments, drawn with shapes."""
         k = self.t["motif"]
@@ -216,7 +225,8 @@ class Deck:
         w = 7.4
         if d.get("image"): self.picture(d["image"], 7.6, 0, W - 7.6, H, d.get("alt")); w = 6.2
         else: self.motif()
-        h = self.title(d["title"], M, 1.4, w, 3.4, pt=60, low=38, anchor="b", leading=.96)
+        if self.logo: self.mark(M, .7, .62)
+        self.title(d["title"], M, 1.5, w, 3.3, pt=60, low=38, anchor="b", leading=.96)
         self.text(d.get("subtitle"), M, 5.1, w, .95, 21, low=17, what="the subtitle")
         self.text(d.get("meta"), M, 6.45, w, .3, 13)
 
@@ -303,7 +313,7 @@ class Deck:
             if len(it) > 5: self.bad("compare takes up to 5 lines a side")
             for j, line in enumerate(it):
                 y = y0 + j * ih
-                self.icon("check" if hot else a.get("icon", "minus"), x + .4, y + .06, .27, fg if loud else "accent" if hot else "muted")
+                self.icon("check" if hot else a.get("icon", "minus"), x + .4, y + .06, .27, fg if loud else self.glow if hot else "muted")
                 self.text(line, x + .88, y, w - 1.28, ih - .1, 20, fg, low=15, what="a line")
 
     def steps(self, d):
@@ -323,7 +333,7 @@ class Deck:
 
     def quote(self, d):
         self.new(d, dark=True, moment=True)
-        self.text("“", M - .08, .7, 2, 2.7, 150, "accent", True, "head", leading=.8)
+        self.text("“", M - .08, .7, 2, 2.7, 150, self.glow, True, "head", leading=.8)
         self.title(d["title"], M, 2.1, 10.6, 3.4, pt=46, low=28, anchor="t", leading=1.08)
         self.text(d["who"], M, 5.85, 8, .35, 18, bold=True); self.text(d.get("role"), M, 6.25, 8, .3, 15)
 
@@ -437,6 +447,7 @@ class Deck:
     def close(self, d):
         """The ask, and who does what by when."""
         self.new(d, dark=True, moment=True); it = d.get("items", [])
+        if self.logo: self.mark(M, .7 if not it else 5.4, .62)
         if not it: self.motif(); return self.title(d["title"], M, 1.6, 7.2, 4.2, pt=54, low=36, anchor="m")
         self.title(d["title"], M, .9, 4.9, 4.6, pt=44, low=30, leading=1.0)
         self.text(d.get("contact"), M, 6.3, 4.9, .35, 15)
@@ -446,7 +457,7 @@ class Deck:
             y = .95 + i * h
             if i: self.rule(x, y, w, "muted")
             self.text(a["head"], x, y + .2, w - 2.1, h - .35, 23, bold=True, font="head", low=15, what="a next step")
-            self.text(a.get("when"), W - M - 1.9, y + .2, 1.9, .35, 16, "accent", True, align="r", low=12, what="a date")
+            self.text(a.get("when"), W - M - 1.9, y + .2, 1.9, .35, 16, self.glow, True, align="r", low=12, what="a date")
             self.text(a.get("who"), W - M - 1.9, y + .55, 1.9, .3, 13, align="r", low=11, what="a name")
 
     LAYOUTS = ("cover", "section", "statement", "numbers", "points", "cards", "compare", "steps", "quote", "image", "table", "chart", "close")

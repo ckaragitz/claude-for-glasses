@@ -14,6 +14,14 @@ def chrome():
         if c and Path(c).is_file(): return c
     raise SystemExit("No Chromium here")
 
+def svg_to_png(svg, png):
+    """A sharp, see-through PNG, trimmed to the drawing."""
+    from PIL import Image
+    html = Path(png).with_suffix(".html"); html.write_text(f"<style>*{{margin:0}}img{{width:1200px;height:1200px;object-fit:contain}}</style><img src='{Path(svg).resolve().as_uri()}'>")
+    subprocess.run([chrome(), "--headless", "--no-sandbox", "--hide-scrollbars", "--allow-file-access-from-files", "--default-background-color=00000000",
+                    "--window-size=1200,1200", f"--screenshot={png}", html.resolve().as_uri()], check=True, capture_output=True, timeout=90)
+    im = Image.open(png).convert("RGBA"); im.crop(im.getchannel("A").getbbox()).save(png)
+
 def css(t, w, h):
     v = "".join(f"--{k.replace('_', '-')}:{'#' + x if len(x) == 6 and k not in ('head', 'body', 'motif') else x};" for k, x in {**t, "on_accent": style.on(t["accent"])}.items())
     return (f"<style>@page{{size:{w}px {h}px;margin:0}}:root{{{v}}}*{{box-sizing:border-box;margin:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}}"
@@ -32,6 +40,7 @@ if __name__ == "__main__":
     src, size, dest = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3]).resolve(); th = sys.argv[4] if len(sys.argv) > 4 else "signal"
     if size not in SIZES: raise SystemExit(f"Sizes: {', '.join(SIZES)}")
     w, h = SIZES[size]; t = style.theme(json.loads(th) if th.startswith("{") else th)
+    if th == "brand" and (logo := style.brand_logo()): shutil.copy(logo, src.resolve().with_name("logo.png"))
     tmp = src.resolve().with_name(src.stem + ".built.html"); tmp.write_text("<!doctype html><meta charset=utf-8>" + css(t, w, h) + src.read_text() + CHECK.replace("MIN", str(round(w / 80))))
     base = [chrome(), "--headless", "--no-sandbox", "--hide-scrollbars", "--allow-file-access-from-files", "--virtual-time-budget=4000", f"--window-size={w},{h}"]
     go = lambda *a: subprocess.run([*base, *a, tmp.as_uri()], capture_output=True, text=True, timeout=90).stdout

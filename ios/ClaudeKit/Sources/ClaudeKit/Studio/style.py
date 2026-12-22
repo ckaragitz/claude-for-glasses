@@ -1,5 +1,5 @@
 """Themes, fonts, text measuring and icons shared by the builders."""
-import json, math, re, subprocess
+import json, math, re, shutil, subprocess, tarfile
 from functools import lru_cache
 from pathlib import Path
 from PIL import ImageFont
@@ -14,6 +14,32 @@ THEMES = {
     "plum":     dict(bg="FFFFFF", ink="2A1526", muted="6E5B69", surface="F6F0F4", quiet="D3C1CD", accent="9B2C6F", accent2="E0803A", dark="2A1526", on_dark="FFFFFF", head="Georgia", body="Arial", motif="rings"),
     "midnight": dict(bg="0F1218", ink="F3F5F8", muted="A3ABB9", surface="1B202A", quiet="4A5364", accent="F2A65A", accent2="6FB7E9", dark="0A0C10", on_dark="F3F5F8", head="Arial", body="Arial", motif="grid"),
 }
+
+# The wearer's work brand, when the app added one: brand.json, and maybe logo.png and template.pptx.
+BRAND = HERE / "brand"
+if (BRAND / "brand.json").exists():
+    THEMES["brand"] = {**THEMES["signal"], **json.loads((BRAND / "brand.json").read_text())["theme"]}
+
+def brand_logo():
+    """The logo as a PNG: the one the wearer added, or the company's own published file. None if neither works."""
+    if (BRAND / "logo.png").exists(): return str(BRAND / "logo.png")
+    src = json.loads((BRAND / "brand.json").read_text()).get("logo_package") if (BRAND / "brand.json").exists() else None
+    if not src: return None
+    tmp = Path("/tmp/studio-brand"); png = tmp / "logo.png"
+    if png.exists(): return str(png)
+    try:
+        tmp.mkdir(exist_ok=True)
+        name = subprocess.run(["npm", "pack", src["name"], "--silent"], cwd=tmp, check=True, capture_output=True, text=True, timeout=120).stdout.split()[-1]
+        with tarfile.open(tmp / name) as t: (tmp / "logo.svg").write_bytes(t.extractfile("package/" + src["path"]).read())
+        from page import svg_to_png
+        svg_to_png(tmp / "logo.svg", png); return str(png)
+    except Exception as e:
+        print(f"Couldn't get the logo ({type(e).__name__}), so it's left out."); return None
+
+def logo(plan, spec):
+    """The plan's own logo, or the brand's when its theme is used."""
+    if plan.get("logo"): return plan["logo"]
+    return brand_logo() if (spec.get("base") if isinstance(spec, dict) else spec) == "brand" else None
 
 def theme(spec):
     """A theme by name, or {"base": "signal", "accent": "0055FF", ...} for someone's own brand."""

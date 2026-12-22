@@ -9,7 +9,7 @@ struct AppSettings: Codable, Equatable {
   /// Lets chat answers use web search (queries go through Anthropic's search tool).
   var chatWebSearch = true
   /// Lets agents search and read the web.
-  var agentWebAccess = false
+  var agentWebAccess = true
   /// Agents take every step without asking.
   var autoApprove = false
   /// Delete an agent's session on Anthropic's side when it is dismissed.
@@ -29,6 +29,8 @@ struct AppSettings: Codable, Equatable {
   var code = CodeSettings()
   /// The wearer's own Google client ID, for saving files to their Drive. Not a secret.
   var googleClientId = ""
+  /// The look for work files. Set it once and every work deck, document and flyer uses it.
+  var workBrand: Brand?
 
   init() {}
 
@@ -48,6 +50,7 @@ struct AppSettings: Codable, Equatable {
     agents = try c.decodeIfPresent([ConnectedAgent].self, forKey: .agents) ?? d.agents
     code = try c.decodeIfPresent(CodeSettings.self, forKey: .code) ?? d.code
     googleClientId = try c.decodeIfPresent(String.self, forKey: .googleClientId) ?? d.googleClientId
+    workBrand = try c.decodeIfPresent(Brand.self, forKey: .workBrand)
   }
 }
 
@@ -101,7 +104,7 @@ final class AppModel {
       // A new engine forgets the conversation, so only rebuild for settings an engine uses.
       if settings.chatWebSearch != oldValue.chatWebSearch || settings.agentWebAccess != oldValue.agentWebAccess
           || settings.autoApprove != oldValue.autoApprove || settings.deleteAgentSessions != oldValue.deleteAgentSessions
-          || settings.code != oldValue.code { rebuildEngines() }
+          || settings.workBrand != oldValue.workBrand || settings.code != oldValue.code { rebuildEngines() }
       if settings.code.targets != oldValue.code.targets { followAlerts() }
       updateMicrophone()
       scheduleRender()
@@ -219,7 +222,7 @@ final class AppModel {
       let config = ClaudeConfig(apiKey: key, webSearch: settings.chatWebSearch)
       chatEngine = ChatEngine(config: config)
       let saved = UserDefaults.standard.data(forKey: "agentSetup").flatMap { try? JSONDecoder().decode(AgentSetup.self, from: $0) }
-      agentEngine = AgentEngine(config: config, settings: agentSettings, setup: saved) { setup in
+      agentEngine = AgentEngine(config: config, settings: agentSettings, setup: saved, brand: brandKit) { setup in
         UserDefaults.standard.set(try? JSONEncoder().encode(setup), forKey: "agentSetup")
       }
     } else {

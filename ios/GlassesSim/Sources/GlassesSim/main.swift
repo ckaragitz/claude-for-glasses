@@ -123,6 +123,9 @@ write("27-assistant-wrap", "Assistant: wrap up, then hand it off", snap(.wrapUp,
 let deck = try! await DemoCode(speed: 200).start("Make the Fall launch deck", at: .cowork)
 var deckEvents: [HudEvent] = []
 for await e in deck.events { deckEvents.append(e); if case .done = e { break } }
+var workOrPersonal = Feed()
+workOrPersonal.apply(.question(Question(id: "first", text: "Is this for work or personal?", options: ["Work", "Personal"])))
+write("27b-work-or-personal", "Work or personal?", snap(.question("d"), runs: [RunSummary(id: "d", title: "Fall launch deck", feed: workOrPersonal, mode: .assistant)]))
 write("28-deck-working", "“Let's make a presentation”", snap(.run("d"), runs: [RunSummary(id: "d", title: "Fall launch deck", feed: feed(deckEvents) { if case .step(_, .start, _, "Designing the slides", _) = $0 { return true }; return false }, mode: .assistant)]))
 write("29-deck-done", "The deck, made in Cowork on your Mac", snap(.run("d"), runs: [RunSummary(id: "d", title: "Fall launch deck", feed: feed(deckEvents), mode: .assistant)]))
 let away = try! await DemoAgents(speed: 200).start(makePrompt(.slides, request: "Make the Fall launch deck", notes: nil, inCowork: false))

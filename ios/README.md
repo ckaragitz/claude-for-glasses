@@ -6,7 +6,7 @@ API directly with your own key. No server is needed.
 
 | Folder | What it is |
 | --- | --- |
-| `ClaudeKit/` | Swift package: Claude Messages streaming (thinking, web search, fallbacks, photos), Managed Agents (approvals, auto mode, reviewed deliverables, session deletion), the design kit agents use for slides, documents and flyers (`Studio/`), demo mode and the Markdown layout used on the glasses. Pure Foundation and tested. |
+| `ClaudeKit/` | Swift package: Claude Messages streaming (thinking, web search, fallbacks, photos), Managed Agents (approvals, auto mode, reviewed deliverables, session deletion), the design kit agents use for slides, documents and flyers (`Studio/`), the wearer's work brand (`Brand.swift`), demo mode and the Markdown layout used on the glasses. Pure Foundation and tested. |
 | `ClaudeGlasses/` | The app: glasses screens (Display DSL), the DAT connection (display, speech, inputs, camera, "Hey Meta" launch) and the SwiftUI phone app. |
 | `GlassesSim/` | Renders the app's real glasses screens to PNGs on any machine, for design review. |
 
@@ -68,7 +68,7 @@ simulated Ray-Ban Display and its display preview.
 | DAT analytics / crash reports | Opted out in `Info.plist` (`MWDAT > Analytics > OptOut = YES`). |
 | Chat history | In memory only. Resets after 15 quiet minutes or "Start a fresh conversation". |
 | Agent sessions | Kept on your Anthropic account until dismissed. Dismissing deletes them by default. |
-| Web search | Optional for answers (on) and agents (off). Queries go through Anthropic's search tool. |
+| Web search | On for answers and agents. Turn either off in Settings. Searches go through Anthropic's search tool. With it on, an agent's sandbox can also reach any site. |
 | Files agents make | Downloaded to the iPhone (Files → On My iPhone), left out of backups. The copy on Anthropic is deleted with the session. |
 | Google Drive (optional) | Files go iPhone → `googleapis.com` with the `drive.file` permission, which only covers files this app made. The sign-in is kept in the Keychain and revoked when you disconnect. |
 | GitHub token (Code mode, coding agent) | iPhone Keychain, this device only. Stored in an Anthropic vault for GitHub's MCP server and passed to Anthropic's git proxy for the repo mount. The agent's sandbox doesn't see it. Removed when you turn Code mode off. |

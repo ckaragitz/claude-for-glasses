@@ -164,10 +164,12 @@ final class AgentEngineTests: XCTestCase {
     let reqs = try await FakeAPI.requests()
     let agent = try XCTUnwrap(reqs.last { $0["path"]?.string == "/v1/agents" })
     XCTAssertEqual(agent["headers"]?["anthropic-beta"]?.string, "managed-agents-2026-04-01")
-    // Web access is off by default: web tools disabled, sandbox egress limited.
-    XCTAssertEqual(agent["body"]?["tools"]?[0]?["configs"]?[1]?["enabled"]?.bool, false)
+    // Every tool is on by default, and the sandbox can reach the web.
+    XCTAssertEqual(agent["body"]?["tools"]?[0]?["default_config"]?["enabled"]?.bool, true)
+    XCTAssertEqual(agent["body"]?["tools"]?[0]?["configs"]?[0]?["enabled"]?.bool, true)
+    XCTAssertEqual(agent["body"]?["tools"]?[0]?["configs"]?[1]?["enabled"]?.bool, true)
     let env = try XCTUnwrap(reqs.last { $0["path"]?.string == "/v1/environments" })
-    XCTAssertEqual(env["body"]?["config"]?["networking"]?["type"]?.string, "limited")
+    XCTAssertEqual(env["body"]?["config"]?["networking"]?["type"]?.string, "unrestricted")
     let confirm = try XCTUnwrap(reqs.last { $0["body"]?["events"]?[0]?["type"]?.string == "user.tool_confirmation" })
     XCTAssertEqual(confirm["body"]?["events"]?[0]?["result"]?.string, "allow")
     let stream = try XCTUnwrap(reqs.last { $0["path"]?.string == "/v1/sessions/sesn_fake/events/stream" })
@@ -237,6 +239,16 @@ final class StudioTests: XCTestCase {
     let now = try await engine(setup: old, saved: saved).prepare()
     XCTAssertEqual(now.studioId, "skill_old")
     XCTAssertEqual(now.agentId, "agent_fake")
+  }
+
+  func testTheWebCanBeTurnedOff() async throws {
+    let e = AgentEngine(config: ClaudeConfig(apiKey: "sk-test", baseURL: try FakeAPI.url()), settings: AgentSettings(webAccess: false), setup: nil, saveSetup: { _ in })
+    _ = try await e.prepare()
+    let reqs = try await FakeAPI.requests()
+    let agent = try XCTUnwrap(reqs.last { $0["path"]?.string == "/v1/agents" && $0["method"]?.string == "POST" })
+    XCTAssertEqual(agent["body"]?["tools"]?[0]?["configs"]?.array?.compactMap { $0["enabled"]?.bool }, [false, false])
+    let env = try XCTUnwrap(reqs.last { $0["path"]?.string == "/v1/environments" && $0["method"]?.string == "POST" })
+    XCTAssertEqual(env["body"]?["config"]?["networking"]?["type"]?.string, "limited")
   }
 
   func testWithoutCustomSkillsAgentsStillWork() async throws {

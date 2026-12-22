@@ -37,6 +37,9 @@ class Doc:
         pb = self.d.styles["Title"].element.pPr.find(qn("w:pBdr"))
         if pb is not None: pb.getparent().remove(pb)
         cp = self.d.core_properties; cp.title = meta.get("title", ""); cp.author = meta.get("author", "")
+        if logo := style.logo(meta, meta.get("theme")):
+            p = self.d.add_paragraph(); p.paragraph_format.space_after = Pt(16)
+            p.add_run().add_picture(logo, height=Inches(.5))._inline.docPr.set("descr", "Company logo")
         self.d.add_paragraph(meta.get("title", "Untitled"), "Title")
         if meta.get("subtitle"): self.d.add_paragraph(meta["subtitle"], "Subtitle")
         if meta.get("meta"): self.run(self.d.add_paragraph(), meta["meta"], size=9.5, color="muted")
@@ -225,7 +228,11 @@ if __name__ == "__main__":
     text, dest = Path(sys.argv[1]).read_text(), Path(sys.argv[2]); meta = {}
     if m := re.match(r"---\n(.*?)\n---\n", text, re.S):
         meta = {k.strip(): v.strip() for k, v in (l.split(":", 1) for l in m[1].split("\n") if ":" in l)}; text = text[m.end():]
-    d = Doc(meta); d.build(text); dest.parent.mkdir(parents=True, exist_ok=True); d.d.save(dest)
+    d = Doc(meta); d.build(text); dest.parent.mkdir(parents=True, exist_ok=True)
+    # Pictures line up with the text in every app, not just Word.
+    for p in d.d.inline_shapes:
+        for side in "TBLR": p._inline.set("dist" + side, "0")
+    d.d.save(dest)
     from deck import render
     prev = Path(sys.argv[3] if len(sys.argv) > 3 else "preview"); pics = render(dest, prev)
     print(f"{len(pics)} pages in {dest}\nLook at {prev}/sheet.png, then each {prev}/slide-N.png")

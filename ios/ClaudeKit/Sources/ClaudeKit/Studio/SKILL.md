@@ -46,7 +46,22 @@ Pick one to suit the subject, not at random:
 | `plum` | Rich and personal. Culture, events, people |
 | `midnight` | Dark and cinematic. Keynotes on a big screen. Decks and pages only, not documents |
 
-For someone's own brand, change the base: `{"base": "signal", "accent": "0055FF", "dark": "001A4D"}`. Keys: `bg ink muted surface quiet accent accent2 dark on_dark head body motif`. Motifs: `rings hills grid none`. Fonts must be ones people have, such as Arial, Georgia, Calibri or Cambria.
+### Work or personal
+
+If there's a `brand/` folder next to this file, the wearer has a work brand. `brand/brand.json` names the company.
+
+- **For work** (they said so, or it's plainly about their job): use the theme `brand`. The builders add the logo.
+  On a page, the logo is saved next to your HTML as `logo.png`. Give it clear space and never stretch, recolor or redraw it.
+- **Personal:** pick another theme, and leave the company out of it completely.
+- **Can't tell?** Ask with `ask_wearer`: "Is this for work or personal?", options Work and Personal. Ask once per file.
+- **`brand/template.pptx`** is the company's own template. For a work deck, build from it with the pptx skill instead of
+  `deck.py`, using its layouts, fonts and logo as they are. Everything here about the story, few words, notes and looking
+  at every slide still applies. If it's a `.potx`, save the finished deck as a normal `.pptx`: in `[Content_Types].xml`,
+  change `presentationml.template.main+xml` to `presentationml.presentation.main+xml`.
+
+### Someone else's brand
+
+Change the base: `{"base": "signal", "accent": "0055FF", "dark": "001A4D"}`. Keys: `bg ink muted surface quiet accent accent2 dark on_dark head body motif`. Motifs: `rings hills grid none`. A top-level `"logo": "file.png"` in a deck plan, or `logo: file.png` in a document's top block, places a logo. If the request names a company and you have web tools, look up its published brand colors on its own site and set them here. Never redraw, recolor or guess a logo. Fonts must be ones people have, such as Arial, Georgia, Calibri or Cambria.
 
 ## Slide decks
 
@@ -79,7 +94,7 @@ Every slide takes `layout`, `title` and `notes`. In titles, `**words**` get the 
 | A picture that says it | `image` | `image`, `alt`, `text`, `side` (`left right full fit`) |
 | The ask | `close` | `items` (up to 5): `head`, `who`, `when`; `contact` |
 
-Use a chart rather than a table when the shape matters more than the exact values. Use `bar` for long names, `line` for time, and `doughnut` only for up to five parts of a whole. `python3 "$STUDIO/deck.py" --icons` lists the icons. For a diagram the layouts can't show, draw it as a page (below) at size `wide`, save it as PNG, and use `image` with `"side": "fit"`. You can't take or generate photographs, so use pictures only if you were given some.
+Use a chart rather than a table when the shape matters more than the exact values. Use `bar` for long names, `line` for time, and `doughnut` only for up to five parts of a whole. `python3 "$STUDIO/deck.py" --icons` lists the icons. For a diagram the layouts can't show, draw it as a page (below) at size `wide`, save it as PNG, and use `image` with `"side": "fit"`. You can't take or generate photographs. Use pictures you were given, or ones from the web that are clearly free to use, and credit them when their license asks.
 
 ## Word documents
 
@@ -122,7 +137,7 @@ Letters, résumés and forms want restraint: skip the numbers and charts, and ke
 python3 "$STUDIO/page.py" page.html letter "/mnt/session/outputs/Planting day.pdf" forest
 ```
 
-Sizes: `letter a4 poster wide square story`. End the name in `.pdf` to print or `.png` to post. The size and theme are already set, so write only a `<style>` and the body. Use the theme's variables: `var(--bg) var(--ink) var(--muted) var(--surface) var(--quiet) var(--accent) var(--on-accent) var(--accent2) var(--dark) var(--on-dark) var(--head) var(--body)`. There's no internet, so draw with CSS and inline SVG.
+Sizes: `letter a4 poster wide square story`. End the name in `.pdf` to print or `.png` to post. The size and theme are already set, so write only a `<style>` and the body. Use the theme's variables: `var(--bg) var(--ink) var(--muted) var(--surface) var(--quiet) var(--accent) var(--on-accent) var(--accent2) var(--dark) var(--on-dark) var(--head) var(--body)`. Draw with CSS and inline SVG, and save any picture you use next to the page rather than linking to it.
 
 Design it like a poster, not a web page:
 

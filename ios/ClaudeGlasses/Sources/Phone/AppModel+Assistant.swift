@@ -147,24 +147,23 @@ extension AppModel {
       let notes: String?
       if let source { notes = source.text } else { notes = await live?.context() }
       do {
-        var run: (any AgentRunning)?
-        var why: String?
-        if kind != .agent {
-          switch await startCowork(makePrompt(kind, request: request, notes: notes, inCowork: true)) {
-          case .started(let r): run = r
-          case .unavailable(let reason): why = reason
+        let brand = settings.workBrand
+        let work = brand?.isWork(request)
+        let run: any AgentRunning
+        var note: String?
+        if let brand, work == nil, [.slides, .document, .design].contains(kind) {
+          run = AskFirstRun(title: title, ask: "Is this for work or personal?", options: ["Work", "Personal"]) { [weak self] answer in
+            guard let self else { throw CancellationError() }
+            let isWork = answer.lowercased().contains("work") && brand.isWork(answer) != false
+            // Anything more than the two choices ("for school") is worth passing on.
+            let said = ["work", "personal"].contains(answer.lowercased()) ? request : "\(request) (\(answer))"
+            return try await self.begin(kind, said, notes: notes, brand: isWork ? brand : nil, personal: !isWork, with: agents)
           }
+        } else {
+          (run, note) = try await begin(kind, request, notes: notes, brand: work == true ? brand : nil, personal: work == false, with: agents)
         }
-        if run == nil, kind == .cowork {
-          throw CodeModeError(why.map { "\($0), so Cowork can't open. Ask for slides, a document or a flyer and an agent will make it now." } ?? "Cowork needs your Mac. Connect it in Settings, My Mac.")
-        }
-        if run == nil {
-          let task = makePrompt(kind, request: request, notes: notes, inCowork: false)
-          if let rubric = makeRubric(kind) { run = try await agents.make(task, rubric: rubric) } else { run = try await agents.start(task) }
-        }
-        guard let run else { return }
         let m = RunModel(run: run, mode: kind == .agent ? .agents : .assistant, title: title)
-        if let why { m.feed.apply(.note("\(why), so an agent is making this")) }
+        if let note { m.feed.apply(.note(note)) }
         runs.insert(m, at: 0)
         if kind != .agent { draftId = m.id }
         if live == nil { screen = .run(m.id) }
@@ -176,6 +175,25 @@ extension AppModel {
         screen = .chat
       }
     }
+  }
+
+  /// Starts the work in Cowork, or with an agent. The note says why it isn't in Cowork.
+  private func begin(_ kind: Handoff, _ request: String, notes: String?, brand: Brand?, personal: Bool,
+                     with agents: any AgentStarting) async throws -> (run: any AgentRunning, note: String?) {
+    var why: String?
+    if kind != .agent {
+      switch await startCowork(makePrompt(kind, request: request, notes: notes, inCowork: true, brand: brand, personal: personal)) {
+      case .started(let r): return (r, nil)
+      case .unavailable(let reason): why = reason
+      }
+    }
+    if kind == .cowork {
+      throw CodeModeError(why.map { "\($0), so Cowork can't open. Ask for slides, a document or a flyer and an agent will make it now." } ?? "Cowork needs your Mac. Connect it in Settings, My Mac.")
+    }
+    let task = makePrompt(kind, request: request, notes: notes, inCowork: false, brand: brand, personal: personal)
+    let note = why.map { "\($0), so an agent is making this" }
+    guard let rubric = makeRubric(kind, brand: brand) else { return (try await agents.start(task), note) }
+    return (try await agents.make(task, rubric: rubric), note)
   }
 
   func forget(_ id: String) {

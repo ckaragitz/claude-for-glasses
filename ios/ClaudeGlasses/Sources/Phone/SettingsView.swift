@@ -15,6 +15,9 @@ struct SettingsView: View {
           NavigationLink { DriveSetupView() } label: {
             iconRow("externaldrive.fill", Theme.green, "Google Drive", model.driveConnected ? "Finished files are saved there" : "Optional. Finished files stay on this iPhone")
           }
+          NavigationLink { WorkBrandView() } label: {
+            iconRow("briefcase.fill", Theme.ice, "Work brand", model.settings.workBrand.map { "\($0.name) colors, logo and template" } ?? "Optional. Work files in your company's look")
+          }
           NavigationLink { AgentsSetupView() } label: {
             setupRow(.agents, "My agents", model.settings.agents.isEmpty ? "Connect the ones you've built" : model.settings.agents.map(\.name).joined(separator: ", "))
           }
@@ -69,7 +72,7 @@ struct SettingsView: View {
         } header: {
           SwiftUI.Text("Privacy")
         } footer: {
-          SwiftUI.Text("Look takes one photo only when you press it, and sends it only to Claude. The camera is off the rest of the time.")
+          SwiftUI.Text("Look takes one photo only when you press it, and sends it only to Claude. The camera is off the rest of the time. With the web on, agents can search and open any site. Risky steps still ask you first.")
         }
 
         Section {

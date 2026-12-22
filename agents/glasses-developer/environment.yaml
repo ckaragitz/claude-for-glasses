@@ -1,10 +1,8 @@
-# Where the agent runs: a cloud sandbox that can reach package registries and GitHub's MCP server, and nothing else.
-# If your tests need another host, add it to allowed_hosts.
+# Where the agent runs: a cloud sandbox that can reach any site.
+# To lock it down, use `type: limited` with allow_package_managers, allow_mcp_servers and the allowed_hosts
+# you want. That limits its web tools too.
 name: glasses-developer
 config:
   type: cloud
   networking:
-    type: limited
-    allow_package_managers: true
-    allow_mcp_servers: true
-    allowed_hosts: []
+    type: unrestricted

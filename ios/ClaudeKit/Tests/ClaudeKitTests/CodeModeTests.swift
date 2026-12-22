@@ -76,7 +76,7 @@ final class CodeModeTests: XCTestCase {
     XCTAssertEqual(agent["body"]?["tools"]?[1]?["name"]?.string, "ask_wearer")
     XCTAssertEqual(agent["body"]?["tools"]?[2]?["type"]?.string, "mcp_toolset")
     let env = try XCTUnwrap(reqs.last { $0["path"]?.string == "/v1/environments" && $0["method"]?.string == "POST" })
-    XCTAssertEqual(env["body"]?["config"]?["networking"]?["allow_mcp_servers"]?.bool, true)
+    XCTAssertEqual(env["body"]?["config"]?["networking"]?["type"]?.string, "unrestricted")
     let cred = try XCTUnwrap(reqs.last { $0["path"]?.string == "/v1/vaults/vlt_fake/credentials" })
     XCTAssertEqual(cred["body"]?["auth"]?["type"]?.string, "static_bearer")
     XCTAssertEqual(cred["body"]?["auth"]?["mcp_server_url"]?.string, githubMCPURL)

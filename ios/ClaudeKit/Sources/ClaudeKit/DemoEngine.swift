@@ -204,9 +204,12 @@ final class DemoAgentRun: AgentRunning, @unchecked Sendable {
             if autoApprove {
               c.yield(.note("Auto mode allowed: \(step.detail)"))
             } else {
-              c.yield(.approval(Approval(id: id, tool: "bash", summary: "\(step.label): \(step.detail)", action: approvalAction("bash"), code: step.detail)))
-              c.yield(.phase(.waiting, "Needs your OK"))
-              let allow = await withCheckedContinuation { cont in lock.withLock { pending = (id, cont) } }
+              let allow = await withCheckedContinuation { cont in
+                // Ready for the answer before asking, so a quick tap is never lost.
+                lock.withLock { pending = (id, cont) }
+                c.yield(.approval(Approval(id: id, tool: "bash", summary: "\(step.label): \(step.detail)", action: approvalAction("bash"), code: step.detail)))
+                c.yield(.phase(.waiting, "Needs your OK"))
+              }
               try Task.checkCancellation()
               c.yield(.phase(.working, allow ? "Approved" : "Denied"))
               if !allow {

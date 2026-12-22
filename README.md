@@ -119,6 +119,11 @@ The app gives its agent a **design kit** it wrote and tested, so it isn't starti
   see *Checking the work* and *Making it better* on the glasses.
 - **Nothing made up.** If a number is missing, it tells you instead of inventing one.
 
+**For work or personal?** Save a **work brand** once in **Settings → My Claude → Work brand**: colors, logo and,
+best of all, your company's own PowerPoint template. Salesforce's colors are ready in one tap, and any other company
+takes a minute. After that, Claude asks *Work* or *Personal?* on the glasses when it can't tell. Say *"make a work
+deck"* and it goes straight ahead. Personal files never get the company look.
+
 The review makes a better file but takes longer and uses more of your API credit than a single
 draft. The kit is in [`Studio/`](ios/ClaudeKit/Sources/ClaudeKit/Studio), and the app adds it to
 your own Anthropic account the first time an agent runs.
@@ -257,7 +262,7 @@ between.
 | **Assistant** | The same Messages API. The board is updated when people pause. | Nothing more |
 | **Slides and docs** | Cowork, in the Claude app on your Mac. The glasses start it. A small local connector lets it report back. | Your Mac, unlocked, with the Claude app |
 | **…when the Mac is asleep, locked or missing** | A Claude Managed Agent with our design kit, plus Anthropic's PowerPoint, Word, Excel and PDF skills. A second Claude reviews the result. The iPhone downloads the file and can upload it to Drive. | Nothing more. Google Drive is optional. |
-| **Agents** | Claude Managed Agents, each in its own cloud sandbox | Nothing more. Connect your own if you have them. |
+| **Agents** | Claude Managed Agents, each in its own cloud sandbox with files, a terminal and the web | Nothing more. Connect your own if you have them. |
 | **Code** | Whichever you pick: a Managed Agent, your Mac, or a VM | A GitHub token, or scan a QR code |
 
 ### What happens when you say "Claude, …"
@@ -360,6 +365,8 @@ wants Claude rather than Meta's AI.
 | --- | --- |
 | 🔒 **One destination** | Questions, answers and photos go from your iPhone straight to Anthropic, encrypted. This app sends nothing to us or to Meta. |
 | 📁 **Files are yours** | What agents make is saved on your iPhone. It goes to your Google Drive only if you connect it, straight from the phone, and the app can only see files it put there. |
+| 💼 **Work stays separate** | Your work logo and template are kept on this iPhone and in your own Anthropic account, never in this repo. Check that your company is fine with that. |
+| 🌐 **Agents use the web** | On by default: they can search and open any site from Anthropic's computers, and pause for your OK before risky steps. |
 | 🎙️ **It listens for its name** | With hands-free on, the app gets the text of what the glasses hear, and throws away anything that doesn't start with "Claude", right on the phone. Assistant is the exception: while it's on, what it hears goes to Claude. You can turn hands-free off. |
 | 🧠 **Your memory stays home** | Notes and the memory map are one encrypted file on your iPhone, left out of backups. Transcripts are never saved. Only the parts that relate to a question go to Claude with it. |
 | 🔑 **Your key stays put** | It's saved in the iPhone Keychain and locked to **this phone**. It never syncs to iCloud. |
@@ -401,7 +408,7 @@ program, pair the glasses, and add an Anthropic API key (it starts in demo mode)
 
 | Checked for real | Not yet |
 | --- | --- |
-| The engine: chat, agents, Assistant, voice routing, memory saving files to Drive (35 tests against stand-ins for Claude and Google) | The iPhone app in Xcode, and anything on the glasses |
+| The engine: chat, agents, Assistant, voice routing, memory saving files to Drive (42 tests against stand-ins for Claude and Google) | The iPhone app in Xcode, and anything on the glasses |
 | Every glasses screen, rendered from the app's own code | Calls to the live Claude API and Google Drive |
 | The design kit: sample decks, a document and a flyer, built and looked at. The Office files pass a format check. | A deck made start to finish by a live agent, and the files in Microsoft Office itself |
 | The Mac link with real Claude Code: an open terminal, approvals, questions, alerts | Claude Code cloud sessions, and Cowork in the Claude app |
