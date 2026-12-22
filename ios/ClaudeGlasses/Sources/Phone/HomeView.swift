@@ -783,7 +783,7 @@ struct PairingSheet: View {
       ModeMark(mode: .code, active: true, size: 84).padding(.top, 30)
       SwiftUI.Text("Connect \(link.name)?").font(Theme.title(28))
       SwiftUI.Text(link.host).font(.system(.footnote, design: .monospaced)).foregroundStyle(Theme.accent)
-      SwiftUI.Text("What you ask Code mode to do will run on this computer. Only continue if you just scanned the code on its screen.")
+      SwiftUI.Text("What you ask Code mode to do will run on this computer\(model.settings.chatRoute == .key ? "" : ", and it will answer chat on your Claude plan while it's awake"). Only continue if you just scanned the code on its screen.")
         .font(.subheadline).foregroundStyle(Theme.secondary).multilineTextAlignment(.center)
       if let problem { SwiftUI.Text(problem).font(.footnote).foregroundStyle(.orange).multilineTextAlignment(.center) }
     }.padding(24) }

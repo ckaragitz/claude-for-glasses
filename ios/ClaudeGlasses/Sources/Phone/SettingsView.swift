@@ -83,8 +83,8 @@ struct SettingsView: View {
         if model.hasComputer {
           Section {
             Picker(selection: $model.settings.chatRoute) {
-              SwiftUI.Text("API key").tag(ChatRoute.key)
               SwiftUI.Text("Automatic").tag(ChatRoute.auto)
+              SwiftUI.Text("API key").tag(ChatRoute.key)
               SwiftUI.Text("My computer").tag(ChatRoute.mac)
             } label: { Label("Answer with", systemImage: "laptopcomputer") }
           } header: {
@@ -133,7 +133,7 @@ struct SettingsView: View {
 
         Section("What leaves this phone") {
           PrivacyRow(icon: "lock.shield", title: "Your questions and Look photos",
-                     detail: "Go straight from this iPhone to Anthropic with your key. Anthropic doesn't train on API data by default. If you have your own computer answer chat, they go through it on your Claude account instead, and that account's privacy settings apply.")
+                     detail: "Go straight from this iPhone to Anthropic with your key. Anthropic doesn't train on API data by default. If you connect your own computer, chat goes through it while it's awake, on your Claude account, and that account's privacy settings apply. You can change that under Chat.")
           PrivacyRow(icon: "waveform", title: "Your voice",
                      detail: "Turned into text by Meta's speech feature on the glasses side. This app only gets the text. What you say to Claude goes to Claude, and so does what Assistant hears while it's on. Everything else is thrown away on this phone.")
           PrivacyRow(icon: "note.text", title: "Notes and memory",

@@ -347,10 +347,10 @@ about $75 a month.
 3. To never pay more than the credits, leave auto-reload off and don't buy extra ones. When they run
    out, Claude stops answering until the next month's arrive. Unused credits don't roll over.
 
-**Chat on your Mac.** With your Mac connected, **Settings → Chat → Answer with** can send your questions to the
-Claude Code there. *Automatic* uses your Mac while it's awake and your API key when it isn't, and the conversation
-carries over. *My computer* never uses the key. It's off until you choose it. Chat there can only answer and
-search the web: it can't open your files or run anything. Assistant and agents still use the key.
+**Chat on your Mac.** Once your Mac is connected, the Claude Code there answers your questions while it's awake,
+and your API key does when it isn't. The conversation carries over. Chat there can only answer and search the web:
+it can't open your files or run anything. To always use the key, or never, change **Settings → Chat → Answer with**.
+Assistant and agents still use the key.
 
 Work you send to your own Mac doesn't touch these credits. It runs in Claude Code and Cowork, signed in as
 you, and counts toward your plan's usual limits. The app itself can't sign in with a Claude account: Anthropic
@@ -371,7 +371,7 @@ between.
 
 | Mode | What runs it | What you set up |
 | --- | --- | --- |
-| **Chat** | Claude's Messages API, called from the iPhone. Or Claude Code on your own Mac, if you choose | Your Claude API key, or your Claude plan |
+| **Chat** | Claude's Messages API, called from the iPhone. Or Claude Code on your own Mac, when it's connected and awake | Your Claude API key, or your Claude plan |
 | **Assistant** | The same Messages API. The board is updated when people pause. | Nothing more |
 | **Slides and docs** | Cowork, in the Claude app on your Mac. The glasses start it. A small local connector lets it report back. | Your Mac, unlocked, with the Claude app |
 | **…when the Mac is asleep, locked or missing** | A Claude Managed Agent with our design kit, plus Anthropic's PowerPoint, Word, Excel and PDF skills. A second Claude reviews the result. The iPhone downloads the file and can upload it to Drive. | Nothing more. Google Drive is optional. |

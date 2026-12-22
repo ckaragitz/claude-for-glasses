@@ -8,8 +8,8 @@ struct AppSettings: Codable, Equatable {
   var lookEnabled = false
   /// Lets chat answers use web search (queries go through Anthropic's search tool).
   var chatWebSearch = true
-  /// Who answers chat: the key, or Claude Code on the wearer's own computer.
-  var chatRoute = ChatRoute.key
+  /// Who answers chat. Automatic is the key until they connect a computer of their own, then that while it's awake.
+  var chatRoute = ChatRoute.auto
   /// Lets agents search and read the web.
   var agentWebAccess = true
   /// Agents take every step without asking. They work in the cloud, away from the wearer's own things.
