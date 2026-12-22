@@ -46,11 +46,17 @@ jq -n '{display_name: "GitHub", auth: {type: "static_bearer", mcp_server_url: "h
   | ant beta:vaults:credentials create --vault-id "$(jq -r '.resources["./agents/glasses-developer/vault.yaml"].id' claude-lock.json)"
 ```
 
-Print the three IDs:
+In the app, open **Settings → Code mode → Claude coding agent** and choose **glasses-developer** under **Agent**. The app reads your
+account's list, so there are no IDs to copy, and it matches the environment and vault with the same name. This agent uses its own
+vault for GitHub. To have the repo cloned before it starts, also save a GitHub token and repos in the app: Anthropic's git proxy uses
+them to clone and push, and the token never enters the agent's sandbox.
 
-```bash
-jq -r '.resources | to_entries[] | "\(.key)  \(.value.id)"' claude-lock.json
-```
+## Connect any other agent
 
-In the app, open **Settings → Code mode → Add → Claude coding agent**, turn on **Use my own agent** and paste them in. The app still
-asks for the GitHub token: Anthropic's git proxy needs it to clone and push, and it never enters the agent's sandbox.
+It works the same way for Agents mode. Deploy an agent to your Anthropic account however you like, then in the app open
+**Agents → Connect** and tap it. From then on: *"Claude, ask Research to compare the top three."*
+
+Two things make an agent feel at home on the glasses:
+
+- **Questions.** Copy the `ask_wearer` tool from `glasses-developer/agent.md`. Its questions become cards you can answer by voice.
+- **Short endings.** Ask it to finish with one to three short sentences, the key fact in **bold**.

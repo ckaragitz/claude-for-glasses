@@ -19,20 +19,20 @@ stays on the machine running Claude Code.
 
 ## What the glasses can do with it
 
-- **Start a session**: "Code: in claude-for-glasses, figure out why the intro clip
-  stutters." It picks the project you named (or one whose name is in the task),
-  then runs Claude Code there with your `CLAUDE.md`, settings and tools.
-- **Pick up a keyboard session**: the list shows your recent Claude Code
-  sessions. Choose one and say the follow-up. It continues that conversation with
-  all its context.
-- **Approve steps**: anything Claude Code would normally ask you about appears as
-  an Allow / Deny card. Auto mode allows everything.
-- **Stop** a run at any time.
+- **Talk to the terminal you left open.** Start Claude Code with `claude-glasses` instead of `claude`. What you say lands in *that*
+  session as you walk away, and it keeps going in the same window. This uses Claude Code
+  [channels](https://code.claude.com/docs/en/channels), a research preview. On Team and Enterprise plans an Owner has to turn channels
+  on first (Organization settings → Claude Code → Channels).
+- **Hear from it.** When any session needs an OK, has a question or finishes, it shows up on the glasses and the phone.
+- **Start a session.** *"In claude-for-glasses, figure out why the intro clip stutters."* It picks the project you named, then runs
+  Claude Code there with your `CLAUDE.md`, settings and tools.
+- **Pick up an older session** and carry on with all its context. Back at your desk, `claude --resume` shows everything.
+- **Make a doc or a deck.** *"Let's make a presentation."* Claude works in `~/Claude for Glasses` with your Claude account and the
+  connectors you've set up there (Claude Docs, Google Drive). Without one, it saves a .pptx or .docx and opens it on your screen.
+- **Start a cloud session.** *"In the cloud, …"* hands the task to `claude --cloud`, so it keeps running after the laptop sleeps.
 
-One thing to know: picking up a session that's still open in a terminal
-continues it *from the glasses*. The open terminal won't show that new work
-live. Back at your desk, run `claude --resume <id>`, or pick it in `/resume`,
-to see everything.
+Connectors come with a claude.ai sign-in. They don't load when Claude Code is using an API key, and each one has to be signed in to
+once from an interactive `claude` session (`/mcp`).
 
 ## Run it on your Mac
 
@@ -48,8 +48,13 @@ from your phone privately, use [Tailscale](https://tailscale.com):
 tailscale serve --bg 8787
 ```
 
-Then in the iPhone app, go to **Settings → Code mode → My Claude Code**. Enter
-your Mac's Tailscale HTTPS address and the token the installer printed.
+Then show the pairing code and point your iPhone's camera at it:
+
+```bash
+npm run pair
+```
+
+The app asks before it connects. Treat the code like a password: anyone who scans it can use Claude Code on this Mac.
 
 ## Run it on Google Cloud
 
@@ -89,7 +94,11 @@ GITHUB_TOKEN=<fine-grained token with access to the repos you want>
 sudo systemctl restart claude-code-server && systemctl status claude-code-server
 ```
 
-In the app, set **My Claude Code** to the VM's Tailscale address and that token.
+Then show the pairing code and point your iPhone's camera at it:
+
+```bash
+sudo -u claude bash -c 'cd ~/claude-for-glasses/code-server && npm run pair'
+```
 
 ## Settings
 
@@ -98,6 +107,7 @@ In the app, set **My Claude Code** to the VM's Tailscale address and that token.
 | `CODE_SERVER_TOKEN` | required | The pairing token the app sends. Use 24+ random bytes. |
 | `CODE_ROOTS` | `~/code` | Comma-separated folders whose sub-folders are your projects. |
 | `REPOS_DIR` | `~/glasses-repos` | Where `owner/repo` projects get cloned. |
+| `DESK_DIR` | `~/Claude for Glasses` | Where documents and decks are saved. |
 | `GITHUB_TOKEN` | none | Lets it clone private repos. Sent as a header, never written to `.git/config`. |
 | `CLAUDE_MODEL` | Claude Code's default | Model override. |
 | `APPROVAL_TIMEOUT_S` | `180` | Seconds to wait for Allow / Deny before denying. |
@@ -113,10 +123,12 @@ All calls need `Authorization: Bearer <CODE_SERVER_TOKEN>`.
 | `GET /v1/health` | Liveness check (no token needed) |
 | `GET /v1/projects` | Project names it can work in |
 | `GET /v1/sessions` | Recent sessions: started from the glasses, and from the keyboard |
-| `POST /v1/sessions` `{prompt, project?, auto?}` | Start a session |
+| `POST /v1/sessions` `{prompt, project?, auto?, where?}` | Start a session. `where` is `desk` for documents or `cloud` for a cloud session. |
 | `POST /v1/sessions/:id/messages` `{text, auto?}` | Follow up, or pick up a keyboard session |
 | `GET /v1/sessions/:id/stream?after=<seq>` | Live events (SSE), resumable by sequence number |
 | `POST /v1/sessions/:id/decisions` `{approvalId, allow}` | Answer an Allow / Deny |
+| `POST /v1/sessions/:id/answers` `{questionId, answer}` | Answer a question |
+| `GET /v1/events` | Everything that needs you, across all sessions (SSE) |
 | `POST /v1/sessions/:id/interrupt` | Stop the current turn |
 | `DELETE /v1/sessions/:id` | Stop it and drop it from the glasses. The transcript stays. |
 
@@ -130,7 +142,5 @@ npm install && npm test
 CODE_SERVER_MOCK=1 npm run dev
 ```
 
-Not verified here: the real Claude Code path (`ClaudeCodeRunner`). The tests
-cover the API, approvals, follow-ups and the event mapping against a scripted
-Claude Code and synthetic SDK messages. The first real run happens on your Mac
-or VM.
+Tested against the real Claude Code: messages into an open terminal, approvals relayed from it, its "finished" alerts, and the Agent
+SDK path with approvals and questions. Not tested against the real thing: `claude --cloud`, and documents through claude.ai connectors.
