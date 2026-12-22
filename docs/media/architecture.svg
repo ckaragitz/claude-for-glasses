@@ -76,10 +76,10 @@
 <text x="924" y="629" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">claude-glasses, through channels</text>
 <rect x="910" y="654" width="280" height="54" rx="12" fill="#26201C"/>
 <text x="924" y="677" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#F2EDE6" text-anchor="start" opacity="1">Claude Agent SDK</text>
-<text x="924" y="697" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">new sessions, docs and decks</text>
+<text x="924" y="697" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">new coding sessions</text>
 <rect x="910" y="722" width="280" height="54" rx="12" fill="#26201C"/>
 <text x="924" y="745" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#F2EDE6" text-anchor="start" opacity="1">Claude app</text>
-<text x="924" y="765" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">Cowork, through a local connector</text>
+<text x="924" y="765" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">slides and docs in Cowork</text>
 <rect x="890" y="858" width="320" height="70" rx="22" fill="#1B1714" stroke="#6A9BCC" stroke-width="2"/>
 <text x="914" y="894" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="20" font-weight="700" fill="#6A9BCC" text-anchor="start" opacity="1">GitHub, Google, Claude Docs</text>
 <text x="914" y="915" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.65">pull requests, documents, slides</text>

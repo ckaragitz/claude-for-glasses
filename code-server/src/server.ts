@@ -35,11 +35,13 @@ export function makeSessions(extra: Partial<Config> = {}) {
   return new Sessions(mock ? new MockRunner(Number(env.MOCK_SPEED ?? 1)) : new ClaudeCodeRunner(env.CLAUDE_MODEL ? { model: env.CLAUDE_MODEL } : {}), {
     roots: mock && roots.length === 0 ? ["/tmp"] : roots,
     reposDir: expand(env.REPOS_DIR ?? join(homedir(), "glasses-repos")),
-    deskDir: mock ? "/tmp" : expand(env.DESK_DIR ?? "~/Claude for Glasses"),
     ...(env.GITHUB_TOKEN ? { githubToken: env.GITHUB_TOKEN } : {}),
     approvalTimeoutMs: Number(env.APPROVAL_TIMEOUT_S ?? 180) * 1000,
     awayAfterS: Number(env.AWAY_AFTER_S ?? 45),
-    ...(mock ? { listExisting: async () => demoSessions } : { idleSeconds, cloud: new ClaudeCloud(env.CLAUDE_BIN), ...(process.platform === "darwin" ? { cowork: new ClaudeDesktop() } : {}) }),
+    ...(mock ? {
+      listExisting: async () => demoSessions,
+      cowork: { linked: () => false, open: async () => ({ running: true }), send: async () => "sent" as const },
+    } : { idleSeconds, cloud: new ClaudeCloud(env.CLAUDE_BIN), ...(process.platform === "darwin" ? { cowork: new ClaudeDesktop() } : {}) }),
     ...extra,
   });
 }
@@ -141,7 +143,6 @@ export function makeServer(sessions = makeSessions()) {
         if (!prompt) throw new HttpError(400, "Say what to do");
         if (b.where === "cloud") return send(res, 201, await sessions.createInCloud(prompt, str(b.project)));
         if (b.where === "cowork") return send(res, 201, sessions.createInCowork(prompt));
-        if (b.where === "desk") return send(res, 201, await sessions.createAtDesk(prompt, b.auto === true));
         return send(res, 201, await sessions.create(prompt, str(b.project), b.auto === true));
       }
       if (!id) throw new HttpError(405, "Method not allowed");

@@ -132,13 +132,12 @@ extension AppModel {
 
   // MARK: Making things together
 
-  /// Makes a document or deck. On a computer that's awake it uses the wearer's own Claude there, with
-  /// their Claude account's connectors, and stays open for changes. Otherwise an agent makes the file.
+  /// Slides, documents and anything "in Cowork" open a Cowork session in the Claude app on the wearer's
+  /// Mac, and stay open for changes. An agent does the rest, and stands in when no Mac is connected.
   func make(_ kind: Handoff, _ request: String, from note: SavedNote? = nil) {
     let live = assisting
     let source = note ?? lastNote.flatMap { Date().timeIntervalSince($0.date) < 900 ? $0 : nil }
     let title = titleFor(request)
-    let desk = kind == .agent ? nil : deskEngine
     let agents = agentEngine
     if assistant?.result != nil { assistant = nil }
     screen = assisting == nil ? .home : .assistant
@@ -146,14 +145,14 @@ extension AppModel {
       let notes: String?
       if let source { notes = source.text } else { notes = await live?.context() }
       do {
-        var run: (any AgentRunning)?
-        if kind == .cowork {
-          guard let desk else { throw CodeModeError("Cowork needs your Mac. Connect it in Settings, Code mode.") }
-          run = try await desk.start(makePrompt(kind, request: request, notes: notes, onMac: true), at: .cowork)
-        } else
-        if let desk { run = try? await desk.start(makePrompt(kind, request: request, notes: notes, onMac: true), at: .desk) }
-        if run == nil { run = try await agents.start(makePrompt(kind, request: request, notes: notes, onMac: false)) }
-        guard let run else { return }
+        let run: any AgentRunning
+        if kind != .agent, let cowork = try await startCowork(makePrompt(kind, request: request, notes: notes, inCowork: true)) {
+          run = cowork
+        } else if kind == .cowork {
+          throw CodeModeError("Cowork needs your Mac. Connect it in Settings, Code mode.")
+        } else {
+          run = try await agents.start(makePrompt(kind, request: request, notes: notes, inCowork: false))
+        }
         let m = RunModel(run: run, mode: kind == .agent ? .agents : .assistant, title: title)
         runs.insert(m, at: 0)
         if kind != .agent { draftId = m.id }
@@ -162,7 +161,7 @@ extension AppModel {
       } catch {
         prompt = request
         chat = Feed()
-        chat.apply(.error("Couldn't start on that: \((error as? ClaudeAPIError)?.description ?? error.localizedDescription)", retryable: true))
+        chat.apply(.error("Couldn't start on that: \((error as? ClaudeAPIError)?.description ?? (error as? CodeModeError)?.description ?? error.localizedDescription)", retryable: true))
         screen = .chat
       }
     }

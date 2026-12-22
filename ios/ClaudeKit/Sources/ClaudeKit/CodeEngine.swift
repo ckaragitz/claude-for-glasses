@@ -157,8 +157,6 @@ public protocol CodeStarting: Sendable {
 public enum WorkPlace: String, Sendable, Equatable {
   /// A Claude Code cloud session on your Claude plan. It keeps going when the laptop closes.
   case cloud
-  /// Your Claude account's desk: documents, slides and connectors, no code project.
-  case desk
   /// A Cowork session in the Claude app. It asks before it sends, then carries on there.
   case cowork
 }
@@ -712,7 +710,7 @@ public struct DemoCode: CodeStarting {
   }
 
   public func start(_ task: String, at place: WorkPlace) async throws -> any AgentRunning {
-    let run = DemoAgentRun(title: titleFor(task), speed: speed, autoApprove: true, script: place == .cloud ? .code : .desk)
+    let run = DemoAgentRun(title: titleFor(task), speed: speed, autoApprove: true, script: place == .cloud ? .code : .cowork)
     run.go(task)
     return run
   }

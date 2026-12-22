@@ -120,10 +120,10 @@ live.result = "**Ship October 14.** Beta is done and Sam gets two more weeks of 
 live.board.title = wrapped.title
 live.handoffs = [.slides, .document]
 write("27-assistant-wrap", "Assistant: wrap up, then hand it off", snap(.wrapUp, tick: 2, code: panel, assistant: live))
-let deck = try! await DemoCode(speed: 200).start("Make the Fall launch deck", at: .desk)
+let deck = try! await DemoCode(speed: 200).start("Make the Fall launch deck", at: .cowork)
 var deckEvents: [HudEvent] = []
 for await e in deck.events { deckEvents.append(e); if case .done = e { break } }
 write("28-deck-working", "“Let's make a presentation”", snap(.run("d"), runs: [RunSummary(id: "d", title: "Fall launch deck", feed: feed(deckEvents) { if case .step(_, .start, _, "Designing the slides", _) = $0 { return true }; return false }, mode: .assistant)]))
-write("29-deck-done", "The deck, open on your Mac", snap(.run("d"), runs: [RunSummary(id: "d", title: "Fall launch deck", feed: feed(deckEvents), mode: .assistant)]))
+write("29-deck-done", "The deck, made in Cowork on your Mac", snap(.run("d"), runs: [RunSummary(id: "d", title: "Fall launch deck", feed: feed(deckEvents), mode: .assistant)]))
 try! scenes.map { "\($0.0)\t\($0.1)" }.joined(separator: "\n").write(toFile: "\(out)/scenes.tsv", atomically: true, encoding: .utf8)
 print("wrote \(scenes.count) scenes")

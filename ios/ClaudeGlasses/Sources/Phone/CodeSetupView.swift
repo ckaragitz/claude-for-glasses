@@ -180,8 +180,8 @@ struct TargetEditor: View {
     Section("What you get") {
       PrivacyRow(icon: "figure.walk", title: "Walked away from your desk?",
                  detail: "Start Claude Code with claude-glasses. What you say lands in that terminal, and its questions come to your glasses.")
-      PrivacyRow(icon: "rectangle.on.rectangle", title: "Docs and decks with your Claude account",
-                 detail: "“Claude, let's make a presentation” uses the Claude on this computer, with the connectors you've set up, and opens it on the screen.")
+      PrivacyRow(icon: "rectangle.on.rectangle", title: "Slides and docs in Cowork",
+                 detail: "On a Mac, “Claude, let's make a presentation” starts a Cowork session in the Claude app. This part doesn't use Claude Code.")
       PrivacyRow(icon: "moon.zzz", title: "Laptop closed?",
                  detail: "You'll see it's asleep and can switch in one tap. A cloud VM never sleeps.")
       PrivacyRow(icon: "checkmark.shield", title: "Same rules as your terminal",

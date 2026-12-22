@@ -59,8 +59,8 @@ card(910, 294, 280, "Vaults and git proxy", "GitHub access the sandbox never see
 box(890, 440, 320, 368, GREEN, "Your Mac or cloud VM", "optional, on your own Claude plan", dash=True)
 card(910, 518, 280, "code-server", "small API, listens on localhost only", color=GREEN)
 card(910, 586, 280, "Your open terminal", "claude-glasses, through channels", color=GREEN)
-card(910, 654, 280, "Claude Agent SDK", "new sessions, docs and decks")
-card(910, 722, 280, "Claude app", "Cowork, through a local connector")
+card(910, 654, 280, "Claude Agent SDK", "new coding sessions")
+card(910, 722, 280, "Claude app", "slides and docs in Cowork")
 
 # Outside services
 box(890, 858, 320, 70, SKY, "GitHub, Google, Claude Docs")

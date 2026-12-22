@@ -268,28 +268,27 @@ public actor AssistantEngine: Assisting {
   }
 }
 
-/// What to tell the wearer's own Claude (on their Mac, or an agent) to make.
-public func makePrompt(_ kind: Handoff, request: String, notes: String?, onMac: Bool) -> String {
-  // This one lands in the wearer's own message box, so it reads like something they'd write.
-  if kind == .cowork { return request + (notes.map { "\n\nMy notes so far:\n\n\($0)" } ?? "") }
+/// What to ask Claude to make. In Cowork it lands in the wearer's own message box, so it reads like
+/// something they'd write. An agent gets the background it needs.
+public func makePrompt(_ kind: Handoff, request: String, notes: String?, inCowork: Bool) -> String {
+  if inCowork {
+    let how = switch kind {
+    case .slides: "\n\nUse Claude Slides if you can. A clear story, one idea a slide, short text."
+    case .document: "\n\nUse Claude Docs if you can. Lead with what matters."
+    case .agent, .cowork: ""
+    }
+    return request + how + (notes.map { "\n\nMy notes so far:\n\n\($0)" } ?? "")
+  }
   let source = notes.map { "\n\nHere's what we have so far:\n<notes>\n\($0)\n</notes>" } ?? ""
-  let place = onMac
-    ? """
-
-
-      Put it where they'll use it. Use Claude Docs or Google \(kind == .slides ? "Slides" : "Docs") if that connector is available here, and give the link. Otherwise save a \(kind == .slides ? ".pptx" : ".docx") file in this folder and open it on their screen with the `open` command.
-      """
-    : "\n\nSave the finished file in /mnt/session/outputs/ and say its name."
-  let task: String
-  switch kind {
-  case .slides: task = "Make a presentation with the wearer: a clear story, one idea a slide, short text, speaker notes."
-  case .document: task = "Write a document with the wearer: lead with what matters, plain headings, short paragraphs."
-  case .agent, .cowork: task = "Take this on for the wearer."
+  let task = switch kind {
+  case .slides: "Make a presentation with the wearer: a clear story, one idea a slide, short text, speaker notes."
+  case .document: "Write a document with the wearer: lead with what matters, plain headings, short paragraphs."
+  case .agent, .cowork: "Take this on for the wearer."
   }
   return """
     \(task) They're talking to you through their smart glasses, so their words come from speech recognition and they'll keep asking for changes.
 
-    They said: "\(request)"\(source)\(kind == .agent ? "" : place)
+    They said: "\(request)"\(source)\(kind == .agent ? "" : "\n\nSave the finished file in /mnt/session/outputs/ and say its name.")
 
     Get a good first version up quickly, then report back in one or two short sentences with the one thing you most need from them.
     """

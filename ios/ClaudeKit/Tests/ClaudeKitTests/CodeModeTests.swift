@@ -178,7 +178,7 @@ final class CodeModeTests: XCTestCase {
     await follower.decide(request, allow: true)
     for await a in client.alerts() { if case .needsYou(let x) = a, x.sessionId == run.id, x.kind == .finished { break } }
 
-    let desk = try await engine.start("ask me about the deck", at: .desk)
+    let desk = try await engine.start("ask me about the deck", at: .cowork)
     for await e in desk.events {
       if case .question(let q) = e { await desk.answer(q.id, with: q.options.first ?? "ok") }
       if case .approval(let a) = e { await desk.decide(a.id, allow: true) }

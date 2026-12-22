@@ -9,7 +9,7 @@ plist="$HOME/Library/LaunchAgents/$label.plist"
 envfile="$HOME/.claude-code-server.env"
 roots="${CODE_ROOTS:-$HOME/code}"
 
-command -v claude >/dev/null || { echo "Install Claude Code first and sign in: https://claude.com/claude-code"; exit 1; }
+command -v claude >/dev/null || echo "Claude Code isn't installed. That's fine for Cowork. Code mode on this Mac needs it: https://claude.com/claude-code"
 (cd "$here" && npm install --omit=dev --no-audit --no-fund)
 
 if [ ! -f "$envfile" ]; then
@@ -58,6 +58,8 @@ Claude Code server is running on this Mac (port 8787, local only).
 1. Share it privately with your phone (Tailscale on both):  tailscale serve --bg 8787
 2. Show the pairing code, then point your iPhone's camera at it:
      cd "$here" && npm run pair
-3. Start Claude Code with \`claude-glasses\` instead of \`claude\`. What you say to the
+3. For slides and docs in Cowork, let the Claude app talk to your glasses, then reopen it:
+     cd "$here" && npm run cowork
+4. For Code mode, start Claude Code with \`claude-glasses\` instead of \`claude\`. What you say to the
    glasses then lands in that terminal, and its questions reach you when you walk away.
 NEXT

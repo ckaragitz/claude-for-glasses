@@ -139,12 +139,12 @@ final class DemoAgentRun: AgentRunning, @unchecked Sendable {
     (events, c) = AsyncStream.makeStream(bufferingPolicy: .unbounded)
   }
 
-  enum Script { case agent, code, desk }
+  enum Script { case agent, code, cowork }
   struct Step { var icon: StepIcon; var label: String; var detail: String; var ms: Double; var ask = false }
 
   static func plan(_ task: String, script: Script = .agent) -> ([Step], String) {
     let t = task.lowercased()
-    if script == .desk {
+    if script == .cowork {
       return ([
         Step(icon: .file, label: "Reading your notes", detail: "Fall launch", ms: 1000),
         Step(icon: .pencil, label: "Outlining 6 slides", detail: "Story first", ms: 1500),
@@ -186,7 +186,7 @@ final class DemoAgentRun: AgentRunning, @unchecked Sendable {
       let started = Date()
       let (steps, report) = Self.plan(task, script: script)
       do {
-        c.yield(.phase(.thinking, script == .agent ? "Starting agent" : "Starting Claude Code")); try await wait(900)
+        c.yield(.phase(.thinking, script == .agent ? "Starting agent" : script == .cowork ? "Sent to Cowork" : "Starting Claude Code")); try await wait(900)
         c.yield(.phase(.thinking, "Planning")); try await wait(1100)
         for (i, step) in steps.enumerated() {
           let id = "demo_step_\(i)_\(UUID().uuidString.prefix(4))"

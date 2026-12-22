@@ -86,13 +86,10 @@ has something useful, it gives you **something to say**.
 Finished notes stay on your iPhone. People, projects and decisions go into a
 **memory map** you can explore and edit, so next time it already knows who Priya is.
 
-**Cowork.** *"Turn these ideas into a slide deck in Cowork."* The glasses ask first. Say
-*"send"* and a new Cowork session starts in the Claude app on your Mac, with your notes. With the glasses connector
-added, Cowork sends its progress and questions to your glasses, and you can say what to change.
-
-**Docs and decks.** With your Mac connected, your own Claude account does the work,
-using the connectors you've set up (Claude Docs, Google), and it opens on your
-screen while you keep talking. No Mac? An agent makes the file.
+**Slides and docs happen in Cowork.** *"Turn these ideas into a slide deck."* The glasses ask
+first. Say *"send"* and a new Cowork session starts in the Claude app on your Mac, with your
+notes. Its progress and questions come to your glasses, and you just say what to change.
+No Mac connected? An agent makes the file.
 
 </td>
 <td width="50%"><img src="docs/media/assistant.gif" alt="Assistant: a live board, a suggestion of what to say, notes, then a deck"></td>
@@ -235,8 +232,7 @@ between.
 | --- | --- | --- |
 | **Chat** | Claude's Messages API, called from the iPhone | Your Claude API key |
 | **Assistant** | The same Messages API. The board is updated when people pause. | Nothing more |
-| **Cowork** | The Claude app on your Mac. The glasses start it. A small local connector lets it report back. | Your Mac, unlocked, with the Claude app |
-| **Docs and decks** | Your own Claude on your Mac if it's connected and awake, otherwise an agent | Optional: your Mac |
+| **Slides and docs** | Cowork, in the Claude app on your Mac. The glasses start it. A small local connector lets it report back. | Your Mac, unlocked, with the Claude app |
 | **Agents** | Claude Managed Agents, each in its own cloud sandbox | Nothing more. Connect your own if you have them. |
 | **Code** | Whichever you pick: a Managed Agent, your Mac, or a VM | A GitHub token, or scan a QR code |
 
@@ -257,7 +253,7 @@ sequenceDiagram
     else A job for an agent
         P->>A: Managed Agents session
         A-->>P: steps, questions, approvals
-    else Code or a deck on your Mac
+    else Code, or slides in Cowork, on your Mac
         P->>M: over Tailscale, with the pairing token
         M-->>P: steps, questions, approvals
     end
@@ -382,7 +378,7 @@ program, pair the glasses, and add an Anthropic API key (it starts in demo mode)
 | --- | --- |
 | The engine: chat, agents, Assistant, voice routing, memory (27 tests against a fake Claude API) | The iPhone app in Xcode, and anything on the glasses |
 | Every glasses screen, rendered from the app's own code | Calls to the live Claude API |
-| The Mac link with real Claude Code: an open terminal, approvals, questions, alerts | Claude Code cloud sessions, and docs through your connectors |
+| The Mac link with real Claude Code: an open terminal, approvals, questions, alerts | Claude Code cloud sessions, and Cowork in the Claude app |
 
 Meta's speech feature is experimental for now. It works for your own glasses in developer
 mode, but can't go into an app released to the public.
@@ -413,7 +409,7 @@ demo mode. Add the API key in Settings.
 
 ### Connect a Mac or a VM (optional)
 
-[`code-server/`](code-server/README.md) is a small server that runs your own Claude Code. On the Mac:
+[`code-server/`](code-server/README.md) is a small helper that links the glasses to the Claude app and to your own Claude Code. On the Mac:
 
 ```bash
 cd code-server && ./deploy/mac/install.sh
@@ -427,7 +423,13 @@ tailscale serve --bg 8787
 npm run pair
 ```
 
-Point the iPhone's camera at the code. For an always-on Google Cloud VM, use `code-server/deploy/gcp/`.
+Point the iPhone's camera at the code. To let Cowork talk to your glasses, run this too and reopen the Claude app:
+
+```bash
+npm run cowork
+```
+
+For an always-on Google Cloud VM, use `code-server/deploy/gcp/`.
 Talking to an open terminal uses Claude Code *channels*, a research preview that an Owner has to turn on for Team and
 Enterprise plans.
 

@@ -46,8 +46,23 @@ extension AppModel {
     return own.first { $0.id == settings.code.active?.id } ?? own.first
   }
 
-  /// Where documents and decks get made with the wearer's own Claude account.
-  var deskEngine: (any CodeStarting)? { computer.flatMap(engine(for:)) }
+  /// Whether one of the wearer's computers could open Cowork sessions.
+  var hasComputer: Bool { settings.code.targets.contains { $0.backend == .server } }
+
+  /// Opens a Cowork session on the first of their computers that can. Nil when none of them is a Mac
+  /// with the Claude app (a cloud VM isn't).
+  func startCowork(_ message: String) async throws -> (any AgentRunning)? {
+    let own = settings.code.targets.filter { $0.backend == .server }
+    var asleep = false
+    for t in own.filter({ $0.id == settings.code.active?.id }) + own.filter({ $0.id != settings.code.active?.id }) {
+      guard let e = engine(for: t) else { continue }
+      do { return try await e.start(message, at: .cowork) } catch let error as CodeModeError {
+        if !error.description.hasPrefix("Cowork needs") { asleep = true }
+      }
+    }
+    if asleep { throw CodeModeError("Your Mac isn't answering, so Cowork can't open. Wake it up and ask again.") }
+    return nil
+  }
 
   var codePanel: CodePanel? {
     guard codeReady, let active = settings.code.active else { return nil }

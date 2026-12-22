@@ -96,11 +96,11 @@ struct NoteView: View {
         SwiftUI.Text("What next?").font(Theme.title(20))
         handoff(.slides, "Make slides", "rectangle.on.rectangle", "Make a presentation from these notes: \(note.title)")
         handoff(.document, "Make a doc", "doc.text", "Write this up as a document: \(note.title)")
-        if model.deskEngine != nil { handoff(.cowork, "Open in Cowork", "macwindow", "Help me work on this: \(note.title)") }
+        if model.hasComputer { handoff(.cowork, "Open in Cowork", "macwindow", "Help me work on this: \(note.title)") }
         handoff(.agent, "Give it to an agent", "wand.and.stars", "Take care of the to-dos in these notes: \(note.title)")
-        SwiftUI.Text(model.deskEngine == nil
-          ? "An agent makes the file. Connect your Mac in Code mode to use your own Claude account and its connectors instead."
-          : "Slides and docs open on your computer, made with your own Claude account. Keep talking to change them.")
+        SwiftUI.Text(!model.hasComputer
+          ? "Connect your Mac in Settings, Code mode to make these in Cowork with your own Claude account. Until then, an agent makes the file."
+          : "Slides and docs start a Cowork session in the Claude app on your Mac. Your glasses ask before it's sent.")
           .font(.footnote).foregroundStyle(Theme.secondary)
       }
       .padding(20)

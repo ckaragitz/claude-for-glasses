@@ -41,7 +41,7 @@ printf 'Created cloud session\\n\\033[1mhttps://claude.ai/code/session_01ABCdef\
 chmodSync(fakeClaude, 0o755);
 
 before(async () => {
-  server = makeServer(makeSessions({ idleSeconds: async () => idle, awayPollMs: 20, linkTimeoutMs: 150, deskDir: join(dir, "desk"), cloud: new ClaudeCloud(fakeClaude, 5000), cowork: { linked: () => connector, open: async (m, tail) => { opened.push(m); code = /session code (\w+)/.exec(tail ?? "")?.[1] ?? ""; return { running: true }; }, send: async () => { pressed++; return outcome; } }, coworkQuietMs: 400, coworkWaitMs: 60 }));
+  server = makeServer(makeSessions({ idleSeconds: async () => idle, awayPollMs: 20, linkTimeoutMs: 150, cloud: new ClaudeCloud(fakeClaude, 5000), cowork: { linked: () => connector, open: async (m, tail) => { opened.push(m); code = /session code (\w+)/.exec(tail ?? "")?.[1] ?? ""; return { running: true }; }, send: async () => { pressed++; return outcome; } }, coworkQuietMs: 400, coworkWaitMs: 60 }));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -203,12 +203,6 @@ test("starts a cloud session and follows up on it", async () => {
 test("reads the Mac's idle time", () => {
   assert.equal(parseIdle('  | "HIDIdleTime" = 92000000000\n'), 92);
   assert.equal(parseIdle("nothing"), null);
-});
-
-test("documents and decks get their own folder, away from code", async () => {
-  const { status, json } = await call("POST", "/v1/sessions", { prompt: "make a deck", where: "desk", auto: true });
-  assert.equal(status, 201);
-  assert.equal(json.project, "desk");
 });
 
 test("the pairing code opens the app with everything it needs", () => {
