@@ -55,6 +55,8 @@ final class GlassesController {
   private var displayReady = false
   private let bag = ListenerTokenBag()
   private var tasks: [Task<Void, Never>] = []
+  private var retry: Task<Void, Never>?
+  private var tries = 0
 
   // Rendering is coalesced: the latest view wins, sent at most every `minInterval`.
   private var pendingView: FlexBox?
@@ -136,6 +138,25 @@ final class GlassesController {
 
   // MARK: Session
 
+  /// Tries again right now: when the app comes to the front, or the wearer taps the status.
+  func reconnect() {
+    tries = 0
+    retry?.cancel()
+    if session == nil, status != .needsRegistration, status != .registering, status != .starting { connect() }
+  }
+
+  /// Glasses go to sleep, get folded and wander out of range. Keep trying, less and less often, up to once a minute.
+  private func reconnectLater() {
+    retry?.cancel()
+    tries += 1
+    let wait = min(60, 2 * pow(2, Double(min(tries, 6) - 1)))
+    retry = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(wait))
+      guard let self, !Task.isCancelled, self.session == nil, self.status != .needsRegistration else { return }
+      self.connect()
+    }
+  }
+
   private func connect() {
     guard let w = wearables, session == nil else { return }
     status = .connecting
@@ -151,6 +172,7 @@ final class GlassesController {
           case .stopped:
             self.teardown()
             self.status = .waitingForGlasses
+            self.reconnectLater()
           default: break
           }
         }
@@ -168,7 +190,8 @@ final class GlassesController {
       try s.start()
     } catch {
       session = nil
-      status = .failed("Could not connect: \(error.localizedDescription)")
+      status = tries > 0 ? .waitingForGlasses : .failed("Could not connect: \(error.localizedDescription)")
+      reconnectLater()
     }
   }
 
@@ -182,6 +205,7 @@ final class GlassesController {
           self.displayReady = state == .started
           if self.displayReady {
             self.status = .connected
+            self.tries = 0
             self.onDisplayReady?()
           }
         }

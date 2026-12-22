@@ -151,6 +151,8 @@ public protocol CodeStarting: Sendable {
   func follow(_ sessionId: String, title: String) async throws -> any AgentRunning
   /// Starts work somewhere other than a project folder.
   func start(_ task: String, at place: WorkPlace) async throws -> any AgentRunning
+  /// Picks a job up again after the app was closed.
+  func reopen(_ past: PastRun) -> (any AgentRunning)?
 }
 
 /// Work your own Claude Code can do outside the current project.
@@ -162,6 +164,7 @@ public enum WorkPlace: String, Sendable, Equatable {
 }
 
 extension CodeStarting {
+  public func reopen(_ past: PastRun) -> (any AgentRunning)? { nil }
   public func follow(_ sessionId: String, title: String) async throws -> any AgentRunning {
     throw CodeModeError("There's no live session to follow here.")
   }
@@ -258,7 +261,7 @@ func fingerprint(_ d: Data) -> String {
 /// Code mode's default: a Managed Agent set up as a developer, with GitHub access.
 public actor CodeAgentEngine: CodeStarting {
   private let http: ClaudeHTTP
-  private var settings: AgentSettings
+  private let settings: AgentSettings
   private let code: CodeTarget
   private let githubToken: String
   private var setup: CodeSetup?
@@ -356,6 +359,10 @@ public actor CodeAgentEngine: CodeStarting {
     try await run.begin("Repository: \(repo), cloned at /workspace/\(name).\n\nTask: \(task)", setup: AgentSetup(
       agentId: s.agentId, environmentId: s.environmentId, webAccess: s.webAccess, model: s.model))
     return run
+  }
+
+  public nonisolated func reopen(_ past: PastRun) -> (any AgentRunning)? {
+    AgentRun.reopen(past, http: http, settings: settings, collectsFiles: false)
   }
 
   public func sessions() async throws -> [CodeSession] { [] }
@@ -529,7 +536,7 @@ func codeAlert(_ e: JSON) -> CodeAlert? {
 
 public actor CodeServerEngine: CodeStarting {
   private let client: CodeServerClient
-  private var autoApprove: Bool
+  private let autoApprove: Bool
 
   public init(client: CodeServerClient, autoApprove: Bool) {
     self.client = client
@@ -546,6 +553,12 @@ public actor CodeServerEngine: CodeStarting {
   public func start(_ task: String, at place: WorkPlace) async throws -> any AgentRunning {
     let s = try await client.send("POST", "/v1/sessions", body: ["prompt": .string(task), "auto": .bool(autoApprove), "where": .string(place.rawValue)])
     return try run(for: s)
+  }
+
+  public nonisolated func reopen(_ past: PastRun) -> (any AgentRunning)? {
+    let run = CodeServerRun(client: client, id: past.sessionId, title: past.title, autoApprove: autoApprove)
+    run.follow()
+    return run
   }
 
   public func follow(_ sessionId: String, title: String) async throws -> any AgentRunning {
@@ -637,6 +650,7 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
   }
 
   func emit(_ e: HudEvent) { continuation.yield(e) }
+  public func sessionId() async -> String? { id }
 
   func follow() {
     task = Task { [weak self] in
@@ -664,7 +678,9 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
   }
 
   public func decide(_ approvalId: String, allow: Bool) async {
-    _ = try? await client.send("POST", "/v1/sessions/\(id)/decisions", body: ["approvalId": .string(approvalId), "allow": .bool(allow)])
+    do { try await client.send("POST", "/v1/sessions/\(id)/decisions", body: ["approvalId": .string(approvalId), "allow": .bool(allow)]) } catch {
+      emit(.note("Your answer didn't get through, so nothing was allowed: \(error)"))
+    }
   }
 
   public func answer(_ questionId: String, with text: String) async {
@@ -676,7 +692,7 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
   }
 
   public func interrupt() async {
-    _ = try? await client.send("POST", "/v1/sessions/\(id)/interrupt")
+    if (try? await client.send("POST", "/v1/sessions/\(id)/interrupt")) == nil { emit(.note("Couldn't reach your computer to stop it. It may still be working.")) }
   }
 
   public func send(_ text: String) async {
@@ -687,10 +703,10 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
     }
   }
 
-  public func dismiss() async {
+  public func dismiss() async -> Bool {
     task?.cancel()
     continuation.finish()
-    _ = try? await client.send("DELETE", "/v1/sessions/\(id)")
+    return (try? await client.send("DELETE", "/v1/sessions/\(id)")) != nil
   }
 }
 

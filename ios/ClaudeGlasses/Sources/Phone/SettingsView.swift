@@ -11,6 +11,9 @@ struct SettingsView: View {
       Form {
         Section {
           NavigationLink { KeySetupView() } label: { iconRow("key.fill", Theme.accent, "Claude API key", model.hasKey ? "Saved on this iPhone" : "Needed to leave demo mode") }
+          NavigationLink { AboutYouView() } label: {
+            iconRow("person.crop.circle", Theme.accent, "About you", model.settings.situation.name.isEmpty ? "Name, city and calendar, so answers fit" : aboutStatus)
+          }
           NavigationLink { MacSetupView() } label: { iconRow("laptopcomputer", Theme.ice, "My Mac", macStatus) }
           NavigationLink { DriveSetupView() } label: {
             iconRow("externaldrive.fill", Theme.green, "Google Drive", model.driveConnected ? "Finished files are saved there" : "Optional. Finished files stay on this iPhone")
@@ -36,7 +39,15 @@ struct SettingsView: View {
           } else {
             Button { Task { await model.allowMicrophone() } } label: { Label("Turn on voice", systemImage: "waveform") }
           }
-          Button { Task { _ = await model.notifier.requestPermission() } } label: { Label("Allow notifications", systemImage: "bell.badge") }
+          if model.notificationsOn == false {
+            Button { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } } label: {
+              Label("Notifications are off. Turn them on in iOS Settings", systemImage: "bell.slash").foregroundStyle(.orange)
+            }
+          } else if model.notificationsOn == true {
+            Label("Notifications are on", systemImage: "bell.badge").foregroundStyle(Theme.secondary)
+          } else {
+            Button { Task { model.notificationsOn = await model.notifier.requestPermission() } } label: { Label("Allow notifications", systemImage: "bell.badge") }
+          }
         } header: {
           SwiftUI.Text("Voice and alerts")
         } footer: {
@@ -50,6 +61,8 @@ struct SettingsView: View {
           if model.glassesStatus == .needsRegistration {
             Button("Connect glasses") { Task { await model.glasses.register() } }
           }
+          if model.glassesStatus != .connected, model.glassesStatus != .needsRegistration { Button("Try to connect again") { model.glasses.reconnect() } }
+          Toggle("Bigger text in answers", isOn: $model.settings.largeText)
           Toggle("Intro and celebration animations", isOn: $model.settings.glassesAnimations)
           Toggle("Use simulated glasses", isOn: $model.settings.simulatedGlasses)
           if model.settings.simulatedGlasses {
@@ -72,17 +85,29 @@ struct SettingsView: View {
         } header: {
           SwiftUI.Text("Privacy")
         } footer: {
-          SwiftUI.Text("Look takes one photo only when you press it, and sends it only to Claude. The camera is off the rest of the time. With the web on, agents can search and open any site. Risky steps still ask you first.")
+          SwiftUI.Text("Look takes one photo only when you press it, and sends it only to Claude. The camera is off the rest of the time. With the web on, agents can search and open any site.")
         }
 
         Section {
-          Toggle(isOn: $model.settings.autoApprove) { Label("Auto mode", systemImage: "bolt.fill") }
+          Toggle(isOn: $model.settings.autoApprove) { Label("Auto mode for agents", systemImage: "bolt.fill") }
+          Toggle(isOn: $model.settings.autoApproveComputer) { Label("Auto mode on my computer", systemImage: "laptopcomputer.trianglebadge.exclamationmark") }
         } header: {
-          SwiftUI.Text("Agents")
+          SwiftUI.Text("Auto mode")
         } footer: {
-          SwiftUI.Text(model.settings.autoApprove
-            ? "Agents run every step without asking. You can still stop them at any time."
-            : "Agents ask on the glasses before risky steps like running commands.")
+          SwiftUI.Text("Off, agents ask before steps Anthropic's safety check flags as risky, and Claude Code asks whatever your own rules say it should. On, they carry on without asking. Agents work in the cloud, away from your things. Your computer has your real files, so it has its own switch.")
+        }
+
+        Section {
+          Picker(selection: $model.settings.budgetCents) {
+            ForEach([200, 500, 1000, 2500], id: \.self) { SwiftUI.Text("$\($0 / 100)").tag($0) }
+            SwiftUI.Text("No limit").tag(0)
+          } label: { Label("Most one agent job can cost", systemImage: "dollarsign.circle") }
+          LabeledContent("Today", value: "About \(Spend.dollars(model.library.spend.today()))")
+          LabeledContent("This month", value: "About \(Spend.dollars(model.library.spend.month()))")
+        } header: {
+          SwiftUI.Text("Spending")
+        } footer: {
+          SwiftUI.Text("At the limit a job stops and asks if it can spend more. These totals are an estimate for this iPhone. console.anthropic.com has the real bill, and is where to set a monthly limit. Work on your own computer uses your Claude plan and isn't counted.")
         }
 
         Section("What leaves this phone") {
@@ -91,7 +116,7 @@ struct SettingsView: View {
           PrivacyRow(icon: "waveform", title: "Your voice",
                      detail: "Turned into text by Meta's speech feature on the glasses side. This app only gets the text. What you say to Claude goes to Claude, and so does what Assistant hears while it's on. Everything else is thrown away on this phone.")
           PrivacyRow(icon: "note.text", title: "Notes and memory",
-                     detail: "Saved only on this iPhone, encrypted, and left out of backups. The parts that relate to a question go to Claude with it.")
+                     detail: "Saved only on this iPhone, encrypted, and left out of backups. What relates to a question goes to Claude with it. Asking for slides or a document from a note sends that note.")
           PrivacyRow(icon: "laptopcomputer", title: "Your own computer",
                      detail: "If you connect one, what you send there goes over your private network, and Cowork and Claude Code there use your Claude account.")
           PrivacyRow(icon: "externaldrive", title: "Files agents make",
@@ -102,10 +127,12 @@ struct SettingsView: View {
                      detail: "Still run Meta's software. Check privacy settings in the Meta AI app, and say “Hey Meta, open Claude” to use Claude instead of Meta AI.")
         }
 
+        Section { NavigationLink { EraseView() } label: { Label("Erase everything", systemImage: "trash").foregroundStyle(.red) } }
+
         Section {
           Button("Start a fresh conversation") { model.newConversation() }
         } footer: {
-          SwiftUI.Text("Chats are kept only while the app is running and reset after 15 quiet minutes.")
+          SwiftUI.Text("Chats are never saved. They're gone when the app closes, and Claude starts fresh after 15 quiet minutes.")
         }
       }
       .scrollContentBackground(.hidden)
@@ -119,6 +146,8 @@ struct SettingsView: View {
 }
 
 extension SettingsView {
+  var aboutStatus: String { [model.settings.situation.name, model.settings.situation.city].filter { !$0.isEmpty }.joined(separator: ", ") + (model.settings.calendar ? " · Calendar on" : "") }
+
   var codeStatus: String {
     let names = model.settings.code.targets.map(\.name)
     if names.isEmpty { return "Optional. Send coding work to an agent or your own computer" }

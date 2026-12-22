@@ -111,7 +111,7 @@ public final class AskFirstRun: AgentRunning, @unchecked Sendable {
     do {
       let (run, note) = try await begin(text)
       // Dismissed while it was starting: don't leave it running.
-      if await state.over { return await run.dismiss() }
+      if await state.over { _ = await run.dismiss(); return }
       await state.set(run)
       if let note { out.yield(.note(note)) }
       Task { for await e in run.events { out.yield(e) } }
@@ -130,11 +130,12 @@ public final class AskFirstRun: AgentRunning, @unchecked Sendable {
     out.yield(.resolved(id: question.id, label: "Stopped by you"))
     out.yield(.done(stopReason: "interrupted", elapsedMs: 0))
   }
-  public func dismiss() async {
+  public func dismiss() async -> Bool {
     await state.end()
-    await state.run?.dismiss()
-    out.finish()
+    defer { out.finish() }
+    return await state.run?.dismiss() ?? true
   }
+  public func sessionId() async -> String? { await state.run?.sessionId() }
   public func download(_ file: MadeFile) async throws -> Data {
     guard let run = await state.run else { throw CodeModeError("There's nothing to download") }
     return try await run.download(file)

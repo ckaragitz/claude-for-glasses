@@ -49,6 +49,7 @@ extension AppModel {
           }
           model.files.removeAll { $0.name == name }
           model.files.append(saved)
+          await record(model)
           model.feed.apply(.note(note))
         } catch { model.feed.apply(.note("Couldn't get \(f.name) from the agent")) }
         scheduleRender()
@@ -63,9 +64,12 @@ extension AppModel {
     return clean.isEmpty ? "File" : clean
   }
 
+  /// Where finished files live. iOS can move this folder between updates.
+  static func folder() throws -> URL { try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true) }
+
   private static func keep(_ data: Data, name: String, at old: URL?) throws -> URL {
     let fm = FileManager.default
-    let dir = try fm.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+    let dir = try folder()
     var url = old ?? dir.appendingPathComponent(name)
     if old == nil {
       let ext = url.pathExtension, base = url.deletingPathExtension().lastPathComponent

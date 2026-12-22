@@ -18,9 +18,12 @@ API directly with your own key. No server is needed.
 - **Look** (opt-in): one photo, then your question about it.
 - **Assistant**: a live board while you talk, suggestions, photo capture, finished notes, a memory map, and hand-offs to a
   document, a deck or an agent.
+- **Everyday**: reminders and timers (iOS notifications, so they ring with the app closed), a to-do list and memory by voice, and
+  a daily brief from the iPhone calendar (opt-in, read-only).
 - **Files**: a deck or document an agent makes is downloaded, previewed and shared from its card, and saved to Google Drive if
   connected.
-- **Agents**: Managed Agents, built-in or your own (**Agents → Connect**), with approvals and questions on the glasses.
+- **Agents**: Managed Agents, built-in or your own (**Agents → Connect**), with approvals and questions on the glasses. Each job has a
+  spending limit. Jobs are written down, so they carry on after the app closes.
 - **Code** (optional): any number of destinations, one active. A coding agent, your Mac or a VM through
   [`code-server`](../code-server/README.md).
 - **Alerts**: cards on the glasses and local iPhone notifications with Allow, Deny and Reply. They're made on the phone, so they
@@ -63,11 +66,14 @@ simulated Ray-Ban Display and its display preview.
 | API key | iPhone Keychain, this device only (`…AfterFirstUnlockThisDeviceOnly`), never iCloud. |
 | Voice | Transcribed by the DAT speech capability. Only the text reaches the app. With hands-free on, text that doesn't start with "Claude" is dropped on the phone, unless Assistant is on. |
 | Assistant | What it hears goes to `api.anthropic.com` to keep the board. The transcript lives in memory and is dropped at the end. |
-| Notes and memory | One protected file on the iPhone, excluded from backups. Entries related to a question are sent with it. |
+| Notes, memory, reminders, job list, spending | One protected file on the iPhone, excluded from backups. Memory entries related to a question are sent with it. |
+| About you | Name, city and what you do, if filled in. Sent with questions and jobs for the built-in agent. The city also goes to Anthropic's web search. |
+| Calendar | Off by default, read-only. The next two days are sent with questions about your schedule. Assistant gets the current meeting's name and invitees. |
 | Camera | Closed unless Look is on *and* you ask for a photo. Opened for one photo, then closed. Camera permission is asked only when you turn Look on. |
-| DAT analytics / crash reports | Opted out in `Info.plist` (`MWDAT > Analytics > OptOut = YES`). |
+| DAT analytics / crash reports | Opted out in `Info.plist` (`MWDAT > Analytics` and `MWDAT > CrashReporting`, `OptOut = YES`). |
 | Chat history | In memory only. Resets after 15 quiet minutes or "Start a fresh conversation". |
-| Agent sessions | Kept on your Anthropic account until dismissed. Dismissing deletes them by default. |
+| Agent sessions | Kept on your Anthropic account until dismissed. Dismissing deletes them by default, and retries later if it can't reach Anthropic. |
+| Erase everything | Clears the iPhone and its Keychain, revokes Google Drive, and deletes this app's sessions, agents, environments, skills and vaults from the account. It lists anything left over. A fresh install also clears keys left behind by an earlier one. |
 | Web search | On for answers and agents. Turn either off in Settings. Searches go through Anthropic's search tool. With it on, an agent's sandbox can also reach any site. |
 | Files agents make | Downloaded to the iPhone (Files → On My iPhone), left out of backups. The copy on Anthropic is deleted with the session. |
 | Google Drive (optional) | Files go iPhone → `googleapis.com` with the `drive.file` permission, which only covers files this app made. The sign-in is kept in the Keychain and revoked when you disconnect. |

@@ -8,7 +8,7 @@ extension AppModel {
 
   /// The one place that decides whether the microphone is on.
   func updateMicrophone() {
-    let wanted = screen == .listening || handsFreeOn || assisting != nil
+    let wanted = screen == .listening || handsFreeOn || assisting != nil && assistant?.checkingIn != true
     if wanted, microphoneAllowed || settings.simulatedGlasses { glasses.startListening() } else { glasses.stopListening() }
   }
 
@@ -23,7 +23,9 @@ extension AppModel {
   /// Start listening on the glasses for a spoken request.
   func listen(_ intent: ListenIntent) {
     if screen != .listening { before = screen }
+    ringing = nil
     listenIntent = intent
+    requestWhenAsked = requestInView
     partial = ""
     hint = nil
     if intent != .look { photo = nil }
@@ -71,7 +73,8 @@ extension AppModel {
       listen(.command)
       partial = said
       if isFinal, !said.isEmpty { finishListening(said) } else { armListenDeadline(seconds: said.isEmpty ? 8 : 3) }
-    } else if let assisting {
+    } else if let assisting, assistant?.checkingIn != true {
+      lastHeard = Date()
       assistant?.hearing = text
       if isFinal { Task { await assisting.hear(text, toClaude: false) } }
     }
@@ -103,7 +106,12 @@ extension AppModel {
   private var voiceContext: VoiceContext {
     var c = VoiceContext()
     let run = runInView.flatMap { id in runs.first { $0.id == id } }
-    c.approvalUp = run?.feed.approval != nil || before == .alert && alerts.first?.attention.kind == .approval
+    let now = requestInView
+    c.approvalUp = now != nil && now == requestWhenAsked
+    c.approvalChanged = now != requestWhenAsked
+    c.approvalUnread = now != nil && page < pageCount(of: before) - 1
+    c.runDone = run?.feed.isBusy == false && run?.feed.needsYou == false
+    c.checkingIn = assistant?.checkingIn == true
     c.options = run?.feed.question?.options
     c.runUp = run != nil
     c.assistantOn = assisting != nil
@@ -122,10 +130,16 @@ extension AppModel {
     let run = runInView.flatMap { id in runs.first { $0.id == id } }
     switch VoiceRouter.route(text, voiceContext) {
     case .approve(let yes):
-      if let run, let a = run.feed.approval { decide(runId: run.id, approvalId: a.id, allow: yes) } else { settleAlert(allow: yes) }
+      guard let asked = requestWhenAsked else { return }
+      if let run { decide(runId: run.id, approvalId: asked, allow: yes) } else { settleAlert(asked, allow: yes) }
     case .confirmByTap:
+      let changed = requestInView != requestWhenAsked
       screen = before
-      hint = "Other people may be talking, so tap Allow to be sure."
+      hint = !changed ? "Other people may be talking, so tap Allow to be sure."
+        : requestInView == nil ? "That one was already settled." : "That request changed. Check it and tap Allow."
+    case .readFirst:
+      screen = before
+      hint = "There's more to read. Say “Claude, next”, then allow it."
     case .answer(let a):
       if let run, let q = run.feed.question { answer(runId: run.id, questionId: q.id, with: a) }
     case .ask(let q):
@@ -146,18 +160,39 @@ extension AppModel {
       show(.assistant)
       if let assisting {
         Task {
+          await assisting.pause(false)
           await assisting.hear("What should I say or ask next?", toClaude: true)
           await assisting.refresh()
         }
       }
     case .make(let kind, let request): make(kind, request)
     case .stop:
-      if let run, run.feed.isBusy { stop(runId: run.id); show(.run(run.id)) } else { chatTask?.cancel(); show(assisting == nil ? .home : .assistant) }
+      if let run, run.feed.isBusy { stop(runId: run.id); show(.run(run.id)) } else {
+        let answering = chat.isBusy
+        stopChat()
+        show(assisting != nil ? .assistant : answering && !chat.text.isEmpty ? .chat : .home)
+      }
     case .home: show(assisting == nil ? .home : .assistant)
     case .next: screen = before; turnPage(1)
     case .back: screen = before; turnPage(-1)
     case .showAgents: show(.agents)
     case .showCode: show(.code)
+    case .help: show(.help)
+    case .showLast: showLast()
+    case .textSize(let bigger):
+      settings.largeText = bigger
+      screen = before
+      if before != .chat { tell(text, bigger ? "Bigger text is on. Say “smaller text” to go back." : "Back to regular text.") }
+    case .lookIsOff: tell(text, "I can't see right now because Look is off. Turn it on in the app's Settings and ask me again.")
+    case .keepGoing: keepGoing()
+    case .remind(let what, let at): remind(text, what, at)
+    case .cancelReminder: cancelReminder(text)
+    case .remember(let fact): remember(text, fact)
+    case .todo(let what): addTodo(text, what)
+    case .forget(let what): forget(text, what)
+    case .finished(let what): finished(text, what)
+    case .undo: tell(text, undo?() ?? "There's nothing to undo."); undo = nil
+    case .brief: ask("Brief me on my day: what's coming up, what I should know going in, and what's still open.")
     }
   }
 }

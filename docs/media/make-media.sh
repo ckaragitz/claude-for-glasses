@@ -31,5 +31,6 @@ slideshow "$here/look.gif" 2.0 0.4 09-look-listen 10-look-answer
 slideshow "$here/agents.gif" 1.8 0.35 11-agents-empty 12-agent-working 13-approval 14-agent-done 16-home-agents
 slideshow "$here/code.gif" 1.8 0.35 17-home-code 18-code-pickup 19-code-listen 20-code-working 24-question 22-code-done
 slideshow "$here/assistant.gif" 2.1 0.4 25-assistant 26-assistant-nudge 27-assistant-wrap 27b-work-or-personal 28-deck-working 29-deck-done
-slideshow "$here/away.gif" 2.0 0.4 23-alert 18c-code-offline 18b-code-switch
+slideshow "$here/everyday.gif" 2.2 0.4 34-brief 35-promises 33-remind-set 32-reminder 31-help
+slideshow "$here/away.gif" 2.0 0.4 23-alert 23b-alert-long 23c-alert-end 18c-code-offline 18b-code-switch
 ls -la "$here"/*.gif

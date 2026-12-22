@@ -104,6 +104,28 @@ write("22-code-done", "PR opened", snap(.run("c1"), runs: [RunSummary(id: "c1", 
 // Away from the desk: the terminal wants you.
 write("23-alert", "You walked away. It needs an OK", snap(.alert, code: panel, alert: Attention(
   id: "a", kind: .approval, sessionId: "k1", title: "Look into the auth middleware", project: "shop-api", text: "npm test -- auth", requestId: "r")))
+let exact = "git fetch origin && git rebase origin/main && npm ci && npm test -- auth --coverage && docker build -t shop-api:release . && docker push registry.example.com/shop-api:release && kubectl rollout restart deployment/shop-api -n production"
+let longAsk = Attention(id: "a2", kind: .approval, sessionId: "k1", title: "Ship the auth fix", project: "shop-api", text: exact, requestId: "r2")
+write("23b-alert-long", "A long command shows in full first", snap(.alert, code: panel, alert: longAsk))
+write("23c-alert-end", "Allow comes after the last page", snap(.alert, page: 1, code: panel, alert: longAsk))
+var paused = feed(agentEvents) { if case .step(_, .start, _, "Editing a file", _) = $0 { return true }; return false }
+paused.apply(.question(Question(id: "budget:500", text: "This has used its $5 limit. Spend up to $5 more?", options: ["Add $5", "Stop here"])))
+write("30-budget", "It stops at your limit", snap(.question("r1"), runs: [RunSummary(id: "r1", title: "Compare e-bikes under $2,000", feed: paused)]))
+write("31-help", "“Claude, what can I say?”", snap(.help, code: panel))
+var ring = snap(.reminder); ring.ringing = Reminder(text: "Call Sam about the venue", at: Date())
+write("32-reminder", "A reminder", ring)
+func told(_ q: String, _ a: String) -> GlassesSnapshot { var f = Feed(); f.apply(.phase(.done, "Done")); f.apply(.text(a)); f.done = true; return snap(.chat, prompt: q, chat: f) }
+write("33-remind-set", "Set by voice", told("Remind me at five to call Sam about the venue", "I'll remind you at 5:00 PM: call Sam about the venue"))
+write("34-brief", "“Claude, brief me”", told("Brief me on my day", "**Launch review at 2:00 with Priya.**\n\n- You owe her the pricing sheet\n- She prefers October 14 for the date\n- Dentist at 4:30, so leave by 4:10"))
+write("35-promises", "It keeps track of what you said you'd do", told("What did I promise Priya?", "**The pricing sheet, by Friday.** You also said you'd confirm the venue."))
+var still = AssistantPanel(); still.checkingIn = true; still.minutes = 61
+write("36-still-going", "Assistant never runs on unnoticed", snap(.assistant, assistant: still))
+var bigger = told("What's the weather this afternoon?", "**71° and clear until 7.** No coat needed. It gets windy after dark.")
+bigger.largeText = true
+write("37-large", "Bigger text", bigger)
+var down = Feed(); down.apply(.error("Claude is busy right now. Try again in a moment.", retryable: true))
+var retry = snap(.chat, prompt: "What's the weather?", chat: down); retry.canRetry = true
+write("38-retry", "One tap to try again", retry)
 var asked = codeWorking
 asked.apply(.question(Question(id: "q", text: "Expired tokens: refresh them, or sign the user out?", options: ["Refresh them", "Sign out"])))
 write("24-question", "Claude asks, you pick", snap(.question("c1"), runs: [RunSummary(id: "c1", title: "Look into the auth middleware", feed: asked, mode: .code)], code: panel))

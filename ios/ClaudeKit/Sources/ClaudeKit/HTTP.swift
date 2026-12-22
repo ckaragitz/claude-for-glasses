@@ -15,6 +15,8 @@ public struct ClaudeConfig: Sendable, Equatable {
   /// Let chat search the web for current info (queries go via Anthropic's search tool).
   public var webSearch: Bool
   public var apiVersion: String
+  /// Where the wearer usually is, for web searches. Empty until they say.
+  public var city: String
 
   public init(
     apiKey: String,
@@ -22,7 +24,8 @@ public struct ClaudeConfig: Sendable, Equatable {
     model: String = "claude-opus-5-5",
     chatEffort: String = "low",
     webSearch: Bool = true,
-    apiVersion: String = "2026-10-21"
+    apiVersion: String = "2026-10-21",
+    city: String = ""
   ) {
     self.apiKey = apiKey
     self.baseURL = baseURL
@@ -30,6 +33,14 @@ public struct ClaudeConfig: Sendable, Equatable {
     self.chatEffort = chatEffort
     self.webSearch = webSearch
     self.apiVersion = apiVersion
+    self.city = city
+  }
+
+  /// The web search tool, looking from where the wearer is.
+  var searchTool: JSON {
+    var t: [String: JSON] = ["type": "web_search_20260318", "name": "web_search", "max_uses": 3]
+    if !city.isEmpty { t["user_location"] = ["type": "approximate", "city": .string(city), "timezone": .string(TimeZone.current.identifier)] }
+    return .object(t)
   }
 }
 
@@ -37,11 +48,20 @@ public struct ClaudeAPIError: Error, Sendable, Equatable, CustomStringConvertibl
   public let status: Int
   public let type: String?
   public let message: String
+  /// A stable name for the exact cause, when there is one.
+  public var code: String? = nil
+
+  /// The account has no credit, or hit the limit set in the Claude Console. Trying again won't help.
+  public var outOfMoney: Bool {
+    status == 402 || type == "billing_error" || code == "enforced_spend_limit_reached" || message.lowercased().contains("credit balance")
+  }
 
   /// Rate limits, overload and server errors are worth retrying.
-  public var retryable: Bool { status == 429 || status == 529 || status >= 500 || status == 0 }
+  public var retryable: Bool { !outOfMoney && (status == 429 || status == 529 || status >= 500 || status == 0) }
 
   public var description: String {
+    if code == "enforced_spend_limit_reached" { return "You've reached your Claude account's monthly limit. Raise it at console.anthropic.com, under Limits." }
+    if outOfMoney { return "Your Claude account is out of credit. Add some at console.anthropic.com, under Billing." }
     switch status {
     case 401: return "Claude rejected the API key. Check it in Settings."
     case 403: return "This API key can't use that feature."
@@ -57,7 +77,8 @@ public struct ClaudeAPIError: Error, Sendable, Equatable, CustomStringConvertibl
     return ClaudeAPIError(
       status: status,
       type: json?["error"]?["type"]?.string,
-      message: json?["error"]?["message"]?.string ?? String(decoding: body.prefix(300), as: UTF8.self)
+      message: json?["error"]?["message"]?.string ?? String(decoding: body.prefix(300), as: UTF8.self),
+      code: json?["error"]?["details"]?["error_code"]?.string
     )
   }
 }
@@ -71,14 +92,24 @@ public struct ClaudeHTTP: Sendable {
     self.config = config
   }
 
-  func request(_ method: String, _ path: String, body: JSON? = nil, betas: [String] = [], query: [URLQueryItem] = [])
+  /// Nil if the key works, or what's wrong with it. Listing models costs nothing.
+  public func problemWithKey() async -> String? {
+    do {
+      try await send("GET", "/v1/models", query: [URLQueryItem(name: "limit", value: "1")], timeout: 20)
+      return nil
+    } catch let e as ClaudeAPIError {
+      return e.status == 401 ? "Claude didn't accept that key. Copy the whole thing, starting with sk-ant-." : e.description
+    } catch { return "Can't reach Claude. Check the phone's connection." }
+  }
+
+  func request(_ method: String, _ path: String, body: JSON? = nil, betas: [String] = [], query: [URLQueryItem] = [], timeout: Double = 600)
     throws -> URLRequest
   {
     var components = URLComponents(url: config.baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
     if !query.isEmpty { components.queryItems = query }
     var req = URLRequest(url: components.url!)
     req.httpMethod = method
-    req.timeoutInterval = 600
+    req.timeoutInterval = timeout
     req.setValue(config.apiKey, forHTTPHeaderField: "x-api-key")
     req.setValue(config.apiVersion, forHTTPHeaderField: "anthropic-version")
     if !betas.isEmpty { req.setValue(betas.joined(separator: ","), forHTTPHeaderField: "anthropic-beta") }
@@ -91,8 +122,8 @@ public struct ClaudeHTTP: Sendable {
 
   /// Send a request and decode the JSON reply.
   @discardableResult
-  public func send(_ method: String, _ path: String, body: JSON? = nil, betas: [String] = [], query: [URLQueryItem] = []) async throws -> JSON {
-    let req = try request(method, path, body: body, betas: betas, query: query)
+  public func send(_ method: String, _ path: String, body: JSON? = nil, betas: [String] = [], query: [URLQueryItem] = [], timeout: Double = 600) async throws -> JSON {
+    let req = try request(method, path, body: body, betas: betas, query: query, timeout: timeout)
     let (data, status) = try await perform(req)
     guard (200..<300).contains(status) else { throw ClaudeAPIError.from(status: status, body: data) }
     return data.isEmpty ? .null : try JSON.parse(data)
@@ -137,10 +168,11 @@ public struct ClaudeHTTP: Sendable {
   }
 
   /// Open a Server-Sent Events stream and yield each `data:` payload as JSON.
-  public func events(_ method: String, _ path: String, body: JSON? = nil, betas: [String] = [], query: [URLQueryItem] = [])
+  /// `timeout` is the longest silence before giving up, not the length of the answer.
+  public func events(_ method: String, _ path: String, body: JSON? = nil, betas: [String] = [], query: [URLQueryItem] = [], timeout: Double = 600)
     throws -> AsyncThrowingStream<JSON, Error>
   {
-    var req = try request(method, path, body: body, betas: betas, query: query)
+    var req = try request(method, path, body: body, betas: betas, query: query, timeout: timeout)
     req.setValue("text/event-stream", forHTTPHeaderField: "accept")
     let request = req
     return AsyncThrowingStream { continuation in

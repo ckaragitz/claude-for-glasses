@@ -12,12 +12,13 @@ struct HomeView: View {
   @FocusState private var typing: Bool
   @State private var sent = 0
 
-  private let suggestions = [
-    "What's the weather this afternoon?",
-    "Explain how a heat pump works",
-    "How do I say “where's the station” in Spanish?",
-    "A shell one-liner to find big files",
-  ]
+  /// Things worth trying, going by what's set up. The clearer the habit, the sooner it's worth having.
+  private var suggestions: [String] {
+    var s = ["What's the weather this afternoon?", "Set a timer for ten minutes", "How do I say “where's the station” in Spanish?"]
+    if model.settings.calendar { s.insert("Brief me on my day", at: 0) }
+    if !model.library.memory.openTodos.isEmpty { s.insert("What's on my list?", at: 0) }
+    return s + ["What can I say?"]
+  }
 
   var body: some View {
     NavigationStack {
@@ -29,6 +30,7 @@ struct HomeView: View {
           HudMirror(snap: model.snapshot, act: model.actions, flash: model.answerLanded)
             .padding(.vertical, 6)
           ModePicker(mode: $mode, live: live)
+          ForEach(model.library.reminders.sorted { $0.at < $1.at }) { ReminderRow(reminder: $0) }
           ForEach(model.alerts) { AlertCard(item: $0) }
           switch mode {
           case .chat: chatSection
@@ -77,13 +79,17 @@ struct HomeView: View {
       StarburstView(active: model.chat.isBusy || model.runs.contains { $0.feed.isBusy }, size: 26)
       SwiftUI.Text("Claude").font(Theme.title(26))
       Spacer()
-      HStack(spacing: 6) {
-        PulsingDot(color: statusColor, pulsing: model.glassesStatus == .connected)
-        SwiftUI.Text(model.glassesStatus.label).font(.caption.weight(.semibold))
+      Button { if model.glassesStatus == .needsRegistration { Task { await model.glasses.register() } } else { model.glasses.reconnect() } } label: {
+        HStack(spacing: 6) {
+          PulsingDot(color: statusColor, pulsing: model.glassesStatus == .connected)
+          SwiftUI.Text(model.glassesStatus.label).font(.caption.weight(.semibold))
+        }
+        .foregroundStyle(Theme.secondary)
+        .padding(.horizontal, 10).padding(.vertical, 5)
+        .background(.ultraThinMaterial, in: Capsule())
       }
-      .foregroundStyle(Theme.secondary)
-      .padding(.horizontal, 10).padding(.vertical, 5)
-      .background(.ultraThinMaterial, in: Capsule())
+      .buttonStyle(.plain)
+      .accessibilityHint(model.glassesStatus == .connected ? "" : "Tries to connect again")
       Button { showSettings = true } label: {
         SwiftUI.Image(systemName: "gearshape.fill").font(.title3).foregroundStyle(Theme.secondary)
       }
@@ -148,6 +154,9 @@ struct HomeView: View {
     VStack(alignment: .leading, spacing: 22) {
       composer
       if model.chat.done && !model.chat.text.isEmpty { answerActions }
+      if model.chat.error != nil, model.snapshot.canRetry {
+        Button { model.retry() } label: { Label("Try again", systemImage: "arrow.clockwise") }.buttonStyle(.bordered).tint(Theme.accent)
+      }
     }
   }
 
@@ -187,7 +196,7 @@ struct HomeView: View {
         ScrollView(.horizontal, showsIndicators: false) {
           HStack(spacing: 8) {
             ForEach(suggestions, id: \.self) { s in
-              Button { model.ask(s) } label: {
+              Button { model.submit(s, intent: .command) } label: {
                 SwiftUI.Text(s).font(.footnote).padding(.horizontal, 12).padding(.vertical, 8)
                   .background(Theme.surface, in: Capsule())
                   .overlay(Capsule().strokeBorder(Theme.hairline))
@@ -430,9 +439,7 @@ struct RunCard: View {
       if let a = run.feed.approval {
         VStack(alignment: .leading, spacing: 8) {
           SwiftUI.Text("Wants to: \(a.action)").font(.subheadline.weight(.semibold))
-          if let code = a.code {
-            SwiftUI.Text(code).font(.system(.footnote, design: .monospaced)).foregroundStyle(Theme.accent)
-          }
+          if let code = a.code { ExactText(text: code, tint: Theme.accent) }
           HStack {
             Button("Allow") { model.decide(runId: run.id, approvalId: a.id, allow: true) }
               .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(.black)
@@ -577,7 +584,7 @@ struct AlertCard: View {
         }
         Spacer()
       }
-      if !a.text.isEmpty { PromptLine(text: a.text) }
+      if a.kind == .approval { ExactText(text: a.text, tint: Theme.green) } else if !a.text.isEmpty { PromptLine(text: a.text) }
       HStack {
         if a.kind == .approval {
           Button("Allow") { model.settle(item, allow: true) }.buttonStyle(.borderedProminent).tint(Theme.green).foregroundStyle(.black)
@@ -592,6 +599,40 @@ struct AlertCard: View {
     .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     .attentionPulse(a.kind != .finished)
     .transition(.move(edge: .top).combined(with: .opacity))
+  }
+}
+
+/// Everything that's being approved, word for word. Long ones scroll.
+struct ExactText: View {
+  var text: String
+  var tint: Color
+  var body: some View {
+    ScrollView {
+      SwiftUI.Text(text).font(.system(.footnote, design: .monospaced)).foregroundStyle(tint).textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .frame(maxHeight: text.count > 400 ? 220 : nil).fixedSize(horizontal: false, vertical: text.count <= 400)
+  }
+}
+
+struct ReminderRow: View {
+  @Environment(AppModel.self) private var model
+  var reminder: Reminder
+  var body: some View {
+    HStack(spacing: 12) {
+      SwiftUI.Image(systemName: reminder.text.isEmpty ? "timer" : "bell.fill").foregroundStyle(Theme.accent).frame(width: 24)
+      VStack(alignment: .leading, spacing: 2) {
+        SwiftUI.Text(reminder.text.isEmpty ? "Timer" : reminder.text).font(.subheadline.weight(.semibold))
+        if reminder.text.isEmpty, reminder.at.timeIntervalSinceNow < 3600 {
+          SwiftUI.Text(reminder.at, style: .timer).font(.caption.monospacedDigit()).foregroundStyle(Theme.secondary)
+        } else { SwiftUI.Text(reminder.at.formatted(date: .abbreviated, time: .shortened)).font(.caption).foregroundStyle(Theme.secondary) }
+      }
+      Spacer()
+      Button { model.dropReminder(reminder.id) } label: { SwiftUI.Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.secondary) }
+        .buttonStyle(.plain).accessibilityLabel("Cancel")
+    }
+    .padding(12)
+    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
   }
 }
 

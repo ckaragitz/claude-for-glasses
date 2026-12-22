@@ -2,7 +2,7 @@ import ClaudeKit
 import Foundation
 
 // The work brand's colors live in settings. Its logo and template are files kept only on this iPhone,
-// and in the wearer's own Anthropic account once an agent uses them.
+// and in the wearer's own Anthropic account once an agent makes something for work with them.
 
 enum BrandFile: String { case logo = "logo.png", pptx = "template.pptx", potx = "template.potx" }
 
@@ -36,7 +36,17 @@ extension AppModel {
       try data.write(to: url, options: .atomic)
       #endif
     } else if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+    dropBrandSkill()
     rebuildEngines()
+  }
+
+  /// Takes the company's files back out of the wearer's Anthropic account. The next work job adds the current ones.
+  func dropBrandSkill() {
+    guard var s = agentSetup, let id = s.brandId else { return }
+    s.brandId = nil
+    s.brandPrint = nil
+    agentSetup = s
+    clean([RemoteItem(.skill, id)])
   }
 
   func setTemplate(_ data: Data?, isPotx: Bool = false) throws {

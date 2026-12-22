@@ -26,7 +26,7 @@
 <text x="444" y="181" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">Anything not said to Claude is dropped.</text>
 <rect x="430" y="206" width="290" height="54" rx="12" fill="#26201C"/>
 <text x="444" y="229" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#D97757" text-anchor="start" opacity="1">Chat</text>
-<text x="444" y="249" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">answers, web search, Look photos</text>
+<text x="444" y="249" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">answers, search, Look, your calendar</text>
 <rect x="430" y="274" width="290" height="54" rx="12" fill="#26201C"/>
 <text x="444" y="297" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#BFD4E8" text-anchor="start" opacity="1">Assistant</text>
 <text x="444" y="317" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">live board, nudges, finished notes</text>
@@ -37,7 +37,7 @@
 <text x="444" y="433" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#A6C686" text-anchor="start" opacity="1">Code</text>
 <text x="444" y="453" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">several places to run, one active</text>
 <rect x="430" y="478" width="290" height="74" rx="12" fill="#26201C"/>
-<text x="444" y="501" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#F2EDE6" text-anchor="start" opacity="1">Alerts</text>
+<text x="444" y="501" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#F2EDE6" text-anchor="start" opacity="1">Alerts and reminders</text>
 <text x="444" y="521" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">glasses cards and iPhone notifications,</text>
 <text x="444" y="541" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">with Allow, Deny and Reply</text>
 <rect x="430" y="566" width="290" height="54" rx="12" fill="#26201C"/>
@@ -48,7 +48,7 @@
 <text x="444" y="677" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">Claude key, and tokens you add</text>
 <rect x="430" y="702" width="290" height="54" rx="12" fill="#26201C"/>
 <text x="444" y="725" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="14.5" font-weight="650" fill="#F2EDE6" text-anchor="start" opacity="1">Encrypted file (this phone only)</text>
-<text x="444" y="745" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">notes and the memory graph</text>
+<text x="444" y="745" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="start" opacity="0.72">notes, memory, reminders, open jobs</text>
 <text x="575" y="800" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="middle" opacity="0.65">No server of ours. No analytics.</text>
 <text x="575" y="822" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13" font-weight="400" fill="#F2EDE6" text-anchor="middle" opacity="0.65">Demo mode runs all of this offline.</text>
 <rect x="890" y="40" width="320" height="330" rx="22" fill="#1B1714" stroke="#D97757" stroke-width="2"/>

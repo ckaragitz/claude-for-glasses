@@ -32,16 +32,29 @@ final class BrandTests: XCTestCase {
     XCTAssertTrue(try XCTUnwrap(makeRubric(.slides, brand: .salesforce)).contains("Salesforce brand"))
   }
 
-  func testAChangedBrandKeepsTheSameAgent() async throws {
+  func testCompanyFilesOnlyGoWithWork() async throws {
     let saved = LockedBox<AgentSetup?>(nil)
-    let old = AgentSetup(agentId: "agent_mine", environmentId: "env_mine", webAccess: true, model: "claude-opus-5-5", studioId: "skill_old")
-    let e = AgentEngine(config: ClaudeConfig(apiKey: "sk-test", baseURL: try FakeAPI.url()), settings: AgentSettings(), setup: old,
-                        brand: BrandKit(.salesforce), saveSetup: { saved.value = $0 })
-    let now = try await e.prepare()
-    XCTAssertEqual(now.agentId, "agent_mine")
-    XCTAssertEqual(now.studioId, "skill_old")
-    XCTAssertNotNil(now.brandPrint)
-    XCTAssertEqual(saved.value, now)
+    let mine = AgentSetup(agentId: "agent_mine", environmentId: "env_mine", webAccess: true, model: ClaudeConfig(apiKey: "").model, studioId: "skill_plain")
+    let e = AgentEngine(config: ClaudeConfig(apiKey: "sk-test", baseURL: try FakeAPI.url()), settings: AgentSettings(deleteWhenDismissed: false), setup: mine,
+                        brand: BrandKit(.salesforce, template: Data("PK".utf8)), saveSetup: { saved.value = $0 })
+    func lastAgent() async throws -> JSON {
+      let all = try await FakeAPI.requests()
+      return try XCTUnwrap(all.last { $0["path"]?.string == "/v1/sessions" }?["body"]?["agent"])
+    }
+
+    await (try await e.make("a flyer for the garden club", rubric: "r", work: false)).dismiss()
+    let personal = try await lastAgent()
+    XCTAssertEqual(personal.string, "agent_mine", "the agent as it is, which has no company files")
+    XCTAssertNil(saved.value?.brandId)
+
+    await (try await e.make("the quarterly deck", rubric: "r", work: true)).dismiss()
+    let work = try await lastAgent()
+    XCTAssertEqual(work["type"]?.string, "agent_with_overrides")
+    XCTAssertEqual(work["skills"]?.array?.compactMap { $0["skill_id"]?.string }, ["skill_studio", "pptx", "docx", "xlsx", "pdf"])
+    XCTAssertEqual(saved.value?.brandId, "skill_studio")
+    XCTAssertEqual(saved.value?.studioId, "skill_plain")
+    let sent = try await FakeAPI.requests().last { $0["path"]?.string == "/v1/skills" }?["body"]?["files"]?.array?.compactMap(\.string) ?? []
+    XCTAssertTrue(sent.contains("glasses-studio/brand/template.pptx"))
   }
 
   func testTheAnswerStartsTheWork() async throws {

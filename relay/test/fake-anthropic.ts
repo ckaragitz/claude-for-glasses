@@ -80,6 +80,9 @@ export async function startFakeAnthropic(): Promise<FakeAnthropic> {
   const requests: FakeRequest[] = [];
   let pushSessionEvent: ((e: any) => void) | undefined;
   let awaitingAnswer: ((said: string) => void) | undefined;
+  let overloaded = 0;
+  let stopping = 0;
+  let awaitingMore: (() => void) | undefined;
   let awaitingConfirmation: ((allow: boolean) => void) | undefined;
 
   const server = createServer(async (req, res) => {
@@ -119,6 +122,71 @@ export async function startFakeAnthropic(): Promise<FakeAnthropic> {
     if (req.method === "GET" && lists[path]) {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ data: lists[path], next_page: null }));
+      return;
+    }
+
+    const key = String(req.headers["x-api-key"] ?? "");
+    const json = (status: number, v: unknown) => {
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(v));
+    };
+    // Accounts in trouble.
+    if (path.startsWith("/v1/m")) {
+      if (key === "sk-bad") return json(401, { error: { type: "authentication_error", message: "invalid x-api-key" } });
+      if (key === "sk-broke") return json(400, { error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API." } });
+      if (key === "sk-capped") return json(429, { error: { type: "rate_limit_error", message: "limit", details: { error_code: "enforced_spend_limit_reached" } } });
+      if (key === "sk-flaky" && overloaded++ < 2) return json(529, { error: { type: "overloaded_error", message: "Overloaded" } });
+      if (path === "/v1/models") return json(200, { data: [] });
+      if (key === "sk-refuse" && b.stream) {
+        const send = sse(res);
+        send({ type: "message_start", message: { usage: { input_tokens: 10 } } });
+        send({ type: "message_delta", delta: { stop_reason: "refusal" }, usage: { output_tokens: 0 } });
+        res.end();
+        return;
+      }
+      if (key === "sk-refuse") return json(200, { stop_reason: "refusal", content: [] });
+    }
+    if (req.method === "POST" && /^\/v1\/(agents|environments)\/[^/]+\/archive$/.test(path)) return json(200, {});
+
+    // A job from before the app was closed: one turn is over, the next is waiting for an OK.
+    if (path === "/v1/sessions/sesn_past/events" && req.method === "GET") {
+      const at = "2026-10-01T00:00:00Z";
+      return json(200, { next_page: null, data: [
+        { type: "user.message", id: "p1", processed_at: at },
+        { type: "agent.message", id: "p2", content: [{ type: "text", text: "Old answer." }], processed_at: at },
+        { type: "session.status_idle", id: "p3", stop_reason: { type: "end_turn" }, processed_at: at },
+        { type: "user.message", id: "p4", processed_at: at },
+        { type: "session.status_running", id: "p5", processed_at: at },
+        { type: "agent.tool_use", id: "p6", name: "bash", input: { command: "ls" }, evaluated_permission: "ask", processed_at: at },
+        { type: "session.status_idle", id: "p7", stop_reason: { type: "requires_action" }, processed_at: at },
+        { type: "user.tool_confirmation", id: "p8", tool_use_id: "p6", result: "allow", processed_at: at },
+        { type: "session.status_running", id: "p9", processed_at: at },
+        { type: "agent.tool_use", id: "p10", name: "bash", input: { command: "make deploy" }, evaluated_permission: "ask", processed_at: at },
+        { type: "session.status_idle", id: "p11", stop_reason: { type: "requires_action" }, processed_at: at },
+      ] });
+    }
+    if (path === "/v1/sessions/sesn_past/events/stream") {
+      const send = sse(res);
+      awaitingConfirmation = () => {
+        const at = "2026-10-01T00:01:00Z";
+        send({ type: "agent.message", id: "p12", content: [{ type: "text", text: "Deployed." }], processed_at: at });
+        send({ type: "session.status_idle", id: "p13", stop_reason: { type: "end_turn" }, processed_at: at });
+      };
+      return;
+    }
+    if (path === "/v1/sessions/sesn_past/events" && req.method === "POST") {
+      json(200, { data: [] });
+      if (b.events?.[0]?.type === "user.tool_confirmation") awaitingConfirmation?.(true);
+      return;
+    }
+    // A session that needs a moment to stop before it can be deleted.
+    if (path === "/v1/sessions/sesn_busy" && req.method === "DELETE") {
+      return stopping++ < 2 ? json(400, { error: { type: "invalid_request_error", message: "Session is running" } }) : json(200, {});
+    }
+    if (path === "/v1/sessions/sesn_stuck" && req.method === "DELETE") return json(400, { error: { type: "invalid_request_error", message: "Session is running" } });
+    if (path === "/v1/sessions/sesn_fake" && req.method === "POST") {
+      json(200, {});
+      awaitingMore?.();
       return;
     }
 
@@ -272,6 +340,16 @@ export async function startFakeAnthropic(): Promise<FakeAnthropic> {
           await new Promise((r) => setTimeout(r, 30));
           push({ type: "session.status_running", id: "e1", processed_at: now });
           push({ type: "span.model_request_start", id: "e2", processed_at: now });
+          if (ev.content[0].text.includes("expensive")) {
+            push({ type: "session.usage", id: "b1", list_cost: { amount: "502", currency: "USD" }, processed_at: now });
+            push({ type: "session.status_idle", id: "b2", stop_reason: { type: "budget_reached" }, processed_at: now });
+            await new Promise<void>((r) => (awaitingMore = r));
+            push({ type: "session.status_running", id: "b3", processed_at: now });
+            push({ type: "agent.message", id: "b4", content: [{ type: "text", text: "Finished." }], processed_at: now });
+            push({ type: "session.usage", id: "b5", list_cost: { amount: "610", currency: "USD" }, processed_at: now });
+            push({ type: "session.status_idle", id: "b6", stop_reason: { type: "end_turn" }, processed_at: now });
+            return;
+          }
           if (ev.content[0].text.includes("ask me")) {
             push({ type: "agent.custom_tool_use", id: "tool_x", name: "send_invoice", input: {}, processed_at: now });
             push({ type: "agent.custom_tool_use", id: "tool_q", name: "ask_wearer", input: { question: "Which one?", options: ["Red", "Blue"] }, processed_at: now });

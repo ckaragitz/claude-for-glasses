@@ -4,6 +4,7 @@ import SwiftUI
 struct ClaudeGlassesApp: App {
   @State private var model = AppModel()
   @AppStorage("onboarded") private var onboarded = false
+  @Environment(\.scenePhase) private var phase
 
   var body: some Scene {
     WindowGroup {
@@ -18,6 +19,7 @@ struct ClaudeGlassesApp: App {
       .preferredColorScheme(.dark)
       .tint(Theme.accent)
       .onOpenURL { model.handleURL($0) }
+      .onChange(of: phase, initial: true) { _, now in if now == .active { model.becameActive() } }
     }
   }
 }
@@ -29,6 +31,8 @@ struct OnboardingView: View {
   @State private var key = ""
   @State private var appeared = false
   @State private var voiceOn = false
+  @State private var checking = false
+  @State private var problem: String?
 
   var body: some View {
     VStack(spacing: 0) {
@@ -41,15 +45,22 @@ struct OnboardingView: View {
 
       Button {
         if page < 2 { withAnimation { page += 1 } } else {
-          if !key.isEmpty { model.saveKey(key) }
-          finish()
+          guard !key.isEmpty, !model.hasKey else { return finish() }
+          checking = true
+          Task {
+            problem = await model.saveKey(key)
+            checking = false
+            // Saved but with a warning, like no credit: let them read it. The next tap goes on.
+            if problem == nil { finish() }
+          }
         }
       } label: {
-        SwiftUI.Text(page < 2 ? "Continue" : (key.isEmpty ? "Try the demo" : "Start"))
+        SwiftUI.Text(page < 2 ? "Continue" : (checking ? "Checking your key…" : model.hasKey ? "Start" : key.isEmpty ? "Try the demo" : "Check key and start"))
           .font(.headline).foregroundStyle(.black)
           .frame(maxWidth: .infinity).padding(.vertical, 16)
           .background(Theme.accent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
       }
+      .disabled(checking)
       .padding(24)
     }
     .background(AmbientBackdrop(energy: page == 0 ? 0.7 : 0.3))
@@ -107,36 +118,50 @@ struct OnboardingView: View {
   }
 
   private var connect: some View {
-    VStack(alignment: .leading, spacing: 18) {
-      Spacer()
-      SwiftUI.Text("Three quick steps").font(Theme.title(30))
+    ScrollView { VStack(alignment: .leading, spacing: 18) {
+      SwiftUI.Text("A few quick steps").font(Theme.title(30))
       VStack(alignment: .leading, spacing: 8) {
-        SwiftUI.Text("1. Connect your glasses").font(.headline)
+        step("1. Connect your glasses", done: ![.starting, .needsRegistration, .registering].contains(model.glassesStatus))
         SwiftUI.Text("Opens the Meta AI app to allow Claude to use the display.").font(.footnote).foregroundStyle(Theme.secondary)
         Button("Connect glasses") { Task { await model.glasses.register() } }
           .buttonStyle(.bordered).tint(Theme.accent)
       }
       VStack(alignment: .leading, spacing: 8) {
-        SwiftUI.Text("2. Turn on voice and alerts").font(.headline)
+        step("2. Turn on voice and alerts", done: voiceOn)
         SwiftUI.Text("So “Claude, …” just works, and you hear about it when Claude needs you. Anything you don't say to Claude is thrown away on this phone.")
           .font(.footnote).foregroundStyle(Theme.secondary)
         Button(voiceOn ? "On" : "Turn on") {
           Task {
-            _ = await model.notifier.requestPermission()
+            model.notificationsOn = await model.notifier.requestPermission()
             voiceOn = await model.allowMicrophone()
           }
         }
         .buttonStyle(.bordered).tint(Theme.accent).disabled(voiceOn)
       }
       VStack(alignment: .leading, spacing: 8) {
-        SwiftUI.Text("3. Add your Claude API key").font(.headline)
+        step("3. Add your Claude API key", done: model.hasKey)
         SwiftUI.Text("From console.anthropic.com. Skip it to try the demo first.").font(.footnote).foregroundStyle(Theme.secondary)
         SecureField("sk-ant-…", text: $key)
           .textInputAutocapitalization(.never).autocorrectionDisabled()
           .padding(12).background(Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+        if let problem { SwiftUI.Text(problem).font(.footnote).foregroundStyle(.orange) }
       }
-      Spacer()
+      VStack(alignment: .leading, spacing: 8) {
+        step("4. Let Claude see, if you like", done: model.settings.lookEnabled)
+        Toggle(isOn: Binding(get: { model.settings.lookEnabled }, set: { on in Task { await model.setLook(on) } })) {
+          SwiftUI.Text("Look takes one photo when you ask about what's in front of you. The camera is off otherwise.").font(.footnote).foregroundStyle(Theme.secondary)
+        }
+      }
     }
-    .padding(.horizontal, 28)
+    .padding(.horizontal, 28).padding(.vertical, 40) }
+    .scrollDismissesKeyboard(.interactively)
+  }
+
+  private func step(_ title: String, done: Bool) -> some View {
+    HStack(spacing: 8) {
+      SwiftUI.Text(title).font(.headline)
+      if done { SwiftUI.Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.green).transition(.scale) }
+    }
+    .animation(.spring(duration: 0.4), value: done)
   }
 }

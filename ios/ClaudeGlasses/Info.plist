@@ -61,6 +61,10 @@
 	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Claude connects to your glasses over Bluetooth to show answers on the display.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Claude talks to your own Mac or server, if you connect one.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>So Claude can answer questions about your day and prepare you for meetings. It never changes your calendar.</string>
 	<key>MWDAT</key>
 	<dict>
 		<key>AppLinkURLScheme</key>
@@ -73,6 +77,11 @@
 		<string>$(DEVELOPMENT_TEAM)</string>
 		<!-- Privacy: turn off the SDK's usage analytics and crash reporting to Meta. -->
 		<key>Analytics</key>
+		<dict>
+			<key>OptOut</key>
+			<true/>
+		</dict>
+		<key>CrashReporting</key>
 		<dict>
 			<key>OptOut</key>
 			<true/>

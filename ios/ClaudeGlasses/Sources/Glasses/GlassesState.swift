@@ -25,6 +25,10 @@ enum GlassesScreen: Equatable, Sendable {
   case question(String)
   /// Something from a session that isn't open here yet, like a terminal you walked away from.
   case alert
+  /// What you can say.
+  case help
+  /// A reminder or a timer that just went off.
+  case reminder
 }
 
 /// What a spoken request is for.
@@ -114,6 +118,8 @@ struct AssistantPanel: Equatable, Sendable {
   /// The finished notes.
   var result: String?
   var writing = false
+  /// It's been a long time, or quiet for a while. Nothing goes to Claude until they answer.
+  var checkingIn = false
   /// Where the notes can go from here.
   var handoffs: [Handoff] = []
 }
@@ -143,6 +149,12 @@ struct GlassesSnapshot: Sendable {
   var handsFree = false
   /// A short explanation, like why something needs a tap.
   var hint: String? = nil
+  /// Bigger words in answers.
+  var largeText = false
+  /// The reminder that just went off.
+  var ringing: Reminder? = nil
+  /// Something went wrong that trying again could fix.
+  var canRetry = false
 
   /// Something is waiting for the wearer while they're busy with something else.
   var waiting: RunSummary? { runs.first { $0.feed.needsYou } }
@@ -154,7 +166,7 @@ struct GlassesSnapshot: Sendable {
 
   var mode: Mode {
     switch screen {
-    case .home, .chat: .chat
+    case .home, .chat, .help, .reminder: .chat
     case .listening: listenIntent == .command && assistant != nil ? .assistant : listenIntent.mode
     case .assistant, .wrapUp: .assistant
     case .agents: .agents
@@ -178,6 +190,12 @@ struct GlassesActions: Sendable {
   var capture: @Sendable @MainActor () -> Void = {}
   /// Writes up the notes, and sends them somewhere if a place is given.
   var wrapUp: @Sendable @MainActor (Handoff?) -> Void = { _ in }
-  /// Opens the session an alert is about, or answers it on the spot.
-  var alert: @Sendable @MainActor (_ allow: Bool?) -> Void = { _ in }
+  /// Opens the session an alert is about, or answers it on the spot. Always the one that was drawn.
+  var alert: @Sendable @MainActor (_ id: String, _ allow: Bool?) -> Void = { _, _ in }
+  /// Asks the last question again.
+  var retry: @Sendable @MainActor () -> Void = {}
+  /// Puts a reminder away, or brings it back in ten minutes.
+  var reminder: @Sendable @MainActor (_ again: Bool) -> Void = { _ in }
+  /// Assistant carries on after asking.
+  var keepGoing: @Sendable @MainActor () -> Void = {}
 }

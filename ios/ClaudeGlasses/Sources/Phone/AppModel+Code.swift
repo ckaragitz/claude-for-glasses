@@ -22,8 +22,8 @@ extension AppModel {
       }
     case .server:
       // Your own Claude Code: runs on your Claude plan, no API key needed here.
-      if t.serverURL == "demo" { return DemoCode(autoApprove: settings.autoApprove, backend: .server) }
-      return client(for: t).map { CodeServerEngine(client: $0, autoApprove: settings.autoApprove) }
+      if t.serverURL == "demo" { return DemoCode(autoApprove: settings.autoApproveComputer, backend: .server) }
+      return client(for: t).map { CodeServerEngine(client: $0, autoApprove: settings.autoApproveComputer) }
     }
   }
 
@@ -50,7 +50,7 @@ extension AppModel {
   var hasComputer: Bool { settings.code.targets.contains { $0.backend == .server } }
 
   enum Cowork {
-    case started(any AgentRunning)
+    case started(any AgentRunning, target: String)
     /// Why not, in words for the wearer. Nil when they have no Mac connected.
     case unavailable(String?)
   }
@@ -62,7 +62,7 @@ extension AppModel {
     for t in own.filter({ $0.id == settings.code.active?.id }) + own.filter({ $0.id != settings.code.active?.id }) {
       guard let e = engine(for: t) else { continue }
       if let c = client(for: t), !(await c.awake()) { why = "Your Mac is asleep"; continue }
-      do { return .started(try await e.start(message, at: .cowork)) } catch {
+      do { return .started(try await e.start(message, at: .cowork), target: t.id) } catch {
         let said = (error as? CodeModeError)?.description ?? ""
         // A cloud VM has no Claude app. That's not a problem with the Mac.
         if !said.hasPrefix("Cowork needs") { why = said.contains("locked") ? "Your Mac is locked" : "Your Mac isn't answering" }
@@ -112,6 +112,8 @@ extension AppModel {
 
   func removeTarget(_ id: String) {
     KeyStore.delete(.codeServer(id))
+    // What this app made for it in the account goes too: the agent, its workspace, and the vault with the GitHub token.
+    clean(madeFor(target: id))
     UserDefaults.standard.removeObject(forKey: Self.setupKey(id))
     settings.code.remove(id)
     if !settings.code.targets.contains(where: { $0.backend == .agent }) { KeyStore.delete(.github) }
@@ -187,11 +189,7 @@ extension AppModel {
     // "In the cloud": a Claude Code cloud session through the wearer's computer, or the coding agent.
     let target = cloud ? computer ?? settings.code.targets.first { $0.backend == .agent } : settings.code.active
     guard let target, let engine = engine(for: target) else {
-      prompt = task
-      chat = Feed()
-      chat.apply(.error("Set up Code mode in the app first.", retryable: false))
-      screen = .chat
-      return
+      return failed(task, "Set up Code mode in the app first.", again: nil)
     }
     if online[target.id] == false {
       // Don't lose the request: it goes out as soon as they pick somewhere else.
@@ -200,33 +198,30 @@ extension AppModel {
       return
     }
     let viaComputer = cloud && target.backend == .server
-    open(task) { viaComputer ? try await engine.start(task, at: .cloud) : try await engine.start(task, project: nil) }
+    open(task, on: target.id) { viaComputer ? try await engine.start(task, at: .cloud) : try await engine.start(task, project: nil) }
   }
 
   /// Sends a message into one of your existing Claude Code sessions, like the terminal you left open.
   func pickUp(_ session: CodeSession, with text: String) {
-    guard let engine = codeEngine else { return }
-    open(text) { try await engine.resume(session, with: text) }
+    guard let engine = codeEngine, let target = settings.code.active?.id else { return }
+    open(text, on: target) { try await engine.resume(session, with: text) }
   }
 
-  private func open(_ task: String, _ start: @escaping @Sendable () async throws -> any AgentRunning) {
+  private func open(_ task: String, on target: String, _ start: @escaping @Sendable () async throws -> any AgentRunning) {
     screen = .code
     Task { @MainActor in
       do {
         let run = try await start()
         // Talking to a session that's already on screen continues it.
         if let i = runs.firstIndex(where: { $0.id == run.id }) { runs.remove(at: i) }
-        let m = RunModel(run: run, mode: .code)
+        let m = RunModel(run: run, mode: .code, place: .target(target))
         runs.insert(m, at: 0)
         alerts.removeAll { $0.attention.sessionId == run.id }
         screen = .run(m.id)
         follow(m)
         refreshCodeSessions()
       } catch {
-        chat = Feed()
-        prompt = task
-        chat.apply(.error("Couldn't start Claude Code: \((error as? ClaudeAPIError)?.description ?? String(describing: error))", retryable: true))
-        screen = .chat
+        failed(task, "Couldn't start Claude Code: \((error as? ClaudeAPIError)?.description ?? String(describing: error))") { [weak self] in self?.open(task, on: target, start) }
       }
     }
   }
@@ -269,7 +264,9 @@ extension AppModel {
       let item = AlertItem(targetId: target, attention: x)
       // Things that block come before things that are finished.
       let urgent = x.kind == .approval || x.kind == .question
-      urgent ? alerts.insert(item, at: 0) : alerts.append(item)
+      // One that's being read keeps its place, so an answer never lands on a newer one.
+      let reading = screen == .alert || screen == .listening && before == .alert
+      urgent ? alerts.insert(item, at: reading ? min(1, alerts.count) : 0) : alerts.append(item)
       approvalsRaised += 1
       Self.haptic(urgent ? .warning : .success)
       notifier.post(kind: "alert", id: x.id, request: x.requestId ?? "", category: x.kind == .approval ? "approval" : urgent ? "question" : "done",
@@ -278,9 +275,11 @@ extension AppModel {
     }
   }
 
-  /// Answers the first alert: Allow or Deny on the spot, or open its session to talk to it.
-  func settleAlert(allow: Bool?) {
-    if let first = alerts.first { settle(first, allow: allow) }
+  /// Allow or Deny on the spot, or open its session to talk to it. Only ever the one that was on the display.
+  func settleAlert(_ id: String, allow: Bool?) {
+    if let a = alerts.first(where: { $0.id == id }) { return settle(a, allow: allow) }
+    show(alerts.isEmpty ? (assisting == nil ? .home : .assistant) : .alert)
+    hint = "That one was already settled."
   }
 
   func settle(_ item: AlertItem, allow: Bool?, saying text: String? = nil) {
@@ -289,8 +288,13 @@ extension AppModel {
     alerts.removeAll { $0.id == item.id }
     notifier.clear(kind: "alert", id: a.id)
     Task { @MainActor in
-      guard let run = try? await engine.follow(a.sessionId, title: a.title) else { return }
-      let m = RunModel(run: run, mode: .code, title: a.project.isEmpty ? a.title : "\(a.project): \(a.title)")
+      guard let run = try? await engine.follow(a.sessionId, title: a.title) else {
+        // Don't let it look answered when it wasn't.
+        if !alerts.contains(where: { $0.id == item.id }) { alerts.insert(item, at: 0) }
+        hint = "\(t.name) isn't answering. Try again."
+        return
+      }
+      let m = RunModel(run: run, mode: .code, title: a.project.isEmpty ? a.title : "\(a.project): \(a.title)", place: .target(t.id))
       if !runs.contains(where: { $0.id == m.id }) {
         runs.insert(m, at: 0)
         follow(m)
@@ -308,6 +312,8 @@ extension AppModel {
     notifier.start()
     notifier.onReply = { [weak self] kind, id, request, reply in
       guard let self else { return }
+      if kind == "reminder" { return self.answerReminder(id, reply) }
+      if kind == "assistant" { return self.show(.assistant) }
       if kind == "alert" {
         guard let item = self.alerts.first(where: { $0.id == id }) else { return }
         switch reply {

@@ -34,6 +34,8 @@ public enum AssistantUpdate: Sendable, Equatable {
   case thinking(Bool)
   /// Claude couldn't be reached. What was said is kept and sent with the next update.
   case behind(String)
+  /// About what the last update cost, in dollars.
+  case spent(Double)
 }
 
 public struct AssistantResult: Sendable, Equatable {
@@ -54,6 +56,12 @@ public protocol Assisting: AnyObject, Sendable {
   func context() async -> String
   func finish() async throws -> AssistantResult
   func discard() async
+  /// Stops sending anything to Claude until it's told to carry on. What was said is kept.
+  func pause(_ on: Bool) async
+}
+
+extension Assisting {
+  public func pause(_ on: Bool) async {}
 }
 
 let assistantPrompt = """
@@ -94,6 +102,8 @@ let resultSchema: JSON = object([
   "notes": ["type": "string", "description": "The finished notes in Markdown, starting with a one-paragraph summary, then decisions, to-dos with owners, and the details worth keeping."],
   "memory": ["type": "array", "items": object([
     "kind": ["type": "string", "enum": .array(MemoryNode.Kind.allCases.map { .string($0.rawValue) })], "name": text, "note": text,
+    "owner": ["type": "string", "description": "For a todo, who said they'd do it, or \"me\" for the wearer. Otherwise empty."],
+    "due": ["type": "string", "description": "For a todo, when it's due as a date (\"Friday, October 14\"), if one was given. Otherwise empty."],
   ])],
   "links": ["type": "array", "items": object(["from": text, "to": text, "label": text])],
 ])
@@ -118,6 +128,7 @@ public actor AssistantEngine: Assisting {
   private let memory: MemoryGraph
   private let pause: Double
   private let longest: Double
+  private let who: Situation?
 
   private var lines: [String] = []
   /// How many lines the board already reflects.
@@ -128,9 +139,14 @@ public actor AssistantEngine: Assisting {
   private var updating = false
   private var lastUpdate = Date()
   private var ended = false
+  private var paused = false
+  /// Failures in a row, and times Claude declined the same stretch of talk.
+  private var failures = 0
+  private var declined = 0
 
   /// Updates after a `pause` in the talking, and at least every `longest` seconds while it goes on.
-  public init(config: ClaudeConfig, about: String?, memory: MemoryGraph, pause: Double = 6, longest: Double = 40) {
+  public init(config: ClaudeConfig, about: String?, memory: MemoryGraph, who: Situation? = nil, pause: Double = 6, longest: Double = 40) {
+    self.who = who
     http = ClaudeHTTP(config: config)
     self.about = about
     self.memory = memory
@@ -154,9 +170,18 @@ public actor AssistantEngine: Assisting {
     await refresh()
   }
 
+  public func pause(_ on: Bool) {
+    paused = on
+    failures = 0
+    if on { timer?.cancel() } else if covered < lines.count { schedule() }
+  }
+
   private func schedule() {
     timer?.cancel()
-    let wait = max(0.2, min(pause, longest - Date().timeIntervalSince(lastUpdate)))
+    guard !paused else { return }
+    // Trouble reaching Claude: try less and less often, up to every five minutes.
+    let wait = failures > 0 ? max(pause, min(300, pause * pow(2, Double(failures))) - Date().timeIntervalSince(lastUpdate))
+      : max(0.2, min(pause, longest - Date().timeIntervalSince(lastUpdate)))
     timer = Task { [weak self] in
       try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
       if !Task.isCancelled { await self?.refresh() }
@@ -164,7 +189,7 @@ public actor AssistantEngine: Assisting {
   }
 
   public func refresh() async {
-    guard !updating, !ended, covered < lines.count else { return }
+    guard !updating, !ended, !paused, covered < lines.count else { return }
     updating = true
     out.yield(.thinking(true))
     let upTo = lines.count
@@ -185,10 +210,22 @@ public actor AssistantEngine: Assisting {
         current = board(from: j)
         covered = upTo
         photos.removeFirst(shown.count)
+        failures = 0
+        declined = 0
         out.yield(.board(current))
       }
     } catch {
-      out.yield(.behind((error as? ClaudeAPIError)?.description ?? "Can't reach Claude."))
+      failures += 1
+      let e = error as? ClaudeAPIError
+      if e?.type == "refusal" {
+        declined += 1
+        // It won't take this stretch, so leave it out and keep going with the rest.
+        if declined >= 2 { covered = upTo; photos.removeFirst(shown.count); failures = 0; declined = 0 }
+      } else if let e, e.outOfMoney || e.status == 401 || e.status == 403 {
+        // Asking again won't change these. It carries on when the wearer says so, and keeps what's said till then.
+        paused = true
+      }
+      out.yield(.behind(e?.description ?? "Can't reach Claude."))
     }
     lastUpdate = Date()
     updating = false
@@ -202,6 +239,7 @@ public actor AssistantEngine: Assisting {
   }
 
   public func finish() async throws -> AssistantResult {
+    paused = false
     timer?.cancel()
     guard !lines.isEmpty else { return AssistantResult(title: "", notes: "", memory: MemoryDelta()) }
     let boardNow = (try? String(decoding: JSONEncoder().encode(current), as: UTF8.self)) ?? "{}"
@@ -214,7 +252,7 @@ public actor AssistantEngine: Assisting {
     let j = try await complete(ask, photos: photos, schema: resultSchema, effort: "medium", maxTokens: 16000)
     let entries = (j["memory"]?.array ?? []).compactMap { e -> MemoryDelta.Entry? in
       guard let kind = MemoryNode.Kind(rawValue: e["kind"]?.string ?? ""), let name = e["name"]?.string else { return nil }
-      return .init(kind: kind, name: name, note: e["note"]?.string ?? "")
+      return .init(kind: kind, name: name, note: e["note"]?.string ?? "", owner: e["owner"]?.string, due: e["due"]?.string)
     }
     let ties = (j["links"]?.array ?? []).compactMap { l -> MemoryDelta.Tie? in
       guard let a = l["from"]?.string, let b = l["to"]?.string else { return nil }
@@ -237,6 +275,7 @@ public actor AssistantEngine: Assisting {
 
   private func complete(_ ask: String, photos: [Data], schema: JSON, effort: String, maxTokens: Int) async throws -> JSON {
     var content: [JSON] = []
+    if let who { content.append(["type": "text", "text": .string("<context>\n\(who.text())\n</context>")]) }
     if let about { content.append(["type": "text", "text": .string("They said they're working on: \(about)")]) }
     if let known = memory.context(for: ([about ?? ""] + lines.suffix(60)).joined(separator: " "), limit: 16) {
       content.append(["type": "text", "text": .string("<context>\n\(known)\n</context>")])
@@ -256,6 +295,7 @@ public actor AssistantEngine: Assisting {
         "messages": [["role": "user", "content": .array(content)]],
       ],
       betas: ["server-side-fallback-2026-07-01"])
+    out.yield(.spent(Spend.cost(of: reply["usage"])))
     let stop = reply["stop_reason"]?.string
     guard stop == "end_turn" else {
       throw ClaudeAPIError(status: 200, type: stop, message: stop == "refusal" ? "Claude can't help with this one." : "Claude's reply was cut short.")

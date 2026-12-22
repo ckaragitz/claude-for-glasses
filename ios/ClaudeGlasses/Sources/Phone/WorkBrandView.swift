@@ -29,7 +29,7 @@ struct WorkBrandView: View {
           Button { pick(.logo) } label: { row("seal", "Logo", logo != nil ? "Added" : brand.logoPackage != nil ? "Using the symbol \(brand.name) publishes" : "A PNG with a clear background is best") }
           if logo != nil { Button("Remove logo", role: .destructive) { attempt { try model.setBrandFile(.logo, nil) } } }
         } header: { SwiftUI.Text("Official files") } footer: {
-          SwiftUI.Text("Kept on this iPhone, and added to your own Anthropic account when an agent makes something. Check that your company is fine with that. Cowork on your Mac doesn't get these files, so add them there too.")
+          SwiftUI.Text("Kept on this iPhone, and added to your own Anthropic account when an agent makes something for work. Personal jobs never get them, and removing them here removes them there. Check that your company is fine with that. Cowork on your Mac doesn't get these files, so add them there too.")
         }
       } else {
         Section {

@@ -8,23 +8,101 @@ import SwiftUI
 struct KeySetupView: View {
   @Environment(AppModel.self) private var model
   @State private var draft = ""
+  @State private var checking = false
+  @State private var problem: String?
+  @State private var confirming = false
 
   var body: some View {
     Form {
       Section {
         if model.hasKey {
           Label("Key saved in this iPhone's Keychain", systemImage: "key.fill").foregroundStyle(Theme.accent)
-          Button("Remove key", role: .destructive) { model.removeKey() }
+          Button("Remove key", role: .destructive) { confirming = true }
+            .confirmationDialog("Remove the key from this iPhone?", isPresented: $confirming, titleVisibility: .visible) {
+              Button("Remove key", role: .destructive) { model.removeKey(); problem = nil }
+            } message: { SwiftUI.Text("Claude goes back to demo mode. Agents and files in your Anthropic account stay there. To delete those too, use Erase everything in Settings.") }
         } else {
           SecureField("sk-ant-…", text: $draft).textInputAutocapitalization(.never).autocorrectionDisabled()
-          Button("Save key") { model.saveKey(draft); draft = "" }.disabled(draft.isEmpty)
+          Button(checking ? "Checking…" : "Save key") {
+            checking = true
+            Task {
+              problem = await model.saveKey(draft)
+              checking = false
+              if model.hasKey { draft = "" }
+            }
+          }
+          .disabled(draft.isEmpty || checking)
         }
+        if let problem { SwiftUI.Text(problem).font(.footnote).foregroundStyle(.orange) }
       } footer: {
         SwiftUI.Text("Create one at console.anthropic.com. It stays on this phone (never iCloud) and is only sent to api.anthropic.com.")
       }
     }
     .scrollContentBackground(.hidden).background(Theme.background)
     .navigationTitle("Claude API key").navigationBarTitleDisplayMode(.inline)
+  }
+}
+
+/// Who they are, where, and their calendar: what makes "what's next?" and "do I need a coat?" just work.
+struct AboutYouView: View {
+  @Environment(AppModel.self) private var model
+  @State private var me = Situation()
+
+  var body: some View {
+    Form {
+      Section {
+        TextField("Your name", text: $me.name).textContentType(.givenName)
+        TextField("What you do, and anything Claude should know", text: $me.about, axis: .vertical).lineLimit(2...5)
+        TextField("City", text: $me.city).textContentType(.addressCity)
+      } footer: {
+        SwiftUI.Text("Kept on this iPhone and sent to Claude with your questions. Your city also helps web searches. The app never looks up where you are.")
+      }
+      Section {
+        Toggle(isOn: Binding(get: { model.settings.calendar }, set: { on in Task { await model.setCalendar(on) } })) { Label("Use my calendar", systemImage: "calendar") }
+      } footer: {
+        SwiftUI.Text("Then you can say “Claude, brief me” or “prep me for my next meeting”. The next two days go to Claude only with a question about your schedule. Assistant gets the name of the meeting you're in and who's invited.")
+      }
+    }
+    .scrollContentBackground(.hidden).background(Theme.background)
+    .navigationTitle("About you").navigationBarTitleDisplayMode(.inline)
+    .onAppear { me = model.settings.situation }
+    .onDisappear { model.settings.situation = me }
+  }
+}
+
+/// Everything this app keeps, here and in the wearer's Anthropic account.
+struct EraseView: View {
+  @Environment(AppModel.self) private var model
+  @State private var confirming = false
+  @State private var working = false
+  @State private var left: [String]?
+
+  var body: some View {
+    Form {
+      Section {
+        PrivacyRow(icon: "iphone", title: "On this iPhone", detail: "Notes, memory, reminders, chats, settings, your work brand, and every key and sign-in.")
+        PrivacyRow(icon: "cloud", title: "In your Anthropic account", detail: "The agents this app made, their history and files, the design skills with your company's files, and the GitHub token.")
+        PrivacyRow(icon: "folder", title: "Not erased", detail: "Finished files in the Files app or your Google Drive, agents you built yourself, and anything on your own computer. Anthropic keeps API messages for a limited time under its own policy.")
+      }
+      Section {
+        Button(role: .destructive) { confirming = true } label: { if working { HStack { ProgressView(); SwiftUI.Text("Erasing…") } } else { SwiftUI.Text("Erase everything") } }
+          .disabled(working)
+        if let left {
+          if left.isEmpty { Label("All erased", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.green) } else {
+            SwiftUI.Text("This iPhone is clear, but these are still in your Anthropic account: \(left.joined(separator: ", ")). \(model.hasKey ? "Your key is still here so you can try again." : "Deleting them takes your key, so add it back and try again.") You can also delete them at console.anthropic.com.")
+              .font(.footnote).foregroundStyle(.orange)
+          }
+        }
+      }
+    }
+    .scrollContentBackground(.hidden).background(Theme.background)
+    .navigationTitle("Erase everything").navigationBarTitleDisplayMode(.inline)
+    .confirmationDialog("Erase everything? This can't be undone.", isPresented: $confirming, titleVisibility: .visible) {
+      Button("Erase everything", role: .destructive) {
+        working = true
+        Task { left = await model.eraseEverything(); working = false }
+      }
+    }
   }
 }
 

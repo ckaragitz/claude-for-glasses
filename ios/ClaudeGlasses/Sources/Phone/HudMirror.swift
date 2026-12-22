@@ -39,7 +39,7 @@ struct HudMirror: View {
   private var glow: GlowStyle {
     switch snap.screen {
     case .listening: .listening
-    case .approval, .question, .alert: .asking
+    case .approval, .question, .alert, .reminder: .asking
     case .assistant: snap.assistant?.thinking == true ? .thinking : GlowStyle(intensity: 0.6, speed: 0, breathe: true)
     case .wrapUp: snap.assistant?.writing == true ? .writing : .idle
     case .chat: .for(snap.chat)
@@ -59,6 +59,8 @@ struct HudMirror: View {
     case .wrapUp: wrapUp
     case .destinations: destinations
     case .alert: alertCard
+    case .help: help
+    case .reminder: reminder
     case .question(let id): if let r = snap.run(id) { question(r) } else { agents }
     case .run(let id): if let r = snap.run(id) { run(r) } else { agents }
     case .approval(let id): if let r = snap.run(id) { approval(r) } else { agents }
@@ -148,9 +150,45 @@ struct HudMirror: View {
     }
   }
 
+  private var help: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      header("Say “Claude,” then…", active: false)
+      ForEach(GlassesScreens.helpLines(snap).map(\.1), id: \.self) { SwiftUI.Text($0).font(.callout.weight(.medium)) }
+      Spacer(minLength: 0)
+      hudButton("Talk", "waveform", primary: true) { act.listen(.command) }
+    }
+  }
+
+  private var reminder: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      header(snap.ringing?.text.isEmpty == false ? "Reminder" : "Timer", active: true)
+      SwiftUI.Text(snap.ringing?.title ?? "").font(Theme.title(26))
+      Spacer(minLength: 0)
+      HStack(spacing: 10) {
+        hudButton("Done", "checkmark", primary: true) { act.reminder(false) }
+        hudButton("10 more minutes", "clock") { act.reminder(true) }
+      }
+    }
+  }
+
   // MARK: Assistant
 
-  private var assistant: some View {
+  @ViewBuilder private var assistant: some View {
+    if snap.assistant?.checkingIn == true {
+      VStack(alignment: .leading, spacing: 14) {
+        header("Paused", active: false, trailing: "\(snap.assistant?.minutes ?? 0)m")
+        SwiftUI.Text("Still going?").font(Theme.title(26))
+        SwiftUI.Text("I've stopped listening for now. Your notes are safe.").foregroundStyle(Theme.secondary)
+        Spacer(minLength: 0)
+        HStack(spacing: 10) {
+          hudButton("Keep going", "checkmark", primary: true) { act.keepGoing() }
+          hudButton("Wrap up", "note.text") { act.wrapUp(nil) }
+        }
+      }
+    } else { board }
+  }
+
+  private var board: some View {
     let p = snap.assistant ?? AssistantPanel()
     let b = p.board
     return VStack(alignment: .leading, spacing: 11) {
@@ -172,7 +210,7 @@ struct HudMirror: View {
       }
       Spacer(minLength: 0)
       if let problem = p.problem {
-        SwiftUI.Text("\(problem) Still listening.").font(.caption).foregroundStyle(.orange)
+        SwiftUI.Text("\(problem) What's said is kept.").font(.caption).foregroundStyle(.orange)
       } else if !p.hearing.isEmpty {
         SwiftUI.Text("“\(p.hearing)”").font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
       }
@@ -227,6 +265,7 @@ struct HudMirror: View {
         VStack(alignment: .leading, spacing: 12) {
           if let error = feed.error {
             Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            if snap.canRetry { hudButton("Try again", "arrow.clockwise", primary: true) { act.retry() } }
           } else if feed.text.isEmpty {
             if let photo = snap.photo {
               SwiftUI.Image(uiImage: photo).resizable().scaledToFill()
@@ -352,16 +391,19 @@ struct HudMirror: View {
       VStack(alignment: .leading, spacing: 12) {
         header(a.headline, active: true, trailing: a.project)
         SwiftUI.Text(a.title).font(Theme.title(20)).lineLimit(2)
-        PromptLine(text: a.text)
-          .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-          .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
-        Spacer(minLength: 0)
+        if a.kind == .approval { exact(a.text) } else {
+          PromptLine(text: a.text)
+            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+          Spacer(minLength: 0)
+        }
+        if let hint = snap.hint { SwiftUI.Text(hint).font(.footnote).foregroundStyle(Theme.secondary) }
         HStack(spacing: 10) {
           if a.kind == .approval {
-            hudButton("Allow", "checkmark", primary: true) { act.alert(true) }
-            hudButton("Deny", "xmark") { act.alert(false) }
+            hudButton("Allow", "checkmark", primary: true) { act.alert(a.id, true) }
+            hudButton("Deny", "xmark") { act.alert(a.id, false) }
           } else {
-            hudButton(a.kind == .finished ? "Follow up" : "Answer", "waveform", primary: true) { act.alert(nil) }
+            hudButton(a.kind == .finished ? "Follow up" : "Answer", "waveform", primary: true) { act.alert(a.id, nil) }
           }
           hudButton("Later", "clock") { act.show(.home) }
         }
@@ -418,19 +460,23 @@ struct HudMirror: View {
             SwiftUI.Text(a.action).font(Theme.title(20))
           }
         }
-        if let code = a.code {
-          SwiftUI.Text(code).font(.system(.callout, design: .monospaced)).foregroundStyle(Theme.accent)
-            .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
-        }
+        if let code = a.code { exact(code) } else { Spacer(minLength: 0) }
         if let hint = snap.hint { SwiftUI.Text(hint).font(.footnote).foregroundStyle(Theme.secondary) }
-        Spacer(minLength: 0)
         HStack(spacing: 10) {
           hudButton("Allow", "checkmark", primary: true) { act.decide(r.id, a.id, true) }
           hudButton("Deny", "xmark") { act.decide(r.id, a.id, false) }
         }
       }
     }
+  }
+
+  /// All of what's being approved. There's room to scroll here, so nothing is on another page.
+  private func exact(_ code: String) -> some View {
+    ScrollView {
+      SwiftUI.Text(code).font(.system(.callout, design: .monospaced)).foregroundStyle(tint).textSelection(.enabled)
+        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
   }
 
   private func hudButton(_ title: String, _ icon: String, primary: Bool = false, action: @escaping @MainActor () -> Void) -> some View {

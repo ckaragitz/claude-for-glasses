@@ -50,7 +50,7 @@ struct AssistantSection: View {
         SwiftUI.Text("Start").font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity).padding(.vertical, 14)
           .background(Theme.ice, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
       }
-      SwiftUI.Text("With other people around, let them know first: recording rules vary by place. Words go to Claude to keep the board. Only the finished notes are saved.")
+      SwiftUI.Text("With other people around, let them know first: recording rules vary by place. Words go to Claude to keep the board. Only the notes are saved on this iPhone, never what was said.")
         .font(.caption).foregroundStyle(Theme.secondary)
     }
     .padding(16)
@@ -61,7 +61,8 @@ struct AssistantSection: View {
     let p = model.assistant ?? AssistantPanel()
     return VStack(alignment: .leading, spacing: 12) {
       HStack {
-        Label("Listening", systemImage: "waveform").symbolEffect(.variableColor.iterative).foregroundStyle(Theme.ice)
+        Label(p.checkingIn ? "Paused. Still going?" : "Listening", systemImage: p.checkingIn ? "pause.circle" : "waveform")
+          .symbolEffect(.variableColor.iterative, isActive: !p.checkingIn).foregroundStyle(Theme.ice)
         Spacer()
         SwiftUI.Text("\(p.minutes) min").foregroundStyle(Theme.secondary)
       }
@@ -73,6 +74,7 @@ struct AssistantSection: View {
       }
       if let problem = p.problem { SwiftUI.Text(problem).font(.caption).foregroundStyle(.orange) }
       HStack {
+        if p.checkingIn { Button("Keep going") { model.keepGoing() }.buttonStyle(.borderedProminent).tint(Theme.ice).foregroundStyle(.black) }
         Button("Wrap up") { model.wrapUp() }.buttonStyle(.borderedProminent).tint(Theme.ice).foregroundStyle(.black).disabled(p.writing)
         Spacer()
         Button("Discard", role: .destructive) { model.discardAssistant() }.buttonStyle(.bordered)
@@ -138,11 +140,14 @@ struct MemoryView: View {
       Section {
         MemoryMap(graph: graph, picked: $picked).frame(height: 300).listRowInsets(EdgeInsets()).listRowBackground(Color.black.opacity(0.3))
       } footer: {
-        SwiftUI.Text("Kept only on this iPhone. The parts that relate to what you're asking go to Claude along with your question.")
+        SwiftUI.Text("Kept only on this iPhone. What relates to a question goes to Claude along with it. Say “Claude, remember that…” or “Claude, forget…” any time.")
       }
       if let node = graph.nodes.first(where: { $0.id == picked }) {
         Section(node.name) {
           SwiftUI.Text(node.note)
+          if let o = node.owner { LabeledContent("Who", value: o == "me" ? "You" : o) }
+          if let d = node.due { LabeledContent("When", value: d) }
+          if node.kind == .todo { Button(node.done == nil ? "Mark done" : "Open it again") { model.setDone(node.id, node.done == nil) } }
           ForEach(graph.linked(to: node.id), id: \.node.id) { l in
             LabeledContent(l.label, value: l.node.name)
           }
@@ -155,11 +160,12 @@ struct MemoryView: View {
           Section(MemoryMap.title(kind)) {
             ForEach(nodes) { n in
               VStack(alignment: .leading, spacing: 2) {
-                SwiftUI.Text(n.name).font(.subheadline.weight(.semibold))
-                SwiftUI.Text(n.note).font(.footnote).foregroundStyle(Theme.secondary)
+                SwiftUI.Text(n.name).font(.subheadline.weight(.semibold)).strikethrough(n.done != nil)
+                SwiftUI.Text([n.note, n.due.map { "Due \($0)" }].compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.secondary)
               }
               .contentShape(Rectangle()).onTapGesture { picked = n.id }
               .swipeActions { Button("Forget", role: .destructive) { model.forget(n.id) } }
+              .swipeActions(edge: .leading) { if n.kind == .todo { Button(n.done == nil ? "Done" : "Reopen") { model.setDone(n.id, n.done == nil) }.tint(Theme.green) } }
             }
           }
         }

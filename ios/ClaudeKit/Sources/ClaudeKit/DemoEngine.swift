@@ -257,8 +257,9 @@ final class DemoAgentRun: AgentRunning, @unchecked Sendable {
     go(text)
   }
 
-  func dismiss() async {
+  func dismiss() async -> Bool {
     task?.cancel()
     c.finish()
+    return true
   }
 }

@@ -6,8 +6,30 @@ import Foundation
 public enum VoiceCommand: Sendable, Equatable {
   /// Settles the approval that's on the display.
   case approve(Bool)
-  /// Someone said "allow" while other people may be talking, so it takes a tap instead.
+  /// Someone said "allow" while other people may be talking, or as the request changed, so it takes a tap instead.
   case confirmByTap
+  /// They said "allow" with more of the request still to read.
+  case readFirst
+  /// What they can say.
+  case help
+  /// The last answer again.
+  case showLast
+  case textSize(bigger: Bool)
+  /// They asked about what's in front of them, but Look is off.
+  case lookIsOff
+  /// Assistant asked if it's still needed.
+  case keepGoing
+  /// Rings on the phone. `at` is nil when they didn't say when.
+  case remind(String, at: Date?)
+  case cancelReminder
+  case remember(String)
+  case todo(String)
+  /// Forgets what they name, or the last thing remembered when it's empty.
+  case forget(String)
+  /// Takes back the last thing remembered, forgotten or finished.
+  case undo
+  case finished(String)
+  case brief
   case answer(String)
   case ask(String)
   /// Take a photo. `question` is nil when they only said "look at this".
@@ -43,7 +65,15 @@ public enum Handoff: String, Sendable, Equatable, Codable, CaseIterable {
 public struct VoiceContext: Sendable {
   public var approvalUp = false
   public var options: [String]? = nil
+  /// It was still being read when they said yes.
+  public var approvalUnread = false
+  /// A different request took its place while they were talking.
+  public var approvalChanged = false
   public var runUp = false
+  /// The run on the display is finished, so a new question may have nothing to do with it.
+  public var runDone = false
+  /// Assistant is asking if it's still needed.
+  public var checkingIn = false
   public var assistantOn = false
   /// A document or deck Claude is working on with the wearer.
   public var draftOpen = false
@@ -67,19 +97,30 @@ public enum VoiceRouter {
     return String(t[r.upperBound...])
   }
 
-  public static func route(_ said: String, _ ctx: VoiceContext = VoiceContext()) -> VoiceCommand {
+  public static func route(_ said: String, _ ctx: VoiceContext = VoiceContext(), now: Date = Date()) -> VoiceCommand {
     let text = said.trimmingCharacters(in: .whitespacesAndNewlines)
     let t = normalize(text)
 
     // Approvals match whole phrases only: "allow me to explain" must never approve anything.
-    if ctx.approvalUp {
+    if ctx.approvalUp || ctx.approvalChanged {
       let yes = ["allow", "allow it", "approve", "approve it", "approved", "yes", "yes allow it", "yes do it", "do it", "go ahead", "yes go ahead"]
       let no = ["deny", "deny it", "no", "don't", "dont", "don't do it", "no don't", "reject", "reject it", "not now"]
-      if yes.contains(t) { return ctx.assistantOn ? .confirmByTap : .approve(true) }
-      if no.contains(t) { return .approve(false) }
+      if yes.contains(t) {
+        if ctx.assistantOn || ctx.approvalChanged { return .confirmByTap }
+        return ctx.approvalUnread ? .readFirst : .approve(true)
+      }
+      if no.contains(t) { return ctx.approvalChanged ? .confirmByTap : .approve(false) }
     }
 
-    if ["stop", "stop it", "cancel", "never mind", "nevermind", "stop talking"].contains(t) { return .stop }
+    if ctx.checkingIn, ["yes", "yeah", "yep", "keep going", "yes keep going", "still going", "carry on", "keep listening", "i'm still here"].contains(t) { return .keepGoing }
+    if ["help", "what can i say", "what can i ask", "what can you do", "what can i ask you", "what do i say", "how does this work"].contains(t), !(ctx.assistantOn && t == "what do i say") { return .help }
+    if ["show that again", "show me that again", "say that again", "repeat that", "what did you say", "what was that", "last answer", "show the last answer",
+        "show me the last answer", "what was the answer", "bring that back"].contains(t) { return .showLast }
+    if let m = t.range(of: #"^(bigger|larger|smaller) text$|^(make )?(the )?text (bigger|larger|smaller)$"#, options: .regularExpression) {
+      return .textSize(bigger: !t[m].contains("smaller"))
+    }
+
+    if ["stop", "stop it", "cancel", "never mind", "nevermind", "forget it", "stop talking"].contains(t) { return .stop }
     if ["home", "go home", "go back home", "close"].contains(t) { return .home }
     if ["next", "more", "next page", "keep going"].contains(t) { return .next }
     if ["back", "previous", "go back", "previous page"].contains(t) { return .back }
@@ -87,6 +128,10 @@ public enum VoiceRouter {
     if ctx.codeReady, ["code", "code mode", "show code", "open code"].contains(t) { return .showCode }
 
     if let options = ctx.options { return .answer(match(text, options)) }
+
+    // Reminders and timers
+    if ["cancel the timer", "cancel my timer", "stop the timer", "cancel the reminder", "cancel my reminder", "cancel that reminder", "turn off the timer"].contains(t) { return .cancelReminder }
+    if let r = Reminder.parse(text, now: now) { return .remind(r.text, at: r.at) }
 
     // Assistant
     if ctx.assistantOn {
@@ -106,6 +151,25 @@ public enum VoiceRouter {
       let about = strip(r, ["on ", "through ", "about ", "in ", "for "])
       return .assistant(about: about.isEmpty ? nil : original(about, in: text))
     }
+
+    // Memory and the to-do list
+    if let r = after(t, ["remember that", "remember", "make a note that", "note that", "keep in mind that", "keep in mind"]), !r.isEmpty, !r.hasPrefix("when ") {
+      return .remember(original(r, in: text).trimmingCharacters(in: CharacterSet(charactersIn: ". ")))
+    }
+    if let r = after(t, ["don't let me forget to", "don't forget to", "add to my list", "add to my to do list", "put on my list"]), !r.isEmpty { return .todo(original(strip(r, ["to "]), in: text)) }
+    let list = #" (to|on|onto) (my|the) (list|to[- ]?do list|to[- ]?dos?)$"#
+    if let verb = after(t, ["add", "put"]), let end = verb.range(of: list, options: .regularExpression), end.lowerBound > verb.startIndex {
+      return .todo(theirWords(String(verb[..<end.lowerBound]), in: text))
+    }
+    if ["undo that", "put that back", "undo"].contains(t) { return .undo }
+    if ["forget that", "don't remember that"].contains(t) { return .forget("") }
+    if let r = after(t, ["forget about", "forget that", "forget"]), !r.isEmpty { return .forget(original(r, in: text)) }
+    if let m = t.range(of: #"^(mark|check off|cross off|i finished|i've finished|i'm done with|done with) (off )?(.+?)( as done| done| off| off my list)?$"#, options: .regularExpression) {
+      let r = t[m].replacingOccurrences(of: #"^(mark|check off|cross off|i finished|i've finished|i'm done with|done with) (off )?"#, with: "", options: .regularExpression)
+        .replacingOccurrences(of: #"( as done| done| off| off my list)$"#, with: "", options: .regularExpression)
+      if !t.hasPrefix("mark") || t.hasSuffix("done") { return .finished(theirWords(r, in: text)) }
+    }
+    if ["brief me", "give me a briefing", "morning briefing", "catch me up on my day", "brief me on my day", "what's my day look like", "how's my day looking"].contains(t) { return .brief }
 
     // Destinations
     if let r = after(t, ["switch to", "switch over to", "use my", "use the", "route to", "send code to"]), !ctx.targets.isEmpty,
@@ -133,13 +197,17 @@ public enum VoiceRouter {
       return .followUp(text)
     }
 
-    // Look
+    // Look. "What's this week's weather" isn't about what's in front of them.
+    let bare = ["look", "look at this", "look at that", "take a look", "see this"].contains(t)
+    let time = "(week|weekend|month|year|morning|afternoon|evening|season|quarter|time)"
     if ctx.lookOn {
-      if ["look", "look at this", "look at that", "take a look", "see this"].contains(t) { return .look(nil) }
-      if t.range(of: #"^(what|who|which|where)('s| is| are| was)? (this|that|these|those|i looking|am i looking)\b"#, options: .regularExpression) != nil
+      if bare { return .look(nil) }
+      if t.range(of: "^(what|who|which|where)('s| is| are| was)? (this|that|these|those|i looking|am i looking)\\b(?! \(time))", options: .regularExpression) != nil
           || t.hasPrefix("read this") || t.hasPrefix("translate this") {
         return .look(text)
       }
+    } else if bare || !ctx.runUp && !ctx.assistantOn && t.range(of: "^((what|who)('s| is| are) (this|these)\\b(?! \(time))|what am i looking at|(read|translate) this\\b)", options: .regularExpression) != nil {
+      return .lookIsOff
     }
 
     // Code. "in the cloud" counts only at the start or end, so "fix the cloud upload" stays local.
@@ -157,9 +225,16 @@ public enum VoiceRouter {
       if !ctx.runUp, looksLikeCode(c) { return .code(spoken, cloud: false) }
     }
 
-    if ctx.runUp { return .followUp(text) }
+    if ctx.runUp { return ctx.runDone && isNewQuestion(t) ? .ask(text) : .followUp(text) }
     if ctx.onAgents { return .agent(task: text, name: nil) }
     return .ask(text)
+  }
+
+  /// A question that stands on its own ("what's the weather"), not one about the work on the display ("why did you change that").
+  static func isNewQuestion(_ t: String) -> Bool {
+    t.range(of: #"^(what|who|when|where|how|which|whose|is|are|will|does|do|did|should|tell me|explain|define|convert)('s|'re)?\b"#, options: .regularExpression) != nil
+      && t.range(of: #"\b(it|its|that|this|them|those|these|they|you|your|again|instead|else|the (report|pr|pull request|branch|files?|changes?|code|results?|list|table|draft|summary|tests?|agent|deck|slides?|document))\b"#,
+                 options: .regularExpression) == nil
   }
 
   // MARK: Pieces
@@ -194,6 +269,9 @@ public enum VoiceRouter {
     guard want > 0, want <= words.count else { return tail }
     return words.suffix(want).joined(separator: " ")
   }
+
+  /// The same words as they were said, capitals and all.
+  private static func theirWords(_ part: String, in text: String) -> String { text.range(of: part, options: .caseInsensitive).map { String(text[$0]) } ?? part }
 
   private static func handoff(in t: String) -> Handoff? {
     if t.range(of: cowork, options: .regularExpression) != nil { return .cowork }

@@ -42,13 +42,13 @@ export function questionsIn(input: Record<string, unknown>): Question[] {
   }]);
 }
 
-/** A tool call's input as Claude Code relays it: JSON-shaped text, sometimes shortened. */
-export function parsePreview(preview: string): Record<string, unknown> {
+/** A tool call's input as Claude Code relays it: JSON-shaped text. Undefined when Claude Code shortened it. */
+export function parsePreview(preview: string): Record<string, unknown> | undefined {
   try {
     const v: unknown = JSON.parse(preview);
     if (v && typeof v === "object" && !Array.isArray(v)) return v as Record<string, unknown>;
   } catch { /* shortened: show it as it came */ }
-  return { command: preview, file_path: preview, url: preview };
+  return undefined;
 }
 
 type Input = Record<string, unknown>;
@@ -105,12 +105,27 @@ export function approvalAction(name: string): string {
   }
 }
 
-/** The exact thing being approved, shown in a code card. */
+/** The exact thing being approved, shown in a code card. Nothing is left out without saying so. */
 export function exactTarget(name: string, input: Input): string | undefined {
-  if (name === "Bash") return str(input.command);
-  if (["Read", "Write", "Edit", "MultiEdit"].includes(name)) return str(input.file_path);
-  if (name === "WebFetch") return str(input.url);
-  return undefined;
+  const all = target(name, input);
+  if (!all) return undefined;
+  return all.length > 4000 ? `${all.slice(0, 4000)}\n… and ${all.length - 4000} more characters, not shown` : all;
+}
+
+function target(name: string, input: Input): string | undefined {
+  const path = str(input.file_path);
+  const change = (e: Input) => [str(e.old_string) && `Replace: ${str(e.old_string)}`, str(e.new_string) !== undefined && `With: ${str(e.new_string)}`];
+  const lines = (parts: unknown[]) => parts.filter((p) => typeof p === "string" && p).join("\n");
+  switch (name) {
+    case "Bash": return str(input.command);
+    case "Read": return path;
+    case "WebFetch": return str(input.url);
+    case "Write": return lines([path, input.content]);
+    case "Edit": return lines([path, ...change(input)]);
+    case "MultiEdit": return lines([path, ...(Array.isArray(input.edits) ? (input.edits as Input[]).flatMap(change) : [])]);
+    // Any other tool: everything it was given, so nothing is approved unseen.
+    default: return Object.keys(input).sort().map((k) => `${k}: ${str(input[k]) ?? JSON.stringify(input[k])}`).join("\n");
+  }
 }
 
 function domain(url?: string) {

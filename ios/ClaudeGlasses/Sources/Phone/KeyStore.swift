@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import UIKit
 
 /// Secrets live only in this iPhone's Keychain, never in iCloud: the Claude API key,
 /// the GitHub token for the coding agent (handed to Anthropic's vault and git proxy, never to
@@ -46,6 +47,19 @@ enum KeyStore {
     q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
     q[kSecAttrSynchronizable as String] = false
     return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
+  }
+
+  /// The Keychain outlives the app. Someone who deleted the app and installs it again (or got a used phone)
+  /// starts clean, without the old keys.
+  @MainActor
+  static func wipeIfNewInstall() {
+    let d = UserDefaults.standard
+    // Right after a restart nothing can be read yet, which would look just like a new install.
+    guard UIApplication.shared.isProtectedDataAvailable, !d.bool(forKey: "installed") else { return }
+    if d.data(forKey: "settings") == nil, !d.bool(forKey: "onboarded") {
+      SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service] as CFDictionary)
+    }
+    d.set(true, forKey: "installed")
   }
 
   static func delete(_ account: Account = .claude) {

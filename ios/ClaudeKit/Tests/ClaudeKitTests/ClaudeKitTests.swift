@@ -214,7 +214,7 @@ final class StudioTests: XCTestCase {
 
   func testADeckIsReviewedAndImproved() async throws {
     let run = try await engine(saved: .init(nil)).make(
-      makePrompt(.slides, request: "a deck", notes: nil, inCowork: false), rubric: try XCTUnwrap(makeRubric(.slides)))
+      makePrompt(.slides, request: "a deck", notes: nil, inCowork: false), rubric: try XCTUnwrap(makeRubric(.slides)), work: false)
     var labels: [String] = []
     var feed = Feed()
     for await e in run.events {

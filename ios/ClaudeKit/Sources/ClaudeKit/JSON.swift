@@ -50,6 +50,9 @@ public enum JSON: Sendable, Equatable {
     }
   }
 
+  /// As one line of text.
+  var compact: String { (try? encoded()).map { String(decoding: $0, as: UTF8.self) } ?? "" }
+
   public static func parse(_ data: Data) throws -> JSON {
     try JSONDecoder().decode(JSON.self, from: data)
   }

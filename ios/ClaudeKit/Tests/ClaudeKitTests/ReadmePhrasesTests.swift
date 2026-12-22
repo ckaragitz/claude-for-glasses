@@ -43,6 +43,23 @@ final class ReadmePhrasesTests: XCTestCase {
     XCTAssertEqual(try route("Claude, wrap up and make slides") { $0.assistantOn = true }, .wrapUp(.slides))
   }
 
+  func testEverydayPhrases() throws {
+    XCTAssertEqual(try route("Claude, brief me"), .brief)
+    XCTAssertEqual(try route("Claude, what can I say?"), .help)
+    XCTAssertEqual(try route("Claude, prep me for my next meeting"), .ask("prep me for my next meeting"))
+    XCTAssertTrue(DayPlan.isAbout("prep me for my next meeting"))
+    XCTAssertEqual(try route("Claude, what did I promise Priya?"), .ask("what did I promise Priya?"))
+    XCTAssertEqual(try route("Claude, remember that Priya likes oat milk."), .remember("Priya likes oat milk"))
+    XCTAssertEqual(try route("Claude, forget that."), .forget(""))
+    XCTAssertEqual(try route("Claude, undo that."), .undo)
+    XCTAssertEqual(try route("Claude, add the venue to my list."), .todo("the venue"))
+    XCTAssertEqual(try route("Claude, mark the venue as done."), .finished("the venue"))
+    guard case .remind("call Sam", .some) = try route("Claude, remind me at five to call Sam") else { return XCTFail() }
+    guard case .remind("", .some) = try route("Claude, set a timer for ten minutes.") else { return XCTFail() }
+    XCTAssertEqual(try route("Claude, bigger text."), .textSize(bigger: true))
+    XCTAssertEqual(try route("Claude, show me that again."), .showLast)
+  }
+
   func testSpokenCodeFindsTheOpenTerminal() {
     func s(_ id: String, _ project: String, _ o: CodeSession.Origin) -> CodeSession {
       CodeSession(id: id, title: id, project: project, lastModified: Date(), origin: o, busy: false)

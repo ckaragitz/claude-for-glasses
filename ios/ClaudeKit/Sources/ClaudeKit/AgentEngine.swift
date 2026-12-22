@@ -22,8 +22,11 @@ public struct AgentSettings: Sendable, Equatable, Codable {
   public var deleteWhenDismissed: Bool
   /// Seconds to wait for Allow / Deny before denying.
   public var approvalTimeout: Double
+  /// The most one job may cost before it stops and asks, in cents. Nil for no limit.
+  public var budgetCents: Int?
 
-  public init(webAccess: Bool = true, autoApprove: Bool = false, deleteWhenDismissed: Bool = true, approvalTimeout: Double = 180) {
+  public init(webAccess: Bool = true, autoApprove: Bool = false, deleteWhenDismissed: Bool = true, approvalTimeout: Double = 180, budgetCents: Int? = 500) {
+    self.budgetCents = budgetCents
     self.webAccess = webAccess
     self.autoApprove = autoApprove
     self.deleteWhenDismissed = deleteWhenDismissed
@@ -39,12 +42,15 @@ public struct AgentSetup: Sendable, Equatable, Codable {
   public var model: String
   /// Which version of the built-in agent this is; an older one is replaced.
   public var revision: Int?
-  /// The design skill uploaded to the wearer's account, if that worked.
+  /// The design skill uploaded to the wearer's account, if that worked. It never has company files in it.
   public var studioId: String?
-  /// Which work brand that skill has in it.
+  /// The same skill with the company's logo, template and colors. Only work jobs get it.
+  public var brandId: String?
+  /// Which version of the work brand that is.
   public var brandPrint: String?
-  public static let currentRevision = 5
-  public init(agentId: String, environmentId: String, webAccess: Bool, model: String, revision: Int? = AgentSetup.currentRevision, studioId: String? = nil, brandPrint: String? = nil) {
+  public static let currentRevision = 6
+  public init(agentId: String, environmentId: String, webAccess: Bool, model: String, revision: Int? = AgentSetup.currentRevision, studioId: String? = nil, brandId: String? = nil, brandPrint: String? = nil) {
+    self.brandId = brandId
     self.agentId = agentId
     self.environmentId = environmentId
     self.webAccess = webAccess
@@ -64,11 +70,15 @@ public protocol AgentRunning: AnyObject, Sendable {
   func answer(_ questionId: String, with text: String) async
   func interrupt() async
   func send(_ text: String) async
-  func dismiss() async
+  /// Puts it away. False if its copy on Anthropic's side couldn't be deleted yet.
+  @discardableResult func dismiss() async -> Bool
+  /// The session to pick up again after the app was closed.
+  func sessionId() async -> String?
   func download(_ file: MadeFile) async throws -> Data
 }
 
 extension AgentRunning {
+  public func sessionId() async -> String? { nil }
   public func download(_ file: MadeFile) async throws -> Data { throw CodeModeError("There's nothing to download") }
 }
 
@@ -76,18 +86,41 @@ public protocol AgentStarting: Sendable {
   /// Starts a task with one of the wearer's own agents, or the built-in one when `agent` is nil.
   func start(_ task: String, with agent: ConnectedAgent?) async throws -> any AgentRunning
   /// Makes one finished file. A separate reviewer checks it against the rubric and sends it back until it's right.
-  func make(_ task: String, rubric: String) async throws -> any AgentRunning
+  /// `work` jobs also get the company's template and logo.
+  func make(_ task: String, rubric: String, work: Bool) async throws -> any AgentRunning
+  /// Picks a job up again after the app was closed. A finished one just waits for a follow-up.
+  func reopen(_ past: PastRun) -> (any AgentRunning)?
+}
+
+/// What it takes to find a job again.
+public struct PastRun: Sendable, Equatable {
+  public var id: String
+  public var sessionId: String
+  public var title: String
+  public var finished: Bool
+  public var started: Date
+  /// What it had cost so far, so nothing is counted twice.
+  public var spent: Double
+  public init(id: String, sessionId: String, title: String, finished: Bool, started: Date = Date(), spent: Double = 0) {
+    self.id = id
+    self.sessionId = sessionId
+    self.title = title
+    self.finished = finished
+    self.started = started
+    self.spent = spent
+  }
 }
 
 extension AgentStarting {
   public func start(_ task: String) async throws -> any AgentRunning { try await start(task, with: nil) }
-  public func make(_ task: String, rubric: String) async throws -> any AgentRunning { try await start(task) }
+  public func make(_ task: String, rubric: String, work: Bool) async throws -> any AgentRunning { try await start(task) }
+  public func reopen(_ past: PastRun) -> (any AgentRunning)? { nil }
 }
 
 /// Starts Claude Managed Agents sessions on the wearer's own account.
 public actor AgentEngine: AgentStarting {
   private let http: ClaudeHTTP
-  private var settings: AgentSettings
+  private let settings: AgentSettings
   private var setup: AgentSetup?
   private let brand: BrandKit?
   private lazy var brandPrint = brand?.print
@@ -101,20 +134,11 @@ public actor AgentEngine: AgentStarting {
     self.saveSetup = saveSetup
   }
 
-  public func update(settings: AgentSettings) { self.settings = settings }
-
   /// Creates the environment and agent the first time (or when web access changes).
   public func prepare() async throws -> AgentSetup {
     let model = http.config.model
-    if let s = setup, s.webAccess == settings.webAccess, s.model == model, s.revision == AgentSetup.currentRevision, s.brandPrint == brandPrint { return s }
-    // Only the work brand changed: the agent always uses the skill's latest version, so that's all it needs.
-    if var s = setup, let id = s.studioId, s.webAccess == settings.webAccess, s.model == model, s.revision == AgentSetup.currentRevision,
-      try await studioSkill() == id {
-      s.brandPrint = brandPrint
-      setup = s
-      saveSetup(s)
-      return s
-    }
+    let old = setup
+    if let s = setup, s.webAccess == settings.webAccess, s.model == model, s.revision == AgentSetup.currentRevision { return s }
     let web = settings.webAccess
     let networking: JSON = web
       ? ["type": "unrestricted"]
@@ -142,37 +166,77 @@ public actor AgentEngine: AgentStarting {
           ],
         ], askWearerTool],
         // Our design skill for new work, and Anthropic's own for editing PowerPoint, Word, Excel and PDF files.
-        "skills": .array(
-          (studio.map { [["type": "custom", "skill_id": .string($0), "version": "latest"]] } ?? [])
-            + ["pptx", "docx", "xlsx", "pdf"].map { ["type": "anthropic", "skill_id": .string($0)] }),
+        "skills": Self.skills(studio),
       ],
       betas: agentsBeta)
     guard let envId = env["id"]?.string, let agentId = agent["id"]?.string else {
       throw ClaudeAPIError(status: 0, type: "bad_response", message: "Agent setup returned no ids")
     }
-    let s = AgentSetup(agentId: agentId, environmentId: envId, webAccess: web, model: model, studioId: studio, brandPrint: brandPrint)
+    let s = AgentSetup(agentId: agentId, environmentId: envId, webAccess: web, model: model, studioId: studio, brandId: old?.brandId, brandPrint: old?.brandId == nil ? nil : old?.brandPrint)
     setup = s
     saveSetup(s)
+    // The one it replaces is of no more use. Anything still running on it carries on.
+    if let old {
+      _ = try? await http.send("POST", "/v1/agents/\(old.agentId)/archive", betas: agentsBeta)
+      _ = try? await http.send("POST", "/v1/environments/\(old.environmentId)/archive", betas: agentsBeta)
+    }
     return s
+  }
+
+  private static func skills(_ studio: String?) -> JSON {
+    .array((studio.map { [["type": "custom", "skill_id": .string($0), "version": "latest"]] } ?? [])
+      + ["pptx", "docx", "xlsx", "pdf"].map { ["type": "anthropic", "skill_id": .string($0)] })
   }
 
   /// Uploads the design skill, or a new version of it. If this account can't have custom skills,
   /// agents still work with Anthropic's own.
   private func studioSkill() async throws -> String? {
-    if let s = setup, let id = s.studioId, s.revision == AgentSetup.currentRevision, s.brandPrint == brandPrint { return id }
-    let files = Studio.files(brand)
+    if let s = setup, let id = s.studioId, s.revision == AgentSetup.currentRevision { return id }
+    // Older versions put the company's files in this one, so that one goes.
+    if let s = setup, let id = s.studioId, s.brandPrint != nil, s.brandId == nil {
+      let fresh = try await upload(Studio.files(nil), over: nil)
+      _ = await AccountCleanup(http: http).remove([RemoteItem(.skill, id)])
+      return fresh
+    }
+    return try await upload(Studio.files(nil), over: setup?.studioId)
+  }
+
+  /// The design skill with the company's files in it.
+  private func brandSkill() async throws -> String? {
+    guard let brand, var s = setup else { return nil }
+    if let id = s.brandId, s.brandPrint == brandPrint { return id }
+    // Always a new skill, never a new version, so a template that was replaced is really gone.
+    let old = s.brandId
+    guard let id = try await upload(Studio.files(brand), over: nil) else { return nil }
+    s.brandId = id
+    s.brandPrint = brandPrint
+    setup = s
+    saveSetup(s)
+    if let old { _ = await AccountCleanup(http: http).remove([RemoteItem(.skill, old)]) }
+    return id
+  }
+
+  private func upload(_ files: [(path: String, data: Data)], over old: String?) async throws -> String? {
     guard !files.isEmpty else { return nil }
-    if let old = setup?.studioId, (try? await http.upload("/v1/skills/\(old)/versions", files: files)) != nil { return old }
+    if let old, (try? await http.upload("/v1/skills/\(old)/versions", files: files)) != nil { return old }
     do { return try await http.upload("/v1/skills", files: files)["id"]?.string } catch let e as ClaudeAPIError where !e.retryable && e.status != 401 {
       return nil
     }
   }
 
-  public func make(_ task: String, rubric: String) async throws -> any AgentRunning {
+  public func make(_ task: String, rubric: String, work: Bool) async throws -> any AgentRunning {
     let s = try await prepare()
-    let run = AgentRun(http: http, title: titleFor(task), settings: settings, collectsFiles: true)
+    var extras: [String: JSON] = [:]
+    if work, let id = try await brandSkill() {
+      extras["agent"] = ["type": "agent_with_overrides", "id": .string(s.agentId), "skills": Self.skills(id)]
+    }
+    let run = AgentRun(http: http, title: titleFor(task), settings: settings, sessionExtras: extras, collectsFiles: true)
     try await run.begin(task, rubric: rubric, setup: s)
     return run
+  }
+
+  public nonisolated func reopen(_ past: PastRun) -> (any AgentRunning)? {
+    AgentRun.reopen(past, http: http, settings: settings, collectsFiles: true)
   }
 
   public func start(_ task: String, with agent: ConnectedAgent?) async throws -> any AgentRunning {
@@ -200,7 +264,7 @@ public func titleFor(_ task: String) -> String {
 
 /// Follows one Managed Agents session and turns its events into HUD events.
 public final class AgentRun: AgentRunning, @unchecked Sendable {
-  public let id = UUID().uuidString
+  public let id: String
   public let title: String
   public let events: AsyncStream<HudEvent>
   private let continuation: AsyncStream<HudEvent>.Continuation
@@ -210,7 +274,8 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
   private let collectsFiles: Bool
   private let state = RunState()
 
-  init(http: ClaudeHTTP, title: String, settings: AgentSettings, sessionExtras: [String: JSON] = [:], collectsFiles: Bool = false) {
+  init(http: ClaudeHTTP, title: String, settings: AgentSettings, sessionExtras: [String: JSON] = [:], collectsFiles: Bool = false, id: String = UUID().uuidString) {
+    self.id = id
     self.http = http
     self.title = title
     self.settings = settings
@@ -221,6 +286,23 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
 
   private func emit(_ e: HudEvent) { continuation.yield(e) }
 
+  /// A job from before the app was closed. One that's still going catches up and carries on.
+  static func reopen(_ past: PastRun, http: ClaudeHTTP, settings: AgentSettings, collectsFiles: Bool) -> AgentRun {
+    let run = AgentRun(http: http, title: past.title, settings: settings, collectsFiles: collectsFiles, id: past.id)
+    Task {
+      await run.state.reopen(past)
+      guard !past.finished, await run.state.claimFollower() else { return }
+      run.emit(.phase(.thinking, "Catching up"))
+      await run.follow(first: nil)
+    }
+    return run
+  }
+
+  public func sessionId() async -> String? {
+    let sid = await state.sessionId
+    return sid.isEmpty ? nil : sid
+  }
+
   func begin(_ task: String, rubric: String? = nil, setup: AgentSetup) async throws {
     emit(.phase(.thinking, "Starting agent"))
     var body: [String: JSON] = [
@@ -228,16 +310,44 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
       "async_tools": ["type": "enabled"], "title": .string("Glasses: \(title)"),
     ]
     body.merge(sessionExtras) { _, new in new }
-    let session = try await http.send("POST", "/v1/sessions", body: .object(body), betas: agentsBeta)
+    if let cents = settings.budgetCents { body["budget"] = Self.budget(cents) }
+    let session: JSON
+    do { session = try await http.send("POST", "/v1/sessions", body: .object(body), betas: agentsBeta) } catch let e as ClaudeAPIError where e.status == 400 && body["budget"] != nil && e.message.lowercased().contains("budget") {
+      // A model with no list price can't have a limit. Say so rather than fail, or run without one quietly.
+      body["budget"] = nil
+      session = try await http.send("POST", "/v1/sessions", body: .object(body), betas: agentsBeta)
+      emit(.note("This agent's model can't have a spending limit"))
+    }
     guard let sid = session["id"]?.string else {
       throw ClaudeAPIError(status: 0, type: "bad_response", message: "No session id")
     }
     await state.setSession(sid)
+    if body["budget"] != nil, let cents = settings.budgetCents { await state.setCap(cents) }
     // With a rubric the job is an outcome: do it, have it reviewed, improve it. Without one it's a message.
-    try await take(rubric.map {
-      ["type": "user.define_outcome", "description": .string(task), "rubric": ["type": "text", "content": .string($0)], "max_iterations": 3]
-    } ?? Self.message(task))
+    do {
+      try await take(rubric.map {
+        ["type": "user.define_outcome", "description": .string(task), "rubric": ["type": "text", "content": .string($0)], "max_iterations": 3]
+      } ?? Self.message(task))
+    } catch {
+      // If the signal dropped, the task may have arrived all the same. Starting over would pay for it twice.
+      if (error as? ClaudeAPIError)?.status == 0, await arrived(sid) {
+        if await state.claimFollower() { Task { await self.follow(first: nil) } }
+        return
+      }
+      _ = await AccountCleanup(http: http).remove([RemoteItem(.session, sid)])
+      throw error
+    }
   }
+
+  private func arrived(_ sid: String) async -> Bool {
+    for wait in [1, 3] as [UInt64] {
+      try? await Task.sleep(nanoseconds: wait * 1_000_000_000)
+      if let all = try? await history(sid) { return all.contains { $0["type"]?.string?.hasPrefix("user.") == true } }
+    }
+    return false
+  }
+
+  private static func budget(_ cents: Int) -> JSON { ["type": "limit", "max_list_cost": ["amount": .string(String(cents)), "currency": "USD"]] }
 
   private static func message(_ text: String) -> JSON { ["type": "user.message", "content": [["type": "text", "text": .string(text)]]] }
 
@@ -246,6 +356,11 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
   /// Sends something that starts a turn, and follows what happens.
   private func take(_ event: JSON) async throws {
     let sid = await state.sessionId
+    if await state.needsPast {
+      // Reopened after the app was closed: what already happened isn't news.
+      for e in try await history(sid) { if let id = e["id"]?.string { _ = await state.firstSighting(id, processed: true) } }
+      await state.pastKnown()
+    }
     await state.beginTurn()
     // Stream-first: open the stream before sending so no early event is missed.
     let stream = try http.events("GET", "/v1/sessions/\(sid)/events/stream", betas: agentsBeta, query: streamQuery)
@@ -259,7 +374,7 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
   }
 
   /// Read the stream, reconnecting (and catching up) until the turn is over.
-  private func follow(first: AsyncThrowingStream<JSON, Error>) async {
+  private func follow(first: AsyncThrowingStream<JSON, Error>?) async {
     let sid = await state.sessionId
     var stream: AsyncThrowingStream<JSON, Error>? = first
     defer { Task { await state.releaseFollower() } }
@@ -286,15 +401,46 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
     }
   }
 
+  /// Goes over what's been missed. Only what still matters counts: not a question that has its answer,
+  /// or a pause that's over.
   private func catchUp(_ sid: String) async throws {
+    let all = try await history(sid)
+    await state.settle(all.compactMap {
+      switch $0["type"]?.string {
+      case "user.tool_confirmation", "agent.tool_result": $0["tool_use_id"]?.string
+      case "agent.mcp_tool_result": $0["mcp_tool_use_id"]?.string
+      case "user.custom_tool_result": $0["custom_tool_use_id"]?.string
+      default: nil
+      }
+    })
+    var from = 0
+    if await state.needsPast {
+      // Reopened: show the turn it's on, not the ones before it.
+      from = all.lastIndex { ["user.message", "user.define_outcome"].contains($0["type"]?.string ?? "") } ?? 0
+      for e in all[..<from] { if let id = e["id"]?.string { _ = await state.firstSighting(id, processed: true) } }
+      await state.pastKnown()
+    }
+    let moved = all.lastIndex { ["session.status_running", "span.model_request_start"].contains($0["type"]?.string ?? "") || $0["type"]?.string?.hasPrefix("user.") == true } ?? -1
+    for (i, e) in all.enumerated() where i >= from {
+      if e["type"]?.string == "session.status_idle", i < moved {
+        if let id = e["id"]?.string { _ = await state.firstSighting(id, processed: true) }
+        continue
+      }
+      await handle(e)
+    }
+  }
+
+  private func history(_ sid: String) async throws -> [JSON] {
+    var out: [JSON] = []
     var page: String?
     repeat {
       var path = "/v1/sessions/\(sid)/events"
       if let p = page, let enc = p.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) { path += "?page=\(enc)" }
       let body = try await http.send("GET", path, betas: agentsBeta)
-      for e in body["data"]?.array ?? [] { await handle(e) }
+      out += body["data"]?.array ?? []
       page = body["next_page"]?.string
     } while page != nil
+    return out
   }
 
   func handle(_ event: JSON) async {
@@ -333,11 +479,12 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
       let tid = event["id"]?.string ?? UUID().uuidString
       emit(.phase(name == "web_search" || name == "web_fetch" ? .searching : .working, d.label))
       emit(.step(id: tid, status: .start, icon: d.icon, label: d.label, detail: d.detail))
-      if event["evaluated_permission"]?.string == "ask" {
+      if event["evaluated_permission"]?.string == "ask", !(await state.isSettled(tid)) {
         Task { await self.askWearer(id: tid, name: name, input: input) }
       }
     case "agent.custom_tool_use":
       let tid = event["id"]?.string ?? ""
+      if await state.isSettled(tid) { break }
       if event["name"]?.string == "ask_wearer", let q = event["input"]?["question"]?.string {
         let options = (event["input"]?["options"]?.array ?? []).compactMap(\.string)
         let question = Question(id: tid, text: q, options: Array(options.prefix(3)))
@@ -364,10 +511,16 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
       }
       if result == "needs_revision" { emit(.phase(.working, "Making it better")) }
       if result == "max_iterations_reached" { emit(.note("The reviewer still had notes. Give it a look before you share it.")) }
+    case "session.usage":
+      await spent(event)
     case "session.status_idle":
       let reason = event["stop_reason"]?["type"]?.string ?? "end_turn"
       if reason == "requires_action" {
         emit(.phase(.waiting, "Waiting for you"))
+        break
+      }
+      if reason == "budget_reached" {
+        await askForMore()
         break
       }
       if reason == "retries_exhausted" || reason == "refusal" {
@@ -389,9 +542,49 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
     Task {
       guard await state.endTurn() else { return }
       let ms = await state.elapsedMs
-      if phase { emit(.phase(.done, stopReason == "end_turn" ? "Done" : stopReason)) }
+      if phase { emit(.phase(.done, stopReason == "end_turn" ? "Done" : stopReason == "budget_reached" ? "Stopped at the limit" : stopReason)) }
       emit(.done(stopReason: stopReason, elapsedMs: ms))
+      if let s = try? await http.send("GET", "/v1/sessions/\(await state.sessionId)", betas: agentsBeta, timeout: 30) { await spent(s["usage"] ?? .null) }
       if collectsFiles, stopReason == "end_turn" { await collectFiles() }
+    }
+  }
+
+  // MARK: Money
+
+  private func spent(_ usage: JSON) async {
+    guard let cents = usage["list_cost"]?["amount"]?.string.flatMap(Double.init) else { return }
+    let new = await state.nowSpent(cents / 100)
+    if new > 0 { emit(.spent(new)) }
+  }
+
+  /// At the limit the session waits, with its work kept. Nothing more is spent until the wearer says so.
+  private func askForMore() async {
+    let step = Spend.round(settings.budgetCents ?? 500), cap = await state.cap ?? settings.budgetCents ?? 500
+    let q = Question(id: "budget:\(cap)", text: "This has used its \(Spend.round(cap)) limit. Spend up to \(step) more?", options: ["Add \(step)", "Stop here"])
+    await state.ask(q)
+    emit(.question(q))
+    emit(.phase(.waiting, "At its limit"))
+  }
+
+  private func settleBudget(_ q: Question, _ text: String) async {
+    let t = VoiceRouter.normalize(text)
+    guard t.hasPrefix("add") || t.hasPrefix("yes") || ["keep going", "go ahead", "continue", "do it", "sure", "okay", "ok"].contains(t) else {
+      emit(.resolved(id: q.id, label: "Stopped at the limit"))
+      return finishTurn(stopReason: "budget_reached")
+    }
+    let step = settings.budgetCents ?? 500
+    let used = Int((await state.spent * 100).rounded(.up))
+    let cap = max(await state.cap ?? step, used) + step
+    emit(.resolved(id: q.id, label: "Carrying on"))
+    emit(.phase(.working, "Carrying on"))
+    do {
+      try await http.send("POST", "/v1/sessions/\(await state.sessionId)", body: ["budget": Self.budget(cap)], betas: agentsBeta)
+      await state.setCap(cap)
+    } catch {
+      await state.ask(q)
+      emit(.question(q))
+      emit(.phase(.waiting, "At its limit"))
+      emit(.note("Couldn't raise the limit. Try again."))
     }
   }
 
@@ -459,6 +652,7 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
 
   public func answer(_ questionId: String, with text: String) async {
     guard let question = await state.answered(questionId) else { return }
+    if questionId.hasPrefix("budget:") { return await settleBudget(question, text) }
     emit(.resolved(id: questionId, label: "Going with \(text)"))
     emit(.phase(.working, "Going with \(text)"))
     do { try await customResult(questionId, text) } catch {
@@ -472,25 +666,34 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
   public func interrupt() async {
     let sid = await state.sessionId
     guard !sid.isEmpty else { return }
-    _ = try? await http.send("POST", "/v1/sessions/\(sid)/events", body: ["events": [["type": "user.interrupt"]]], betas: agentsBeta)
-    emit(.note("Stopped by you"))
+    do {
+      try await http.send("POST", "/v1/sessions/\(sid)/events", body: ["events": [["type": "user.interrupt"]]], betas: agentsBeta, timeout: 30)
+      emit(.note("Stopped by you"))
+    } catch { emit(.note("Couldn't stop it: no answer from Claude. It may still be working. Try again.")) }
   }
 
   public func send(_ text: String) async {
-    do { try await take(Self.message(text)) } catch {
+    do { try await take(Self.message(text)) } catch let e as ClaudeAPIError where e.status == 400 && e.message.lowercased().contains("budget") {
+      await askForMore()
+      emit(.note("Add to the limit first, then ask again"))
+    } catch {
       emit(.error((error as? ClaudeAPIError)?.description ?? error.localizedDescription, retryable: true))
     }
   }
 
   /// Ends the run; deletes the session on Anthropic's side if the wearer chose that.
-  public func dismiss() async {
+  public func dismiss() async -> Bool {
     let sid = await state.sessionId
+    let busy = await !state.turnOver
     await state.endTurn()
     continuation.finish()
-    guard settings.deleteWhenDismissed, !sid.isEmpty else { return }
-    _ = try? await http.send("POST", "/v1/sessions/\(sid)/events", body: ["events": [["type": "user.interrupt"]]], betas: agentsBeta)
-    if collectsFiles { for f in (try? await madeFiles()) ?? [] { _ = try? await http.send("DELETE", "/v1/files/\(f.id)") } }
-    _ = try? await http.send("DELETE", "/v1/sessions/\(sid)", betas: agentsBeta)
+    guard !sid.isEmpty else { return true }
+    guard settings.deleteWhenDismissed else {
+      // Kept, but it mustn't go on working and spending with nobody watching.
+      if busy { _ = try? await http.send("POST", "/v1/sessions/\(sid)/events", body: ["events": [["type": "user.interrupt"]]], betas: agentsBeta) }
+      return true
+    }
+    return await AccountCleanup(http: http).remove([RemoteItem(.session, sid)]).isEmpty
   }
 }
 
@@ -507,6 +710,25 @@ actor RunState {
   private var early: [String: Bool] = [:]
   private var resolved = Set<String>()
   private var questions: [String: Question] = [:]
+  private var settled = Set<String>()
+  /// Reopened, and the events from before haven't been read yet.
+  private(set) var needsPast = false
+  private(set) var spent = 0.0
+  private(set) var cap: Int?
+
+  func reopen(_ p: PastRun) {
+    sessionId = p.sessionId
+    started = p.started
+    spent = p.spent
+    needsPast = true
+    turnOver = p.finished
+  }
+  func pastKnown() { needsPast = false }
+  func settle(_ ids: [String]) { settled.formUnion(ids) }
+  func isSettled(_ id: String) -> Bool { settled.contains(id) }
+  func setCap(_ cents: Int) { cap = cents }
+  /// Takes the running total and returns what's new since last time.
+  func nowSpent(_ total: Double) -> Double { defer { spent = max(spent, total) }; return max(0, total - spent) }
 
   func ask(_ q: Question) { questions[q.id] = q }
   /// Hands each question back once, so an answer is never sent twice.

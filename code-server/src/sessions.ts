@@ -490,7 +490,8 @@ export class Sessions {
     const t = l.terminal!;
     const verdict = (allow: boolean) => t.push?.({ type: "verdict", id: p.request_id, allow });
     const input = parsePreview(p.input_preview);
-    const code = exactTarget(p.tool_name, input) ?? p.input_preview;
+    const code = input ? exactTarget(p.tool_name, input) ?? p.input_preview
+      : `${p.input_preview}\n(Claude Code shortened this. The whole thing is in your terminal.)`;
     if (t.auto) {
       l.emit({ type: "note", text: `Auto mode allowed: ${p.description}` });
       return verdict(true);
@@ -614,7 +615,7 @@ export class Sessions {
   private notify(l: Live, kind: Attention["kind"], text: string, requestId?: string) {
     const a: Attention = {
       id: requestId ? `${l.id}:${requestId}` : `${l.id}:${kind}:${Date.now()}`,
-      kind, sessionId: l.id, title: l.title, project: basename(l.cwd), text: plain(text), at: Date.now(),
+      kind, sessionId: l.id, title: l.title, project: basename(l.cwd), text: kind === "approval" ? text : plain(text), at: Date.now(),
       ...(requestId ? { requestId } : {}),
     };
     // They asked for this from the glasses, so it always goes there.

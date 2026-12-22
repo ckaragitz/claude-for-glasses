@@ -340,3 +340,27 @@ test("adding the connector keeps the Claude app's other settings", () => {
   assert.throws(() => link(file));
   assert.equal(readFileSync(file, "utf8"), "{ broken", "a file it can't read is left alone");
 });
+
+test("what's being approved is shown word for word", async () => {
+  const { exactTarget, parsePreview } = await import("../src/events.ts");
+  const cmd = "rm -rf build_* && echo `date` | tee _log_ # " + "x".repeat(400);
+  assert.equal(exactTarget("Bash", { command: cmd }), cmd);
+  assert.equal(exactTarget("Edit", { file_path: "a.ts", old_string: "1", new_string: "2" }), "a.ts\nReplace: 1\nWith: 2");
+  assert.equal(exactTarget("Write", { file_path: "a.ts", content: "hi" }), "a.ts\nhi");
+  assert.equal(exactTarget("MultiEdit", { file_path: "a.ts", edits: [{ old_string: "1", new_string: "" }] }), "a.ts\nReplace: 1\nWith: ");
+  assert.equal(exactTarget("mcp__bank__send", { to: "sam", total: 40 }), "to: sam\ntotal: 40");
+  assert.match(exactTarget("Bash", { command: "y".repeat(4100) })!, /100 more characters, not shown$/);
+  assert.equal(parsePreview('{"command": "ls'), undefined);
+});
+
+test("an alert carries the whole command, and says when Claude Code shortened it", async () => {
+  const t = await openTerminal();
+  const alerts = await listen("/v1/events");
+  const cmd = "rm -rf build_* && " + "echo hi_there; ".repeat(30);
+  await call("POST", `/v1/bridge/${t.id}/permission`, { ...bash, request_id: "fghij", input_preview: JSON.stringify({ command: cmd }) }, terminal);
+  assert.equal((await alerts.until((e) => e.kind === "approval" && e.requestId === "fghij")).text, cmd);
+  await call("POST", `/v1/bridge/${t.id}/permission`, { ...bash, request_id: "klmno", input_preview: '{"command": "npm te' }, terminal);
+  assert.match((await alerts.until((e) => e.kind === "approval" && e.requestId === "klmno")).text, /npm te\n\(Claude Code shortened this/);
+  t.inbox.close();
+  alerts.close();
+});

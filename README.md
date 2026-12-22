@@ -32,6 +32,8 @@ That's the whole interface. While the glasses are connected to the app, say
 | *"Claude, ask Research to compare the top three"* | Your own agent gets the job |
 | *"Claude, look into this auth middleware"* | It lands in the terminal you left open |
 | *"Claude, switch to the cloud box"* | Code goes there from now on |
+| *"Claude, remind me at five to call Sam"* | It taps you at five, even with the app closed |
+| *"Claude, what can I say?"* | Ideas, right in your view |
 
 Prefer a button? Press the **action button** and talk, or pinch **Talk**. You can turn
 hands-free off in Settings.
@@ -45,6 +47,28 @@ Each mode has its own look, so you always know where you are:
   <img src="ios/ClaudeGlasses/Resources/Assets.xcassets/mark-code-0.imageset/mark-code-0@3x.png" width="72" alt="Code: the starburst inside a terminal window"><br>
   <sub><b>Chat</b> &nbsp;·&nbsp; <b>Assistant</b> &nbsp;·&nbsp; <b>Agents</b> &nbsp;·&nbsp; <b>Code</b></sub>
 </p>
+
+## ☀️ It runs your day
+
+<table>
+<tr>
+<td width="50%"><img src="docs/media/everyday.gif" alt="A brief of the day, what you promised Priya, a reminder set by voice, and the reminder going off"></td>
+<td>
+
+- *"Claude, brief me"* pulls together your calendar, what you know about the people in
+  it, and what's still open. *"Prep me for my next meeting"* does it for one.
+- *"Claude, what did I promise Priya?"* It remembers who owes what, and by when.
+- *"Claude, remember that Priya likes oat milk."* *"Forget that."* *"Undo that."*
+- *"Claude, add the venue to my list."* *"Mark the venue as done."*
+- *"Claude, set a timer for ten minutes."* It rings your iPhone and shows in your view.
+- *"Claude, bigger text."* *"Claude, show me that again."*
+
+Tell it your name, your city and what you do once, in **Settings → About you**, and
+answers fit you. The calendar is off until you turn it on, and the app only reads it.
+
+</td>
+</tr>
+</table>
 
 ## 💬 Chat
 
@@ -63,7 +87,7 @@ sources) and **write the answer** as it streams in.
   answers are split into pages, and code shows up in a card.
 
 Follow-ups just work. It remembers the conversation until you've been quiet for
-15 minutes.
+15 minutes. If something fails, **Try again** is one tap.
 
 </td>
 </tr>
@@ -83,7 +107,11 @@ has something useful, it gives you **something to say**.
 - *"Claude, what should I ask?"* gets you a nudge right away.
 - *"Claude, wrap up and make slides"* turns it into a deck.
 
-Finished notes stay on your iPhone. People, projects and decisions go into a
+It never runs on unnoticed: after an hour, or a quiet quarter of an hour, it stops
+listening and asks if you're still going. The board is saved as it goes, so a dead battery
+doesn't cost you your notes.
+
+Notes stay on your iPhone. People, projects and decisions go into a
 **memory map** you can explore and edit, so next time it already knows who Priya is.
 
 **Slides and docs happen in Cowork.** *"Turn these ideas into a slide deck."* The glasses ask
@@ -223,6 +251,8 @@ glasses, and an iPhone notification with **Allow**, **Deny** or **Reply** built 
   pick somewhere else.
 - With Assistant on, saying "allow" isn't enough. It takes a tap, because someone
   else could have said it.
+- **You allow what you read.** The whole command is shown, page by page, and Allow comes
+  after the last page. If the request changes while you're talking, your yes doesn't count.
 
 </td>
 </tr>
@@ -240,6 +270,9 @@ glasses, and an iPhone notification with **Allow**, **Deny** or **Reply** built 
 - Your notes and your memory map.
 - Agent cards show live steps, approvals and the final report. Confetti when they
   land.
+- Close the app and come back: running jobs pick up where they were, and finished ones are still there.
+- **Spending in plain sight.** Each agent job stops and asks at $5 (you pick the limit), and
+  Settings shows roughly what you've spent today and this month.
 - Haptic taps when the answer starts, when it's done and when an agent needs you.
 - A plain-English **"What leaves this phone"** page in Settings.
 
@@ -345,7 +378,7 @@ This setup is built for **seeing and doing**, not only remembering.
 | **The AI** | Mira's assistant | **Claude**, Anthropic's top model, on your own key |
 | **Shows its work** | Answers | Live thinking, then web searches with sources, then the answer |
 | **Does jobs for you** | Not its focus | **Agents** that research, write and code in their own cloud computer |
-| **Remembers** | Text memories and summaries of conversations | **Assistant**: notes, plus a memory map kept only on your iPhone |
+| **Remembers** | Text memories and summaries of conversations | **Assistant**: notes, who owes what, and a memory map kept only on your iPhone |
 | **Turns talk into work** | Not its focus | From a ramble to a doc, a deck or an agent's to-do list |
 | **Writes software** | Not its focus | **Code mode**: ships pull requests, or steers the terminal you left open |
 | **Detail on screen** | Glanceable info | Paged answers, the key fact in big type, code cards |
@@ -363,18 +396,20 @@ wants Claude rather than Meta's AI.
 
 | | The promise |
 | --- | --- |
-| 🔒 **One destination** | Questions, answers and photos go from your iPhone straight to Anthropic, encrypted. This app sends nothing to us or to Meta. |
+| 🔒 **Straight to Claude** | Questions, answers and photos go from your iPhone to Anthropic, encrypted, with no server of ours in between. The only other places are ones you connect: your Google Drive, and your own computer. This app sends nothing to us or to Meta. |
 | 📁 **Files are yours** | What agents make is saved on your iPhone. It goes to your Google Drive only if you connect it, straight from the phone, and the app can only see files it put there. |
-| 💼 **Work stays separate** | Your work logo and template are kept on this iPhone and in your own Anthropic account, never in this repo. Check that your company is fine with that. |
-| 🌐 **Agents use the web** | On by default: they can search and open any site from Anthropic's computers, and pause for your OK before risky steps. |
+| 💼 **Work look, work jobs** | Your work logo and template are kept on this iPhone. They're added to your own Anthropic account only when an agent makes something for work, personal jobs never get them, and removing them in the app removes them there. Notes and memory aren't split into work and personal, and it's all your personal Claude account, so check that your company is fine with that. |
+| 🌐 **Agents use the web** | On by default: they can search and open any site from Anthropic's computers. They ask before steps that Anthropic's own safety check flags as risky, unless you turn on auto mode. Your computer has a separate auto mode switch. |
 | 🎙️ **It listens for its name** | With hands-free on, the app gets the text of what the glasses hear, and throws away anything that doesn't start with "Claude", right on the phone. Assistant is the exception: while it's on, what it hears goes to Claude. You can turn hands-free off. |
-| 🧠 **Your memory stays home** | Notes and the memory map are one encrypted file on your iPhone, left out of backups. Transcripts are never saved. Only the parts that relate to a question go to Claude with it. |
+| 🧠 **Your memory stays home** | Notes and the memory map are one encrypted file on your iPhone, left out of backups. What was said is never saved, only the notes. What relates to a question goes to Claude with it, and so do your name, city and what you do, if you've filled them in. Turning a note into slides sends that note. |
+| 📅 **Calendar, if you say so** | Off by default and read-only. The next two days go to Claude only with a question about your schedule. Assistant gets the name of the meeting you're in and who's invited. |
 | 🔑 **Your key stays put** | It's saved in the iPhone Keychain and locked to **this phone**. It never syncs to iCloud. |
 | 📷 **Camera off unless you ask** | Look is off out of the box. When it's on, it takes one photo when you ask, then closes. No video, nothing in the background. |
 | 🚫 **Toolkit analytics off** | The app opts out of the Meta developer toolkit's analytics and crash reports. |
-| 🧹 **Nothing piles up** | Chat lives only in memory and is wiped after 15 quiet minutes. Dismissed agent sessions are deleted from your account. |
+| 🧹 **Nothing piles up** | Chats are never saved: they're gone when the app closes, and Claude starts fresh after 15 quiet minutes. Agent jobs stay on your iPhone until you dismiss them, which also deletes them from your Anthropic account. If that can't be done right then, it tries again later. |
+| 🗑️ **Erase everything** | One button clears the iPhone (notes, memory, keys, sign-ins) and deletes what this app made in your Anthropic account. If anything couldn't be deleted, it says exactly what. Files you saved and Anthropic's own short-term records aren't covered. |
 | 🎓 **Not used for training** | Under Anthropic's commercial API terms, your API traffic isn't used to train models by default. |
-| 🧑‍💻 **Code mode stays scoped** | Off unless you set it up. The GitHub token sits in the Keychain and is handed only to Anthropic's vault and git proxy, never to the agent's sandbox. With your own computer, your Claude sign-in never leaves that machine, and the phone reaches it over your private Tailscale network with a pairing token. |
+| 🧑‍💻 **Code mode stays scoped** | Off unless you set it up. The GitHub token sits in the Keychain and is handed only to Anthropic's vault and git proxy, never to the agent's sandbox. Removing that destination deletes the vault too. With your own computer, your Claude sign-in never leaves that machine, and the phone reaches it over your private Tailscale network with a pairing token. |
 | 👀 **Checkable** | Settings lists exactly what leaves the phone, and every line of code is in this repo. |
 
 **What it can't promise.** The glasses are still Meta hardware, running Meta
@@ -408,7 +443,7 @@ program, pair the glasses, and add an Anthropic API key (it starts in demo mode)
 
 | Checked for real | Not yet |
 | --- | --- |
-| The engine: chat, agents, Assistant, voice routing, memory saving files to Drive (42 tests against stand-ins for Claude and Google) | The iPhone app in Xcode, and anything on the glasses |
+| The engine: chat, agents, Assistant, voice routing, memory, reminders, spending limits, saving files to Drive (63 tests against stand-ins for Claude and Google) | The iPhone app in Xcode, and anything on the glasses |
 | Every glasses screen, rendered from the app's own code | Calls to the live Claude API and Google Drive |
 | The design kit: sample decks, a document and a flyer, built and looked at. The Office files pass a format check. | A deck made start to finish by a live agent, and the files in Microsoft Office itself |
 | The Mac link with real Claude Code: an open terminal, approvals, questions, alerts | Claude Code cloud sessions, and Cowork in the Claude app |
