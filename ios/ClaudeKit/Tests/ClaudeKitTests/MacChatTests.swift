@@ -1,0 +1,115 @@
+import Foundation
+import XCTest
+
+@testable import ClaudeKit
+
+/// Stands in for the key's engine, and keeps what it was asked.
+private final class KeyChat: ChatAnswering, @unchecked Sendable {
+  let asked = LockedBox<[(String, String?)]>([])
+  func ask(_ text: String, photo: Data?, context: String?) -> AsyncStream<HudEvent> {
+    asked.value.append((text, context))
+    return AsyncStream { c in
+      c.yield(.text("Key: \(text)"))
+      c.yield(.spent(0.01))
+      c.yield(.done(stopReason: "end_turn", elapsedMs: 1))
+      c.finish()
+    }
+  }
+  func describe(_ photo: Data, about: String) async throws -> (text: String, cost: Double) { ("Key saw it", 0.02) }
+  func reset() async {}
+}
+
+/// Your own computer answers chat on your Claude plan, and the key steps in when it can't.
+final class MacChatTests: XCTestCase {
+  private func mac(token: String = CodeServer.token) throws -> CodeServerClient {
+    try XCTUnwrap(CodeServerClient(url: try CodeServer.url().absoluteString, token: token))
+  }
+  /// Nothing listens here.
+  private let asleep = CodeServerClient(url: "http://127.0.0.1:9", token: "x")!
+
+  private func ask(_ c: MacChat, _ q: String, photo: Data? = nil, context: String? = nil) async -> (feed: Feed, spent: Double) {
+    var feed = Feed(), spent = 0.0
+    for await e in c.ask(q, photo: photo, context: context) {
+      feed.apply(e)
+      if case .spent(let d) = e { spent += d }
+    }
+    return (feed, spent)
+  }
+
+  func testTheMacAnswersForFreeAndRemembersTheConversation() async throws {
+    let key = KeyChat()
+    let c = MacChat(computers: [try mac()], key: key)
+    let one = await ask(c, "boil an egg", photo: Data([1, 2, 3]), context: "it is noon")
+    XCTAssertEqual(one.feed.text, "From your Mac: boil an egg. Heard 0 before, with a photo, knowing it is noon.")
+    XCTAssertTrue(one.feed.done)
+    XCTAssertEqual(one.spent, 0)
+    XCTAssertEqual(one.feed.note, "Answered on your Claude plan")
+    let two = await ask(c, "and hard boiled")
+    XCTAssertTrue(two.feed.text.contains("Heard 1 before"))
+    await c.reset()
+    let three = await ask(c, "something new")
+    XCTAssertTrue(three.feed.text.contains("Heard 0 before"))
+    XCTAssertTrue(key.asked.value.isEmpty)
+  }
+
+  func testTheKeyTakesOverWithTheConversationAndHandsItBack() async throws {
+    let key = KeyChat()
+    let c = MacChat(computers: [try mac()], key: key)
+    _ = await ask(c, "first")
+    // The plan's limit is reached: nothing was shown, so the key answers, knowing what was said.
+    let second = await ask(c, "no answer please", context: "it is noon")
+    XCTAssertEqual(second.feed.text, "Key: no answer please")
+    XCTAssertNil(second.feed.error)
+    XCTAssertNil(second.feed.note)
+    XCTAssertGreaterThan(second.spent, 0)
+    let told = try XCTUnwrap(key.asked.value.last?.1)
+    XCTAssertTrue(told.contains("Wearer: first") && told.contains("From your Mac: first") && told.contains("it is noon"))
+    // It was there for that one, so it isn't told again.
+    _ = await ask(c, "no answer again")
+    XCTAssertNil(key.asked.value.last?.1)
+    let back = await ask(c, "fourth")
+    XCTAssertTrue(back.feed.text.contains("Heard 3 before"))
+  }
+
+  func testAsleepGoesToTheKeyQuickly() async throws {
+    let key = KeyChat()
+    let started = Date()
+    let r = await ask(MacChat(computers: [asleep], key: key), "hello")
+    XCTAssertEqual(r.feed.text, "Key: hello")
+    XCTAssertLessThan(Date().timeIntervalSince(started), 3)
+    let any = await ask(MacChat(computers: [asleep, try mac()], key: key), "hello")
+    XCTAssertTrue(any.feed.text.hasPrefix("From your Mac"))
+  }
+
+  func testNoKeyMeansSayingWhyInsteadOfSpending() async throws {
+    let only = await ask(MacChat(computers: [asleep], key: nil), "hello")
+    XCTAssertEqual(only.feed.error, "Your computer isn't answering. It may be asleep.")
+    XCTAssertTrue(only.feed.retryable)
+    let key = KeyChat()
+    let capped = MacChat(computers: [try mac()], key: key)
+    await capped.setPlanOnly(true)
+    let r = await ask(capped, "no answer please")
+    XCTAssertTrue(r.feed.error?.contains("plan's limit") == true && r.feed.error?.contains("won't be used") == true)
+    let ok = await ask(capped, "still works")
+    XCTAssertTrue(ok.feed.text.hasPrefix("From your Mac"))
+    XCTAssertTrue(key.asked.value.isEmpty)
+  }
+
+  func testWrongPairingFallsBackAndACutOffAnswerIsntPassedOff() async throws {
+    let key = KeyChat()
+    let wrong = await ask(MacChat(computers: [try mac(token: "not-the-right-token-000")], key: key), "hello")
+    XCTAssertEqual(wrong.feed.text, "Key: hello")
+    let half = await ask(MacChat(computers: [try mac()], key: key), "cut off")
+    XCTAssertNotNil(half.feed.error)
+    XCTAssertEqual(key.asked.value.count, 1)
+  }
+
+  func testRememberingAPhoto() async throws {
+    let key = KeyChat()
+    let seen = try await MacChat(computers: [try mac()], key: key).describe(Data([1]), about: "my parking spot")
+    XCTAssertTrue(seen.text.contains("Remember my parking spot"))
+    XCTAssertEqual(seen.cost, 0)
+    let other = try await MacChat(computers: [asleep], key: key).describe(Data([1]), about: "")
+    XCTAssertEqual(other.text, "Key saw it")
+  }
+}

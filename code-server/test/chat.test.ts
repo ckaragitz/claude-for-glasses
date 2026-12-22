@@ -1,0 +1,127 @@
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import type { AddressInfo } from "node:net";
+import type { Server } from "node:http";
+
+process.env.CODE_SERVER_MOCK = "1";
+process.env.CODE_SERVER_TOKEN = "test-token-1234567890";
+const { makeServer, makeSessions } = await import("../src/server.ts");
+const { Chats, chatOptions, planEnv } = await import("../src/chat.ts");
+
+const headers = { authorization: "Bearer test-token-1234567890", "content-type": "application/json" };
+const servers: Server[] = [];
+async function serve(chats?: any) {
+  const s = makeServer(makeSessions(), chats);
+  servers.push(s);
+  await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+  return `http://127.0.0.1:${(s.address() as AddressInfo).port}/v1/chat`;
+}
+after(() => servers.forEach((s) => { s.closeAllConnections(); s.close(); }));
+
+const ask = (more = {}) => ({ chat: "c1", question: "how long do I boil an egg", system: "Be brief.", history: [], web: true, ...more });
+async function post(url: string, b: unknown, h: Record<string, string> = headers) {
+  const r = await fetch(url, { method: "POST", headers: h, body: JSON.stringify(b) });
+  const t = await r.text();
+  return { status: r.status, events: t.split("\n\n").filter((f) => f.startsWith("data: ")).map((f) => JSON.parse(f.slice(6))) };
+}
+const text = (es: any[]) => es.filter((e) => e.type === "text").map((e) => e.text).join("");
+
+/** Stands in for Claude Code: answers each message, and remembers how it was started. */
+function fake(script: (said: any, n: number) => any[] = (s, n) => reply(`Answer ${n}`)) {
+  const started: Array<{ options: any; said: any[]; closed: boolean }> = [];
+  const start: any = (prompt: AsyncIterable<any>, options: any) => {
+    const me = { options, said: [] as any[], closed: false };
+    started.push(me);
+    async function* run() {
+      for await (const m of prompt) {
+        me.said.push(m.message.content);
+        for (const e of script(m.message.content, me.said.length)) { if (e === "hang") await new Promise(() => {}); yield e; }
+      }
+    }
+    return Object.assign(run(), { close() { me.closed = true; } });
+  };
+  return { started, start };
+}
+const reply = (t: string) => [
+  { type: "system", subtype: "init" },
+  { type: "assistant", parent_tool_use_id: null, message: { id: "m" + Math.random(), content: [{ type: "text", text: t }] } },
+  { type: "result", subtype: "success", is_error: false, stop_reason: "end_turn" },
+];
+
+test("chat needs the pairing token and a question", async () => {
+  const url = await serve();
+  assert.equal((await post(url, ask(), { "content-type": "application/json" })).status, 401);
+  assert.equal((await post(url, ask({ question: " " }))).status, 400);
+  assert.equal((await post(url, ask({ photo: "not base64!" }))).status, 400);
+});
+
+test("streams an answer, and takes a photo bigger than other requests allow", async () => {
+  const r = await post(await serve(), ask({ photo: "A".repeat(400_000) }));
+  assert.equal(r.status, 200);
+  assert.match(text(r.events), /with a photo/);
+  assert.equal(r.events.at(-1).type, "done");
+});
+
+test("keeps Claude Code warm for a follow-up, and only sends what's new", async () => {
+  const f = fake();
+  const url = await serve(new Chats({ start: f.start }));
+  assert.equal(text((await post(url, ask())).events), "Answer 1");
+  const two = await post(url, ask({ question: "and hard boiled", history: [{ q: "how long do I boil an egg", a: "Answer 1" }] }));
+  assert.equal(text(two.events), "Answer 2");
+  assert.equal(f.started.length, 1);
+  assert.deepEqual(f.started[0]!.said[1], [{ type: "text", text: "and hard boiled" }]);
+});
+
+test("starts over with the conversation when it missed some of it", async () => {
+  const f = fake();
+  const url = await serve(new Chats({ start: f.start }));
+  await post(url, ask());
+  await post(url, ask({ question: "why", history: [{ q: "a", a: "b" }, { q: "asked elsewhere", a: "answered elsewhere" }] }));
+  assert.equal(f.started.length, 2);
+  assert.ok(f.started[0]!.closed);
+  assert.match(f.started[1]!.said[0][0].text, /asked elsewhere[\s\S]*answered elsewhere/);
+});
+
+test("a question on its own leaves the conversation alone", async () => {
+  const f = fake();
+  const url = await serve(new Chats({ start: f.start }));
+  await post(url, ask());
+  await post(url, ask({ chat: "other", once: true, question: "describe this" }));
+  await post(url, ask({ history: [{ q: "x", a: "y" }] }));
+  assert.equal(f.started.length, 2);
+  assert.ok(f.started[1]!.closed && !f.started[0]!.closed);
+});
+
+test("a plan limit or missing sign-in is a failure, never an answer", async () => {
+  for (const [error, says] of [["rate_limit", /limit/], ["authentication_failed", /signed in/]] as const) {
+    const f = fake(() => [{ type: "assistant", error, parent_tool_use_id: null, message: { id: "m", content: [{ type: "text", text: "raw error text" }] } }]);
+    const r = await post(await serve(new Chats({ start: f.start })), ask());
+    assert.equal(text(r.events), "");
+    assert.equal(r.events.at(-1).type, "failed");
+    assert.match(r.events.at(-1).message, says);
+  }
+});
+
+test("hanging up stops Claude Code", async () => {
+  const f = fake(() => ["hang"]);
+  const url = await serve(new Chats({ start: f.start }));
+  const c = new AbortController();
+  const p = fetch(url, { method: "POST", headers, body: JSON.stringify(ask()), signal: c.signal }).then((r) => r.text());
+  while (!f.started[0]?.said.length) await new Promise((r) => setTimeout(r, 5));
+  c.abort();
+  await assert.rejects(p);
+  for (let i = 0; i < 100 && !f.started[0]!.closed; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.ok(f.started[0]!.closed);
+});
+
+test("it can only answer and search, on the plan and not a key", async () => {
+  const on = chatOptions({ system: "s", web: true }, "sonnet", "/tmp"), off = chatOptions({ system: "s", web: false }, "sonnet", "/tmp");
+  assert.deepEqual(on.tools, ["WebSearch"]);
+  assert.deepEqual(off.tools, []);
+  assert.deepEqual(on.settingSources, []);
+  assert.equal(on.persistSession, false);
+  assert.equal(on.permissionMode, "dontAsk");
+  const env = planEnv({ PATH: "/bin", ANTHROPIC_API_KEY: "x", ANTHROPIC_AUTH_TOKEN: "y" });
+  assert.equal(env.PATH, "/bin");
+  assert.ok(!("ANTHROPIC_API_KEY" in env) && !("ANTHROPIC_AUTH_TOKEN" in env));
+});

@@ -321,7 +321,7 @@ The app uses your own Anthropic API key, and you pay for what you use. If you're
 | A job for an agent | 30¢ |
 | A reviewed slide deck | $1.70 |
 | Reminders, timers, lists, heads-ups | nothing, they run on the iPhone |
-| Code or slides on your own Mac | nothing extra, they use your Claude plan |
+| Chat, code or slides on your own Mac | nothing extra, they use your Claude plan |
 
 The model for quick questions was [picked by testing](ios/Eval/README.md). On our test questions the one that answered best was also
 faster and about 40% cheaper than the one we'd started with.
@@ -347,6 +347,11 @@ about $75 a month.
 3. To never pay more than the credits, leave auto-reload off and don't buy extra ones. When they run
    out, Claude stops answering until the next month's arrive. Unused credits don't roll over.
 
+**Chat on your Mac.** With your Mac connected, **Settings → Chat → Answer with** can send your questions to the
+Claude Code there. *Automatic* uses your Mac while it's awake and your API key when it isn't, and the conversation
+carries over. *My computer* never uses the key. It's off until you choose it. Chat there can only answer and
+search the web: it can't open your files or run anything. Assistant and agents still use the key.
+
 Work you send to your own Mac doesn't touch these credits. It runs in Claude Code and Cowork, signed in as
 you, and counts toward your plan's usual limits. The app itself can't sign in with a Claude account: Anthropic
 doesn't allow that in other developers' apps.
@@ -366,7 +371,7 @@ between.
 
 | Mode | What runs it | What you set up |
 | --- | --- | --- |
-| **Chat** | Claude's Messages API, called from the iPhone | Your Claude API key |
+| **Chat** | Claude's Messages API, called from the iPhone. Or Claude Code on your own Mac, if you choose | Your Claude API key, or your Claude plan |
 | **Assistant** | The same Messages API. The board is updated when people pause. | Nothing more |
 | **Slides and docs** | Cowork, in the Claude app on your Mac. The glasses start it. A small local connector lets it report back. | Your Mac, unlocked, with the Claude app |
 | **…when the Mac is asleep, locked or missing** | A Claude Managed Agent with our design kit, plus Anthropic's PowerPoint, Word, Excel and PDF skills. A second Claude reviews the result. The iPhone downloads the file and can upload it to Drive. | Nothing more. Google Drive is optional. |
@@ -518,7 +523,7 @@ and add an Anthropic API key (without one, it runs as a demo).
 
 | Checked for real | Not yet |
 | --- | --- |
-| The engine: chat, agents, Assistant, voice routing, memory, reminders, heads-ups, spending limits, saving files to Drive (81 tests against stand-ins for Claude and Google) | The iPhone app in Xcode, and anything on the glasses. Its code has been type-checked against stand-ins for Apple's frameworks. |
+| The engine: chat, agents, Assistant, voice routing, memory, reminders, heads-ups, spending limits, saving files to Drive (91 tests against stand-ins for Claude and Google) | The iPhone app in Xcode, and anything on the glasses. Its code has been type-checked against stand-ins for Apple's frameworks. |
 | Every glasses screen, rendered from the app's own code | Calls to the live Claude API and Google Drive |
 | The design kit: sample decks, a document and a flyer, built and looked at. The Office files pass a format check. | A deck made start to finish by a live agent, and the files in Microsoft Office itself |
 | The Mac link with real Claude Code: an open terminal, approvals, questions, alerts | Claude Code cloud sessions, and Cowork in the Claude app |

@@ -27,6 +27,7 @@ stays on the machine running Claude Code.
 - **Start a session.** *"In claude-for-glasses, figure out why the intro clip stutters."* It picks the project you named, then runs
   Claude Code there with your `CLAUDE.md`, settings and tools.
 - **Pick up an older session** and carry on with all its context. Back at your desk, `claude --resume` shows everything.
+- **Answer chat.** Choose *Automatic* or *My computer* under Settings → Chat, and questions go to `POST /v1/chat` here. It runs a separate, warm Claude Code that can only answer and search the web, saves nothing, and ignores any `ANTHROPIC_API_KEY` so it stays on your plan. Set `CHAT_MODEL` to change the model (`sonnet`).
 - **Start a cloud session.** *"In the cloud, …"* hands the task to `claude --cloud`, so it keeps running after the laptop sleeps.
 
 ## Slides, docs and Cowork

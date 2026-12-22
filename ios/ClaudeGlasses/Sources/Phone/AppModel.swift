@@ -8,6 +8,8 @@ struct AppSettings: Codable, Equatable {
   var lookEnabled = false
   /// Lets chat answers use web search (queries go through Anthropic's search tool).
   var chatWebSearch = true
+  /// Who answers chat: the key, or Claude Code on the wearer's own computer.
+  var chatRoute = ChatRoute.key
   /// Lets agents search and read the web.
   var agentWebAccess = true
   /// Agents take every step without asking. They work in the cloud, away from the wearer's own things.
@@ -56,6 +58,7 @@ struct AppSettings: Codable, Equatable {
     let d = AppSettings()
     lookEnabled = try c.decodeIfPresent(Bool.self, forKey: .lookEnabled) ?? d.lookEnabled
     chatWebSearch = try c.decodeIfPresent(Bool.self, forKey: .chatWebSearch) ?? d.chatWebSearch
+    chatRoute = (try? c.decodeIfPresent(ChatRoute.self, forKey: .chatRoute)) ?? d.chatRoute
     agentWebAccess = try c.decodeIfPresent(Bool.self, forKey: .agentWebAccess) ?? d.agentWebAccess
     autoApprove = try c.decodeIfPresent(Bool.self, forKey: .autoApprove) ?? d.autoApprove
     autoApproveComputer = try c.decodeIfPresent(Bool.self, forKey: .autoApproveComputer) ?? d.autoApproveComputer
@@ -145,7 +148,7 @@ final class AppModel {
       if settings.chatWebSearch != oldValue.chatWebSearch || settings.agentWebAccess != oldValue.agentWebAccess
           || settings.autoApprove != oldValue.autoApprove || settings.autoApproveComputer != oldValue.autoApproveComputer
           || settings.budgetCents != oldValue.budgetCents || settings.situation.here != oldValue.situation.here || settings.deleteAgentSessions != oldValue.deleteAgentSessions
-          || settings.brands != oldValue.brands || settings.code != oldValue.code { rebuildEngines() }
+          || settings.chatRoute != oldValue.chatRoute || settings.brands != oldValue.brands || settings.code != oldValue.code { rebuildEngines() }
       if settings.code.targets != oldValue.code.targets { followAlerts() }
       if settings.calendar != oldValue.calendar || settings.headsUps != oldValue.headsUps || settings.memory != oldValue.memory { watchCalendar() }
       updateMicrophone()
@@ -351,22 +354,39 @@ final class AppModel {
     if let key = KeyStore.load() {
       hasKey = true
       let config = ClaudeConfig(apiKey: key, webSearch: settings.chatWebSearch, city: settings.situation.here)
-      let with = "\(key)|\(settings.chatWebSearch)|\(settings.situation.here)"
-      if with != chatMadeWith {
-        chatMadeWith = with
-        chatEngine = ChatEngine(config: config)
-      }
+      setChat("\(key)|\(settings.situation.here)") { ChatEngine(config: config) }
       let saved = UserDefaults.standard.data(forKey: "agentSetup").flatMap { try? JSONDecoder().decode(AgentSetup.self, from: $0) }
       agentEngine = AgentEngine(config: config, settings: agentSettings, setup: saved, brandKit: brandKits) { setup in
         UserDefaults.standard.set(try? JSONEncoder().encode(setup), forKey: "agentSetup")
       }
     } else {
       hasKey = false
-      chatMadeWith = ""
-      chatEngine = DemoChat()
+      setChat("") { nil }
       agentEngine = DemoAgents(autoApprove: settings.autoApprove)
     }
     codeEngine = settings.code.active.flatMap(engine(for:))
+  }
+
+  /// The wearer's own computers, when chat may use them.
+  private var chatComputers: [CodeServerClient] {
+    settings.chatRoute == .key ? [] : settings.code.targets.compactMap(client(for:))
+  }
+
+  /// Chat on their own computer, if that's how it's set up.
+  var macChat: MacChat? { chatEngine as? MacChat }
+
+  /// A new chat engine forgets the conversation, so there's only a new one when something it uses changed.
+  private func setChat(_ made: String, keyed: () -> ChatEngine?) {
+    let macs = chatComputers
+    let with = "\(made)|\(settings.chatWebSearch)|\(settings.chatRoute.rawValue)|" + macs.map(\.identity).joined(separator: ",")
+    guard with != chatMadeWith else { return }
+    chatMadeWith = with
+    if macs.isEmpty {
+      if let key = keyed() { chatEngine = key } else { chatEngine = DemoChat() }
+    } else {
+      let key: ChatEngine? = settings.chatRoute == .mac ? nil : keyed()
+      chatEngine = MacChat(computers: macs, key: key, web: settings.chatWebSearch)
+    }
   }
 
   // MARK: Glasses wiring
@@ -489,7 +509,7 @@ final class AppModel {
     var s = GlassesSnapshot(
       screen: screen, listenIntent: listenIntent, partialTranscript: partial, prompt: prompt, photo: photo,
       chat: chat, page: page, runs: runs.map { RunSummary(id: $0.id, title: $0.title, feed: $0.feed, mode: $0.mode) },
-      visionEnabled: settings.lookEnabled, demo: isDemo, tick: tick, code: codePanel)
+      visionEnabled: settings.lookEnabled, demo: isDemo && macChat == nil, tick: tick, code: codePanel)
     s.assistant = assistant
     s.alert = alerts.first?.attention
     s.agentNames = settings.agents.map(\.name)
@@ -742,7 +762,9 @@ final class AppModel {
   /// `quietly` is for one that was waiting for a signal: they've moved on, so it doesn't take the display.
   func ask(_ text: String, photo image: UIImage? = nil, quietly: Bool = false) {
     waitingQuestion = nil
-    if let over = overToday { return tell(text, over) }
+    // Their plan can still answer after the day's limit. Only the key can't.
+    let over = overToday
+    if let over, macChat == nil { return tell(text, over) }
     putAwayTurn()
     prompt = text
     photo = image
@@ -757,6 +779,7 @@ final class AppModel {
     let known = context(for: text)
     let task = Task { @MainActor [weak self] in
       let sofar = await live?.context()
+      await (engine as? MacChat)?.setPlanOnly(over != nil)
       let context = [known, sofar].compactMap { $0 }.joined(separator: "\n\n")
       for await e in engine.ask(text, photo: jpeg, context: context.isEmpty ? nil : context) {
         guard let self, !Task.isCancelled else { return }

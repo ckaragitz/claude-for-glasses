@@ -317,7 +317,8 @@ extension AppModel {
   func rememberSeen(_ said: String, _ what: String) {
     guard needsMemory(said) else { return }
     guard settings.lookEnabled else { return tell(said, Self.lookIsOff) }
-    if let over = overToday { return tell(said, over) }
+    let over = overToday
+    if let over, macChat == nil { return tell(said, over) }
     tell(said, "")
     chat = Feed(phase: .thinking, phaseLabel: "Taking a photo")
     let engine = chatEngine
@@ -327,6 +328,7 @@ extension AppModel {
         guard !Task.isCancelled, screen == .chat, let image = UIImage(data: data), let jpeg = Self.jpeg(image) else { return }
         photo = image
         chat = Feed(phase: .thinking, phaseLabel: "Looking")
+        await (engine as? MacChat)?.setPlanOnly(over != nil)
         let seen = try await engine.describe(jpeg, about: what)
         guard !Task.isCancelled else { return }
         spent(seen.cost)

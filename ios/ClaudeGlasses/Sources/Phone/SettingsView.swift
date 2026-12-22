@@ -6,6 +6,14 @@ struct SettingsView: View {
   @Environment(\.dismiss) private var dismiss
   @State private var voiceRefused = false
 
+  private var chatRouteNote: String {
+    switch model.settings.chatRoute {
+    case .key: "Chat uses your API key. Your own computer can answer on your Claude plan instead."
+    case .auto: "Your computer answers when it's awake, on your Claude plan. When it's asleep, your API key does."
+    case .mac: "Only your computer answers, on your Claude plan. When it's asleep, chat can't answer. Assistant and agents still use your API key."
+    }
+  }
+
   var body: some View {
     @Bindable var model = model
     NavigationStack {
@@ -72,6 +80,20 @@ struct SettingsView: View {
           SwiftUI.Text("Glasses")
         }
 
+        if model.hasComputer {
+          Section {
+            Picker(selection: $model.settings.chatRoute) {
+              SwiftUI.Text("API key").tag(ChatRoute.key)
+              SwiftUI.Text("Automatic").tag(ChatRoute.auto)
+              SwiftUI.Text("My computer").tag(ChatRoute.mac)
+            } label: { Label("Answer with", systemImage: "laptopcomputer") }
+          } header: {
+            SwiftUI.Text("Chat")
+          } footer: {
+            SwiftUI.Text(chatRouteNote)
+          }
+        }
+
         Section {
           AskingToggle(title: "Look", icon: "eye", isOn: model.settings.lookEnabled, refused: AskingToggle.camera) { await model.setLook($0) }
           Toggle(isOn: $model.settings.chatWebSearch) { Label("Web search in answers", systemImage: "globe") }
@@ -111,7 +133,7 @@ struct SettingsView: View {
 
         Section("What leaves this phone") {
           PrivacyRow(icon: "lock.shield", title: "Your questions and Look photos",
-                     detail: "Go straight from this iPhone to Anthropic with your key. Anthropic doesn't train on API data by default.")
+                     detail: "Go straight from this iPhone to Anthropic with your key. Anthropic doesn't train on API data by default. If you have your own computer answer chat, they go through it on your Claude account instead, and that account's privacy settings apply.")
           PrivacyRow(icon: "waveform", title: "Your voice",
                      detail: "Turned into text by Meta's speech feature on the glasses side. This app only gets the text. What you say to Claude goes to Claude, and so does what Assistant hears while it's on. Everything else is thrown away on this phone.")
           PrivacyRow(icon: "note.text", title: "Notes and memory",

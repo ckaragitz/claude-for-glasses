@@ -5,6 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { timingSafeEqual } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { Chats, MockChats, type Ask, type Chatting } from "./chat.ts";
 import { ClaudeCodeRunner } from "./runner.ts";
 import { MockRunner } from "./mock.ts";
 import { ClaudeCloud } from "./cloud.ts";
@@ -71,11 +72,12 @@ async function body(req: IncomingMessage, limit = 64_000): Promise<Record<string
 }
 
 /** Starts a server-sent event stream and returns how to write to it. */
-function events(req: IncomingMessage, res: ServerResponse, onClose: () => void) {
+function events(req: IncomingMessage, res: ServerResponse, onClose: () => void, until: IncomingMessage | ServerResponse = req) {
   res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
   res.write(": connected\n\n");
   const beat = setInterval(() => res.write(": keep-alive\n\n"), 15_000);
-  req.on("close", () => { clearInterval(beat); onClose(); });
+  // With a body, the request is over once it has been read, so those last until the answer is.
+  until.on("close", () => { clearInterval(beat); onClose(); });
   return (e: unknown) => { res.write(`data: ${JSON.stringify(e)}\n\n`); };
 }
 
@@ -123,7 +125,17 @@ async function bridge(sessions: Sessions, req: IncomingMessage, res: ServerRespo
   send(res, 200, { ok: true });
 }
 
-export function makeServer(sessions = makeSessions()) {
+/** A question for chat, checked. The phone sends the conversation each time, so nothing has to be kept here. */
+function askFrom(b: Record<string, unknown>): Ask {
+  const question = str(b.question), system = str(b.system), chat = str(b.chat);
+  if (!question || !system || !chat) throw new HttpError(400, "Missing question, system or chat");
+  const photo = str(b.photo), context = str(b.context);
+  if (photo && !/^[A-Za-z0-9+/]+=*$/.test(photo)) throw new HttpError(400, "The photo should be base64");
+  const history = (Array.isArray(b.history) ? b.history : []).map((t) => ({ q: String(t?.q ?? ""), a: String(t?.a ?? "") }));
+  return { chat, question, system, history, web: b.web === true, once: b.once === true, ...(photo ? { photo } : {}), ...(context ? { context } : {}) };
+}
+
+export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? new MockChats() : new Chats(env.CHAT_MODEL ? { model: env.CHAT_MODEL } : {})) {
   // A phone that lost the reply asks again with the same id, and gets the session it already started.
   const starts = new Map<string, Promise<SessionSummary>>();
   const once = (key: string | undefined, start: () => Promise<SessionSummary>) => {
@@ -150,6 +162,15 @@ export function makeServer(sessions = makeSessions()) {
         let stop = () => {};
         const write = events(req, res, () => stop());
         stop = sessions.watch(write);
+        return;
+      }
+      if (parts[1] === "chat" && req.method === "POST") {
+        const ask = askFrom(await body(req, 8_000_000));
+        const gone = new AbortController();
+        res.on("close", () => gone.abort());
+        const write = events(req, res, () => {}, res);
+        await chats.ask(ask, write, gone.signal);
+        res.end();
         return;
       }
       if (parts[1] !== "sessions") throw new HttpError(404, "Not found");

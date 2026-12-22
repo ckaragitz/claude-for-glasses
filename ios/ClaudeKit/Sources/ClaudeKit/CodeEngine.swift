@@ -403,6 +403,9 @@ public struct CodeServerClient: Sendable {
     self.token = token
   }
 
+  /// Changes when the computer or its pairing does, without giving the pairing away.
+  public var identity: String { "\(baseURL.absoluteString)#\(fingerprint(token))" }
+
   func request(_ method: String, _ path: String, body: JSON? = nil, query: [URLQueryItem] = [], timeout: Double = 60) throws -> URLRequest {
     var c = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
     if !query.isEmpty { c.queryItems = query }
@@ -438,6 +441,9 @@ public struct CodeServerClient: Sendable {
   public func stream(_ id: String, after: Int) throws -> AsyncThrowingStream<JSON, Error> {
     try open(request("GET", "/v1/sessions/\(id)/stream", query: [URLQueryItem(name: "after", value: String(after))]))
   }
+
+  /// Asks the Claude Code there one question for chat, and streams its answer.
+  func chat(_ body: JSON) throws -> AsyncThrowingStream<JSON, Error> { try open(request("POST", "/v1/chat", body: body)) }
 
   /// Everything that needs the wearer, across every session on this machine. Reconnects until cancelled.
   /// The server repeats what's still open on each connection.
@@ -486,9 +492,9 @@ public struct CodeServerClient: Sendable {
   }
 
   /// A quick look at whether the computer is awake, so nobody waits a minute to find out it isn't.
-  public func awake() async -> Bool {
+  public func awake(within seconds: Double = 4) async -> Bool {
     guard var req = try? request("GET", "/v1/health") else { return false }
-    req.timeoutInterval = 4
+    req.timeoutInterval = seconds
     let probe = req
     return await withCheckedContinuation { c in
       quietSession.dataTask(with: probe) { _, r, _ in c.resume(returning: (r as? HTTPURLResponse)?.statusCode == 200) }.resume()

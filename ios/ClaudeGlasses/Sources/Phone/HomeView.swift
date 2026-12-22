@@ -360,6 +360,7 @@ struct HomeView: View {
       if let p = model.prompt { SwiftUI.Text(p).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.secondary) }
       StreamingText(text: model.chat.text, writing: model.chat.phase == .writing && !model.chat.done, size: 16).textSelection(.enabled)
       if model.chat.done {
+        if model.chat.done, let note = model.chat.note { SwiftUI.Text(note).font(.caption).foregroundStyle(Theme.secondary) }
         if !model.chat.sources.isEmpty {
           ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 14) {
