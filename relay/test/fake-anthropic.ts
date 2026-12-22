@@ -114,6 +114,24 @@ export async function startFakeAnthropic(): Promise<FakeAnthropic> {
       return;
     }
 
+    if (path === "/v1/vaults" && req.method === "POST") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ id: "vlt_fake", type: "vault", display_name: b.display_name }));
+      return;
+    }
+
+    if (path === "/v1/vaults/vlt_fake/credentials" && req.method === "POST") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ id: "vcrd_fake", type: "vault_credential", display_name: b.display_name }));
+      return;
+    }
+
+    if (path.startsWith("/v1/vaults/") && req.method === "DELETE") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ id: path.split("/")[3], type: "vault_deleted" }));
+      return;
+    }
+
     if (path === "/v1/sessions/sesn_fake" && req.method === "DELETE") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ id: "sesn_fake", type: "session_deleted" }));

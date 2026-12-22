@@ -93,6 +93,34 @@ several agents at once.
   <sub>When an agent finishes, Clawd does a victory hop right on your glasses.</sub>
 </p>
 
+## 👩‍💻 Code mode: your developer, on your face (optional)
+
+<table>
+<tr>
+<td>
+
+Turn it on once in **Settings → Code mode** and a **Code** button appears on the
+glasses. Say what to build or fix, and Claude branches, edits, runs the tests and
+opens a pull request. You watch each step and approve anything risky (or use auto
+mode).
+
+Pick the setup that fits:
+
+- ✨ **Claude coding agent** (easiest). A developer agent in Anthropic's cloud
+  works in the GitHub repos you choose. All it needs is your Claude key and a GitHub
+  token that only covers those repos.
+- 💻 **Your own Claude Code, on your Mac.** Step away from your desk mid-session?
+  Your recent Claude Code sessions show up on the glasses. Tap one and say
+  *"actually, look into why the upload is slow"*. It picks up right where you
+  left off, on your Claude plan.
+- ☁️ **Your own Claude Code, in the cloud.** Same thing on an always-on Google
+  Cloud VM, so you can start new sessions even when the laptop is closed.
+
+</td>
+<td width="50%"><img src="docs/media/code.gif" alt="Code mode: pick up a desk session, approve the tests, PR opened"></td>
+</tr>
+</table>
+
 ## 📱 The iPhone is the control room
 
 - A live mirror of your glasses, with a glow that changes color as Claude
@@ -149,6 +177,7 @@ This setup is built for **seeing and doing**, not only remembering.
 | **The AI** | Mira's assistant | **Claude**, Anthropic's top model, on your own key |
 | **Shows its work** | Answers | Live thinking, then web searches with sources, then the answer |
 | **Does jobs for you** | Not its focus | **Agents** that research, write and code in their own cloud computer |
+| **Writes software** | No | **Code mode**: ships pull requests, or steers your own Claude Code from across the house |
 | **Detail on screen** | Glanceable info | Paged answers, the key fact in big type, code cards |
 | **Your data** | Mira's service and policies | **Your** Anthropic account, with nothing in between |
 
@@ -172,6 +201,7 @@ wants Claude rather than Meta's AI.
 | 🚫 **Toolkit analytics off** | The app opts out of the Meta developer toolkit's analytics and crash reports. |
 | 🧹 **Nothing piles up** | Chat lives only in memory and is wiped after 15 quiet minutes. Dismissed agent sessions are deleted from your account. |
 | 🎓 **Not used for training** | Under Anthropic's commercial API terms, your API traffic isn't used to train models by default. |
+| 🧑‍💻 **Code mode stays scoped** | Off unless you set it up. The GitHub token sits in the Keychain and is handed only to Anthropic's vault and git proxy, never to the agent's sandbox. With your own Claude Code, your Claude sign-in never leaves that machine, and the phone reaches it over your private Tailscale network with a pairing token. |
 | 👀 **Checkable** | Settings lists exactly what leaves the phone, and every line of code is in this repo. |
 
 **What it can't promise.** The glasses are still Meta hardware, running Meta
@@ -227,6 +257,20 @@ See [`ios/README.md`](ios/README.md). In short, the setup is
 Xcode, set your team and Meta app ID, and run it on the iPhone. It starts in
 demo mode. Add the API key in Settings.
 
+### Code mode (optional)
+
+Set it up in the app under **Settings → Code mode**:
+
+- **Claude coding agent** needs nothing to host. Add a fine-grained GitHub token
+  (Contents and Pull requests: read and write, on just the repos you pick) and the
+  repos. The app creates a Managed Agent with GitHub's MCP server. Each task mounts
+  the repo through Anthropic's git proxy, so the token never enters the sandbox.
+- **My Claude Code** talks to [`code-server/`](code-server/README.md), a small
+  server that runs your own Claude Code through the Claude Agent SDK. Install it
+  on your Mac (`code-server/deploy/mac/install.sh`, which can pick up your
+  keyboard sessions) or on a Google Cloud VM (`code-server/deploy/gcp/`), reach
+  it over Tailscale, and paste its address and pairing token into the app.
+
 ### Web app + relay
 
 #### Try it now, in demo mode (no API key)
@@ -262,7 +306,8 @@ a pinch. To render every screen, run `cd glasses-app && npm run build && npm run
 
 ```bash
 cd relay && npm test                      # relay: mock flows + live mapping vs a fake Claude API
-cd ios/ClaudeKit && swift test            # iPhone engine: chat, vision, agents, approvals, auto mode
+cd ios/ClaudeKit && swift test            # iPhone engine: chat, vision, agents, approvals, auto mode, Code mode
+cd code-server && npm test                # Claude Code server: auth, approvals, picking up keyboard sessions
 ios/GlassesSim/simulate.sh                # render the native glasses screens to docs/simulation/native
 docs/media/make-media.sh                  # rebuild the README GIFs from the clips and renders
 ```

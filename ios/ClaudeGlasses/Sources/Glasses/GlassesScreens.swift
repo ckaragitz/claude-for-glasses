@@ -16,6 +16,7 @@ enum GlassesScreens {
     case .listening: listening(s, act)
     case .chat: chat(s, act)
     case .agents: agents(s, act)
+    case .code: code(s, act)
     case .run(let id): s.run(id).map { run($0, act, tick: s.tick) } ?? agents(s, act)
     case .approval(let id): s.run(id).map { approval($0, act) } ?? agents(s, act)
     }
@@ -130,7 +131,7 @@ enum GlassesScreens {
           Icon(name: r.feed.approval != nil ? .exclamationTriangle : busy > 0 ? .twoArrowsClockwise : .checkmarkCircle,
                style: busy > 0 ? .outline : .filled)
           FlexBox(direction: .column, spacing: 2) {
-            Text(busy > 0 ? "\(busy) agent\(busy == 1 ? "" : "s") working" : "Agent finished", style: .body)
+            Text(busy > 0 ? "\(busy) task\(busy == 1 ? "" : "s") working" : (r.isCode ? "Claude Code finished" : "Agent finished"), style: .body)
             Text("\(r.title) · \(r.feed.approval != nil ? "needs your OK" : r.feed.phaseLabel)", style: .meta, color: .secondary)
           }.flexShrink(1)
         }
@@ -143,6 +144,9 @@ enum GlassesScreens {
           Button(label: "Look", style: .secondary, iconName: .eye) { Task { @MainActor in act.look() } }
         }
         Button(label: "Agents", style: .secondary, iconName: .magicWand) { Task { @MainActor in act.show(.agents) } }
+        if s.code != nil {
+          Button(label: "Code", style: .secondary, iconName: .code) { Task { @MainActor in act.show(.code) } }
+        }
       }
     }
   }
@@ -229,8 +233,8 @@ enum GlassesScreens {
   @MainActor
   static func agents(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
     FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
-      header("Agents", trailing: s.runs.isEmpty ? nil : "\(s.runs.filter { $0.feed.isBusy }.count) running")
-      if s.runs.isEmpty {
+      header("Agents", trailing: s.agentRuns.isEmpty ? nil : "\(s.agentRuns.filter { $0.feed.isBusy }.count) running")
+      if s.agentRuns.isEmpty {
         FlexBox(direction: .row, spacing: 14, crossAlignment: .center) {
           mark(clawd)
           FlexBox(direction: .column, spacing: 4) {
@@ -239,21 +243,65 @@ enum GlassesScreens {
           }.flexShrink(1)
         }
       } else {
-        for r in s.runs.prefix(3) {
-          FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
-            Icon(name: r.feed.approval != nil ? .exclamationTriangle : r.feed.isBusy ? .twoArrowsClockwise : .checkmarkCircle,
-                 style: r.feed.isBusy ? .outline : .filled)
-            FlexBox(direction: .column, spacing: 2) {
-              Text(r.title, style: .body)
-              Text(r.feed.approval != nil ? "Needs your OK" : r.feed.phaseLabel, style: .meta, color: .secondary)
-            }.flexShrink(1)
-          }
-          .padding(12).background(.card).alignSelf(.stretch)
-          .onTap { Task { @MainActor in act.show(r.feed.approval != nil ? .approval(r.id) : .run(r.id)) } }
+        for r in s.agentRuns.prefix(3) {
+          runRow(r, act)
         }
       }
       ButtonGroup(alignment: .start) {
         Button(label: "New task", iconName: .magicWand) { Task { @MainActor in act.listen(.agentTask) } }.actionRole(.primary)
+        Button(label: "Home", style: .secondary) { Task { @MainActor in act.show(.home) } }
+      }
+    }
+  }
+
+  @MainActor
+  static func runRow(_ r: RunSummary, _ act: GlassesActions) -> any ViewComponent {
+    FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
+      Icon(name: r.feed.approval != nil ? .exclamationTriangle : r.feed.isBusy ? .twoArrowsClockwise : .checkmarkCircle,
+           style: r.feed.isBusy ? .outline : .filled)
+      FlexBox(direction: .column, spacing: 2) {
+        Text(r.title, style: .body)
+        Text(r.feed.approval != nil ? "Needs your OK" : r.feed.phaseLabel, style: .meta, color: .secondary)
+      }.flexShrink(1)
+    }
+    .padding(12).background(.card).alignSelf(.stretch)
+    .onTap { Task { @MainActor in act.show(r.feed.approval != nil ? .approval(r.id) : .run(r.id)) } }
+  }
+
+  @MainActor
+  static func code(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
+    let runs = s.codeRuns
+    let pickUp = (s.code?.pickUp ?? []).filter { row in !runs.contains { $0.id == row.id } }
+    return FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
+      header("Code", trailing: s.code?.label)
+      if runs.isEmpty && pickUp.isEmpty {
+        FlexBox(direction: .row, spacing: 14, crossAlignment: .center) {
+          mark(clawd)
+          FlexBox(direction: .column, spacing: 4) {
+            Text("Ship something", style: .heading)
+            Text("Name the project and what to build or fix. I'll branch, test and open a PR.", style: .meta, color: .secondary)
+          }.flexShrink(1)
+        }
+      }
+      for r in runs.prefix(pickUp.isEmpty ? 3 : 2) {
+        runRow(r, act)
+      }
+      if !pickUp.isEmpty {
+        Text("PICK UP WHERE YOU LEFT OFF", style: .meta, color: .secondary)
+        for row in pickUp.prefix(runs.isEmpty ? 3 : 1) {
+          FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
+            Icon(name: .code, style: .outline)
+            FlexBox(direction: .column, spacing: 2) {
+              Text(row.title, style: .body)
+              Text(row.detail, style: .meta, color: .secondary)
+            }.flexShrink(1)
+          }
+          .padding(12).background(.card).alignSelf(.stretch)
+          .onTap { Task { @MainActor in act.listen(.codePickup(sessionId: row.id)) } }
+        }
+      }
+      ButtonGroup(alignment: .start) {
+        Button(label: "New task", iconName: .code) { Task { @MainActor in act.listen(.codeTask) } }.actionRole(.primary)
         Button(label: "Home", style: .secondary) { Task { @MainActor in act.show(.home) } }
       }
     }
@@ -287,7 +335,7 @@ enum GlassesScreens {
         } else {
           Button(label: "Follow up", iconName: .speechBubble) { Task { @MainActor in act.listen(.followUp(runId: r.id)) } }.actionRole(.primary)
         }
-        Button(label: "Agents", style: .secondary) { Task { @MainActor in act.show(.agents) } }
+        Button(label: r.isCode ? "Code" : "Agents", style: .secondary) { Task { @MainActor in act.show(r.isCode ? .code : .agents) } }
       }
     }
   }
@@ -299,13 +347,13 @@ enum GlassesScreens {
       FlexBox(direction: .row, spacing: 14, crossAlignment: .center) {
         mark(clawd)
         FlexBox(direction: .column, spacing: 4) {
-          Text("THE AGENT WANTS TO", style: .meta, color: .secondary)
+          Text(r.isCode ? "CLAUDE CODE WANTS TO" : "THE AGENT WANTS TO", style: .meta, color: .secondary)
           Text(a.action, style: .heading)
         }.flexShrink(1)
       }
       if let code = a.code {
         FlexBox(direction: .column, spacing: 6) {
-          Text(a.tool == "bash" ? "SHELL" : a.tool.uppercased(), style: .meta, color: .secondary)
+          Text(a.tool.lowercased() == "bash" ? "SHELL" : a.tool.uppercased(), style: .meta, color: .secondary)
           Text(code, style: .body)
         }
         .padding(14).background(.card).alignSelf(.stretch)

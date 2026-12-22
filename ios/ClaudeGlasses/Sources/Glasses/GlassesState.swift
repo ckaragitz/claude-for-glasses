@@ -9,6 +9,7 @@ enum GlassesScreen: Equatable, Sendable {
   case listening
   case chat
   case agents
+  case code
   case run(String)
   case approval(String)
 }
@@ -19,6 +20,8 @@ enum ListenIntent: Equatable, Sendable {
   case look
   case agentTask
   case followUp(runId: String)
+  case codeTask
+  case codePickup(sessionId: String)
 
   var prompt: String {
     switch self {
@@ -26,6 +29,8 @@ enum ListenIntent: Equatable, Sendable {
     case .look: "What do you want to know?"
     case .agentTask: "What should the agent do?"
     case .followUp: "Tell the agent"
+    case .codeTask: "What should Claude Code build or fix?"
+    case .codePickup: "What should it look into?"
     }
   }
 }
@@ -39,6 +44,22 @@ struct RunSummary: Equatable, Sendable, Identifiable {
   var id: String
   var title: String
   var feed: Feed
+  /// A Code mode run (the coding agent or your own Claude Code).
+  var isCode = false
+}
+
+/// Code mode on the glasses: shown only once it's set up on the phone.
+struct CodePanel: Equatable, Sendable {
+  /// Which Code mode is wired up ("Coding agent", "Your Claude Code").
+  var label: String
+  /// Sessions you can pick up (from your own Claude Code).
+  var pickUp: [CodeRow]
+}
+
+struct CodeRow: Equatable, Sendable, Identifiable {
+  var id: String
+  var title: String
+  var detail: String
 }
 
 /// Everything a glasses screen needs to draw itself.
@@ -55,6 +76,11 @@ struct GlassesSnapshot: Sendable {
   var demo: Bool
   /// Animation frame, advanced only while something is in progress.
   var tick: Int = 0
+  /// Code mode, when it's set up.
+  var code: CodePanel? = nil
+
+  var agentRuns: [RunSummary] { runs.filter { !$0.isCode } }
+  var codeRuns: [RunSummary] { runs.filter(\.isCode) }
 
   func run(_ id: String) -> RunSummary? { runs.first { $0.id == id } }
 }

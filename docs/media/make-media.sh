@@ -29,4 +29,5 @@ gif_from_video "$clips/done.mp4" "$here/done.gif"
 slideshow "$here/ask.gif" 1.6 0.35 01-home 02-listening 03-thinking 04-searching 04b-writing 05-answer 06-code
 slideshow "$here/look.gif" 2.0 0.4 09-look-listen 10-look-answer
 slideshow "$here/agents.gif" 1.8 0.35 11-agents-empty 12-agent-working 13-approval 14-agent-done 16-home-agents
+slideshow "$here/code.gif" 1.8 0.35 17-home-code 18-code-pickup 19-code-listen 20-code-working 21-code-approval 22-code-done
 ls -la "$here"/*.gif

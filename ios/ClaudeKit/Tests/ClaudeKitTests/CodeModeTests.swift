@@ -1,0 +1,166 @@
+import Foundation
+import XCTest
+
+@testable import ClaudeKit
+
+#if canImport(FoundationNetworking)
+  import FoundationNetworking
+#endif
+
+/// Starts code-server/ in demo mode (a scripted Claude Code) once for all tests.
+enum CodeServer {
+  nonisolated(unsafe) static var process: Process?
+  nonisolated(unsafe) static var cached: URL?
+  static let token = "code-test-token-1234567890"
+
+  static func url() throws -> URL {
+    if let u = cached { return u }
+    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../..").standardized
+    let dir = repo.appendingPathComponent("code-server")
+    let tsx = dir.appendingPathComponent("node_modules/.bin/tsx")
+    guard FileManager.default.fileExists(atPath: tsx.path) else { throw XCTSkip("Run `npm install` in code-server/") }
+    let port = Int.random(in: 20000...40000)
+    let p = Process()
+    p.executableURL = tsx
+    p.arguments = ["src/server.ts"]
+    p.currentDirectoryURL = dir
+    var env = ProcessInfo.processInfo.environment
+    env["CODE_SERVER_MOCK"] = "1"
+    env["MOCK_SPEED"] = "0.05"
+    env["CODE_SERVER_TOKEN"] = token
+    env["PORT"] = String(port)
+    env["EXIT_WITH_PARENT"] = "1"
+    p.environment = env
+    let out = Pipe()
+    p.standardOutput = out
+    p.standardInput = Pipe()
+    p.standardError = FileHandle.nullDevice
+    try p.run()
+    process = p
+    _ = out.fileHandleForReading.readData(ofLength: 10)
+    // waited for the "listening" line
+    let u = URL(string: "http://127.0.0.1:\(port)")!
+    cached = u
+    return u
+  }
+}
+
+final class CodeModeTests: XCTestCase {
+  func testPickProject() {
+    let repos = ["ckaragitz/family-photos", "ckaragitz/claude-for-glasses"]
+    XCTAssertEqual(pickProject("fix the intro in claude for glasses", from: repos), "ckaragitz/claude-for-glasses")
+    XCTAssertEqual(pickProject("speed up family-photos uploads", from: repos), "ckaragitz/family-photos")
+    XCTAssertEqual(pickProject("refactor something", from: repos), "ckaragitz/family-photos")
+    XCTAssertEqual(pickProject("x", from: repos, explicit: "claude-for-glasses"), "ckaragitz/claude-for-glasses")
+    XCTAssertNil(pickProject("x", from: []))
+  }
+
+  func testCodingAgentMountsTheRepoAndKeepsTokensOutOfTheSandbox() async throws {
+    let saved = LockedBox<CodeSetup?>(nil)
+    let engine = CodeAgentEngine(
+      config: ClaudeConfig(apiKey: "sk-test", baseURL: try FakeAPI.url()),
+      settings: AgentSettings(autoApprove: true, deleteWhenDismissed: false),
+      code: CodeSettings(enabled: true, repos: ["ckaragitz/family-photos", "ckaragitz/claude-for-glasses"]),
+      githubToken: "ghp_test", setup: nil, saveSetup: { saved.value = $0 })
+    let run = try await engine.start("make the intro smoother in claude-for-glasses", project: nil)
+    XCTAssertTrue(run.title.hasPrefix("claude-for-glasses: "))
+    for await e in run.events { if case .done = e { break } }
+    await run.dismiss()
+    XCTAssertEqual(saved.value?.vaultId, "vlt_fake")
+    XCTAssertNotEqual(saved.value?.tokenPrint, "ghp_test")
+
+    let reqs = try await FakeAPI.requests()
+    let agent = try XCTUnwrap(reqs.last { $0["path"]?.string == "/v1/agents" })
+    XCTAssertEqual(agent["body"]?["name"]?.string, "Glasses Developer")
+    XCTAssertEqual(agent["body"]?["mcp_servers"]?[0]?["url"]?.string, githubMCPURL)
+    XCTAssertEqual(agent["body"]?["tools"]?[1]?["type"]?.string, "mcp_toolset")
+    let env = try XCTUnwrap(reqs.last { $0["path"]?.string == "/v1/environments" })
+    XCTAssertEqual(env["body"]?["config"]?["networking"]?["allow_mcp_servers"]?.bool, true)
+    let cred = try XCTUnwrap(reqs.last { $0["path"]?.string == "/v1/vaults/vlt_fake/credentials" })
+    XCTAssertEqual(cred["body"]?["auth"]?["type"]?.string, "static_bearer")
+    XCTAssertEqual(cred["body"]?["auth"]?["mcp_server_url"]?.string, githubMCPURL)
+    let session = try XCTUnwrap(reqs.last { $0["path"]?.string == "/v1/sessions" && $0["method"]?.string == "POST" })
+    let repo = try XCTUnwrap(session["body"]?["resources"]?[0])
+    XCTAssertEqual(repo["type"]?.string, "github_repository")
+    XCTAssertEqual(repo["url"]?.string, "https://github.com/ckaragitz/claude-for-glasses")
+    XCTAssertEqual(repo["mount_path"]?.string, "/workspace/claude-for-glasses")
+    XCTAssertEqual(session["body"]?["vault_ids"]?[0]?.string, "vlt_fake")
+    let message = try XCTUnwrap(reqs.last { $0["body"]?["events"]?[0]?["type"]?.string == "user.message" })
+    let text = message["body"]?["events"]?[0]?["content"]?[0]?["text"]?.string ?? ""
+    XCTAssertTrue(text.hasPrefix("Repository: ckaragitz/claude-for-glasses"))
+    XCTAssertFalse(text.contains("ghp_test"), "the GitHub token never goes into the conversation")
+  }
+
+  func testCodingAgentNeedsARepo() async throws {
+    let engine = CodeAgentEngine(
+      config: ClaudeConfig(apiKey: "sk-test", baseURL: try FakeAPI.url()), settings: AgentSettings(),
+      code: CodeSettings(enabled: true), githubToken: "ghp_test", setup: nil, saveSetup: { _ in })
+    do {
+      _ = try await engine.start("anything", project: nil)
+      XCTFail("expected an error")
+    } catch let e as CodeModeError {
+      XCTAssertTrue(e.description.contains("Add a GitHub repo"))
+    }
+  }
+
+  func testClaudeCodeServerRunAsksThenReports() async throws {
+    let client = try XCTUnwrap(CodeServerClient(url: try CodeServer.url().absoluteString, token: CodeServer.token))
+    let engine = CodeServerEngine(client: client, autoApprove: false)
+    let run = try await engine.start("fix the date bug", project: nil)
+    var feed = Feed()
+    var asked = false
+    for await e in run.events {
+      feed.apply(e)
+      if case .approval(let a) = e {
+        asked = true
+        XCTAssertEqual(a.action, "Run a command")
+        XCTAssertEqual(a.code, "npm test")
+        await run.decide(a.id, allow: true)
+      }
+      if case .done = e { break }
+    }
+    XCTAssertTrue(asked)
+    XCTAssertTrue(feed.text.contains("Fixed it"))
+    XCTAssertTrue(feed.steps.contains { $0.label == "Editing a file" && $0.status == .done })
+    await run.dismiss()
+  }
+
+  func testClaudeCodeServerListsAndPicksUpKeyboardSessions() async throws {
+    let client = try XCTUnwrap(CodeServerClient(url: try CodeServer.url().absoluteString, token: CodeServer.token))
+    let engine = CodeServerEngine(client: client, autoApprove: true)
+    let sessions = try await engine.sessions()
+    let keyboard = try XCTUnwrap(sessions.first { $0.origin == .keyboard })
+    XCTAssertEqual(keyboard.title, "Add motion to the glasses app")
+    XCTAssertEqual(keyboard.project, "claude-for-glasses")
+    let run = try await engine.resume(keyboard, with: "could you look into the flicker?")
+    var labels: [String] = []
+    for await e in run.events {
+      if case .phase(_, let l) = e { labels.append(l) }
+      if case .done = e { break }
+    }
+    XCTAssertTrue(labels.contains("Picking up where you left off"))
+  }
+
+  func testWrongPairingTokenIsExplained() async throws {
+    let client = try XCTUnwrap(CodeServerClient(url: try CodeServer.url().absoluteString, token: "wrong-token-000000000000"))
+    do {
+      _ = try await CodeServerEngine(client: client, autoApprove: false).sessions()
+      XCTFail("expected an error")
+    } catch let e as CodeModeError {
+      XCTAssertTrue(e.description.contains("pairing token"))
+    }
+  }
+
+  func testDemoCodeOpensAPullRequest() async throws {
+    let run = try await DemoCode(speed: 50).start("fix the intro stutter in claude-for-glasses", project: nil)
+    var feed = Feed()
+    for await e in run.events {
+      feed.apply(e)
+      if case .approval(let a) = e { await run.decide(a.id, allow: true) }
+      if case .done = e { break }
+    }
+    XCTAssertTrue(feed.text.contains("PR #42"))
+    XCTAssertTrue(feed.steps.contains { $0.label == "Opening a pull request" })
+  }
+}
+

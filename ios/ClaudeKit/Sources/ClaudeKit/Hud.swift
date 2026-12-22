@@ -138,7 +138,10 @@ public func describeAgentTool(_ name: String, _ input: JSON) -> (icon: StepIcon,
   case "glob", "grep": return (.search, "Searching files", short(str("pattern")))
   case "web_search": return (.search, "Searching the web", short(str("query")))
   case "web_fetch": return (.globe, "Reading a page", short(domainOf(str("url"))))
-  default: return (.sparkle, "Using \(name)", nil)
+  case "create_pull_request": return (.code, "Opening a pull request", short(str("title")))
+  case "create_branch": return (.code, "Creating a branch", short(str("branch")))
+  case "create_issue": return (.code, "Filing an issue", short(str("title")))
+  default: return (.sparkle, "Using \(name.replacingOccurrences(of: "_", with: " "))", nil)
   }
 }
 

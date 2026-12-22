@@ -70,11 +70,30 @@ struct SettingsView: View {
             : "Agents ask on the glasses before risky steps like running commands.")
         }
 
+        Section {
+          NavigationLink {
+            CodeSetupView()
+          } label: {
+            HStack(spacing: 12) {
+              SwiftUI.Image(systemName: "chevron.left.forwardslash.chevron.right")
+                .foregroundStyle(Theme.accent).frame(width: 24)
+              VStack(alignment: .leading, spacing: 2) {
+                SwiftUI.Text(model.settings.code.enabled ? model.codeLabel : "Set up Code mode").font(.body.weight(.semibold))
+                SwiftUI.Text(codeStatus).font(.footnote).foregroundStyle(Theme.secondary)
+              }
+            }
+          }
+        } header: {
+          SwiftUI.Text("Code mode (optional)")
+        } footer: {
+          SwiftUI.Text("Adds a Code button on the glasses: hand Claude a coding task in your GitHub repos, or pick up your own Claude Code sessions.")
+        }
+
         Section("What leaves this phone") {
           PrivacyRow(icon: "lock.shield", title: "Your questions and Look photos",
                      detail: "Go straight from this iPhone to Anthropic with your key. Anthropic doesn't train on API data by default.")
           PrivacyRow(icon: "waveform", title: "Your voice",
-                     detail: "Transcribed by the glasses toolkit on your devices. Only the text is sent to Claude.")
+                     detail: "Turned into text by Meta's speech feature on the glasses side. This app only receives the text, and sends it only to Claude.")
           PrivacyRow(icon: "chart.bar.xaxis", title: "Meta toolkit analytics",
                      detail: "Turned off in this app (no usage or crash reports from the toolkit).")
           PrivacyRow(icon: "eyeglasses", title: "Your glasses themselves",
@@ -94,6 +113,18 @@ struct SettingsView: View {
       .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
     }
     .tint(Theme.accent)
+  }
+}
+
+extension SettingsView {
+  var codeStatus: String {
+    let c = model.settings.code
+    guard c.enabled else { return "Off" }
+    if !model.codeReady { return "Needs setup" }
+    switch c.backend {
+    case .agent: return c.repos.map { shortName($0) }.prefix(3).joined(separator: ", ")
+    case .server: return URL(string: c.serverURL)?.host ?? c.serverURL
+    }
   }
 }
 

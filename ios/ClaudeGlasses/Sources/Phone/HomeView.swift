@@ -6,6 +6,7 @@ struct HomeView: View {
   @Environment(AppModel.self) private var model
   @State private var draft = ""
   @State private var agentDraft = ""
+  @State private var codeDraft = ""
   @State private var showSettings = false
   @State private var pickedPhoto: PhotosPickerItem?
   @FocusState private var typing: Bool
@@ -29,6 +30,7 @@ struct HomeView: View {
           composer
           if model.chat.done && !model.chat.text.isEmpty { answerActions }
           agentsSection
+          if model.codeReady { codeSection }
           if !model.turns.isEmpty { earlier }
         }
         .padding(.horizontal, 18)
@@ -201,16 +203,78 @@ struct HomeView: View {
       .padding(14)
       .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
-      if model.runs.isEmpty {
+      if !model.runs.contains(where: { !$0.isCode }) {
         SwiftUI.Text("Agents work in a cloud sandbox on your Anthropic account: research, write files, run code. Long jobs keep going while you do.")
           .font(.footnote).foregroundStyle(Theme.secondary)
       }
-      ForEach(model.runs) { run in
+      ForEach(model.runs.filter { !$0.isCode }) { run in
         RunCard(run: run)
           .transition(.asymmetric(insertion: .scale(scale: 0.92).combined(with: .opacity).combined(with: .offset(y: 20)),
                                   removal: .opacity.combined(with: .scale(scale: 0.95))))
       }
     }
+  }
+
+  // MARK: Code (optional)
+
+  private var codeSection: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack {
+        SwiftUI.Text("Code").font(Theme.title(22))
+        Spacer()
+        Pill(text: model.codeLabel, color: Theme.accent)
+      }
+      HStack(spacing: 10) {
+        TextField("Build or fix something…", text: $codeDraft)
+          .submitLabel(.go)
+          .onSubmit(startCode)
+        Button(action: startCode) {
+          SwiftUI.Image(systemName: "chevron.left.forwardslash.chevron.right")
+            .foregroundStyle(codeDraft.isEmpty ? Theme.secondary : Theme.accent)
+        }
+        .disabled(codeDraft.isEmpty)
+      }
+      .padding(14)
+      .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+      let pickUp = model.codeSessions.filter { s in !s.busy && !model.runs.contains { $0.id == s.id } }
+      if !pickUp.isEmpty {
+        SwiftUI.Text("PICK UP WHERE YOU LEFT OFF").font(.caption2.weight(.bold)).tracking(1).foregroundStyle(Theme.secondary)
+        ForEach(pickUp.prefix(4)) { session in
+          Button {
+            model.listen(.codePickup(sessionId: session.id))
+          } label: {
+            HStack(spacing: 12) {
+              SwiftUI.Image(systemName: session.origin == .keyboard ? "laptopcomputer" : "eyeglasses")
+                .foregroundStyle(Theme.accent).frame(width: 26)
+              VStack(alignment: .leading, spacing: 2) {
+                SwiftUI.Text(session.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                SwiftUI.Text([session.project, AppModel.ago(session.lastModified)].filter { !$0.isEmpty }.joined(separator: " · "))
+                  .font(.caption).foregroundStyle(Theme.secondary)
+              }
+              Spacer()
+              SwiftUI.Image(systemName: "mic.fill").foregroundStyle(Theme.secondary)
+            }
+            .padding(12)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+          }
+          .buttonStyle(.plain)
+        }
+      }
+      ForEach(model.runs.filter(\.isCode)) { run in
+        RunCard(run: run)
+          .transition(.asymmetric(insertion: .scale(scale: 0.92).combined(with: .opacity).combined(with: .offset(y: 20)),
+                                  removal: .opacity.combined(with: .scale(scale: 0.95))))
+      }
+    }
+    .onAppear { model.refreshCodeSessions() }
+  }
+
+  private func startCode() {
+    let t = codeDraft.trimmingCharacters(in: .whitespaces)
+    guard !t.isEmpty else { return }
+    codeDraft = ""
+    model.startCode(t)
   }
 
   private func startAgent() {

@@ -18,6 +18,8 @@ struct AppSettings: Codable, Equatable {
   var simulatedGlasses = false
   /// Full-screen intro and celebration animations on the glasses.
   var glassesAnimations = true
+  /// Code mode (optional): the coding agent, or your own Claude Code.
+  var code = CodeSettings()
 
   init() {}
 
@@ -32,6 +34,7 @@ struct AppSettings: Codable, Equatable {
     deleteAgentSessions = try c.decodeIfPresent(Bool.self, forKey: .deleteAgentSessions) ?? d.deleteAgentSessions
     simulatedGlasses = try c.decodeIfPresent(Bool.self, forKey: .simulatedGlasses) ?? d.simulatedGlasses
     glassesAnimations = try c.decodeIfPresent(Bool.self, forKey: .glassesAnimations) ?? d.glassesAnimations
+    code = try c.decodeIfPresent(CodeSettings.self, forKey: .code) ?? d.code
   }
 }
 
@@ -48,13 +51,16 @@ final class RunModel: Identifiable {
   let id: String
   let title: String
   let run: any AgentRunning
+  let isCode: Bool
   let started = Date()
-  var feed = Feed(phase: .thinking, phaseLabel: "Starting agent")
+  var feed: Feed
 
-  init(run: any AgentRunning) {
+  init(run: any AgentRunning, isCode: Bool = false) {
     self.run = run
     self.id = run.id
     self.title = run.title
+    self.isCode = isCode
+    self.feed = Feed(phase: .thinking, phaseLabel: isCode ? "Starting Claude Code" : "Starting agent")
   }
 }
 
@@ -88,6 +94,8 @@ final class AppModel {
   private(set) var page = 0 { didSet { scheduleRender() } }
   private(set) var turns: [ChatTurn] = []
   private(set) var runs: [RunModel] = []
+  /// Sessions from your own Claude Code that the glasses can pick up.
+  private(set) var codeSessions: [CodeSession] = [] { didSet { scheduleRender() } }
 
   // Moments the phone UI animates on (each bump triggers its animation once).
   private(set) var answerLanded = 0
@@ -101,6 +109,8 @@ final class AppModel {
 
   private var chatEngine: any ChatAnswering = DemoChat()
   private var agentEngine: any AgentStarting = DemoAgents()
+  /// Nil until Code mode is set up (it's optional).
+  private var codeEngine: (any CodeStarting)?
   private var chatTask: Task<Void, Never>?
   private var listenDeadline: Task<Void, Never>?
   private var renderQueued = false
@@ -128,6 +138,7 @@ final class AppModel {
   func removeKey() {
     KeyStore.delete()
     UserDefaults.standard.removeObject(forKey: "agentSetup")
+    UserDefaults.standard.removeObject(forKey: "codeSetup")
     rebuildEngines()
     scheduleRender()
   }
@@ -150,6 +161,78 @@ final class AppModel {
       hasKey = false
       chatEngine = DemoChat()
       agentEngine = DemoAgents(autoApprove: settings.autoApprove)
+    }
+    codeEngine = makeCodeEngine()
+  }
+
+  // MARK: Code mode setup
+
+  /// Whether Code mode is on and has what it needs.
+  var codeReady: Bool { codeEngine != nil }
+
+  var codeLabel: String {
+    settings.code.backend == .agent ? "Coding agent" : "Your Claude Code"
+  }
+
+  private func makeCodeEngine() -> (any CodeStarting)? {
+    let code = settings.code
+    guard code.enabled else { return nil }
+    switch code.backend {
+    case .agent:
+      guard let key = KeyStore.load() else { return DemoCode(autoApprove: settings.autoApprove, backend: .agent) }
+      guard let gh = KeyStore.load(.github), !code.repos.isEmpty else { return nil }
+      let saved = UserDefaults.standard.data(forKey: "codeSetup").flatMap { try? JSONDecoder().decode(CodeSetup.self, from: $0) }
+      return CodeAgentEngine(
+        config: ClaudeConfig(apiKey: key), settings: agentSettings, code: code, githubToken: gh, setup: saved
+      ) { setup in UserDefaults.standard.set(try? JSONEncoder().encode(setup), forKey: "codeSetup") }
+    case .server:
+      // Your own Claude Code: runs on your Claude plan, no API key needed here.
+      if code.serverURL == "demo" { return DemoCode(autoApprove: settings.autoApprove, backend: .server) }
+      guard let token = KeyStore.load(.codeServer), let client = CodeServerClient(url: code.serverURL, token: token) else { return nil }
+      return CodeServerEngine(client: client, autoApprove: settings.autoApprove)
+    }
+  }
+
+  /// Saves Code mode's setup from the phone. Tokens go to the Keychain; nil leaves a saved token as it is.
+  func saveCodeSetup(_ code: CodeSettings, githubToken: String?, serverToken: String?) {
+    if let gh = githubToken?.trimmingCharacters(in: .whitespacesAndNewlines), !gh.isEmpty { KeyStore.save(gh, .github) }
+    if let t = serverToken?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { KeyStore.save(t, .codeServer) }
+    settings.code = code
+    rebuildEngines()
+    refreshCodeSessions()
+    scheduleRender()
+  }
+
+  /// Turns Code mode off and forgets its tokens.
+  func removeCodeSetup() {
+    KeyStore.delete(.github)
+    KeyStore.delete(.codeServer)
+    UserDefaults.standard.removeObject(forKey: "codeSetup")
+    settings.code = CodeSettings()
+    codeSessions = []
+    rebuildEngines()
+    if screen == .code { screen = .home }
+  }
+
+  var hasGitHubToken: Bool { KeyStore.load(.github) != nil }
+  var hasCodeServerToken: Bool { KeyStore.load(.codeServer) != nil }
+
+  /// Checks the Claude Code server before saving. Returns nil on success, or what went wrong.
+  func testCodeServer(url: String, token: String?) async -> String? {
+    guard let t = (token?.isEmpty == false ? token : KeyStore.load(.codeServer)),
+          let client = CodeServerClient(url: url, token: t) else { return "Enter the server address and pairing token." }
+    do {
+      _ = try await CodeServerEngine(client: client, autoApprove: false).sessions()
+      return nil
+    } catch {
+      return String(describing: error)
+    }
+  }
+
+  func refreshCodeSessions() {
+    guard let engine = codeEngine else { codeSessions = []; return }
+    Task { @MainActor in
+      codeSessions = (try? await engine.sessions()) ?? []
     }
   }
 
@@ -203,8 +286,19 @@ final class AppModel {
   var snapshot: GlassesSnapshot {
     GlassesSnapshot(
       screen: screen, listenIntent: listenIntent, partialTranscript: partial, prompt: prompt, photo: photo,
-      chat: chat, page: page, runs: runs.map { RunSummary(id: $0.id, title: $0.title, feed: $0.feed) },
-      visionEnabled: settings.lookEnabled, demo: isDemo, tick: tick)
+      chat: chat, page: page, runs: runs.map { RunSummary(id: $0.id, title: $0.title, feed: $0.feed, isCode: $0.isCode) },
+      visionEnabled: settings.lookEnabled, demo: isDemo, tick: tick,
+      code: codeReady ? CodePanel(label: codeLabel, pickUp: codeSessions.filter { !$0.busy }.map {
+        CodeRow(id: $0.id, title: $0.title, detail: [$0.project, Self.ago($0.lastModified)].filter { !$0.isEmpty }.joined(separator: " · "))
+      }) : nil)
+  }
+
+  static func ago(_ date: Date) -> String {
+    let s = Int(Date().timeIntervalSince(date))
+    if s < 60 { return "just now" }
+    if s < 3600 { return "\(s / 60)m ago" }
+    if s < 86400 { return "\(s / 3600)h ago" }
+    return "\(s / 86400)d ago"
   }
 
   func scheduleRender() {
@@ -258,6 +352,7 @@ final class AppModel {
 
   func show(_ s: GlassesScreen) {
     if screen == .listening { cancelListening() }
+    if s == .code { refreshCodeSessions() }
     screen = s
   }
 
@@ -324,6 +419,12 @@ final class AppModel {
       r.feed = Feed(phase: .thinking, phaseLabel: "Sending")
       screen = .run(id)
       Task { await r.run.send(text) }
+    case .codeTask:
+      guard !text.isEmpty else { screen = .code; return }
+      startCode(text)
+    case .codePickup(let sid):
+      guard !text.isEmpty, let session = codeSessions.first(where: { $0.id == sid }) else { screen = .code; return }
+      pickUp(session, with: text)
     }
   }
 
@@ -428,6 +529,48 @@ final class AppModel {
     }
   }
 
+  // MARK: Code
+
+  func startCode(_ task: String, project: String? = nil) {
+    guard let engine = codeEngine else { return }
+    screen = .code
+    Task { @MainActor in
+      do {
+        let model = RunModel(run: try await engine.start(task, project: project), isCode: true)
+        runs.insert(model, at: 0)
+        screen = .run(model.id)
+        follow(model)
+      } catch {
+        codeFailed(task, error)
+      }
+    }
+  }
+
+  /// Sends a message into one of your existing Claude Code sessions.
+  func pickUp(_ session: CodeSession, with text: String) {
+    guard let engine = codeEngine else { return }
+    screen = .code
+    Task { @MainActor in
+      do {
+        let model = RunModel(run: try await engine.resume(session, with: text), isCode: true)
+        runs.insert(model, at: 0)
+        screen = .run(model.id)
+        follow(model)
+        refreshCodeSessions()
+      } catch {
+        codeFailed(text, error)
+      }
+    }
+  }
+
+  private func codeFailed(_ task: String, _ error: Error) {
+    chat = Feed()
+    prompt = task
+    let why = (error as? ClaudeAPIError)?.description ?? String(describing: error)
+    chat.apply(.error("Couldn't start Claude Code: \(why)", retryable: true))
+    screen = .chat
+  }
+
   private func follow(_ model: RunModel) {
     Task { @MainActor [weak self] in
       for await e in model.run.events {
@@ -472,6 +615,6 @@ final class AppModel {
     guard let i = runs.firstIndex(where: { $0.id == runId }) else { return }
     let r = runs.remove(at: i)
     Task { await r.run.dismiss() }
-    if screen == .run(runId) || screen == .approval(runId) { screen = .agents }
+    if screen == .run(runId) || screen == .approval(runId) { screen = r.isCode ? .code : .agents }
   }
 }

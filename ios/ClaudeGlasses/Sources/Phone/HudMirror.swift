@@ -50,6 +50,7 @@ struct HudMirror: View {
     case .listening: listening
     case .chat: chat
     case .agents: agents
+    case .code: code
     case .run(let id): if let r = snap.run(id) { run(r) } else { agents }
     case .approval(let id): if let r = snap.run(id) { approval(r) } else { agents }
     }
@@ -79,6 +80,7 @@ struct HudMirror: View {
         hudButton("Ask", "bubble.left.fill", primary: true) { act.listen(.ask) }
         if snap.visionEnabled { hudButton("Look", "eye.fill") { act.look() } }
         hudButton("Agents", "wand.and.stars") { act.show(.agents) }
+        if snap.code != nil { hudButton("Code", "chevron.left.forwardslash.chevron.right") { act.show(.code) } }
       }
     }
   }
@@ -142,31 +144,67 @@ struct HudMirror: View {
 
   private var agents: some View {
     VStack(alignment: .leading, spacing: 12) {
-      header("Agents", active: snap.runs.contains { $0.feed.isBusy })
-      if snap.runs.isEmpty {
+      header("Agents", active: snap.agentRuns.contains { $0.feed.isBusy })
+      if snap.agentRuns.isEmpty {
         HStack(spacing: 14) {
           ClawdView(mood: .sleepy, size: 48)
           SwiftUI.Text("No agents yet. Give one a task and keep going.").foregroundStyle(Theme.secondary)
         }
       }
-      ForEach(snap.runs.prefix(3)) { r in
-        Button { act.show(r.feed.approval != nil ? .approval(r.id) : .run(r.id)) } label: {
-          HStack(spacing: 10) {
-            ClawdView(mood: r.feed.mood, size: 26)
-            VStack(alignment: .leading, spacing: 2) {
-              SwiftUI.Text(r.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-              SwiftUI.Text(r.feed.approval != nil ? "Needs your OK" : r.feed.phaseLabel)
-                .font(.caption).foregroundStyle(r.feed.approval != nil ? Theme.accent : Theme.secondary)
-            }
-            Spacer()
-          }
-          .padding(10)
-          .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
-        }
-        .buttonStyle(.plain)
-      }
+      ForEach(snap.agentRuns.prefix(3)) { runRow($0) }
       Spacer(minLength: 0)
       hudButton("New task", "wand.and.stars", primary: true) { act.listen(.agentTask) }
+    }
+  }
+
+  private func runRow(_ r: RunSummary) -> some View {
+    Button { act.show(r.feed.approval != nil ? .approval(r.id) : .run(r.id)) } label: {
+      HStack(spacing: 10) {
+        ClawdView(mood: r.feed.mood, size: 26)
+        VStack(alignment: .leading, spacing: 2) {
+          SwiftUI.Text(r.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+          SwiftUI.Text(r.feed.approval != nil ? "Needs your OK" : r.feed.phaseLabel)
+            .font(.caption).foregroundStyle(r.feed.approval != nil ? Theme.accent : Theme.secondary)
+        }
+        Spacer()
+      }
+      .padding(10)
+      .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+    }
+    .buttonStyle(.plain)
+  }
+
+  private var code: some View {
+    let pickUp = (snap.code?.pickUp ?? []).filter { row in !snap.codeRuns.contains { $0.id == row.id } }
+    return VStack(alignment: .leading, spacing: 10) {
+      header("Code", active: snap.codeRuns.contains { $0.feed.isBusy }, trailing: snap.code?.label)
+      if snap.codeRuns.isEmpty && pickUp.isEmpty {
+        HStack(spacing: 14) {
+          ClawdView(mood: .idle, size: 48)
+          SwiftUI.Text("Name the project and what to build or fix.").foregroundStyle(Theme.secondary)
+        }
+      }
+      ForEach(snap.codeRuns.prefix(2)) { runRow($0) }
+      if !pickUp.isEmpty {
+        SwiftUI.Text("PICK UP WHERE YOU LEFT OFF").font(.caption2.weight(.bold)).tracking(1).foregroundStyle(Theme.secondary)
+        ForEach(pickUp.prefix(2)) { row in
+          Button { act.listen(.codePickup(sessionId: row.id)) } label: {
+            HStack(spacing: 10) {
+              SwiftUI.Image(systemName: "chevron.left.forwardslash.chevron.right").foregroundStyle(Theme.accent).frame(width: 26)
+              VStack(alignment: .leading, spacing: 2) {
+                SwiftUI.Text(row.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                SwiftUI.Text(row.detail).font(.caption).foregroundStyle(Theme.secondary)
+              }
+              Spacer()
+            }
+            .padding(10)
+            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+          }
+          .buttonStyle(.plain)
+        }
+      }
+      Spacer(minLength: 0)
+      hudButton("New task", "chevron.left.forwardslash.chevron.right", primary: true) { act.listen(.codeTask) }
     }
   }
 
@@ -197,7 +235,7 @@ struct HudMirror: View {
         HStack(spacing: 12) {
           ClawdView(mood: .asking, size: 44)
           VStack(alignment: .leading, spacing: 2) {
-            SwiftUI.Text("THE AGENT WANTS TO").font(.caption2.weight(.bold)).tracking(1).foregroundStyle(Theme.secondary)
+            SwiftUI.Text(r.isCode ? "CLAUDE CODE WANTS TO" : "THE AGENT WANTS TO").font(.caption2.weight(.bold)).tracking(1).foregroundStyle(Theme.secondary)
             SwiftUI.Text(a.action).font(Theme.title(20))
           }
         }

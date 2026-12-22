@@ -21,6 +21,12 @@ API directly with your own key. No server is needed.
   failing tests"). It runs in an Anthropic cloud sandbox while you go about your
   day. Risky steps pop up as an Allow / Deny card on the glasses, unless auto
   mode is on.
+- **Code** (optional, set up in Settings → Code mode): coding tasks that end in a
+  pull request. Choose the **Claude coding agent** (a Managed Agent working in your
+  GitHub repos) or **My Claude Code** (your own Claude Code through
+  [`code-server`](../code-server/README.md), on your Mac or a cloud VM). With your
+  own Claude Code, recent sessions from your terminal show up on the glasses so you
+  can pick one up by voice.
 - **Phone**: a live mirror of the glasses, a composer (type, or ask about a photo
   from your library), agent cards with approvals and follow-ups, and Settings.
 
@@ -62,6 +68,8 @@ simulated Ray-Ban Display and its display preview.
 | Chat history | In memory only. Resets after 15 quiet minutes or "Start a fresh conversation". |
 | Agent sessions | Kept on your Anthropic account until dismissed. Dismissing deletes them by default. |
 | Web search | Optional for answers (on) and agents (off). Queries go through Anthropic's search tool. |
+| GitHub token (Code mode, coding agent) | iPhone Keychain, this device only. Stored in an Anthropic vault for GitHub's MCP server and passed to Anthropic's git proxy for the repo mount. The agent's sandbox doesn't see it. Removed when you turn Code mode off. |
+| Code server pairing token (Code mode, your Claude Code) | iPhone Keychain, this device only. Sent only to your own server. Your Claude sign-in stays on that machine. |
 
 Anthropic doesn't train on API inputs or outputs by default under its commercial terms.
 

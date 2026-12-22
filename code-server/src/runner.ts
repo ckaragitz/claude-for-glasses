@@ -1,0 +1,158 @@
+// Runs one Claude Code turn and reports it as glasses events.
+import { randomUUID } from "node:crypto";
+import { query, type CanUseTool, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { describeTool, type Wire } from "./events.ts";
+
+export type Decide = (req: { id: string; tool: string; input: Record<string, unknown> }) => Promise<boolean>;
+
+export interface TurnRequest {
+  prompt: string;
+  cwd: string;
+  /** Claude Code session to continue. Without it, a new session starts with `sessionId`. */
+  resume?: string;
+  sessionId: string;
+  emit: (e: Wire) => void;
+  decide: Decide;
+  signal: AbortSignal;
+}
+
+export interface Runner {
+  turn(req: TurnRequest): Promise<{ stopReason: string }>;
+}
+
+/** Added to Claude Code's own system prompt for runs started from the glasses. */
+export const GLASSES_APPEND = `
+The user started this from their Meta Ray-Ban Display glasses and is away from the keyboard.
+- Work on your own; do not ask clarifying questions unless you cannot continue without an answer.
+- They will read your final message on a tiny heads-up display: lead with the outcome in 1-3 short sentences.
+  Light Markdown only (**bold** for the key fact, short "-" bullets). Put long output in files and name them.
+- Never push to the default branch. Use a new branch, and open a pull request when that fits the task.
+`;
+
+/** The real thing: Claude Code through the Claude Agent SDK, signed in with your Claude plan. */
+export class ClaudeCodeRunner implements Runner {
+  constructor(private opts: { model?: string } = {}) {}
+
+  async turn(req: TurnRequest): Promise<{ stopReason: string }> {
+    const abortController = new AbortController();
+    req.signal.addEventListener("abort", () => abortController.abort(), { once: true });
+
+    const canUseTool: CanUseTool = async (toolName, input, { toolUseID }) => {
+      const id = toolUseID ?? randomUUID();
+      const allow = await req.decide({ id, tool: toolName, input });
+      return allow
+        ? { behavior: "allow", updatedInput: input }
+        : { behavior: "deny", message: "The user denied this from their glasses." };
+    };
+
+    const q = query({
+      prompt: req.prompt,
+      options: {
+        cwd: req.cwd,
+        ...(req.resume ? { resume: req.resume } : { sessionId: req.sessionId }),
+        abortController,
+        canUseTool,
+        permissionMode: "default",
+        includePartialMessages: true,
+        // Load the project's CLAUDE.md and settings, the same as `claude` in that folder.
+        settingSources: ["user", "project", "local"],
+        systemPrompt: { type: "preset", preset: "claude_code", append: GLASSES_APPEND },
+        ...(this.opts.model ? { model: this.opts.model } : {}),
+      },
+    });
+
+    const map = new TurnMapper(req.emit);
+    let stopReason = "end_turn";
+    try {
+      for await (const m of q) {
+        const r = map.handle(m);
+        if (r) stopReason = r;
+      }
+    } catch (err) {
+      if (req.signal.aborted) return { stopReason: "interrupted" };
+      throw err;
+    }
+    return { stopReason };
+  }
+}
+
+/** Turns Claude Code's SDK messages into glasses events. */
+export class TurnMapper {
+  private streamed = new Set<string>();
+  private currentMessage = "";
+  private wrote = false;
+  constructor(private emit: (e: Wire) => void) {}
+
+  private paragraph() {
+    if (this.wrote) this.emit({ type: "text", text: "\n\n" });
+    else this.emit({ type: "phase", phase: "writing", label: "Writing" });
+    this.wrote = true;
+  }
+
+  /** Returns a stop reason when the turn ends. */
+  handle(m: SDKMessage): string | undefined {
+    switch (m.type) {
+      case "system":
+        if ((m as { subtype?: string }).subtype === "init") this.emit({ type: "phase", phase: "thinking", label: "Starting Claude Code" });
+        return;
+      case "stream_event": {
+        const ev = m.event as { type: string; message?: { id?: string }; content_block?: { type?: string }; delta?: { type?: string; text?: string } };
+        if (m.parent_tool_use_id) return; // helpers' own chatter stays off the glasses
+        if (ev.type === "message_start") this.currentMessage = ev.message?.id ?? "";
+        if (ev.type === "content_block_start" && ev.content_block?.type === "thinking") {
+          this.emit({ type: "phase", phase: "thinking", label: "Thinking" });
+        }
+        if (ev.type === "content_block_start" && ev.content_block?.type === "text") this.paragraph();
+        if (ev.type === "content_block_delta" && ev.delta?.type === "text_delta" && ev.delta.text) {
+          this.streamed.add(this.currentMessage);
+          this.emit({ type: "text", text: ev.delta.text });
+        }
+        return;
+      }
+      case "assistant": {
+        if (m.parent_tool_use_id) return;
+        const streamed = this.streamed.has(m.message.id);
+        for (const b of m.message.content as Array<{ type: string; text?: string; id?: string; name?: string; input?: unknown }>) {
+          if (b.type === "text" && b.text && !streamed) {
+            this.paragraph();
+            this.emit({ type: "text", text: b.text });
+          }
+          if (b.type === "tool_use" && b.id && b.name) {
+            const d = describeTool(b.name, (b.input ?? {}) as Record<string, unknown>);
+            const searching = b.name === "WebSearch" || b.name === "WebFetch";
+            this.emit({ type: "phase", phase: searching ? "searching" : "working", label: d.label });
+            this.emit({ type: "step", id: b.id, status: "start", icon: d.icon, label: d.label, ...(d.detail ? { detail: d.detail } : {}) });
+          }
+        }
+        return;
+      }
+      case "user": {
+        if (m.parent_tool_use_id) return;
+        const content = m.message.content;
+        if (!Array.isArray(content)) return;
+        for (const b of content as Array<{ type: string; tool_use_id?: string; is_error?: boolean }>) {
+          if (b.type === "tool_result" && b.tool_use_id) {
+            const failed = !!b.is_error;
+            this.emit({ type: "step", id: b.tool_use_id, status: failed ? "error" : "end", icon: "check", label: failed ? "Step failed" : "Done" });
+          }
+        }
+        return;
+      }
+      case "result": {
+        if (m.subtype === "success") return "end_turn";
+        this.emit({ type: "error", message: errorText(m.subtype), retryable: m.subtype !== "error_max_budget_usd" });
+        return m.subtype;
+      }
+      default:
+        return;
+    }
+  }
+}
+
+function errorText(subtype: string) {
+  switch (subtype) {
+    case "error_max_turns": return "Claude Code hit its turn limit.";
+    case "error_max_budget_usd": return "Claude Code hit its spending limit.";
+    default: return "Claude Code hit an error.";
+  }
+}

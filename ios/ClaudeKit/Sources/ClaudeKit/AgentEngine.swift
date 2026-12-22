@@ -139,12 +139,14 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
   private let continuation: AsyncStream<HudEvent>.Continuation
   private let http: ClaudeHTTP
   private let settings: AgentSettings
+  private let sessionExtras: [String: JSON]
   private let state = RunState()
 
-  init(http: ClaudeHTTP, title: String, settings: AgentSettings) {
+  init(http: ClaudeHTTP, title: String, settings: AgentSettings, sessionExtras: [String: JSON] = [:]) {
     self.http = http
     self.title = title
     self.settings = settings
+    self.sessionExtras = sessionExtras
     (events, continuation) = AsyncStream.makeStream(bufferingPolicy: .unbounded)
   }
 
@@ -152,11 +154,12 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
 
   func begin(_ task: String, setup: AgentSetup) async throws {
     emit(.phase(.thinking, "Starting agent"))
-    let session = try await http.send(
-      "POST", "/v1/sessions",
-      body: ["agent": .string(setup.agentId), "environment_id": .string(setup.environmentId),
-             "async_tools": ["type": "enabled"], "title": .string("Glasses: \(title)")],
-      betas: agentsBeta)
+    var body: [String: JSON] = [
+      "agent": .string(setup.agentId), "environment_id": .string(setup.environmentId),
+      "async_tools": ["type": "enabled"], "title": .string("Glasses: \(title)"),
+    ]
+    body.merge(sessionExtras) { _, new in new }
+    let session = try await http.send("POST", "/v1/sessions", body: .object(body), betas: agentsBeta)
     guard let sid = session["id"]?.string else {
       throw ClaudeAPIError(status: 0, type: "bad_response", message: "No session id")
     }

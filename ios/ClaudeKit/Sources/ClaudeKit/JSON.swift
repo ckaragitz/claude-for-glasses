@@ -42,6 +42,14 @@ public enum JSON: Sendable, Equatable {
     }
   }
 
+  public var double: Double? {
+    switch self {
+    case .int(let i): return Double(i)
+    case .double(let d): return d
+    default: return nil
+    }
+  }
+
   public static func parse(_ data: Data) throws -> JSON {
     try JSONDecoder().decode(JSON.self, from: data)
   }

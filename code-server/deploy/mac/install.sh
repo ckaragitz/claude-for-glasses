@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Runs the Claude Code server on your Mac at login, so the glasses can reach the
+# sessions you leave at the keyboard. Uses your existing `claude` sign-in.
+#   CODE_ROOTS=~/code ./install.sh
+set -euo pipefail
+here="$(cd "$(dirname "$0")/../.." && pwd)"
+label="com.claudeforglasses.code-server"
+plist="$HOME/Library/LaunchAgents/$label.plist"
+envfile="$HOME/.claude-code-server.env"
+roots="${CODE_ROOTS:-$HOME/code}"
+
+command -v claude >/dev/null || { echo "Install Claude Code first and sign in: https://claude.com/claude-code"; exit 1; }
+(cd "$here" && npm install --omit=dev --no-audit --no-fund)
+
+if [ ! -f "$envfile" ]; then
+  umask 077
+  printf 'CODE_SERVER_TOKEN=%s\n' "$(openssl rand -hex 24)" > "$envfile"
+fi
+token="$(sed -n 's/^CODE_SERVER_TOKEN=//p' "$envfile")"
+
+mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
+cat > "$plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$label</string>
+  <key>WorkingDirectory</key><string>$here</string>
+  <key>ProgramArguments</key><array>
+    <string>/bin/bash</string><string>-lc</string>
+    <string>set -a; . "$envfile"; set +a; exec npx tsx src/server.ts</string>
+  </array>
+  <key>EnvironmentVariables</key><dict>
+    <key>HOST</key><string>127.0.0.1</string>
+    <key>PORT</key><string>8787</string>
+    <key>CODE_ROOTS</key><string>$roots</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardOutPath</key><string>$HOME/Library/Logs/claude-code-server.log</string>
+  <key>StandardErrorPath</key><string>$HOME/Library/Logs/claude-code-server.log</string>
+</dict></plist>
+PLIST
+launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
+launchctl bootstrap "gui/$(id -u)" "$plist"
+
+cat <<NEXT
+
+Claude Code server is running on this Mac (port 8787, local only).
+1. Share it privately with your phone:  tailscale serve --bg 8787
+2. In the iPhone app: Settings → Code mode → My Claude Code → "This Mac"
+   URL:   https://<this-mac>.<your-tailnet>.ts.net
+   Token: $token
+NEXT

@@ -11,9 +11,9 @@ func feed(_ evs: [HudEvent], until stop: (HudEvent) -> Bool = { _ in false }) ->
   var f = Feed(); for e in evs { f.apply(e); if stop(e) { break } }; return f
 }
 func snap(_ screen: GlassesScreen, intent: ListenIntent = .ask, partial: String = "", prompt: String? = nil, chat: Feed = Feed(),
-          page: Int = 0, runs: [RunSummary] = [], photo: UIImage? = nil, tick: Int = 2) -> GlassesSnapshot {
+          page: Int = 0, runs: [RunSummary] = [], photo: UIImage? = nil, tick: Int = 2, code: CodePanel? = nil) -> GlassesSnapshot {
   GlassesSnapshot(screen: screen, listenIntent: intent, partialTranscript: partial, prompt: prompt, photo: photo, chat: chat,
-                  page: page, runs: runs, visionEnabled: true, demo: false, tick: tick)
+                  page: page, runs: runs, visionEnabled: true, demo: false, tick: tick, code: code)
 }
 var scenes: [(String, String)] = []
 @MainActor func write(_ name: String, _ caption: String, _ s: GlassesSnapshot) {
@@ -31,7 +31,7 @@ story = story.map { if case .text(let t) = $0 { return .text(t) }; return $0 }
 let longText = "**A heat pump moves heat instead of making it.** It works like a fridge running in reverse.\n\nA refrigerant absorbs heat from the outside air, even when it's cold out. A compressor squeezes that refrigerant, which raises its temperature a lot.\n\nThe hot refrigerant then releases its heat indoors through a coil. In summer, a valve flips the flow so the same system cools your home.\n\nBecause it moves heat rather than burning fuel, it can deliver three to four units of heat for every unit of electricity."
 
 write("01-home", "Home", snap(.home))
-write("02-listening", "Listening (on-device speech)", snap(.listening, partial: "what's the weather this afternoon"))
+write("02-listening", "Listening", snap(.listening, partial: "what's the weather this afternoon"))
 write("03-thinking", "Thinking, live summary", snap(.chat, prompt: "What's the weather this afternoon?", chat: feed(weather) { if case .thinking(let t) = $0 { return t.contains("key numbers") }; return false }))
 write("04-searching", "Searching the web", snap(.chat, prompt: "What's the weather this afternoon?", chat: feed(weather) { if case .step(_, .start, _, _, _) = $0 { return true }; return false }))
 write("04b-writing", "Streaming, with cursor", snap(.chat, prompt: "What's the weather this afternoon?", chat: feed(weather) { if case .text(let t) = $0 { return t.hasPrefix("71") }; return false }))
@@ -67,5 +67,28 @@ write("15-agents-list", "Agents list", snap(.agents, runs: [
   RunSummary(id: "r1", title: title, feed: finished),
 ]))
 _ = research
+
+// Code mode (optional): your own Claude Code, picked up from the glasses.
+let panel = CodePanel(label: "Your Claude Code", pickUp: [
+  CodeRow(id: "k1", title: "Add motion to the glasses app", detail: "claude-for-glasses · 6m ago"),
+  CodeRow(id: "k2", title: "Speed up the photo upload", detail: "family-photos · 3h ago"),
+])
+write("17-home-code", "Home with Code mode on", snap(.home, code: panel))
+write("18-code-pickup", "Code: pick up a desk session", snap(.code, code: panel))
+write("19-code-listen", "Code: say what to look into", snap(.listening, intent: .codePickup(sessionId: "k1"), partial: "why does the intro clip stutter", code: panel))
+let codeRun = try! await DemoCode(speed: 200).start("fix the intro clip stutter in claude-for-glasses", project: nil)
+var codeEvents: [HudEvent] = []
+for await e in codeRun.events {
+  codeEvents.append(e)
+  if case .approval(let a) = e { await codeRun.decide(a.id, allow: true) }
+  if case .done = e { break }
+}
+let codeTitle = "claude-for-glasses: Fix the intro clip stutter"
+let codeWorking = feed(codeEvents) { if case .step(_, .start, _, "Editing a file", _) = $0 { return true }; return false }
+let codeAsking = feed(codeEvents) { if case .approval = $0 { return true }; return false }
+let codeDone = feed(codeEvents)
+write("20-code-working", "Claude Code working", snap(.run("c1"), runs: [RunSummary(id: "c1", title: codeTitle, feed: codeWorking, isCode: true)], code: panel))
+write("21-code-approval", "Claude Code asks first", snap(.approval("c1"), runs: [RunSummary(id: "c1", title: codeTitle, feed: codeAsking, isCode: true)], code: panel))
+write("22-code-done", "PR opened", snap(.run("c1"), runs: [RunSummary(id: "c1", title: codeTitle, feed: codeDone, isCode: true)], code: panel))
 try! scenes.map { "\($0.0)\t\($0.1)" }.joined(separator: "\n").write(toFile: "\(out)/scenes.tsv", atomically: true, encoding: .utf8)
 print("wrote \(scenes.count) scenes")

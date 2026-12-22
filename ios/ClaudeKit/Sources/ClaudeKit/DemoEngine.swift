@@ -126,21 +126,33 @@ final class DemoAgentRun: AgentRunning, @unchecked Sendable {
   private let c: AsyncStream<HudEvent>.Continuation
   private let speed: Double
   private let autoApprove: Bool
+  private let code: Bool
   private let lock = NSLock()
   private var pending: (id: String, resume: CheckedContinuation<Bool, Never>)?
   private var task: Task<Void, Never>?
 
-  init(title: String, speed: Double, autoApprove: Bool) {
+  init(title: String, speed: Double, autoApprove: Bool, code: Bool = false) {
     self.title = title
     self.speed = speed
     self.autoApprove = autoApprove
+    self.code = code
     (events, c) = AsyncStream.makeStream(bufferingPolicy: .unbounded)
   }
 
   struct Step { var icon: StepIcon; var label: String; var detail: String; var ms: Double; var ask = false }
 
-  static func plan(_ task: String) -> ([Step], String) {
+  static func plan(_ task: String, code: Bool = false) -> ([Step], String) {
     let t = task.lowercased()
+    if code {
+      return ([
+        Step(icon: .search, label: "Searching the code", detail: "IntroClip", ms: 1100),
+        Step(icon: .file, label: "Reading a file", detail: "GlassesController.swift", ms: 1200),
+        Step(icon: .pencil, label: "Editing a file", detail: "GlassesController.swift", ms: 1500),
+        Step(icon: .terminal, label: "Running a command", detail: "swift test", ms: 1800, ask: true),
+        Step(icon: .terminal, label: "Running a command", detail: "git push -u origin claude/intro-stutter", ms: 1200),
+        Step(icon: .code, label: "Opening a pull request", detail: "Fix intro clip stutter", ms: 1100),
+      ], "**Fixed, and the PR is up.** The intro re-rendered the screen mid-clip.\n\n- Paused redraws while a clip plays\n- All **12 tests** pass\n- PR #42 on `claude/intro-stutter`")
+    }
     if ["research", "compare", "find", "best", "look up", "look into"].contains(where: t.contains) {
       return ([
         Step(icon: .search, label: "Searching the web", detail: String(task.prefix(40)), ms: 1600),
@@ -164,9 +176,9 @@ final class DemoAgentRun: AgentRunning, @unchecked Sendable {
     self.task = Task {
       func wait(_ ms: Double) async throws { try await Task.sleep(nanoseconds: UInt64(ms / speed * 1_000_000)) }
       let started = Date()
-      let (steps, report) = Self.plan(task)
+      let (steps, report) = Self.plan(task, code: code)
       do {
-        c.yield(.phase(.thinking, "Starting agent")); try await wait(900)
+        c.yield(.phase(.thinking, code ? "Starting Claude Code" : "Starting agent")); try await wait(900)
         c.yield(.phase(.thinking, "Planning")); try await wait(1100)
         for (i, step) in steps.enumerated() {
           let id = "demo_step_\(i)_\(UUID().uuidString.prefix(4))"

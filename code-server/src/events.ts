@@ -1,0 +1,87 @@
+// The events the iPhone app reads, one JSON object per SSE `data:` line.
+// They mirror ClaudeKit's HudEvent so the glasses can show Claude Code runs
+// with the same screens as agents.
+
+export type Phase = "thinking" | "searching" | "working" | "writing" | "waiting" | "done";
+export type StepIcon = "search" | "globe" | "terminal" | "code" | "file" | "pencil" | "sparkle" | "check";
+
+export type Wire =
+  | { type: "phase"; phase: Phase; label: string }
+  | { type: "text"; text: string }
+  | { type: "step"; id: string; status: "start" | "end" | "error"; icon: StepIcon; label: string; detail?: string }
+  | { type: "approval"; id: string; tool: string; summary: string; action: string; code?: string }
+  | { type: "note"; text: string }
+  | { type: "error"; message: string; retryable: boolean }
+  | { type: "done"; stopReason: string; elapsedMs: number }
+  | { type: "session"; id: string; title: string };
+
+type Input = Record<string, unknown>;
+const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+const base = (p?: string) => (p ? p.split("/").filter(Boolean).pop() : undefined);
+const clip = (s: string | undefined, n = 60) => (s && s.length > n ? s.slice(0, n - 1) + "…" : s);
+
+/** How a Claude Code tool call reads on the glasses. */
+export function describeTool(name: string, input: Input): { icon: StepIcon; label: string; detail?: string } {
+  switch (name) {
+    case "Bash":
+      return { icon: "terminal", label: "Running a command", detail: clip(str(input.description) ?? str(input.command)) };
+    case "Read":
+      return { icon: "file", label: "Reading a file", detail: base(str(input.file_path)) };
+    case "Edit":
+    case "MultiEdit":
+      return { icon: "pencil", label: "Editing a file", detail: base(str(input.file_path)) };
+    case "Write":
+      return { icon: "pencil", label: "Writing a file", detail: base(str(input.file_path)) };
+    case "Glob":
+    case "Grep":
+      return { icon: "search", label: "Searching the code", detail: clip(str(input.pattern)) };
+    case "WebSearch":
+      return { icon: "globe", label: "Searching the web", detail: clip(str(input.query)) };
+    case "WebFetch":
+      return { icon: "globe", label: "Reading a page", detail: domain(str(input.url)) };
+    case "Task":
+    case "Agent":
+      return { icon: "sparkle", label: "Starting a helper", detail: clip(str(input.description)) };
+    case "TodoWrite":
+      return { icon: "check", label: "Updating the plan" };
+    default:
+      if (name.startsWith("mcp__")) {
+        const [, server, tool] = name.split("__");
+        return { icon: "sparkle", label: `Using ${server ?? "a tool"}`, detail: tool?.replaceAll("_", " ") };
+      }
+      return { icon: "sparkle", label: `Using ${name}` };
+  }
+}
+
+/** The short verb shown on the Allow / Deny card. */
+export function approvalAction(name: string): string {
+  switch (name) {
+    case "Bash": return "Run a command";
+    case "Read": return "Read a file";
+    case "Write": return "Write a file";
+    case "Edit": case "MultiEdit": return "Edit a file";
+    case "Glob": case "Grep": return "Search your files";
+    case "WebSearch": return "Search the web";
+    case "WebFetch": return "Open a web page";
+    default: return name.startsWith("mcp__") ? `Use ${name.split("__")[1] ?? "a tool"}` : `Use ${name}`;
+  }
+}
+
+/** The exact thing being approved, shown in a code card. */
+export function exactTarget(name: string, input: Input): string | undefined {
+  if (name === "Bash") return str(input.command);
+  if (["Read", "Write", "Edit", "MultiEdit"].includes(name)) return str(input.file_path);
+  if (name === "WebFetch") return str(input.url);
+  return undefined;
+}
+
+function domain(url?: string) {
+  try { return url ? new URL(url).hostname.replace(/^www\./, "") : undefined; } catch { return undefined; }
+}
+
+export function titleFor(task: string): string {
+  const words = task.trim().split(/\s+/);
+  const head = words.slice(0, 6).join(" ");
+  const t = words.length > 6 ? head + "…" : head;
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
