@@ -375,7 +375,7 @@ export class Sessions {
     });
     l.emit({ type: "phase", phase: "waiting", label: "Needs your OK" });
     l.status = "waiting";
-    this.notify(l, "approval", code ?? approvalAction(req.tool), req.id);
+    this.notify(l, "approval", code ?? approvalAction(req.tool), req.id, req.tool);
     return new Promise<boolean>((resolve) => {
       const timer = setTimeout(() => settle(false), this.cfg.approvalTimeoutMs);
       const settle = (allow: boolean) => {
@@ -504,7 +504,7 @@ export class Sessions {
     l.emit({ type: "approval", id: p.request_id, tool: p.tool_name, action: approvalAction(p.tool_name), summary: p.description, code });
     l.emit({ type: "phase", phase: "waiting", label: "Needs your OK" });
     l.status = "waiting";
-    this.notify(l, "approval", code, p.request_id);
+    this.notify(l, "approval", code, p.request_id, p.tool_name);
   }
 
   private resolved(l: Live, t: Terminal, requestId: string, label: string) {
@@ -612,11 +612,11 @@ export class Sessions {
 
   // Taps on the shoulder ---------------------------------------------------------
 
-  private notify(l: Live, kind: Attention["kind"], text: string, requestId?: string) {
+  private notify(l: Live, kind: Attention["kind"], text: string, requestId?: string, tool?: string) {
     const a: Attention = {
       id: requestId ? `${l.id}:${requestId}` : `${l.id}:${kind}:${Date.now()}`,
       kind, sessionId: l.id, title: l.title, project: basename(l.cwd), text: kind === "approval" ? text : plain(text), at: Date.now(),
-      ...(requestId ? { requestId } : {}),
+      ...(requestId ? { requestId } : {}), ...(tool ? { tool } : {}),
     };
     // They asked for this from the glasses, so it always goes there.
     if (!l.terminal || l.terminal.fromGlasses) return this.raise(a);

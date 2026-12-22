@@ -11,8 +11,14 @@ enum GlassesScreens {
   /// The starburst in a terminal window, with a blinking cursor.
   static let codeMarks = (0..<2).map { UIImage(named: "mark-code-\($0)") }
   /// The starburst in turning rings.
-  static let assistantMarks = (0..<4).map { UIImage(named: "mark-assistant-\($0)") }
+  static let assistantMarks = (0..<8).map { UIImage(named: "mark-assistant-\($0)") }
 
+  /// The starburst breathing, and Clawd hopping. Both start on the still one.
+  static let bursts = (0..<8).map { UIImage(named: "burst-\($0)") }
+  static let hops = (0..<4).map { UIImage(named: "hop-\($0)") }
+  /// The listening wave: calm until there are words, then lively. Loops without a seam.
+  static let calmWave = (0..<8).map { UIImage(named: "wave-calm-\($0)") }
+  static let liveWave = (0..<8).map { UIImage(named: "wave-live-\($0)") }
   static let computer = UIImage(named: "place-computer")
   static let cloud = UIImage(named: "place-cloud")
 
@@ -23,10 +29,10 @@ enum GlassesScreens {
   /// Each mode's mark. It moves while something is happening.
   static func mark(for mode: Mode, _ tick: Int = 0) -> UIImage? {
     switch mode {
-    case .chat: starburst
+    case .chat: bursts[tick % bursts.count]
     case .assistant: assistantMarks[tick % assistantMarks.count]
-    case .agents: clawd
-    case .code: codeMarks[tick % codeMarks.count]
+    case .agents: hops[tick % hops.count]
+    case .code: codeMarks[tick / 2 % codeMarks.count]
     }
   }
 
@@ -63,25 +69,31 @@ enum GlassesScreens {
       mark(image)
       Text(label, style: .meta, color: .secondary).flexGrow(1)
       if let trailing { Text(trailing, style: .meta, color: .secondary) }
-    }
+    }.alignSelf(.stretch)
   }
 
-  /// "Thinking" → "Thinking·", "Thinking··", "Thinking···" while busy.
-  static func busy(_ label: String, _ on: Bool, _ tick: Int) -> String {
-    on ? label + String(repeating: "·", count: tick % 4) : label
+  /// Code on a card: monospaced, colored, with what it is above it.
+  @MainActor
+  static func codeCard(_ lines: [CodeLine], label: String?, trailing: String? = nil, shell: Bool, fit: CodeFit = .regular) -> FlexBox {
+    FlexBox(direction: .column, spacing: 8) {
+      if label != nil || trailing != nil {
+        FlexBox(direction: .row, spacing: 8) {
+          Text(label ?? "", style: .meta, color: .secondary).flexGrow(1)
+          if let trailing { Text(trailing, style: .meta, color: .secondary) }
+        }.alignSelf(.stretch)
+      }
+      if let picture = CodePicture.draw(lines, shell: shell, fit: fit) {
+        Image(image: picture, sizePreset: .fill)
+      } else {
+        Text(lines.map(\.text).joined(separator: "\n"), style: .body)
+      }
+    }
+    .padding(14).background(.card).alignSelf(.stretch)
   }
 
-  /// A little level meter that moves while listening. Plain dots, so it
-  /// reads on any font the glasses use.
-  static func meter(_ tick: Int, heard: Int) -> String {
-    let gain: Double = heard > 0 ? 1 : 0.5
-    var parts: [String] = []
-    for i in 0..<11 {
-      let phase: Double = Double(i) * 0.8 + Double(tick) * 1.3 + Double(heard) * 0.7
-      let level: Double = abs(sin(phase)) * gain
-      parts.append(level > 0.55 ? "●" : (level > 0.25 ? "•" : "·"))
-    }
-    return parts.joined(separator: " ")
+  /// "Terminal" for a command, the tool's name for the rest.
+  static func toolName(_ tool: String?) -> String {
+    switch codeLang(tool: tool) { case "shell": "Terminal"; case "diff": "Edit"; default: tool?.replacingOccurrences(of: "mcp__", with: "").replacingOccurrences(of: "__", with: " ").replacingOccurrences(of: "_", with: " ") ?? "" }
   }
 
   static func icon(_ i: StepIcon) -> IconName {
@@ -120,6 +132,7 @@ enum GlassesScreens {
   static func budget(large: Bool) -> Int { large ? 130 : 320 }
 
   /// Light Markdown as Display components: key fact as a heading, bullets, code cards.
+  @MainActor
   static func blocks(_ blocks: [MDBlock], leadWithKeyFact: Bool, large: Bool = false) -> [any ViewComponent] {
     let bodyStyle: TextStyle = large ? .heading : .body
     var out: [any ViewComponent] = []
@@ -141,12 +154,8 @@ enum GlassesScreens {
       case .heading(let t):
         out.append(Text(plainInline(t), style: .heading))
       case .code(let code, let lang):
-        out.append(
-          FlexBox(direction: .column, spacing: 6) {
-            if let lang { Text(lang.uppercased(), style: .meta, color: .secondary) }
-            Text(code, style: .body)
-          }
-          .padding(14).background(.card).alignSelf(.stretch))
+        let fit: CodeFit = large ? .large : .regular
+        out.append(codeCard(codeLines(code, lang: lang, columns: fit.columns), label: isShell(lang) ? "Terminal" : lang?.capitalized, shell: isShell(lang), fit: fit))
       }
     }
     return out
@@ -214,7 +223,7 @@ enum GlassesScreens {
   static func listening(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
     let said = s.partialTranscript.isEmpty ? "Listening…" : "“\(s.partialTranscript)”"
     return FlexBox(direction: .column, spacing: 18, padding: EdgeInsets(all: 24)) {
-      header(busy("Listening", true, s.tick), trailing: s.code != nil && s.mode == .code ? s.code?.label : nil, image: mark(for: s.mode, s.tick))
+      header("Listening", trailing: s.code != nil && s.mode == .code ? s.code?.label : nil, image: mark(for: s.mode, s.tick))
       if s.listenIntent == .look, let photo = s.photo {
         FlexBox(direction: .row, spacing: 16, crossAlignment: .center) {
           Image(image: photo, sizePreset: .fill, cornerRadius: .medium).flexGrow(1)
@@ -227,7 +236,7 @@ enum GlassesScreens {
         Text(s.listenIntent.prompt, style: .meta, color: .secondary)
         Text(said, style: .heading)
       }
-      Text(meter(s.tick, heard: s.partialTranscript.count), style: .heading, color: .secondary)
+      if let wave = (s.partialTranscript.isEmpty ? calmWave : liveWave)[s.tick % 8] { Image(image: wave, sizePreset: .fill) }
       ButtonGroup(alignment: .start) {
         Button(label: "Cancel", style: .outline, iconName: .x) { Task { @MainActor in act.show(s.assistant == nil ? .home : .assistant) } }
       }
@@ -264,7 +273,7 @@ enum GlassesScreens {
     lines += b.todos.suffix(2).map { (.arrowRight, $0.owner.isEmpty ? $0.text : "\($0.owner): \($0.text)") }
     if b.suggestion.isEmpty { lines += b.points.prefix(max(0, 3 - lines.count)).map { (.pencil, $0) } }
     return FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
-      header(p.thinking ? busy("Thinking along", true, s.tick) : "Listening", trailing: "● \(p.minutes)m", image: mark(for: .assistant, s.tick))
+      header(p.thinking ? "Thinking along" : "Listening", trailing: "\(p.minutes) min", image: mark(for: .assistant, p.thinking ? s.tick : 0))
       Text(b.now.isEmpty ? (b.title.isEmpty ? "I'm with you. Just talk." : b.title) : b.now, style: .heading)
       if b.now.isEmpty, lines.isEmpty { Text("With other people? Let them know you're taking notes.", style: .meta, color: .secondary) }
       for (icon, line) in lines {
@@ -300,7 +309,7 @@ enum GlassesScreens {
   @MainActor
   static func checkIn(_ p: AssistantPanel, _ act: GlassesActions) -> FlexBox {
     FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
-      header("Paused", trailing: "\(p.minutes)m", image: mark(for: .assistant))
+      header("Paused", trailing: "\(p.minutes) min", image: mark(for: .assistant))
       Text("Still going?", style: .heading)
       Text("I've stopped listening for now. Your notes are safe.", style: .body)
       ButtonGroup(alignment: .start) {
@@ -357,8 +366,8 @@ enum GlassesScreens {
     let pages = paginate(parseMarkdown(p.result ?? ""), budget: 300)
     let page = min(s.page, max(pages.count - 1, 0))
     return FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
-      header(p.writing ? busy("Writing it up", true, s.tick) : "Saved to your notes", trailing: pages.count > 1 ? "\(page + 1)/\(pages.count)" : nil,
-             image: mark(for: .assistant, s.tick))
+      header(p.writing ? "Writing it up" : "Saved to your notes", trailing: pages.count > 1 ? "\(page + 1)/\(pages.count)" : nil,
+             image: mark(for: .assistant, p.writing ? s.tick : 0))
       Text(p.board.title.isEmpty ? "Notes" : p.board.title, style: .heading)
       if let problem = p.problem {
         Text(problem, style: .body)
@@ -394,16 +403,16 @@ enum GlassesScreens {
   @MainActor
   static func chat(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
     let feed = s.chat
-    // A blinking cursor while Claude is still writing.
+    // A cursor while Claude is still writing.
     let writing = feed.phase == .writing && !feed.done
-    let pages = paginate(parseMarkdown(feed.text + (writing && s.tick % 2 == 0 ? " ▍" : "")), budget: budget(large: s.largeText))
+    let pages = paginate(parseMarkdown(feed.text + (writing ? " ▍" : "")), budget: budget(large: s.largeText), fit: s.largeText ? .large : .regular)
     let page = min(s.page, max(pages.count - 1, 0))
     let counter = pages.count > 1 ? "\(page + 1)/\(pages.count)" : (s.demo ? "DEMO" : nil)
     let step = feed.steps.last { $0.status == .running } ?? feed.steps.last
     let sources = feed.sources.prefix(3).map(\.domain).joined(separator: " · ")
 
     return FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
-      header(busy(feed.phaseLabel, feed.isBusy, s.tick), trailing: counter)
+      header(feed.phaseLabel, trailing: counter, image: mark(for: .chat, feed.isBusy ? s.tick : 0))
       if let prompt = s.prompt, page == 0 {
         Text("“\(tail(prompt, 70))”", style: .meta, color: .secondary)
       }
@@ -416,14 +425,20 @@ enum GlassesScreens {
         if s.photo != nil, page == 0, let photo = s.photo {
           Image(image: photo, sizePreset: .fill, cornerRadius: .medium)
         }
-        if !feed.thinking.isEmpty {
-          Text(tail(feed.thinking, 150), style: .body, color: .secondary)
-        }
+        // One thing at a time: what it's doing now, or else what it's thinking.
         if let step {
-          FlexBox(direction: .row, spacing: 10, crossAlignment: .center) {
+          FlexBox(direction: .row, spacing: 14, crossAlignment: .center) {
             Icon(name: icon(step.icon), style: .outline)
-            Text([step.label, step.detail].compactMap { $0 }.joined(separator: " · "), style: .meta).flexShrink(1)
+            FlexBox(direction: .column, spacing: 2) {
+              // The line above already says what kind of thing it's doing.
+              if let d = step.detail, !d.isEmpty, step.label == feed.phaseLabel { Text(d, style: .body) } else {
+                Text(step.label, style: .body)
+                if let d = step.detail, !d.isEmpty { Text(d, style: .meta, color: .secondary) }
+              }
+            }.flexShrink(1)
           }
+        } else if !feed.thinking.isEmpty {
+          Text(tail(feed.thinking, 150), style: .body, color: .secondary)
         }
       } else if pages.indices.contains(page) {
         FlexBox(direction: .column, spacing: 10) {
@@ -503,7 +518,7 @@ enum GlassesScreens {
     let runs = s.codeRuns
     let pickUp = (s.code?.pickUp ?? []).filter { row in !runs.contains { $0.id == row.id } }
     return FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
-      header("claude", trailing: s.code.map { "\($0.offline ? "○" : "●") \($0.label)" }, image: mark(for: .code, s.tick))
+      header("claude", trailing: s.code.map { $0.offline ? "\($0.label), asleep" : $0.label }, image: mark(for: .code, s.tick))
       if s.code?.offline == true {
         FlexBox(direction: .column, spacing: 4) {
           Text("\(s.code?.label ?? "Your computer") isn't answering", style: .heading)
@@ -511,7 +526,7 @@ enum GlassesScreens {
         }
       } else if runs.isEmpty && pickUp.isEmpty {
         Text("Ship something", style: .heading)
-        promptLine(busy("name the project and what to fix", s.tick % 2 == 0, 1))
+        promptLine("name the project and what to fix")
       }
       for r in runs.prefix(pickUp.isEmpty ? 3 : 2) {
         runRow(r, act)
@@ -573,15 +588,17 @@ enum GlassesScreens {
   @MainActor
   static func alert(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
     guard let a = s.alert else { return home(s, act) }
-    let pages = a.kind == .approval ? approvalPages(a.text) : [tail(a.text, 220)]
+    let lang = codeLang(tool: a.tool)
+    let pages = a.kind == .approval ? approvalPages(a.text, lang: lang) : []
     let page = min(s.page, max(pages.count - 1, 0)), last = page >= pages.count - 1
     return FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
-      header(a.headline, trailing: pages.count > 1 ? "\(page + 1)/\(pages.count)" : a.project, image: mark(for: .code, s.tick))
+      header(a.headline, trailing: a.project, image: mark(for: .code))
       Text(a.title, style: .heading)
-      FlexBox(direction: .column, spacing: 6) {
-        if a.kind == .approval, page > 0 { Text(pages[page], style: .body) } else { promptLine(pages.indices.contains(page) ? pages[page] : a.text) }
+      if pages.indices.contains(page) {
+        codeCard(pages[page], label: toolName(a.tool), trailing: pages.count > 1 ? "\(page + 1) of \(pages.count)" : nil, shell: isShell(lang))
+      } else if !a.text.isEmpty {
+        Text(tail(a.text, 220), style: .body)
       }
-      .padding(14).background(.card).alignSelf(.stretch)
       if let hint = s.hint { Text(hint, style: .meta, color: .secondary) }
       ButtonGroup(alignment: .start) {
         if a.kind == .approval {
@@ -605,13 +622,13 @@ enum GlassesScreens {
     let steps = feed.steps.suffix(feed.text.isEmpty ? 3 : 1)
     let report = paginate(parseMarkdown(feed.text), budget: large ? 130 : 260).first ?? []
     return FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
-      header(busy(feed.phaseLabel, feed.isBusy, tick), trailing: feed.elapsedMs.flatMap { $0 >= 1000 ? "\($0 / 1000)s" : nil }, image: mark(for: r.mode, feed.isBusy ? tick : 0))
+      header(feed.phaseLabel, trailing: feed.elapsedMs.flatMap { $0 >= 1000 ? "\($0 / 1000)s" : nil }, image: mark(for: r.mode, feed.isBusy ? tick : 0))
       if r.isCode && feed.text.isEmpty { promptLine(r.title) } else { Text(r.title, style: .heading) }
       for st in steps {
         FlexBox(direction: .row, spacing: 10, crossAlignment: .center) {
           Icon(name: st.status == .done ? .checkmarkCircle : st.status == .failed ? .x : icon(st.icon),
                style: st.status == .running ? .outline : .filled)
-          Text(st.status == .running ? busy(st.label, true, tick) : st.label, style: .body)
+          Text(st.label, style: .body)
           if let d = st.detail { Text(d, style: .meta, color: .secondary).flexShrink(1) }
         }
       }
@@ -639,7 +656,7 @@ enum GlassesScreens {
   @MainActor
   static func approval(_ r: RunSummary, _ act: GlassesActions, tick: Int = 0, hint: String? = nil, page: Int = 0) -> FlexBox {
     guard let a = r.feed.approval else { return run(r, act) }
-    let pages = approvalPages(a.code), at = min(page, max(pages.count - 1, 0)), last = at >= pages.count - 1
+    let lang = codeLang(tool: a.tool), pages = approvalPages(a.code, lang: lang), at = min(page, max(pages.count - 1, 0)), last = at >= pages.count - 1
     return FlexBox(direction: .column, spacing: 16, padding: EdgeInsets(all: 24)) {
       FlexBox(direction: .row, spacing: 14, crossAlignment: .center) {
         mark(mark(for: r.mode, tick))
@@ -649,11 +666,7 @@ enum GlassesScreens {
         }.flexShrink(1)
       }
       if pages.indices.contains(at) {
-        FlexBox(direction: .column, spacing: 6) {
-          Text((a.tool.lowercased() == "bash" ? "SHELL" : a.tool.uppercased()) + (pages.count > 1 ? " · \(at + 1)/\(pages.count)" : ""), style: .meta, color: .secondary)
-          if a.tool.lowercased() == "bash", at == 0 { promptLine(pages[0]) } else { Text(pages[at], style: .body) }
-        }
-        .padding(14).background(.card).alignSelf(.stretch)
+        codeCard(pages[at], label: toolName(a.tool), trailing: pages.count > 1 ? "\(at + 1) of \(pages.count)" : nil, shell: isShell(lang))
       }
       Text(hint ?? r.title, style: .meta, color: .secondary)
       ButtonGroup(alignment: .start) {

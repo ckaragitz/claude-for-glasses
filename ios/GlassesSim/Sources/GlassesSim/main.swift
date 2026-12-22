@@ -22,6 +22,49 @@ var scenes: [(String, String)] = []
   let html = GlassesScreens.view(s, noop).html
   try! html.write(toFile: "\(out)/\(name).frag.html", atomically: true, encoding: .utf8)
   scenes.append((name, caption))
+  shots[name] = s
+}
+
+// The README's animations: what the glasses are sent, four times a second, and nothing in between.
+var shots: [String: GlassesSnapshot] = [:]
+var frames: [String: String] = [:]
+@MainActor func movie(_ name: String, _ cuts: [(GlassesSnapshot, Double)]) {
+  var list = "", tick = 0
+  for (shot, seconds) in cuts {
+    for _ in 0..<max(1, Int((seconds * 4).rounded())) {
+      var s = shot
+      s.tick = tick
+      tick += 1
+      let html = GlassesScreens.view(s, noop).html
+      let id = frames[html] ?? "f\(frames.count)"
+      if frames[html] == nil { frames[html] = id; try! html.write(toFile: "\(out)/frames/\(id).frag.html", atomically: true, encoding: .utf8) }
+      list += "file '\(id).png'\nduration 0.25\n"
+    }
+  }
+  try! list.write(toFile: "\(out)/frames/\(name).txt", atomically: true, encoding: .utf8)
+}
+@MainActor func show(_ names: String..., for seconds: Double = 2.2) -> [(GlassesSnapshot, Double)] { names.map { (shots[$0]!, seconds) } }
+/// Someone talking: the words arrive one at a time.
+@MainActor func saying(_ words: String, _ s: GlassesSnapshot) -> [(GlassesSnapshot, Double)] {
+  var quiet = s; quiet.partialTranscript = ""
+  let w = words.split(separator: " ")
+  return [(quiet, 1)] + w.indices.map { n in var t = s; t.partialTranscript = w[...n].joined(separator: " "); return (t, n == w.count - 1 ? 0.75 : 0.25) }
+}
+/// An answer arriving, from the first word to the last.
+@MainActor func arriving(_ evs: [HudEvent], _ s: GlassesSnapshot) -> [(GlassesSnapshot, Double)] {
+  var f = Feed(), cuts: [(GlassesSnapshot, Double)] = [], last = 0
+  for e in evs {
+    f.apply(e)
+    var t = s; t.chat = f
+    switch e {
+    case .thinking: cuts.append((t, 1))
+    case .step(_, .start, _, _, _): cuts.append((t, 2))
+    case .text where f.text.count - last > 14: last = f.text.count; cuts.append((t, 0.25))
+    case .done: cuts.append((t, 3))
+    default: break
+    }
+  }
+  return cuts
 }
 
 let chat = DemoChat(speed: 200)
@@ -101,6 +144,12 @@ let codeDone = feed(codeEvents)
 write("20-code-working", "Claude Code working", snap(.run("c1"), runs: [RunSummary(id: "c1", title: codeTitle, feed: codeWorking, mode: .code)], code: panel))
 write("21-code-approval", "Claude Code asks first", snap(.approval("c1"), runs: [RunSummary(id: "c1", title: codeTitle, feed: codeAsking, mode: .code)], code: panel))
 write("22-code-done", "PR opened", snap(.run("c1"), runs: [RunSummary(id: "c1", title: codeTitle, feed: codeDone, mode: .code)], code: panel))
+func told(_ q: String, _ a: String) -> GlassesSnapshot { var f = Feed(); f.apply(.phase(.done, "Done")); f.apply(.text(a)); f.done = true; return snap(.chat, prompt: q, chat: f) }
+let edit = Approval(id: "e", tool: "Edit", summary: "Edit intro.swift", action: "Edit intro.swift",
+  code: exactTarget("edit", ["file_path": "Sources/Clips/intro.swift", "old_string": "let frames = 30\nplay(every: 0.45)", "new_string": "let frames = 60\nplay(every: 0.25, looping: true)"]))
+var editing = codeWorking; editing.apply(.approval(edit))
+write("21b-code-edit", "Edits read as a diff", snap(.approval("c1"), runs: [RunSummary(id: "c1", title: codeTitle, feed: editing, mode: .code)], code: panel))
+write("06b-code-swift", "Code in color", told("How do I debounce in Swift?", "**Cancel the last task, then wait.**\n\n```swift\nfunc search(_ text: String) {\n  task?.cancel()\n  task = Task {\n    try await Task.sleep(for: .seconds(0.3))\n    await run(text) // only the last\n  }\n}\n```"))
 // Away from the desk: the terminal wants you.
 write("23-alert", "You walked away. It needs an OK", snap(.alert, code: panel, alert: Attention(
   id: "a", kind: .approval, sessionId: "k1", title: "Look into the auth middleware", project: "shop-api", text: "npm test -- auth", requestId: "r")))
@@ -114,7 +163,6 @@ write("30-budget", "It stops at your limit", snap(.question("r1"), runs: [RunSum
 write("31-help", "“Claude, what can I say?”", snap(.help, code: panel))
 var ring = snap(.reminder); ring.ringing = Reminder(text: "Call Sam about the venue", at: Date())
 write("32-reminder", "A reminder", ring)
-func told(_ q: String, _ a: String) -> GlassesSnapshot { var f = Feed(); f.apply(.phase(.done, "Done")); f.apply(.text(a)); f.done = true; return snap(.chat, prompt: q, chat: f) }
 write("33-remind-set", "Set by voice", told("Remind me at five to call Sam about the venue", "I'll remind you at 5:00 PM: call Sam about the venue"))
 write("34-brief", "“Claude, brief me”", told("Brief me on my day", "**Launch review at 2:00 with Priya.**\n\n- You owe her the pricing sheet\n- She prefers October 14 for the date\n- Dentist at 4:30, so leave by 4:10"))
 write("35-promises", "It keeps track of what you said you'd do", told("What did I promise Priya?", "**The pricing sheet, by Friday.** You also said you'd confirm the venue."))
@@ -155,5 +203,14 @@ var awayEvents: [HudEvent] = []
 for await e in away.events { awayEvents.append(e); if case .done = e { break } }
 awayEvents.append(.note("In your Google Drive: Fall launch.pptx"))
 write("33-deck-by-agent", "Mac asleep: an agent makes it", snap(.run("d"), runs: [RunSummary(id: "d", title: "Fall launch deck", feed: feed(awayEvents), mode: .assistant)]))
+movie("ask", show("01-home", for: 1.25) + saying("what's the weather this afternoon", snap(.listening)) + arriving(weather, snap(.chat, prompt: "What's the weather this afternoon?"))
+  + saying("a shell command to find big files", snap(.listening)) + arriving(code, snap(.chat, prompt: "A shell command to find big files")))
+movie("look", saying("what plant is this", snap(.listening, intent: .look, photo: lookPhoto)) + show("10-look-answer", for: 3))
+movie("agents", show("11-agents-empty", "12-agent-working", "13-approval", "14-agent-done", "16-home-agents"))
+movie("code", show("17-home-code", "18-code-pickup") + saying("can you look into this middleware for auth", snap(.listening, intent: .codePickup(sessionId: "k1"), code: panel))
+  + show("20-code-working", "21b-code-edit", "24-question", "22-code-done"))
+movie("assistant", show("25-assistant", "26-assistant-nudge", "27-assistant-wrap", "27b-work-or-personal", "28-deck-working", "29-deck-done", for: 2.5))
+movie("everyday", saying("brief me", snap(.listening)) + show("34-brief", "35-promises", "33-remind-set", "32-reminder", "31-help", for: 2.5))
+movie("away", show("23-alert", "23b-alert-long", "23c-alert-end", "18c-code-offline", "18b-code-switch", for: 2.5))
 try! scenes.map { "\($0.0)\t\($0.1)" }.joined(separator: "\n").write(toFile: "\(out)/scenes.tsv", atomically: true, encoding: .utf8)
 print("wrote \(scenes.count) scenes")

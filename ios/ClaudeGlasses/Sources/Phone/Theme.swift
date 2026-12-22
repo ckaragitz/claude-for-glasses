@@ -132,7 +132,7 @@ struct ModeMark: View {
     case .chat: StarburstView(active: active, size: size)
     case .agents: ClawdView(mood: mood ?? (active ? .working : .idle), size: size)
     case .code: frames("mark-code", count: 2, every: 0.53)
-    case .assistant: frames("mark-assistant", count: 4, every: active ? 0.16 : 0.6)
+    case .assistant: frames("mark-assistant", count: active ? 8 : 1, every: active ? 0.12 : 60)
     }
   }
 
@@ -151,6 +151,33 @@ extension Feed {
     if needsYou { return .asking }
     if done { return .happy }
     return isBusy ? .working : .idle
+  }
+}
+
+/// Code in the same colors as on the glasses. Lines wrap where the screen ends.
+struct CodeText: View {
+  var code: String
+  var lang: String?
+  var size: CGFloat = 14
+
+  var body: some View {
+    SwiftUI.Text(colored).font(.system(size: size, design: .monospaced)).textSelection(.enabled)
+      .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private var colored: AttributedString {
+    var out = AttributedString()
+    // Rows as long as the text: colored, with hidden characters spelled out, and wrapped by the screen.
+    for (n, line) in codeLines(code, lang: lang, columns: 100_000).enumerated() {
+      if n > 0 { out += AttributedString("\n") }
+      for run in line.runs {
+        var piece = AttributedString(run.text)
+        let hex = CodeColors.hex(run.kind)
+        piece.foregroundColor = Color(red: Double(hex >> 16 & 0xFF) / 255, green: Double(hex >> 8 & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
+        out += piece
+      }
+    }
+    return out
   }
 }
 
@@ -177,7 +204,7 @@ struct MarkdownText: View {
             if let lang {
               SwiftUI.Text(lang.uppercased()).font(.caption2.weight(.bold)).foregroundStyle(Theme.accent).tracking(1)
             }
-            SwiftUI.Text(code).font(.system(size: size - 2, design: .monospaced)).textSelection(.enabled)
+            CodeText(code: code, lang: lang, size: size - 2)
           }
           .padding(12)
           .frame(maxWidth: .infinity, alignment: .leading)

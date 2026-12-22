@@ -345,9 +345,9 @@ test("what's being approved is shown word for word", async () => {
   const { exactTarget, parsePreview } = await import("../src/events.ts");
   const cmd = "rm -rf build_* && echo `date` | tee _log_ # " + "x".repeat(400);
   assert.equal(exactTarget("Bash", { command: cmd }), cmd);
-  assert.equal(exactTarget("Edit", { file_path: "a.ts", old_string: "1", new_string: "2" }), "a.ts\nReplace: 1\nWith: 2");
+  assert.equal(exactTarget("Edit", { file_path: "a.ts", old_string: "1", new_string: "2" }), "a.ts\n- 1\n+ 2");
   assert.equal(exactTarget("Write", { file_path: "a.ts", content: "hi" }), "a.ts\nhi");
-  assert.equal(exactTarget("MultiEdit", { file_path: "a.ts", edits: [{ old_string: "1", new_string: "" }] }), "a.ts\nReplace: 1\nWith: ");
+  assert.equal(exactTarget("MultiEdit", { file_path: "a.ts", edits: [{ old_string: "1", new_string: "" }] }), "a.ts\n- 1");
   assert.equal(exactTarget("mcp__bank__send", { to: "sam", total: 40 }), "to: sam\ntotal: 40");
   assert.match(exactTarget("Bash", { command: "y".repeat(4100) })!, /100 more characters, not shown$/);
   assert.equal(parsePreview('{"command": "ls'), undefined);

@@ -439,7 +439,7 @@ struct RunCard: View {
       if let a = run.feed.approval {
         VStack(alignment: .leading, spacing: 8) {
           SwiftUI.Text("Wants to: \(a.action)").font(.subheadline.weight(.semibold))
-          if let code = a.code { ExactText(text: code, tint: Theme.accent) }
+          if let code = a.code { ExactText(text: code, tool: a.tool) }
           HStack {
             Button("Allow") { model.decide(runId: run.id, approvalId: a.id, allow: true) }
               .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(.black)
@@ -584,7 +584,7 @@ struct AlertCard: View {
         }
         Spacer()
       }
-      if a.kind == .approval { ExactText(text: a.text, tint: Theme.green) } else if !a.text.isEmpty { PromptLine(text: a.text) }
+      if a.kind == .approval { ExactText(text: a.text, tool: a.tool) } else if !a.text.isEmpty { PromptLine(text: a.text) }
       HStack {
         if a.kind == .approval {
           Button("Allow") { model.settle(item, allow: true) }.buttonStyle(.borderedProminent).tint(Theme.green).foregroundStyle(.black)
@@ -605,11 +605,10 @@ struct AlertCard: View {
 /// Everything that's being approved, word for word. Long ones scroll.
 struct ExactText: View {
   var text: String
-  var tint: Color
+  var tool: String?
   var body: some View {
     ScrollView {
-      SwiftUI.Text(text).font(.system(.footnote, design: .monospaced)).foregroundStyle(tint).textSelection(.enabled)
-        .frame(maxWidth: .infinity, alignment: .leading)
+      CodeText(code: text, lang: codeLang(tool: tool), size: 13)
     }
     .frame(maxHeight: text.count > 400 ? 220 : nil).fixedSize(horizontal: false, vertical: text.count <= 400)
   }

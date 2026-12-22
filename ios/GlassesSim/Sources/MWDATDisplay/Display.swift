@@ -23,8 +23,14 @@ public struct EdgeInsets: Sendable {
 }
 func esc(_ s: String) -> String { s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;") }
 func align(_ a: Alignment) -> String { switch a { case .start: "flex-start"; case .center: "center"; case .end: "flex-end"; case .stretch: "stretch" } }
-let glyph: [IconName: String] = [.arrowRight: "→", .checkmark: "✓", .checkmarkCircle: "✓", .code: "<svg width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round' style='display:block'><path d='M8 6l-6 6 6 6M16 6l6 6-6 6'/></svg>", .exclamationTriangle: "!", .eye: "◉",
-  .globeWesternHemisphere: "◍", .magicWand: "✦", .pencil: "✎", .speechBubble: "<svg width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.4' stroke-linejoin='round' style='display:block'><path d='M4 4h16v12h-9l-5 4v-4H4z'/></svg>", .starCircleTriangleAi: "✳", .twoArrowsClockwise: "↻", .x: "✕"]
+/// Drawn stand-ins for Meta's icons. The real ones differ a little.
+let glyph: [IconName: String] = [
+  .arrowRight: "M4 12h16M13 5l7 7-7 7", .checkmark: "M4 12.5l5.5 5.5L20 7", .checkmarkCircle: "M5 12.5l5 5L19 8", .code: "M8 6l-6 6 6 6M16 6l6 6-6 6",
+  .exclamationTriangle: "M12 4v10M12 19.5v.01", .eye: "M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+  .globeWesternHemisphere: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM2 12h20M12 2c3 3 4 6.500 4 10s-1 7-4 10c-3-3-4-6.500-4-10s1-7 4-10z",
+  .magicWand: "M4 20L15 9M17 2v5M14.500 4.500h5M20 10v4M18 12h4", .pencil: "M4 20l1-5L16 4l4 4L9 19z", .speechBubble: "M4 4h16v12h-9l-5 4v-4H4z",
+  .starCircleTriangleAi: "M12 3v18M4.200 7.500l15.600 9M19.800 7.500l-15.600 9", .twoArrowsClockwise: "M20 11a8 8 0 0 0-14.500-3.500M5 3v5h5M4 13a8 8 0 0 0 14.500 3.500M19 21v-5h-5", .x: "M6 6l12 12M18 6L6 18",
+].mapValues { "<svg width='19' height='19' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round' style='display:block'><path d='\($0)'/></svg>" }
 
 public struct Button: Sendable, ViewComponent {
   let label: String; let style: ButtonStyle; let icon: IconName?; var primary = false
@@ -78,7 +84,7 @@ public struct FlexBox: Sendable, ViewComponent, DisplayableView {
 public struct Icon: Sendable, ViewComponent {
   let name: IconName; let style: IconStyle
   public init(name: IconName, style: IconStyle = .filled) { self.name = name; self.style = style }
-  public var html: String { "<div class='icon \(style)'>\(glyph[name] ?? "?")</div>" }
+  public var html: String { "<div class='icon \(style)'>\(glyph[name] ?? "")</div>" }
 }
 public struct Image: Sendable, ViewComponent {
   let src: String; let size: ImageSize; let radius: CornerRadius; var grow: Float = 0

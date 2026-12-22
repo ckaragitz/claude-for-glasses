@@ -118,13 +118,36 @@ final class ApprovalTests: XCTestCase {
     XCTAssertEqual(exactTarget("bash", ["command": .string(long)]), long)
     let pages = approvalPages(long)
     XCTAssertGreaterThan(pages.count, 3)
-    XCTAssertEqual(pages.joined(), long)
-    XCTAssertTrue(pages.allSatisfy { $0.count <= 200 })
-    XCTAssertEqual(approvalPages(String(repeating: "x", count: 450)).map(\.count), [200, 200, 50])
+    XCTAssertEqual(pages.joined().map(\.text).joined(), long)
+    XCTAssertTrue(pages.allSatisfy { $0.count <= 7 && $0.allSatisfy { $0.text.trimmingCharacters(in: .whitespaces).count <= 39 } })
+    XCTAssertEqual(approvalPages(String(repeating: "x", count: 450)).joined().map(\.text).joined().count, 450)
+    // Text that's invisible, or runs backwards, is spelled out.
+    XCTAssertEqual(codeLines("ls \u{202E}fr mr\u{200B}", lang: "shell").map(\.text), ["ls <202E>fr mr<200B>"])
     // Tools we've never heard of show everything they were given.
     XCTAssertEqual(exactTarget("send_invoice", ["to": "sam@example.com", "total": 40]), "to: sam@example.com\ntotal: 40")
-    XCTAssertEqual(exactTarget("edit", ["file_path": "a.txt", "old_string": "1", "new_string": "2"]), "a.txt\nReplace: 1\nWith: 2")
+    XCTAssertEqual(exactTarget("edit", ["file_path": "a.txt", "old_string": "1", "new_string": "2"]), "a.txt\n- 1\n+ 2")
     XCTAssertEqual(exactTarget("bash", ["command": .string(String(repeating: "y", count: 4100))])?.hasSuffix("… and 100 more characters, not shown"), true)
+  }
+
+  func testCodeReadsLikeCode() {
+    let ship = "git fetch origin && git rebase origin/main && npm ci && npm test -- auth --coverage | tee log"
+    let rows = codeLines(ship, lang: "bash")
+    XCTAssertEqual(rows.map(\.text), ["git fetch origin ", "&& git rebase origin/main && npm ci ", "&& npm test -- auth --coverage ", "| tee log"])
+    XCTAssertEqual(rows.map(\.continued), [false, true, true, true])
+    XCTAssertEqual(rows[1].runs.first?.kind, .op)
+    XCTAssertEqual(rows[1].runs.map(\.kind).contains(.keyword), true)
+    XCTAssertEqual(codeLines("a.ts\n- old\n+ new", lang: "diff").map { $0.runs[0].kind }, [.plain, .removed, .added])
+    XCTAssertEqual(highlight("let x = \"a // b\" // note", lang: "swift").map(\.kind), [.keyword, .plain, .string, .comment])
+    // Quotes, wide letters and odd input never lose a character.
+    for odd in ["echo \"unclosed && rm", "名前を変更する" + String(repeating: "あ", count: 60), "a\\", "\"\\", String(repeating: "&&", count: 90), "x  " + String(repeating: " ", count: 90) + "rm"] {
+      for lang in ["shell", "swift", "text", "diff"] { XCTAssertEqual(codeLines(odd, lang: lang).map(\.text).joined(), odd) }
+    }
+    let long = (1...20).map { "let line\($0) = \($0)" }.joined(separator: "\n")
+    let pages = paginate([.paragraph("Here:"), .code(long, lang: "swift")], budget: 320)
+    XCTAssertGreaterThan(pages.count, 1)
+    XCTAssertEqual(codeLines("    try await Task.sleep(for: .seconds(0.3))", lang: "swift").last?.indent, 6)
+    let back = pages.joined().compactMap { b -> String? in if case .code(let c, _) = b { return c } else { return nil } }
+    XCTAssertEqual(back.joined(separator: "\n"), long)
   }
 
   func testYesOnlyCountsForWhatTheySaw() {

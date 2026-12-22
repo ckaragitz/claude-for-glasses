@@ -84,7 +84,8 @@ sources) and **write the answer** as it streams in.
 - **Thinking.** A live one-line summary of what Claude's working out.
 - **Searching.** When it needs today's facts (scores, weather, prices, news).
 - **Answering.** The key fact in big type, so you get it at a glance. Long
-  answers are split into pages, and code shows up in a card.
+  answers are split into pages. Code looks like code: monospaced, in color, broken where it
+  makes sense, and edits show as a red and green diff.
 
 Follow-ups just work. It remembers the conversation until you've been quiet for
 15 minutes. If something fails, **Try again** is one tap.
@@ -443,7 +444,7 @@ program, pair the glasses, and add an Anthropic API key (it starts in demo mode)
 
 | Checked for real | Not yet |
 | --- | --- |
-| The engine: chat, agents, Assistant, voice routing, memory, reminders, spending limits, saving files to Drive (63 tests against stand-ins for Claude and Google) | The iPhone app in Xcode, and anything on the glasses |
+| The engine: chat, agents, Assistant, voice routing, memory, reminders, spending limits, saving files to Drive (64 tests against stand-ins for Claude and Google) | The iPhone app in Xcode, and anything on the glasses |
 | Every glasses screen, rendered from the app's own code | Calls to the live Claude API and Google Drive |
 | The design kit: sample decks, a document and a flyer, built and looked at. The Office files pass a format check. | A deck made start to finish by a live agent, and the files in Microsoft Office itself |
 | The Mac link with real Claude Code: an open terminal, approvals, questions, alerts | Claude Code cloud sessions, and Cowork in the Claude app |

@@ -62,7 +62,8 @@ public func keyFact(_ text: String) -> String? {
 
 /// Split blocks into display pages of roughly `budget` characters each, so long
 /// answers can be paged with a swipe instead of scrolling.
-public func paginate(_ blocks: [MDBlock], budget: Int = 340) -> [[MDBlock]] {
+/// Code that's longer than a page is split between rows.
+public func paginate(_ blocks: [MDBlock], budget: Int = 340, fit: CodeFit = .regular) -> [[MDBlock]] {
   var pages: [[MDBlock]] = []
   var cur: [MDBlock] = []
   var used = 0
@@ -70,10 +71,10 @@ public func paginate(_ blocks: [MDBlock], budget: Int = 340) -> [[MDBlock]] {
     switch b {
     case .paragraph(let s), .heading(let s): return s.count + 30
     case .bullet(let s): return s.count + 14
-    case .code(let s, _): return s.count + 40
+    case .code(let s, let lang): return codeLines(s, lang: lang, columns: fit.columns).count * (budget / 14) + 30
     }
   }
-  for b in blocks {
+  for b in blocks.flatMap({ split($0, fit) }) {
     var block = b
     // A paragraph longer than a page is split on sentence ends.
     if case .paragraph(let s) = b, s.count > budget {
@@ -93,4 +94,24 @@ public func paginate(_ blocks: [MDBlock], budget: Int = 340) -> [[MDBlock]] {
   }
   if !cur.isEmpty { pages.append(cur) }
   return pages
+}
+
+/// A code block as pieces that each fit on a page.
+private func split(_ b: MDBlock, _ fit: CodeFit) -> [MDBlock] {
+  guard case .code(let code, let lang) = b else { return [b] }
+  // An answer has less around it than an approval, so there's room for a little more.
+  let most = fit.rows + 2
+  var out: [MDBlock] = [], piece: [String] = [], rows = 0
+  func flush() { if !piece.isEmpty { out.append(.code(piece.joined(separator: "\n"), lang: lang)); piece = []; rows = 0 } }
+  for line in code.components(separatedBy: "\n") {
+    let wrapped = codeLines(line, lang: lang, columns: fit.columns)
+    if rows + wrapped.count > most { flush() }
+    if wrapped.count > most {
+      for start in stride(from: 0, to: wrapped.count, by: most) {
+        out.append(.code(wrapped[start..<min(start + most, wrapped.count)].map(\.text).joined(), lang: lang))
+      }
+    } else { piece.append(line); rows += wrapped.count }
+  }
+  flush()
+  return out.isEmpty ? [b] : out
 }

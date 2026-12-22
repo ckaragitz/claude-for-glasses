@@ -501,7 +501,10 @@ public struct Attention: Sendable, Equatable, Identifiable {
   public let text: String
   /// The approval or question to answer.
   public let requestId: String?
-  public init(id: String, kind: Kind, sessionId: String, title: String, project: String, text: String, requestId: String?) {
+  /// The tool that's asking, for its colors.
+  public let tool: String?
+  public init(id: String, kind: Kind, sessionId: String, title: String, project: String, text: String, requestId: String?, tool: String? = nil) {
+    self.tool = tool
     self.id = id
     self.kind = kind
     self.sessionId = sessionId
@@ -529,7 +532,7 @@ func codeAlert(_ e: JSON) -> CodeAlert? {
   case "attention":
     guard let kind = Attention.Kind(rawValue: e["kind"]?.string ?? ""), let sid = e["sessionId"]?.string else { return nil }
     return .needsYou(Attention(id: id, kind: kind, sessionId: sid, title: e["title"]?.string ?? "", project: e["project"]?.string ?? "",
-                               text: e["text"]?.string ?? "", requestId: e["requestId"]?.string))
+                               text: e["text"]?.string ?? "", requestId: e["requestId"]?.string, tool: e["tool"]?.string))
   default: return nil
   }
 }

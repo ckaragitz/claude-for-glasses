@@ -20,7 +20,7 @@ const SCRIPTS: { match: RegExp; script: Script }[] = [
   {
     match: /weather|rain|umbrella|temperature|forecast/i,
     script: {
-      thinking: ["The wearer wants today's forecast. ", "I'll check a current source and give the key numbers."],
+      thinking: ["Looking up today's forecast. ", "I'll pull the key numbers from a current source."],
       search: {
         query: "weather forecast today",
         results: 8,

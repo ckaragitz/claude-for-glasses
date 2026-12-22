@@ -29,21 +29,13 @@ public struct Approval: Sendable, Equatable {
   public let action: String
   /// The exact command or target, shown verbatim.
   public let code: String?
-}
-
-/// Splits exactly what's being approved into screenfuls. Nothing is dropped or tidied up.
-public func approvalPages(_ code: String?, size: Int = 200) -> [String] {
-  guard let code, !code.isEmpty else { return [] }
-  var out: [String] = [], rest = Substring(code)
-  while rest.count > size {
-    let head = rest.prefix(size)
-    // Break after a space or a new line when there's one nearby, so words stay whole.
-    let cut = head.lastIndex { $0 == " " || $0 == "\n" }.map { rest.index(after: $0) } ?? head.endIndex
-    let end = rest.distance(from: rest.startIndex, to: cut) > size / 2 ? cut : head.endIndex
-    out.append(String(rest[..<end]))
-    rest = rest[end...]
+  public init(id: String, tool: String, summary: String, action: String, code: String?) {
+    self.id = id
+    self.tool = tool
+    self.summary = summary
+    self.action = action
+    self.code = code
   }
-  return out + [String(rest)]
 }
 
 /// Something only the wearer can decide, with short answers to pick from.
@@ -223,7 +215,7 @@ public func exactTarget(_ name: String, _ input: JSON) -> String? {
     case "web_fetch": input["url"]?.string
     case "web_search": input["query"]?.string
     case "write": [path, input["content"]?.string ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
-    case "edit": [path, input["old_string"]?.string.map { "Replace: \($0)" }, input["new_string"]?.string.map { "With: \($0)" }].compactMap { $0 }.joined(separator: "\n")
+    case "edit": ([path] + diffLines("-", input["old_string"]?.string) + diffLines("+", input["new_string"]?.string)).joined(separator: "\n")
     case "read": path
     case "glob", "grep": input["pattern"]?.string
     // Any other tool: everything it was given, so nothing is approved unseen.
@@ -232,6 +224,12 @@ public func exactTarget(_ name: String, _ input: JSON) -> String? {
   guard let value, !value.isEmpty else { return nil }
   // Far more than anyone reads on glasses, and it says how much is left out.
   return value.count > 4000 ? "\(value.prefix(4000))\n… and \(value.count - 4000) more characters, not shown" : value
+}
+
+/// Every line of one side of an edit, marked, so a changed file reads as a diff.
+private func diffLines(_ mark: String, _ s: String?) -> [String] {
+  guard let s, !s.isEmpty else { return [] }
+  return s.components(separatedBy: "\n").map { "\(mark) \($0)" }
 }
 
 public func domainOf(_ url: String?) -> String? {

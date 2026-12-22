@@ -23,7 +23,7 @@ body > .fb { width: 600px; height: 600px; }
 .icon.filled { background: #fff; color: #000; font-weight: 800; }
 .icon.outline { border: 2px solid rgba(255,255,255,0.8); }
 .img.icon { width: 48px; height: 48px; flex: none; object-fit: contain; border-radius: 0; }
-.img.fill { width: 100%; min-height: 0; max-height: 210px; object-fit: cover; }
+.img.fill { width: 100%; min-height: 0; max-height: 300px; object-fit: cover; }
 .r-medium { border-radius: 18px; } .r-small { border-radius: 10px; }
 .bg { display: flex; gap: 12px; margin-top: auto; }
 .btn { display: flex; align-items: center; gap: 8px; height: 54px; padding: 0 24px; border-radius: 27px; font-size: 21px; font-weight: 600; }
@@ -43,6 +43,18 @@ const bg = await sharp(Buffer.from(room)).blur(24).linear(0.8, 0).png().toBuffer
 const scenes = fs.readFileSync(join(dir, "scenes.tsv"), "utf8").trim().split("\n").map((l) => l.split("\t"));
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: ["--allow-file-access-from-files"] });
 const page = await browser.newPage({ viewport: { width: 600, height: 600 } });
+// The README's animation frames, several at a time.
+const frames = join(dir, "frames");
+const todo = fs.readdirSync(frames).filter((f) => f.endsWith(".frag.html"));
+await Promise.all([...Array(4)].map(async () => {
+  const p = await browser.newPage({ viewport: { width: 600, height: 600 } });
+  for (let f; (f = todo.pop()); ) {
+    const file = join(frames, f.replace(".frag", ""));
+    fs.writeFileSync(file, `<!doctype html><html><head><meta charset="utf-8"><style>${CSS}</style></head><body>${fs.readFileSync(join(frames, f), "utf8")}</body></html>`);
+    await p.goto("file://" + file);
+    await sharp(bg).composite([{ input: await p.screenshot({ timeout: 15000 }), blend: "screen" }]).png().toFile(file.replace(".html", ".png"));
+  }
+}));
 for (const [name] of scenes) {
   const frag = fs.readFileSync(join(dir, `${name}.frag.html`), "utf8");
   const file = join(dir, `${name}.html`);

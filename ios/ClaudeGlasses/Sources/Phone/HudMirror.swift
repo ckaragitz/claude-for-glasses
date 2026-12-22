@@ -176,7 +176,7 @@ struct HudMirror: View {
   @ViewBuilder private var assistant: some View {
     if snap.assistant?.checkingIn == true {
       VStack(alignment: .leading, spacing: 14) {
-        header("Paused", active: false, trailing: "\(snap.assistant?.minutes ?? 0)m")
+        header("Paused", active: false, trailing: "\(snap.assistant?.minutes ?? 0) min")
         SwiftUI.Text("Still going?").font(Theme.title(26))
         SwiftUI.Text("I've stopped listening for now. Your notes are safe.").foregroundStyle(Theme.secondary)
         Spacer(minLength: 0)
@@ -192,7 +192,7 @@ struct HudMirror: View {
     let p = snap.assistant ?? AssistantPanel()
     let b = p.board
     return VStack(alignment: .leading, spacing: 11) {
-      header(p.thinking ? "Thinking along" : "Listening", active: p.thinking, trailing: "● \(p.minutes)m")
+      header(p.thinking ? "Thinking along" : "Listening", active: p.thinking, trailing: "\(p.minutes) min")
       SwiftUI.Text(b.now.isEmpty ? (b.title.isEmpty ? "I'm with you. Just talk." : b.title) : b.now).font(Theme.title(21)).contentTransition(.opacity)
       ForEach(b.decisions.suffix(1), id: \.self) { line("checkmark.circle.fill", $0) }
       ForEach(Array(b.todos.suffix(2).enumerated()), id: \.offset) { _, t in line("arrow.right.circle", t.owner.isEmpty ? t.text : "\(t.owner): \(t.text)") }
@@ -392,7 +392,7 @@ struct HudMirror: View {
       VStack(alignment: .leading, spacing: 12) {
         header(a.headline, active: true, trailing: a.project)
         SwiftUI.Text(a.title).font(Theme.title(20)).lineLimit(2)
-        if a.kind == .approval { exact(a.text) } else {
+        if a.kind == .approval { exact(a.text, a.tool) } else {
           PromptLine(text: a.text)
             .padding(12).frame(maxWidth: .infinity, alignment: .leading)
             .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
@@ -461,7 +461,7 @@ struct HudMirror: View {
             SwiftUI.Text(a.action).font(Theme.title(20))
           }
         }
-        if let code = a.code { exact(code) } else { Spacer(minLength: 0) }
+        if let code = a.code { exact(code, a.tool) } else { Spacer(minLength: 0) }
         if let hint = snap.hint { SwiftUI.Text(hint).font(.footnote).foregroundStyle(Theme.secondary) }
         HStack(spacing: 10) {
           hudButton("Allow", "checkmark", primary: true) { act.decide(r.id, a.id, true) }
@@ -472,10 +472,9 @@ struct HudMirror: View {
   }
 
   /// All of what's being approved. There's room to scroll here, so nothing is on another page.
-  private func exact(_ code: String) -> some View {
+  private func exact(_ code: String, _ tool: String?) -> some View {
     ScrollView {
-      SwiftUI.Text(code).font(.system(.callout, design: .monospaced)).foregroundStyle(tint).textSelection(.enabled)
-        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+      CodeText(code: code, lang: codeLang(tool: tool), size: 15).padding(12)
     }
     .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
   }

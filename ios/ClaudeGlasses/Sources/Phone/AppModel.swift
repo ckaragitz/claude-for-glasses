@@ -428,19 +428,20 @@ final class AppModel {
     switch screen {
     case .listening: true
     case .chat: chat.isBusy
-    case .assistant: true
+    // Still while it listens: nothing should twitch in the corner of your eye during a meeting.
+    case .assistant: assistant?.thinking ?? false
     case .wrapUp: assistant?.writing ?? false
     case .run(let id): runs.first { $0.id == id }?.feed.isBusy ?? false
     default: false
     }
   }
 
-  /// Runs a slow animation clock (about 2 frames a second over Bluetooth) only while busy.
+  /// Runs a slow animation clock (4 frames a second over Bluetooth) only while busy.
   func updateTicker() {
     if somethingMoving, ticker == nil {
       ticker = Task { @MainActor [weak self] in
         while !Task.isCancelled {
-          try? await Task.sleep(for: .milliseconds(450))
+          try? await Task.sleep(for: .milliseconds(250))
           guard let self, self.somethingMoving else { break }
           self.tick &+= 1
           self.scheduleRender()
@@ -486,9 +487,9 @@ final class AppModel {
   func pageCount(of s: GlassesScreen) -> Int {
     switch s {
     case .wrapUp: paginate(parseMarkdown(assistant?.result ?? ""), budget: 300).count
-    case .chat: paginate(parseMarkdown(chat.text), budget: settings.largeText ? 130 : 320).count
-    case .run(let id), .approval(let id): approvalPages(runs.first { $0.id == id }?.feed.approval?.code).count
-    case .alert: approvalPages(alerts.first.flatMap { $0.attention.kind == .approval ? $0.attention.text : nil }).count
+    case .chat: paginate(parseMarkdown(chat.text), budget: GlassesScreens.budget(large: settings.largeText), fit: settings.largeText ? .large : .regular).count
+    case .run(let id), .approval(let id): runs.first { $0.id == id }?.feed.approval.map { approvalPages($0.code, lang: codeLang(tool: $0.tool)).count } ?? 1
+    case .alert: alerts.first.flatMap { $0.attention.kind == .approval ? approvalPages($0.attention.text, lang: codeLang(tool: $0.attention.tool)).count : nil } ?? 1
     default: 1
     }
   }

@@ -23,7 +23,7 @@ public struct DemoChat: ChatAnswering {
     }
     if has("weather", "rain", "umbrella", "temperature", "forecast") {
       return Script(
-        thinking: ["The wearer wants today's forecast. ", "I'll check a current source and give the key numbers."],
+        thinking: ["Looking up today's forecast. ", "I'll pull the key numbers from a current source."],
         search: ("weather forecast today", 8, [
           Source(title: "Hourly forecast", domain: "weather.gov", url: "https://weather.gov/"),
           Source(title: "10-day forecast", domain: "weather.com", url: "https://weather.com/"),

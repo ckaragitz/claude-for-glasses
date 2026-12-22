@@ -28,6 +28,8 @@ export interface Attention {
   text: string;
   /** The approval or question to answer. */
   requestId?: string;
+  /** The tool that's asking, so the glasses can color it. */
+  tool?: string;
   at: number;
 }
 
@@ -114,7 +116,9 @@ export function exactTarget(name: string, input: Input): string | undefined {
 
 function target(name: string, input: Input): string | undefined {
   const path = str(input.file_path);
-  const change = (e: Input) => [str(e.old_string) && `Replace: ${str(e.old_string)}`, str(e.new_string) !== undefined && `With: ${str(e.new_string)}`];
+  // Every line marked, so it reads as a diff.
+  const side = (mark: string, v: unknown) => (str(v) ? str(v)!.split("\n").map((l) => `${mark} ${l}`) : []);
+  const change = (e: Input) => [...side("-", e.old_string), ...side("+", e.new_string)];
   const lines = (parts: unknown[]) => parts.filter((p) => typeof p === "string" && p).join("\n");
   switch (name) {
     case "Bash": return str(input.command);
