@@ -518,7 +518,7 @@ see-through).*
 # 🛠️ For builders
 
 **Status:** the app is written, but it hasn't been built in Xcode or tried on real
-glasses yet. To get there: turn on Developer Mode for the glasses, build the app on a Mac,
+glasses yet. To get there: get a verified Meta developer account, turn on Developer Mode, build the app on a Mac,
 and add an Anthropic API key (without one, it runs as a demo).
 
 | Checked for real | Not yet |
@@ -550,7 +550,7 @@ Web app:      glasses ──HTTPS──▶ relay ──▶ api.anthropic.com
 
 ### iPhone app
 
-[`ios/README.md`](ios/README.md#set-up) has the seven steps. In short: turn on Developer Mode for the glasses in the Meta AI app, set your
+[`ios/README.md`](ios/README.md#set-up) has the seven steps. In short: verify a Meta developer account, turn on Developer Mode in the Meta AI app, set your
 Apple team and your own bundle ID in `project.yml`, make the project with `xcodegen`, and press Run. The app then asks for your
 API key and connects the glasses. Your Mac, Google Drive and your own agents are set up in **Settings → My Claude**.
 

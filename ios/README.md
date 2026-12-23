@@ -42,8 +42,15 @@ API directly with your own key. No server is needed.
    git clone https://github.com/ckaragitz/claude-for-glasses && cd claude-for-glasses
    ```
 
-2. Pair the glasses in the Meta AI app, then turn on **Developer Mode** there, in the settings for your glasses. Without it the app
-   can't connect. A glasses update can switch it off again.
+2. Get your developer account verified, then turn on Developer Mode. Meta has required this since December 9, 2026.
+   - Sign in to the [Meta Wearables Developer Center](https://wearables.developer.meta.com/) and open **Team → Verification**. One person
+     verifies with a government photo ID and a selfie. Meta says most decisions take a few minutes.
+   - Under **Team → Members**, press **Connect** on your row, enter the email of the Meta account the glasses are paired with, and
+     accept the link while signed in to that account.
+   - Pair the glasses in the Meta AI app. Then in **Settings → App Info**, tap the version number five times and switch on
+     **Developer Mode**. Without it the app can't connect. A glasses update can switch it off again.
+
+   Meta explains it in [Developer account verification](https://wearables.developer.meta.com/docs/develop/verification/).
 3. In `ios/ClaudeGlasses/project.yml`, set `DEVELOPMENT_TEAM` to your Apple team ID and change `PRODUCT_BUNDLE_IDENTIFIER` to one
    of your own, like `com.yourname.claude`. Leave `META_APP_ID` and `CLIENT_TOKEN` empty: that's what keeps Meta's toolkit in
    developer mode. On a free Apple account, also delete the `entitlements` block (the comment there says what you lose).
@@ -62,6 +69,14 @@ API directly with your own key. No server is needed.
 
 According to Meta's docs, the action and capture buttons, the swipes and "Hey Meta, open Claude" also need approval in the Meta Wearables Developer Center.
 "Claude, …" and the buttons on the display shouldn't.
+
+### Sharing it, and Meta's review
+
+- **With a few people:** a private [release channel](https://wearables.developer.meta.com/docs/develop/dat/set-up-release-channels/) takes up to 100 invited testers, and they
+  don't need Developer Mode or their own verification. Create the project in the Developer Center, then set `META_APP_ID` and `CLIENT_TOKEN`.
+- **With everyone:** Meta [reviews each version](https://wearables.developer.meta.com/docs/develop/dat/submit-and-publish/) first, and doesn't publish apps that use experimental features. This
+  one uses four: the buttons and swipes, the toolkit's speech, "Hey Meta, open Claude", and full-quality photos. Claude's name and logo also belong to
+  Anthropic, so a public release would need its permission.
 
 No glasses yet? Open **Settings → Try it without glasses** to use Meta's
 simulated Ray-Ban Display and its display preview.
