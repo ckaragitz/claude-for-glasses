@@ -620,14 +620,12 @@ struct RunCard: View {
       if let error = run.feed.error { Label(error, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.orange) }
       if let a = run.feed.approval {
         VStack(alignment: .leading, spacing: 8) {
-          SwiftUI.Text("Wants to: \(a.action)").font(.subheadline.weight(.semibold))
+          SwiftUI.Text("Wants to: \(fullAction(a.action, tool: a.tool))").font(.subheadline.weight(.semibold))
           if let code = a.code { ExactText(text: code, tool: a.tool) }
-          if !canAllow(a.code) { SwiftUI.Text(nothingToShow).font(.footnote).foregroundStyle(.orange) }
+          if let gap = missing(a.code) { SwiftUI.Text(gap).font(.footnote).foregroundStyle(.orange) }
           HStack {
-            if canAllow(a.code) {
-              Button("Allow") { model.decide(runId: run.id, approvalId: a.id, allow: true) }
-                .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(.black)
-            }
+            Button("Allow") { model.decide(runId: run.id, approvalId: a.id, allow: true) }
+              .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(.black)
             Button("Deny") { model.decide(runId: run.id, approvalId: a.id, allow: false) }
               .buttonStyle(.bordered)
           }
@@ -720,13 +718,13 @@ struct AlertCard: View {
         Spacer()
       }
       if a.kind == .approval {
-        SwiftUI.Text("Wants to: \(approvalAction((a.tool ?? "bash").lowercased()))").font(.subheadline.weight(.semibold))
+        SwiftUI.Text("Wants to: \(fullAction(approvalAction((a.tool ?? "bash").lowercased()), tool: a.tool))").font(.subheadline.weight(.semibold))
         ExactText(text: a.text, tool: a.tool)
-        if !canAllow(a.text) { SwiftUI.Text(nothingToShow).font(.footnote).foregroundStyle(.orange) }
+        if let gap = missing(a.text) { SwiftUI.Text(gap).font(.footnote).foregroundStyle(.orange) }
       } else if !a.text.isEmpty { PromptLine(text: a.text) }
       HStack {
         if a.kind == .approval {
-          if canAllow(a.text) { Button("Allow") { model.settle(item, allow: true) }.buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(.black) }
+          Button("Allow") { model.settle(item, allow: true) }.buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(.black)
           Button("Deny") { model.settle(item, allow: false) }.buttonStyle(.bordered)
         } else {
           Button("Open") { model.settle(item, allow: nil) }.buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(.black)

@@ -437,11 +437,11 @@ struct HudMirror: View {
     if let a = snap.alert {
       VStack(alignment: .leading, spacing: 12) {
         header(a.headline, active: true, trailing: a.project)
-        SwiftUI.Text(a.kind == .approval ? approvalAction((a.tool ?? "bash").lowercased()) : a.title).font(Theme.title(20)).lineLimit(2)
+        SwiftUI.Text(a.kind == .approval ? fullAction(approvalAction((a.tool ?? "bash").lowercased()), tool: a.tool) : a.title).font(Theme.title(20)).lineLimit(2)
         if a.kind == .approval {
           SwiftUI.Text(a.title).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
           exact(a.text, a.tool)
-          if !canAllow(a.text) { SwiftUI.Text(nothingToShow).font(.footnote).foregroundStyle(.orange) }
+          if let gap = missing(a.text) { SwiftUI.Text(gap).font(.footnote).foregroundStyle(.orange) }
         } else {
           PromptLine(text: a.text)
             .padding(12).frame(maxWidth: .infinity, alignment: .leading)
@@ -451,7 +451,7 @@ struct HudMirror: View {
         if let hint = snap.hint { SwiftUI.Text(hint).font(.footnote).foregroundStyle(Theme.secondary) }
         HStack(spacing: 10) {
           if a.kind == .approval {
-            if canAllow(a.text) { hudButton("Allow", "checkmark", primary: true) { act.alert(a.id, true) } }
+            hudButton("Allow", "checkmark", primary: true) { act.alert(a.id, true) }
             hudButton("Deny", "xmark") { act.alert(a.id, false) }
           } else {
             hudButton(a.kind == .finished ? "Follow up" : "Answer", "waveform", primary: true) { act.alert(a.id, nil) }
@@ -510,12 +510,13 @@ struct HudMirror: View {
           VStack(alignment: .leading, spacing: 2) {
             SwiftUI.Text(r.isCode ? "CLAUDE CODE WANTS TO" : "THE AGENT WANTS TO").font(.caption2.weight(.bold)).tracking(1).foregroundStyle(Theme.secondary)
             SwiftUI.Text(a.action).font(Theme.title(20))
+            if let step = toolStep(a.tool) { SwiftUI.Text(step).font(.subheadline).foregroundStyle(Theme.secondary) }
           }
         }
         if let code = a.code { exact(code, a.tool) } else { Spacer(minLength: 0) }
-        if let hint = snap.hint ?? (canAllow(a.code) ? nil : nothingToShow) { SwiftUI.Text(hint).font(.footnote).foregroundStyle(Theme.secondary) }
+        if let hint = snap.hint ?? missing(a.code) { SwiftUI.Text(hint).font(.footnote).foregroundStyle(Theme.secondary) }
         HStack(spacing: 10) {
-          if canAllow(a.code) { hudButton("Allow", "checkmark", primary: true) { act.decide(r.id, a.id, true) } }
+          hudButton("Allow", "checkmark", primary: true) { act.decide(r.id, a.id, true) }
           hudButton("Deny", "xmark") { act.decide(r.id, a.id, false) }
           hudButton("Later", "clock") { act.later() }
         }

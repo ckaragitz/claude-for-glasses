@@ -9,8 +9,6 @@ export type Decide = (req: { id: string; tool: string; input: Record<string, unk
 export interface TurnRequest {
   prompt: string;
   cwd: string;
-  /** Someone else's repo, never opened here. Its settings can run commands without asking, so they stay off. */
-  untrusted?: boolean;
   /** Claude Code session to continue. Without it, a new session starts with `sessionId`. */
   resume?: string;
   sessionId: string;
@@ -70,8 +68,8 @@ export class ClaudeCodeRunner implements Runner {
         permissionMode: "default",
         includePartialMessages: true,
         // Load the project's CLAUDE.md and settings, the same as `claude` in that folder.
-        settingSources: req.untrusted ? ["user"] : ["user", "project", "local"],
-        systemPrompt: { type: "preset", preset: "claude_code", append: GLASSES_APPEND + (req.untrusted ? "- This project's CLAUDE.md wasn't loaded. Read it first if there is one.\n" : "") },
+        settingSources: ["user", "project", "local"],
+        systemPrompt: { type: "preset", preset: "claude_code", append: GLASSES_APPEND },
         ...(this.opts.model ? { model: this.opts.model } : {}),
       },
     });

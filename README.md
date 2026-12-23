@@ -279,8 +279,8 @@ glasses, and an iPhone notification with **Allow**, **Deny** or **Reply** built 
   pick somewhere else.
 - With Assistant on, saying "allow" isn't enough. It takes a tap, because someone
   else could have said it.
-- **You allow what you read.** The whole command is shown, page by page, and Allow comes
-  after the last page. If the request changes while you're talking, your yes doesn't count.
+- **You see what you allow.** The command is on the card, and **More** turns the page when it's a long one.
+  If the request changes while you're talking, your yes doesn't count.
 
 </td>
 </tr>
@@ -523,7 +523,7 @@ and add an Anthropic API key (without one, it runs as a demo).
 
 | Checked for real | Not yet |
 | --- | --- |
-| The engine: chat, agents, Assistant, voice routing, memory, reminders, heads-ups, spending limits, saving files to Drive (100 tests against stand-ins for Claude and Google) | The iPhone app in Xcode, and anything on the glasses. Its code has been type-checked against stand-ins for Apple's frameworks. |
+| The engine: chat, agents, Assistant, voice routing, memory, reminders, heads-ups, spending limits, saving files to Drive (102 tests against stand-ins for Claude and Google) | The iPhone app in Xcode, and anything on the glasses. Its code has been type-checked against stand-ins for Apple's frameworks. |
 | Every glasses screen, rendered from the app's own code | Calls to the live Claude API and Google Drive |
 | The design kit: sample decks, a document and a flyer, built and looked at. The Office files pass a format check. | A deck made start to finish by a live agent, and the files in Microsoft Office itself |
 | The Mac link with real Claude Code: an open terminal, approvals, questions, alerts | Claude Code cloud sessions, and Cowork in the Claude app |

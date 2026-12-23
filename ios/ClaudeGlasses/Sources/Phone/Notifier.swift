@@ -21,8 +21,6 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                                             textInputButtonTitle: "Send", textInputPlaceholder: "Your answer")
     center.setNotificationCategories([
       UNNotificationCategory(identifier: "approval", actions: [allow, deny], intentIdentifiers: []),
-      // Too long to read here, so it can't be allowed from here.
-      UNNotificationCategory(identifier: "approval-long", actions: [deny], intentIdentifiers: []),
       UNNotificationCategory(identifier: "question", actions: [say], intentIdentifiers: []),
       UNNotificationCategory(identifier: "reminder", actions: [
         UNNotificationAction(identifier: "reminded", title: "Done", options: []),

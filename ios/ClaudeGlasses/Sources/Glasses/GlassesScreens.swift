@@ -95,7 +95,7 @@ enum GlassesScreens {
 
   /// "Terminal" for a command, the tool's name for the rest.
   static func toolName(_ tool: String?) -> String {
-    switch codeLang(tool: tool) { case "shell": "Terminal"; case "diff": "Edit"; default: tool?.replacingOccurrences(of: "mcp__", with: "").replacingOccurrences(of: "__", with: " ").replacingOccurrences(of: "_", with: " ") ?? "" }
+    switch codeLang(tool: tool) { case "shell": "Terminal"; case "diff": "Edit"; default: head(toolStep(tool) ?? "Details", 36) }
   }
 
   static func icon(_ i: StepIcon) -> IconName {
@@ -735,14 +735,11 @@ enum GlassesScreens {
         Text(tail(a.text, 220), style: .body)
       }
       let from = a.kind == .approval ? [a.project, a.title].filter { !$0.isEmpty }.joined(separator: " · ") : nil
-      for c in note(s.hint ?? (a.kind == .approval && !canAllow(a.text) ? nothingToShow : from)) { c }
+      for c in note(s.hint ?? (a.kind == .approval ? missing(a.text) ?? from : from)) { c }
       ButtonGroup(alignment: .start) {
         if a.kind == .approval {
-          if last, !canAllow(a.text) {} else if last {
-            Button(label: "Allow", iconName: .checkmark) { Task { @MainActor in act.alert(a.id, true) } }.actionRole(.primary)
-          } else {
-            Button(label: "See the rest", iconName: .arrowRight) { Task { @MainActor in act.page(1) } }.actionRole(.primary)
-          }
+          Button(label: "Allow", iconName: .checkmark) { Task { @MainActor in act.alert(a.id, true) } }.actionRole(.primary)
+          if !last { Button(label: "More", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.page(1) } } }
           Button(label: "Deny", style: .outline, iconName: .x) { Task { @MainActor in act.alert(a.id, false) } }
         } else {
           Button(label: a.kind == .finished ? "Follow up" : "Answer", iconName: .speechBubble) { Task { @MainActor in act.alert(a.id, nil) } }.actionRole(.primary)
@@ -814,15 +811,13 @@ enum GlassesScreens {
       asks(r.isCode ? "CLAUDE CODE WANTS TO" : "THE AGENT WANTS TO", a.action, mark(for: r.mode, tick))
       if pages.indices.contains(at) {
         codeCard(pages[at], label: toolName(a.tool), trailing: pages.count > 1 ? "\(at + 1) of \(pages.count)" : nil, shell: isShell(lang))
+      } else if let step = toolStep(a.tool) {
+        Text(head(step, 60), style: .body)
       }
-      Text(hint ?? (canAllow(a.code) ? head(r.title, 60) : nothingToShow), style: .meta, color: .secondary)
+      Text(hint ?? missing(a.code) ?? head(r.title, 60), style: .meta, color: .secondary)
       ButtonGroup(alignment: .start) {
-        // Allow only shows up once there's nothing left to read.
-        if last, !canAllow(a.code) {} else if last {
-          Button(label: "Allow", iconName: .checkmark) { Task { @MainActor in act.decide(r.id, a.id, true) } }.actionRole(.primary)
-        } else {
-          Button(label: "See the rest", iconName: .arrowRight) { Task { @MainActor in act.page(1) } }.actionRole(.primary)
-        }
+        Button(label: "Allow", iconName: .checkmark) { Task { @MainActor in act.decide(r.id, a.id, true) } }.actionRole(.primary)
+        if !last { Button(label: "More", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.page(1) } } }
         Button(label: "Deny", style: .outline, iconName: .x) { Task { @MainActor in act.decide(r.id, a.id, false) } }
         Button(label: "Later", style: .secondary) { Task { @MainActor in act.later() } }
       }

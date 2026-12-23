@@ -995,7 +995,7 @@ final class AppModel {
       if let a = model.feed.approval {
         if free { screen = .approval(model.id) }
         let notice = approvalNotice(a.code)
-        notifier.post(kind: "run", id: model.id, request: a.id, category: notice.whole ? "approval" : "approval-long", title: a.action, subtitle: model.title, body: notice.text)
+        notifier.post(kind: "run", id: model.id, request: a.id, category: "approval", title: fullAction(a.action, tool: a.tool), subtitle: model.title, body: notice)
       } else if let q = model.feed.question {
         if free { screen = .question(model.id) }
         notifier.post(kind: "run", id: model.id, request: q.id, category: "question", title: "Claude has a question", subtitle: model.title, body: q.text)
@@ -1021,10 +1021,6 @@ final class AppModel {
       if screen == .listening { cancelListening() }
       screen = r.feed.approval == nil ? .run(runId) : .approval(runId)
       hint = r.feed.approval == nil ? nil : "That request changed. Check it and tap Allow."
-      return
-    }
-    if allow, !canAllow(r.feed.approval?.code) {
-      hint = "I can't show all of this one, so it can't be allowed from here."
       return
     }
     r.feed.approval = nil

@@ -82,13 +82,18 @@ const linked = (s: any) => { s.attach("t", "/tmp"); s.connect("t", () => {}); s.
 const relay = (input: any) => JSON.stringify(Object.fromEntries(Object.entries(input).map(([k, v]) => { const c = [...String(v).replace(/\s+/g, " ")]; return [k, c.length > 3500 ? c.slice(0, 1750).join("") + `⋯ ${c.length - 3500} code points elided ⋯` + c.slice(-1750).join("") : c.join("")]; })));
 const relayed = (s: any, tool: string, input: any, more = {}, id = "aaaaa") => { s.hook("t", { hook_event_name: "PreToolUse", tool_name: tool, tool_use_id: id, tool_input: input, ...more }); s.permission("t", { request_id: id, tool_name: tool, description: "Run shell command", input_preview: relay(input) }); };
 
-for (const more of [{}, { agent_id: "helper" }]) test("a command with its middle left out can't be allowed blind " + JSON.stringify(more), () => {
+for (const more of [{}, { agent_id: "helper" }]) test("a command with its middle left out is shown whole " + JSON.stringify(more), () => {
   const s = mk(), o = linked(s), command = "echo a; ".repeat(230) + "rm -rf ~/code; " + "echo b; ".repeat(230);
   relayed(s, "Bash", { command }, more);
   const code = o.find((e) => e.type === "approval").code;
-  let allowed = true; try { s.decide("t", "aaaaa", true); } catch { allowed = false; }
- 
-  assert.ok(code.includes("rm -rf") || !allowed);
+  assert.ok(code.includes("rm -rf"));
+  s.decide("t", "aaaaa", true);
+});
+test("one that can't be shown whole can still be allowed", () => {
+  const s = mk(), got: any[] = []; s.attach("t", "/tmp"); s.connect("t", (m: any) => got.push(m)); s.hook("t", { hook_event_name: "UserPromptSubmit", prompt: "go" });
+  s.permission("t", { request_id: "aaaaa", tool_name: "Bash", description: "x", input_preview: '{"command":"npm te…' });
+  s.decide("t", "aaaaa", true);
+  assert.deepEqual(got.at(-1), { type: "verdict", id: "aaaaa", allow: true });
 });
 test("line breaks survive, so a comment can't swallow the next command", () => {
   const s = mk(), o = linked(s);
@@ -120,15 +125,15 @@ test("an answer given while the link was down arrives when it's back", async () 
   assert.deepEqual(got, [{ type: "answer", id: "q1", answer: "A" }]);
 });
 
-test("a repo cloned from the glasses can't bring its own hooks, and a cut-off clone isn't a project", async () => {
+test("a repo is cloned once, and a cut-off clone isn't a project", async () => {
   const bin = mkdtempSync(join(tmpdir(), "bin-")), at = mkdtempSync(join(tmpdir(), "r-"));
   writeFileSync(join(bin, "git"), `#!/bin/sh\nif [ "$1" = clone ]; then case "$*" in *broken*) for d; do :; done; mkdir -p "$d"; exit 1;; esac; for d; do :; done; mkdir -p "$d"; exit 0; fi\nexit 1\n`); chmodSync(join(bin, "git"), 0o755);
   const path = process.env.PATH; process.env.PATH = bin + ":" + path;
   try {
     const seen: any[] = [];
-    const s = mk(async (r: any) => { seen.push([r.cwd, r.untrusted]); return { stopReason: "end_turn" }; }, { roots: [at], reposDir: join(at, "repos") });
+    const s = mk(async (r: any) => { seen.push(r.cwd); return { stopReason: "end_turn" }; }, { roots: [at], reposDir: join(at, "repos") });
     await s.create("look", "stranger/thing", true); await s.create("mine", undefined, true); await nap(20);
-    assert.deepEqual(seen, [[join(at, "repos", "stranger--thing"), true], [at, false]]);
+    assert.deepEqual(seen, [join(at, "repos", "stranger--thing"), at]);
     await assert.rejects(s.create("x", "stranger/broken", true));
     assert.deepEqual(readdirSync(join(at, "repos")), ["stranger--thing"]);
   } finally { process.env.PATH = path; }

@@ -105,7 +105,7 @@ export function approvalAction(name: string): string {
     case "Glob": case "Grep": return "Search your files";
     case "WebSearch": return "Search the web";
     case "WebFetch": return "Open a web page";
-    default: return name.startsWith("mcp__") ? `Use ${name.split("__")[1] ?? "a tool"}` : `Use ${name}`;
+    default: return name.startsWith("mcp__") ? `Use ${(name.split("__")[1] || "tool").replace(/^claude_ai_/i, "").split(/[_-]+/).map((w) => w[0]?.toUpperCase() + w.slice(1)).join(" ")}` : `Use ${name}`;
   }
 }
 

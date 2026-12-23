@@ -368,8 +368,8 @@ test("an alert carries the whole command, and says when Claude Code shortened it
   assert.equal((await alerts.until((e) => e.kind === "approval" && e.requestId === "fghij")).text, cmd);
   await call("POST", `/v1/bridge/${t.id}/permission`, { ...bash, request_id: "klmno", input_preview: '{"command": "npm te' }, terminal);
   assert.match((await alerts.until((e) => e.kind === "approval" && e.requestId === "klmno")).text, /npm te\n… and more not shown$/);
-  // Nobody can allow what they can't read.
-  assert.equal((await call("POST", `/v1/sessions/${t.id}/decisions`, { approvalId: "klmno", allow: true })).status, 409);
+  // It can still be allowed.
+  assert.equal((await call("POST", `/v1/sessions/${t.id}/decisions`, { approvalId: "klmno", allow: true })).status, 200);
   // When the step already told us everything, that's what's shown.
   await t.hook("PreToolUse", { tool_name: "Bash", tool_use_id: "long1", tool_input: { command: cmd, description: "Clean" } });
   await call("POST", `/v1/bridge/${t.id}/permission`, { ...bash, request_id: "pqrst", input_preview: JSON.stringify({ command: cmd, description: "Clean" }).slice(0, 60) + "…" }, terminal);

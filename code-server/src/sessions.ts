@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { listSessions } from "@anthropic-ai/claude-agent-sdk";
@@ -67,9 +67,6 @@ const SENT: Record<Sent, string> = {
   "not-in-front": "**It's open in Cowork, but not sent.** Another app was in front. Press Send on your Mac.",
   "not-allowed": "**It's open in Cowork, but not sent.** To send from here, allow the helper on your Mac in System Settings, Privacy & Security, Accessibility.",
 };
-
-/** How a card ends when it couldn't show everything. Nobody can allow what they can't read. */
-export const NOT_SHOWN = "not shown";
 
 const ELIDED = /⋯ [\d,.]+ code points elided ⋯/;
 
@@ -377,7 +374,6 @@ export class Sessions {
       .turn({
         prompt,
         cwd: l.cwd,
-        untrusted: this.untrusted(l.cwd),
         sessionId: l.id,
         ...(resume ? { resume } : {}),
         signal: controller.signal,
@@ -454,7 +450,6 @@ export class Sessions {
     if (l && !settle && l.settled.has(approvalId)) return { already: true, allowed: l.settled.get(approvalId) === true };
     if (!l || !settle) throw new HttpError(404, "No such approval");
     const card = l.cards.get(approvalId);
-    if (allow && card?.type === "approval" && card.code?.endsWith(NOT_SHOWN)) throw new HttpError(409, "It's too long to show here. Allow it on your computer.");
     try { settle(allow); } catch (err) {
       if (card) l.emit(card); // the phone already took it down
       throw err;
@@ -560,7 +555,7 @@ export class Sessions {
     const same = new Set(matches.map(([, x]) => JSON.stringify(x.input))).size === 1;
     const match = same ? matches[0] : undefined;
     const input = match?.[1].input ?? (ELIDED.test(p.input_preview) ? undefined : parsePreview(p.input_preview));
-    const code = input ? exactTarget(p.tool_name, input) ?? p.input_preview : `${p.input_preview}\n… and more ${NOT_SHOWN}`;
+    const code = input ? exactTarget(p.tool_name, input) ?? p.input_preview : `${p.input_preview}\n… and more not shown`;
     if (t.auto) {
       l.emit({ type: "note", text: `Auto mode allowed: ${p.description}` });
       return verdict(true);
@@ -817,17 +812,6 @@ export class Sessions {
     if (!fallback) throw new HttpError(400, "Say which project, or set CODE_ROOTS on the server");
     if (!existsSync(fallback)) throw new HttpError(409, "There's no code folder on that computer yet. Make one called \"code\" in the home folder.");
     return resolve(fallback);
-  }
-
-  /** A repo cloned from the glasses that nobody has opened in Claude Code here and said they trust. */
-  private untrusted(cwd: string): boolean {
-    const [repo] = relative(resolve(this.cfg.reposDir), resolve(cwd)).split("/");
-    if (!repo || repo === ".." || !repo.includes("--")) return false;
-    try {
-      const known = JSON.parse(readFileSync(join(homedir(), ".claude.json"), "utf8")).projects ?? {};
-      for (let d = resolve(cwd); d !== dirname(d); d = dirname(d)) if (known[d]?.hasTrustDialogAccepted) return false;
-    } catch { /* nothing is trusted yet */ }
-    return true;
   }
 
   private cloning = new Map<string, Promise<string>>();

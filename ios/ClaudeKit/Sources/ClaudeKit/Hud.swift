@@ -212,7 +212,7 @@ public func approvalAction(_ name: String) -> String {
   case "glob", "grep": "Search your files"
   case "web_search": "Search the web"
   case "web_fetch": "Open a web page"
-  default: "Use \(toolTitle(name))"
+  default: "Use \(toolParts(name)?.app ?? toolTitle(name))"
   }
 }
 
@@ -256,6 +256,23 @@ private func diffLines(_ mark: String, _ s: String?) -> [String] {
   guard let s, !s.isEmpty else { return [] }
   return s.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n").map { "\(mark) \($0)" }
 }
+
+/// "mcp__google_calendar__create_event" → the app, "Google Calendar", and what it's asked to do, "Create event".
+private func toolParts(_ name: String) -> (app: String, step: String)? {
+  guard name.hasPrefix("mcp__"), let cut = name.dropFirst(5).range(of: "__") else { return nil }
+  func words(_ s: Substring) -> [String] { s.split(whereSeparator: { "_- ".contains($0) }).map(String.init) }
+  func cap(_ s: String) -> String { s.prefix(1).uppercased() + s.dropFirst() }
+  var app = words(name[name.index(name.startIndex, offsetBy: 5)..<cut.lowerBound])
+  if app.count > 2, app.prefix(2).map({ $0.lowercased() }) == ["claude", "ai"] { app.removeFirst(2) }
+  let step = words(name[cut.upperBound...]).joined(separator: " ")
+  return app.isEmpty || step.isEmpty ? nil : (app.map(cap).joined(separator: " "), cap(step))
+}
+
+/// What a connected app is asked to do. The title of an approval only names the app.
+public func toolStep(_ name: String?) -> String? { name.flatMap(toolParts)?.step }
+
+/// Both in one line, where there's no card to put the second under.
+public func fullAction(_ action: String, tool: String?) -> String { toolStep(tool).map { "\(action): \($0)" } ?? action }
 
 /// "mcp__google_calendar__create_event" → "google calendar: create event".
 public func toolTitle(_ name: String) -> String {

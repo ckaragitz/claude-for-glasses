@@ -286,9 +286,9 @@ extension AppModel {
       approvalsRaised += 1
       Self.haptic(urgent ? .warning : .success)
       if let early = pendingReplies.removeValue(forKey: x.id), Date().timeIntervalSince(early.at) < 120 { return reply(early.reply, to: item) }
-      let notice = x.kind == .approval ? approvalNotice(x.text) : (text: x.text, whole: true)
-      notifier.post(kind: "alert", id: x.id, request: x.requestId ?? "", category: x.kind == .approval ? (notice.whole ? "approval" : "approval-long") : urgent ? "question" : "done",
-                    title: x.headline, subtitle: [x.project, x.title].filter { !$0.isEmpty }.joined(separator: ": "), body: notice.text)
+      let notice = x.kind == .approval ? approvalNotice(x.text) : x.text
+      notifier.post(kind: "alert", id: x.id, request: x.requestId ?? "", category: x.kind == .approval ? "approval" : urgent ? "question" : "done",
+                    title: x.headline, subtitle: [x.project, x.title].filter { !$0.isEmpty }.joined(separator: ": "), body: notice)
       if canInterrupt, alerts.first?.id == x.id, urgent || screen != .chat, screen != .quiet { beforeCard = screen; screen = .alert }
     }
   }
@@ -302,10 +302,6 @@ extension AppModel {
 
   func settle(_ item: AlertItem, allow: Bool?, saying text: String? = nil) {
     let a = item.attention
-    if allow == true, !canAllow(a.text) {
-      hint = "I can't show all of this one, so it can't be allowed from here."
-      return
-    }
     guard let t = settings.code.targets.first(where: { $0.id == item.targetId }), let engine = engine(for: t) else { return }
     alerts.removeAll { $0.id == item.id }
     notifier.clear(kind: "alert", id: a.id)

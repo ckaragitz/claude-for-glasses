@@ -56,4 +56,19 @@ final class HostileTests: XCTestCase {
     XCTAssertEqual(a, "make it blue")
     XCTAssertNil(b)
   }
+
+  func testAnApprovalNamesTheAppAndTheStepOnce() {
+    let t = "mcp__google_calendar__create_recurring_event"
+    XCTAssertEqual(approvalAction(t), "Use Google Calendar")
+    XCTAssertEqual(toolStep(t), "Create recurring event")
+    XCTAssertEqual(approvalAction("mcp__claude_ai_Slack__send_message"), "Use Slack")
+    XCTAssertEqual(fullAction("Run a command", tool: "bash"), "Run a command")
+    XCTAssertEqual(fullAction(approvalAction(t), tool: t), "Use Google Calendar: Create recurring event")
+  }
+
+  func testAnApprovalTooLongToShowSaysSo() {
+    XCTAssertNil(missing("ls"))
+    XCTAssertNotNil(missing("ls\n… and 40 more characters, not shown"))
+    XCTAssertNotNil(missing(nil))
+  }
 }
