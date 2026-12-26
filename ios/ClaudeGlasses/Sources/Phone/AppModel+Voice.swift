@@ -196,6 +196,8 @@ extension AppModel {
     }
   }
 
+  private static func project(of id: String, in sessions: [CodeSession]) -> String { sessions.first { $0.id == id }?.project ?? "" }
+
   private var voiceContext: VoiceContext {
     var c = VoiceContext()
     let run = runInView.flatMap { id in runs.first { $0.id == id } }
@@ -218,6 +220,7 @@ extension AppModel {
     c.lookOn = settings.lookEnabled
     c.agents = settings.agents.map(\.name)
     c.targets = settings.code.targets.map(\.name)
+    if codeReady { c.sessions = GlassesScreens.board(snapshot).map { SpokenSession(id: $0.id, title: $0.title, project: Self.project(of: $0.id, in: codeSessions)) } }
     return c
   }
 
@@ -279,6 +282,14 @@ extension AppModel {
       if page > 0 { turnPage(-1) } else { goBack() }
     case .showAgents: show(.agents)
     case .showCode: show(.code)
+    case .nextSession: nextSession()
+    case .openSession(let id): openSession(id)
+    case .tellSession(let id, let what): tellSession(id, what)
+    case .stopSession(let id): stopSession(id)
+    case .whichSession(let name):
+      show(.code)
+      let words = name.split(separator: " ").filter { !["the", "my", "one", "session"].contains($0) }.joined(separator: " ")
+      hint = "A few match “\(words)”. Tap the one you mean."
     case .help: show(.help)
     case .showLast: showLast()
     case .textSize(let bigger):

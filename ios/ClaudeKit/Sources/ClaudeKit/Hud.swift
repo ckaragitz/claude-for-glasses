@@ -129,6 +129,8 @@ public struct Feed: Sendable, Equatable {
     case .phase(let p, let label):
       // Other work going on doesn't answer the wearer's card. Only .resolved and .done take it away.
       if needsYou, p != .waiting, p != .done { break }
+      // Someone gave it more to do: what comes now is about that.
+      if done, p != .done { text = ""; thinking = ""; steps = []; note = nil; error = nil }
       phase = p
       phaseLabel = label
       if p != .done { done = false }

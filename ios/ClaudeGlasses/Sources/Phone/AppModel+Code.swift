@@ -84,15 +84,17 @@ extension AppModel {
     guard codeReady, let active = settings.code.active else { return nil }
     return CodePanel(
       label: active.name,
-      pickUp: codeSessions.filter { !$0.busy }.map { s in
-        CodeRow(id: s.id, title: s.title,
-                detail: [s.project, s.origin == .terminal ? "open in your terminal" : Self.ago(s.lastModified)].filter { !$0.isEmpty }.joined(separator: " · "),
-                live: s.origin == .terminal)
-      },
+      sessions: codeSessions.map { CodeRow(id: $0.id, title: $0.title, detail: Self.detail(of: $0), state: $0.state, answerThere: $0.state == .needs && [.open, .background].contains($0.origin)) },
       targets: settings.code.targets.map { t in
         TargetRow(id: t.id, name: t.name, detail: detail(of: t), active: t.id == active.id, kind: Self.kind(of: t))
       },
       offline: online[active.id] == false)
+  }
+
+  /// "shop-api · Running the tests"
+  static func detail(of s: CodeSession) -> String {
+    [s.project, s.note ?? (s.state == .working ? "Working" : s.state == .done && s.origin == .terminal ? "Open in your terminal" : ago(s.lastModified))]
+      .filter { !$0.isEmpty }.joined(separator: " · ")
   }
 
   func detail(of t: CodeTarget) -> String {
@@ -174,8 +176,63 @@ extension AppModel {
     guard let engine = codeEngine else { codeSessions = []; return }
     let target = settings.code.active?.id
     Task { @MainActor in
-      let list = (try? await engine.sessions()) ?? []
-      if settings.code.active?.id == target { codeSessions = list }
+      // A dropped connection isn't an empty board.
+      guard let list = try? await engine.sessions(), settings.code.active?.id == target, codeSessions != list else { return }
+      codeSessions = list
+    }
+  }
+
+  /// Keeps the board true for as long as it's on the glasses.
+  func watchBoard() {
+    guard boardWatch == nil else { return }
+    boardWatch = Task { @MainActor [weak self] in
+      while let self, self.screen == .code || self.screen == .listening && self.before == .code {
+        self.refreshCodeSessions()
+        try? await Task.sleep(for: .seconds(5))
+        if Task.isCancelled { break }
+      }
+      self?.boardWatch = nil
+    }
+  }
+
+  // MARK: Many at once
+
+  /// Opens a session from the board, to read what it said and talk to it.
+  func openSession(_ id: String) {
+    if let r = runs.first(where: { $0.id == id }) { return show(GlassesScreens.screen(for: RunSummary(id: r.id, title: r.title, feed: r.feed, mode: r.mode))) }
+    guard let s = codeSessions.first(where: { $0.id == id }), let engine = codeEngine, let target = settings.code.active?.id else { return }
+    let title = s.project.isEmpty ? s.title : "\(s.project): \(s.title)"
+    screen = .code
+    open(title, on: target) { try await engine.follow(id, title: title) }
+  }
+
+  /// The next one that needs them, after the one they're on.
+  func nextSession() {
+    let here: String? = switch screen == .listening ? before : screen {
+    case .run(let id), .approval(let id), .question(let id): id
+    default: nil
+    }
+    let rows = GlassesScreens.board(snapshot), needing = rows.filter { $0.state == .needs }
+    let after = needing.firstIndex { $0.id == here }.map { $0 + 1 } ?? 0
+    if let next = (needing[after...] + needing[..<after]).first(where: { $0.id != here }) { return openSession(next.id) }
+    show(.code)
+    hint = needing.isEmpty ? "Nothing needs you right now." : "That's the only one that needs you."
+  }
+
+  /// Says something to one session, by name.
+  func tellSession(_ id: String, _ text: String) {
+    if runs.contains(where: { $0.id == id }) { return submit(text, intent: .followUp(runId: id)) }
+    if let s = codeSessions.first(where: { $0.id == id }) { pickUp(s, with: text) }
+  }
+
+  func stopSession(_ id: String) {
+    if runs.contains(where: { $0.id == id }) { stop(runId: id); return show(.run(id)) }
+    guard let s = codeSessions.first(where: { $0.id == id }), let engine = codeEngine, let target = settings.code.active?.id else { return }
+    guard s.busy else { show(.code); hint = "“\(titleFor(s.title))” isn't working on anything."; return }
+    open(s.title, on: target) {
+      let run = try await engine.follow(id, title: s.title)
+      await run.interrupt()
+      return run
     }
   }
 
@@ -269,12 +326,14 @@ extension AppModel {
         waitingTask = nil
       }
     case .cleared(let id):
+      refreshCodeSessions()
       guard alerts.contains(where: { $0.id == id }) else { return }
       let shown = screen == .alert && alerts.first?.id == id
       alerts.removeAll { $0.id == id }
       notifier.clear(kind: "alert", id: id)
       if shown { show(alerts.isEmpty ? .home : .alert) }
     case .needsYou(let x):
+      refreshCodeSessions()
       // A session that's open here already shows its own cards.
       guard !runs.contains(where: { $0.id == x.sessionId }), !alerts.contains(where: { $0.id == x.id }) else { return }
       let item = AlertItem(targetId: target, attention: x)
@@ -326,7 +385,11 @@ extension AppModel {
       guard assisting == nil else { return show(.assistant) }
       if allow != nil, beforeCard == .chat { return later() }
       // Questions arrive with the session's events and open their own card.
-      if allow == nil, text == nil, a.requestId == nil { screen = .run(m.id); listen(.followUp(runId: m.id)) } else if screen != .question(m.id) { screen = .run(m.id) }
+      if allow == nil, text == nil, a.requestId == nil {
+        screen = .run(m.id)
+        // One that's waiting at the computer has something to read, not to hear.
+        if a.kind != .waiting { listen(.followUp(runId: m.id)) }
+      } else if screen != .question(m.id) { screen = .run(m.id) }
     }
   }
 

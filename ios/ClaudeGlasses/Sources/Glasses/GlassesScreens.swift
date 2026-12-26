@@ -49,7 +49,7 @@ enum GlassesScreens {
     case .agents: agents(s, act)
     case .code: code(s, act)
     case .destinations: destinations(s, act)
-    case .run(let id): s.run(id).map { run($0, act, tick: s.tick, large: s.largeText, page: s.page, hint: s.hint) } ?? agents(s, act)
+    case .run(let id): s.run(id).map { run($0, act, tick: s.tick, large: s.largeText, page: s.page, hint: s.hint, others: needing(s, but: id), answerThere: s.code?.sessions.first { $0.id == id }?.answerThere == true) } ?? agents(s, act)
     case .approval(let id): s.run(id).map { approval($0, act, tick: s.tick, hint: s.hint, page: s.page) } ?? agents(s, act)
     case .question(let id): s.run(id).map { question($0, act, tick: s.tick, hint: s.hint) } ?? agents(s, act)
     case .alert: alert(s, act)
@@ -251,7 +251,7 @@ enum GlassesScreens {
       }
       tile(.agents, "Agents", s.agentNames.isEmpty ? "Hand off a job" : head(s.agentNames.prefix(3).joined(separator: " · "), 42), s.tick) { act.show(.agents) }
       if let code = s.code {
-        tile(.code, "Code", code.offline ? "\(code.label) is asleep" : "On \(code.label)", s.tick) { act.show(.code) }
+        tile(.code, "Code", code.offline ? "\(code.label) is asleep" : tally(board(s)) ?? "On \(code.label)", s.tick) { act.show(.code) }
       }
       ButtonGroup(alignment: .start) {
         Button(label: "Talk", iconName: .speechBubble) { Task { @MainActor in act.listen(.command) } }.actionRole(.primary)
@@ -447,7 +447,7 @@ enum GlassesScreens {
     out.append((.checkmarkCircle, "remind me at five to call Sam"))
     out.append((.pencil, "take notes"))
     out.append((.magicWand, s.agentNames.first.map { "ask \($0) to…" } ?? "make slides about our trip"))
-    if s.code != nil { out.append((.code, "fix the login bug")) }
+    if s.code != nil { out.append((.code, (s.code?.sessions.count ?? 0) > 1 ? "what needs me?" : "fix the login bug")) }
     return Array(out.prefix(5))
   }
 
@@ -638,46 +638,81 @@ enum GlassesScreens {
     }
   }
 
+  /// Every session on one board: the ones open here, then the rest from the computer. What needs them comes first.
+  static func board(_ s: GlassesSnapshot) -> [CodeRow] {
+    let mine = s.codeRuns.map { r in
+      CodeRow(id: r.id, title: r.title, detail: label(r.feed), state: r.feed.needsYou ? .needs : r.feed.isBusy ? .working : .done)
+    }
+    // Opened here, one that's waiting at the computer still counts as needing them.
+    let there = s.code?.sessions ?? []
+    let all = mine.map { m in there.first { $0.id == m.id && $0.state == .needs && m.state == .done } ?? m } + there.filter { t in !mine.contains { $0.id == t.id } }
+    return CodeSession.State.allCases.flatMap { state in all.filter { $0.state == state } }
+  }
+
+  /// How many other sessions need them, seen from one of them.
+  static func needing(_ s: GlassesSnapshot, but id: String) -> Int {
+    s.run(id)?.isCode == true ? board(s).filter { $0.state == .needs && $0.id != id }.count : 0
+  }
+
+  /// "2 need you · 7 working · 3 done"
+  static func tally(_ rows: [CodeRow]) -> String? {
+    func n(_ s: CodeSession.State) -> Int { rows.filter { $0.state == s }.count }
+    let parts = [n(.needs) > 0 ? "\(n(.needs)) need\(n(.needs) == 1 ? "s" : "") you" : nil, n(.working) > 0 ? "\(n(.working)) working" : nil, n(.done) > 0 ? "\(n(.done)) done" : nil]
+    return parts.contains { $0 != nil } ? parts.compactMap { $0 }.joined(separator: " · ") : nil
+  }
+
+  static func boardPages(_ s: GlassesSnapshot) -> [[CodeRow]] {
+    let rows = board(s)
+    return stride(from: 0, to: rows.count, by: 5).map { Array(rows[$0..<min($0 + 5, rows.count)]) }
+  }
+
+  static func status(_ s: CodeSession.State) -> Icon {
+    switch s {
+    case .needs: Icon(name: .exclamationTriangle, style: .filled)
+    case .working: Icon(name: .twoArrowsClockwise, style: .outline)
+    case .done: Icon(name: .checkmarkCircle, style: .filled)
+    case .earlier: Icon(name: .code, style: .outline)
+    }
+  }
+
   @MainActor
   static func code(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
-    let runs = sorted(s.codeRuns)
-    let pickUp = (s.code?.pickUp ?? []).filter { row in !runs.contains { $0.id == row.id } }
-    return FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
-      header("Code", trailing: tally(runs) ?? s.code.map { $0.offline ? "\($0.label), asleep" : $0.label }, image: mark(for: .code, s.tick))
-      if s.code?.offline == true {
+    let offline = s.code?.offline == true, targets = s.code?.targets.count ?? 0
+    let pages = boardPages(s), at = min(s.page, max(pages.count - 1, 0)), last = at >= pages.count - 1
+    let count = tally(board(s))
+    return FlexBox(direction: .column, spacing: 8, padding: EdgeInsets(all: 24)) {
+      header(count ?? "Code", trailing: pages.count > 1 ? "\(at + 1)/\(pages.count)" : s.code.map { offline ? "\($0.label), asleep" : $0.label }, image: mark(for: .code, s.tick))
+      if offline {
         FlexBox(direction: .column, spacing: 4) {
           Text("\(s.code?.label ?? "Your computer") isn't answering", style: .heading)
           Text("It may be asleep. Send code somewhere else for now?", style: .meta, color: .secondary)
         }
-      } else if runs.isEmpty && pickUp.isEmpty {
+      } else if pages.isEmpty {
         Text("What should we build?", style: .heading)
         promptLine("name the project and what to fix")
       }
-      for r in runs.prefix(pickUp.isEmpty ? 3 : 2) {
-        runRow(r, act)
-      }
-      if runs.count > (pickUp.isEmpty ? 3 : 2) { Text("and \(runs.count - (pickUp.isEmpty ? 3 : 2)) more on your iPhone", style: .meta, color: .secondary) }
-      if !pickUp.isEmpty {
-        Text("PICK UP WHERE YOU LEFT OFF", style: .meta, color: .secondary)
-        for row in pickUp.prefix(runs.isEmpty ? 3 : 1) {
+      if pages.indices.contains(at) {
+        for row in pages[at].prefix(offline ? 2 : 5) {
           FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
-            Icon(name: .code, style: row.live ? .filled : .outline)
-            FlexBox(direction: .column, spacing: 2) {
-              Text(head(row.title, 40), style: .body)
-              Text(row.detail, style: .meta, color: .secondary)
+            status(row.state)
+            FlexBox(direction: .column, spacing: 0) {
+              Text(head(row.title, 38), style: .body)
+              Text(head(row.detail, 46), style: .meta, color: .secondary)
             }.flexShrink(1)
           }
-          .padding(12).background(.card).alignSelf(.stretch)
-          .onTap { Task { @MainActor in act.listen(.codePickup(sessionId: row.id)) } }
+          .padding(8).background(.card).alignSelf(.stretch)
+          .onTap { Task { @MainActor in act.openSession(row.id) } }
         }
       }
       for c in note(s.hint) { c }
       ButtonGroup(alignment: .start) {
-        if s.code?.offline == true, (s.code?.targets.count ?? 0) > 1 {
+        if offline, targets > 1 {
           Button(label: "Switch", iconName: .twoArrowsClockwise) { Task { @MainActor in act.show(.destinations) } }.actionRole(.primary)
         } else {
           Button(label: "New task", iconName: .code) { Task { @MainActor in act.listen(.codeTask) } }.actionRole(.primary)
-          if (s.code?.targets.count ?? 0) > 1 {
+          if !last {
+            Button(label: "More", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.page(1) } }
+          } else if targets > 1 {
             Button(label: "Switch", style: .secondary, iconName: .twoArrowsClockwise) { Task { @MainActor in act.show(.destinations) } }
           }
         }
@@ -738,7 +773,7 @@ enum GlassesScreens {
           if !last { Button(label: "More", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.page(1) } } }
           Button(label: "Deny", style: .outline, iconName: .x) { Task { @MainActor in act.alert(a.id, false) } }
         } else {
-          Button(label: a.kind == .finished ? "Follow up" : "Answer", iconName: .speechBubble) { Task { @MainActor in act.alert(a.id, nil) } }.actionRole(.primary)
+          Button(label: a.kind == .finished ? "Follow up" : a.kind == .waiting ? "Open" : "Answer", iconName: .speechBubble) { Task { @MainActor in act.alert(a.id, nil) } }.actionRole(.primary)
         }
         Button(label: "Later", style: .secondary) { Task { @MainActor in act.later() } }
       }
@@ -746,7 +781,7 @@ enum GlassesScreens {
   }
 
   @MainActor
-  static func run(_ r: RunSummary, _ act: GlassesActions, tick: Int = 0, large: Bool = false, page: Int = 0, hint: String? = nil) -> FlexBox {
+  static func run(_ r: RunSummary, _ act: GlassesActions, tick: Int = 0, large: Bool = false, page: Int = 0, hint: String? = nil, others: Int = 0, answerThere: Bool = false) -> FlexBox {
     let feed = r.feed
     // Once it's done, the result is what matters.
     let over = feed.done || feed.error != nil
@@ -777,12 +812,14 @@ enum GlassesScreens {
           Button(label: "Stop", style: .outline, iconName: .x) { Task { @MainActor in act.stopRun(r.id) } }
         } else if !last {
           Button(label: "More", iconName: .arrowRight) { Task { @MainActor in act.page(1) } }.actionRole(.primary)
-        } else {
+        } else if !answerThere {
           Button(label: "Follow up", iconName: .speechBubble) { Task { @MainActor in act.listen(.followUp(runId: r.id)) } }.actionRole(.primary)
         }
         if feed.needsYou {
           Button(label: "Answer", iconName: .exclamationTriangle) { Task { @MainActor in act.show(screen(for: r)) } }.actionRole(.primary)
         }
+        // Straight on to the next one that's waiting, without going through the board.
+        if others > 0, last || feed.isBusy { Button(label: "Next (\(others))", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.nextSession() } } }
         Button(label: r.isCode ? "Code" : "Agents", style: .secondary) { Task { @MainActor in act.show(r.isCode ? .code : .agents) } }
       }
     }

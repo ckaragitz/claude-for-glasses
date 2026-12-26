@@ -100,4 +100,6 @@ Claude Code server is running on this Mac (port 8787, local only).
      cd "$here" && npm run cowork
 4. For Code mode, start Claude Code with \`claude-glasses\` instead of \`claude\`. What you say to the
    glasses then lands in that terminal, and its questions reach you when you walk away.
+   Run lots of sessions? This links every new one:
+     echo 'alias claude=claude-glasses' >> ~/.zshrc
 NEXT

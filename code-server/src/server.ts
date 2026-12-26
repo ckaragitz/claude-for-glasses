@@ -11,6 +11,7 @@ import { MockRunner } from "./mock.ts";
 import { ClaudeCloud } from "./cloud.ts";
 import { ClaudeDesktop } from "./cowork.ts";
 import { isMain } from "./main.ts";
+import { ClaudeRoster } from "./roster.ts";
 import { idleSeconds } from "./presence.ts";
 import { bridgeKey } from "./secrets.ts";
 import { HttpError, Sessions, type Config, type SessionSummary } from "./sessions.ts";
@@ -31,8 +32,8 @@ const expand = (p: string) => p.replace(/^~(?=$|\/)/, homedir());
 const roots = (env.CODE_ROOTS ?? (mock ? "" : "~/code")).split(",").map((s) => s.trim()).filter(Boolean).map(expand);
 
 const demoSessions: SessionSummary[] = [
-  { id: "demo-keyboard-1", title: "Add motion to the glasses app", project: "claude-for-glasses", cwd: "/tmp", lastModified: Date.now() - 6 * 60_000, status: "idle", origin: "keyboard", branch: "animations" },
-  { id: "demo-keyboard-2", title: "Speed up the photo upload", project: "family-photos", cwd: "/tmp", lastModified: Date.now() - 3 * 3600_000, status: "idle", origin: "keyboard" },
+  { id: "demo-keyboard-1", title: "Add motion to the glasses app", project: "claude-for-glasses", cwd: "/tmp", lastModified: Date.now() - 6 * 60_000, status: "idle", state: "earlier", origin: "keyboard", branch: "animations" },
+  { id: "demo-keyboard-2", title: "Speed up the photo upload", project: "family-photos", cwd: "/tmp", lastModified: Date.now() - 3 * 3600_000, status: "idle", state: "earlier", origin: "keyboard" },
 ];
 
 export function makeSessions(extra: Partial<Config> = {}) {
@@ -45,7 +46,7 @@ export function makeSessions(extra: Partial<Config> = {}) {
     ...(mock ? {
       listExisting: async () => demoSessions,
       cowork: { locked: async () => false, linked: () => false, open: async () => ({ running: true }), send: async () => "sent" as const },
-    } : { idleSeconds, cloud: new ClaudeCloud(env.CLAUDE_BIN), ...(process.platform === "darwin" ? { cowork: new ClaudeDesktop() } : {}) }),
+    } : { idleSeconds, roster: new ClaudeRoster(env.CLAUDE_BIN), cloud: new ClaudeCloud(env.CLAUDE_BIN), ...(process.platform === "darwin" ? { cowork: new ClaudeDesktop() } : {}) }),
     ...extra,
   });
 }
@@ -210,8 +211,9 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
         sessions.answer(id, questionId, answer);
         return send(res, 200, { ok: true });
       }
-      if (action === "interrupt" && req.method === "POST") { sessions.interrupt(id); return send(res, 200, { ok: true }); }
+      if (action === "interrupt" && req.method === "POST") { await sessions.stop(id); return send(res, 200, { ok: true }); }
       if (action === "stream" && req.method === "GET") {
+        await sessions.open(id);
         const after = Number(url.searchParams.get("after") ?? 0) || 0;
         let write: ((e: unknown) => void) | undefined;
         const early: unknown[] = [];

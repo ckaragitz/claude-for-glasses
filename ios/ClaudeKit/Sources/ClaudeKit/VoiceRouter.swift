@@ -65,6 +65,24 @@ public enum VoiceCommand: Sendable, Equatable {
   case make(Handoff, String)
   case stop, home, next, back
   case showAgents, showCode
+  /// The next Claude Code session that needs them.
+  case nextSession
+  /// One session out of many, by what they called it.
+  case openSession(String)
+  case tellSession(String, String)
+  case stopSession(String)
+  /// More than one goes by that name.
+  case whichSession(String)
+}
+
+/// A Claude Code session, by the words someone would call it.
+public struct SpokenSession: Sendable, Equatable {
+  public let id: String
+  let words: Set<String>
+  public init(id: String, title: String, project: String) {
+    self.id = id
+    words = Set(VoiceRouter.plain("\(title) \(project)".replacingOccurrences(of: "-", with: " ")).split(separator: " ").map(String.init))
+  }
 }
 
 /// Where Assistant's work can go.
@@ -102,6 +120,8 @@ public struct VoiceContext: Sendable {
   public var lookOn = false
   public var agents: [String] = []
   public var targets: [String] = []
+  /// Every Claude Code session on the board.
+  public var sessions: [SpokenSession] = []
   public init() {}
 }
 
@@ -171,6 +191,7 @@ public enum VoiceRouter {
     if ["stop", "stop it", "cancel", "never mind", "nevermind", "forget it", "forget about it", "never mind that", "stop talking", "stop that", "stop working", "stop doing that", "no stop", "never mind stop", "cancel that", "hold on", "pause", "that's enough"].contains(t) {
       return t == "pause" && (!ctx.runUp || ctx.runDone) ? .quiet : .stop
     }
+    if ctx.codeReady, !ctx.assistantOn, let c = aboutSession(t, text, ctx) { return c }
     // "Stop stop stop", "wait, stop", "stop everything": never a message to the job they want stopped.
     if t.range(of: #"^((no|wait|whoa|ah|oh|hang on|hold on|i said|you know what) )*(stop|cancel|abort|never mind|nevermind)( (stop|it|that|this|now|right now|everything|running|working|claude|what you're doing|the (agent|task|job|whole thing)))*$"#, options: .regularExpression) != nil
         || ctx.options == nil && t.range(of: #"^hang on$|^wait( wait)*$"#, options: .regularExpression) != nil { return .stop }
@@ -340,6 +361,48 @@ public enum VoiceRouter {
                             "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "Zoom", "Teams", "Code", "Claude", "Assistant", "Slack", "I", "Sales", "HubSpot", "Outlook", "Excel", "PowerPoint", "Word", "Google", "HubSpot"]
     let place = String(m.1)
     return not.contains(place.split(separator: " ").first.map(String.init) ?? place) ? nil : place
+  }
+
+  // MARK: Many sessions at once
+
+  private static func aboutSession(_ t: String, _ text: String, _ ctx: VoiceContext) -> VoiceCommand? {
+    if ["what needs me", "who needs me", "what needs my attention", "does anything need me", "does anyone need me", "what's waiting on me", "what's waiting for me", "who's waiting on me", "who's waiting for me",
+        "next one", "next session", "the next one", "next up"].contains(t) { return .nextSession }
+    if ["sessions", "my sessions", "show sessions", "show my sessions", "show me my sessions", "all sessions", "show all my sessions", "how are my sessions", "how are my sessions doing", "status", "what's running", "how's everything going",
+        "how is everything going", "session status", "what's everyone working on", "what is everyone working on"].contains(t) { return .showCode }
+    guard !ctx.sessions.isEmpty else { return nil }
+    func pick(_ name: String, _ found: (String) -> VoiceCommand) -> VoiceCommand? {
+      let hits = sessions(called: name, in: ctx.sessions)
+      return hits.count == 1 ? found(hits[0]) : hits.isEmpty ? nil : .whichSession(name)
+    }
+    if let name = after(t, ["stop"]), t.range(of: #" (timer|reminder|alarm)$"#, options: .regularExpression) == nil, let c = pick(name, { .stopSession($0) }) { return c }
+    if let m = t.wholeMatch(of: /(?:how's|how is|what's|what is) (.+?) (?:doing|going|coming along|up to|at)/), let c = pick(String(m.1), { .openSession($0) }) { return c }
+    // "Show me the dark mode one". Without "one" or "session" it could be about anything.
+    if let r = after(t, ["show me", "show", "open", "go to", "pull up", "check on"]), r.hasSuffix(" one") || r.hasSuffix(" session") || r.hasSuffix(" terminal"),
+       let c = pick(r, { .openSession($0) }) { return c }
+    // An agent by that name comes first.
+    guard let r = after(t, ["tell", "ask", "have", "get"]), !ctx.agents.contains(where: { (r + " ").hasPrefix(normalize($0) + " ") || r.hasPrefix("the \(normalize($0)) ") || r.hasPrefix("my \(normalize($0)) ") }) else { return nil }
+    let words = r.split(separator: " ").map(String.init)
+    // The name ends at "one", or at the first word that joins it to the request. A word of the request
+    // must never help choose between two sessions, or it goes to the wrong one.
+    let joins: Set<String> = ["to", "about", "that", "why", "how", "what", "when", "where", "who", "if", "whether", "for", "not"]
+    let ends: Set<String> = ["one", "session", "terminal"]
+    let stop = words.firstIndex { joins.contains($0) } ?? words.count, end = words[..<stop].firstIndex(where: ends.contains).map { $0 + 1 }
+    let lengths = end.map { [$0] } ?? (stop < words.count ? [stop] : Array((1..<max(words.count, 2)).reversed()))
+    for n in lengths where n > 0 && n < words.count {
+      let name = words[..<n].joined(separator: " "), task = strip(words[n...].joined(separator: " "), ["to ", "that "])
+      if let c = pick(name, { .tellSession($0, original(task, in: text)) }) { return c }
+    }
+    return nil
+  }
+
+  /// The sessions a name could mean. Every word has to be in the title or the project.
+  static func sessions(called name: String, in all: [SpokenSession]) -> [String] {
+    let filler: Set<String> = ["the", "my", "one", "session", "terminal", "that", "claude", "code", "project"]
+    let words = plain(name.replacingOccurrences(of: "-", with: " ")).split(separator: " ").map(String.init).filter { !filler.contains($0) }
+    // "Me", "him" and "it" aren't names.
+    guard !words.isEmpty, words.contains(where: { $0.count > 2 }), !["him", "her", "them", "everyone", "about", "what", "how", "this", "these", "those"].contains(words[0]) else { return [] }
+    return all.filter { s in words.allSatisfy(s.words.contains) }.map(\.id)
   }
 
   // MARK: Pieces

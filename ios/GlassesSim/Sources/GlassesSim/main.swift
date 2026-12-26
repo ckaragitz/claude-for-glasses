@@ -126,22 +126,29 @@ write("15-agents-list", "Agents list", snap(.agents, runs: [
 _ = research
 
 // Code mode (optional): several places to run, one active.
-let panel = CodePanel(label: "My Mac", pickUp: [
-  CodeRow(id: "k1", title: "Add motion to the glasses app", detail: "claude-for-glasses · open in your terminal", live: true),
-  CodeRow(id: "k2", title: "Speed up the photo upload", detail: "family-photos · 3h ago"),
-], targets: [
+let demoSessions = try! await DemoCode(backend: .server).sessions()
+let panel = CodePanel(label: "My Mac", sessions: demoSessions.map {
+  CodeRow(id: $0.id, title: $0.title, detail: "\($0.project) · \($0.note ?? ($0.state == .earlier ? "20h ago" : "Working"))", state: $0.state, answerThere: $0.id == "demo-1")
+}, targets: [
   TargetRow(id: "t1", name: "My Mac", detail: "Claude Code in your terminal", active: true),
   TargetRow(id: "t2", name: "Coding agent", detail: "family-photos, claude-for-glasses", active: false, kind: .agent),
   TargetRow(id: "t3", name: "Cloud box", detail: "Claude Code, always on", active: false, kind: .cloud),
 ])
 var asleep = panel
 asleep.offline = true
-asleep.pickUp = []
+asleep.sessions = []
 write("17-home-code", "Home with Code mode on", snap(.home, code: panel))
-write("18-code-pickup", "Code: your terminal is right there", snap(.code, code: panel))
+write("18-code-board", "Every session at once, what needs you first", snap(.code, code: panel))
+write("18a-code-board-2", "The rest, a swipe away", snap(.code, page: 1, code: panel))
+var which = snap(.code, code: panel)
+which.hint = "A few match “shop api”. Tap the one you mean."
+write("18a-code-which", "Two sound alike? It asks", which)
+var waitingThere = Feed()
+for e: HudEvent in [.text("**Has a question.** Answer it at your computer.\n\nShould Apple Pay go above the card form, or in the list with the others?"), .phase(.done, "Has a question"), .done(stopReason: "end_turn", elapsedMs: 0)] { waitingThere.apply(e) }
+write("18a-code-open", "Open one, then on to the next", snap(.run("demo-1"), runs: [RunSummary(id: "demo-1", title: "shop-api: Checkout redesign", feed: waitingThere, mode: .code)], code: panel))
 write("18b-code-switch", "Code: send it somewhere else", snap(.destinations, code: panel))
 write("18c-code-offline", "Laptop closed? Switch", snap(.code, code: asleep))
-write("19-code-listen", "Say it, and it lands in your terminal", snap(.listening, intent: .codePickup(sessionId: "k1"), partial: "can you look into this middleware for auth", tick: 1, code: panel))
+write("19-code-listen", "Say it, and it lands in your terminal", snap(.listening, intent: .codePickup(sessionId: "demo-3"), partial: "can you look into this middleware for auth", tick: 1, code: panel))
 let codeRun = try! await DemoCode(speed: 200).start("fix the intro clip stutter in claude-for-glasses", project: nil)
 var codeEvents: [HudEvent] = []
 for await e in codeRun.events {
@@ -164,9 +171,9 @@ write("21b-code-edit", "Edits read as a diff", snap(.approval("c1"), runs: [RunS
 write("06b-code-swift", "Code in color", told("How do I debounce in Swift?", "**Cancel the last task, then wait.**\n\n```swift\nfunc search(_ text: String) {\n  task?.cancel()\n  task = Task {\n    try await Task.sleep(for: .seconds(0.3))\n    await run(text) // only the last\n  }\n}\n```"))
 // Away from the desk: the terminal wants you.
 write("23-alert", "You walked away. It needs an OK", snap(.alert, code: panel, alert: Attention(
-  id: "a", kind: .approval, sessionId: "k1", title: "Look into the auth middleware", project: "shop-api", text: "npm test -- auth", requestId: "r")))
+  id: "a", kind: .approval, sessionId: "demo-3", title: "Look into the auth middleware", project: "shop-api", text: "npm test -- auth", requestId: "r")))
 let exact = "git fetch origin && git rebase origin/main && npm ci && npm test -- auth --coverage && docker build -t shop-api:release . && docker push registry.example.com/shop-api:release && kubectl rollout restart deployment/shop-api -n production"
-let longAsk = Attention(id: "a2", kind: .approval, sessionId: "k1", title: "Ship the auth fix", project: "shop-api", text: exact, requestId: "r2")
+let longAsk = Attention(id: "a2", kind: .approval, sessionId: "demo-3", title: "Ship the auth fix", project: "shop-api", text: exact, requestId: "r2")
 write("23b-alert-long", "A long command shows in full first", snap(.alert, code: panel, alert: longAsk))
 write("23c-alert-end", "Allow comes after the last page", snap(.alert, page: 1, code: panel, alert: longAsk))
 var paused = feed(agentEvents) { if case .step(_, .start, _, "Editing a file", _) = $0 { return true }; return false }
@@ -245,8 +252,10 @@ movie("ask", show("01-home", for: 1.25) + saying("what's the weather this aftern
   + saying("a shell command to find big files", snap(.listening)) + arriving(code, snap(.chat, prompt: "A shell command to find big files")))
 movie("look", saying("what grass is this", snap(.listening, intent: .look, photo: lookPhoto)) + show("10-look-answer", for: 3))
 movie("agents", show("11-agents-empty", "12-agent-working", "13-approval", "14-agent-done", "16-home-agents"))
-movie("code", show("17-home-code", "18-code-pickup") + saying("can you look into this middleware for auth", snap(.listening, intent: .codePickup(sessionId: "k1"), code: panel))
+movie("code", show("17-home-code", "18-code-board") + saying("can you look into this middleware for auth", snap(.listening, intent: .codePickup(sessionId: "demo-3"), code: panel))
   + show("20-code-working", "21b-code-edit", "24-question", "22-code-done"))
+movie("board", show("18-code-board", "18a-code-board-2", for: 2.5) + saying("what needs me?", snap(.listening, code: panel)) + show("18a-code-open", for: 3)
+  + saying("tell the glasses app one to fix the intro stutter", snap(.listening, code: panel)) + show("20-code-working", "18-code-board", for: 2.5))
 movie("assistant", show("25-assistant", "26-assistant-nudge", "27-assistant-wrap", "27b-work-or-personal", "28-deck-working", "29-deck-done", for: 2.5))
 movie("everyday", saying("brief me", snap(.listening)) + show("34-brief", "35-promises", "33-remind-set", "32-reminder", for: 2.5))
 movie("ahead", show("40-morning", "41-heads-up", "42-offer", "43-on-a-call", "45-quiet", for: 2.8))

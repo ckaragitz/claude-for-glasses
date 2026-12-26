@@ -264,6 +264,41 @@ tap or *"Claude, switch to…"*:
 </tr>
 </table>
 
+### 🗂️ Ten sessions? Twenty? One board
+
+<table>
+<tr>
+<td>
+
+If you run Claude Code all day, you don't have one session. You have a wall of them. Code mode opens on **all
+of them at once**, the ones that need you first: *"2 need you · 5 working · 3 done."*
+
+| Say | What happens |
+| --- | --- |
+| *"Claude, what needs me?"* | Opens the first session that's waiting |
+| *"Claude, next one"* | On to the next |
+| *"Claude, tell the checkout one to add Apple Pay"* | It goes to that session, by name |
+| *"Claude, how's the pipeline report going?"* | Opens it |
+| *"Claude, stop the dark mode one"* | Stops it |
+| *"Claude, my sessions"* | Back to the board |
+
+If two could match, it shows you both instead of guessing. The iPhone's Code tab has the same board.
+
+</td>
+<td width="50%"><img src="docs/media/board.gif" alt="Every Claude Code session on one board, then one that needs an answer, then the next"></td>
+</tr>
+</table>
+
+The board lists every Claude Code session on your Mac, however you started it. What you can do depends on how:
+
+| Started with | See it, and what it last said | Told when it needs you | Talk to it | Allow and Deny |
+| --- | :-: | :-: | :-: | :-: |
+| `claude-glasses` | ✅ | ✅ | ✅ | ✅ |
+| `claude --bg`, or from `claude agents` | ✅ | ✅ | ✅ | At the Mac |
+| Plain `claude` in a terminal | ✅ | ✅ | At the Mac | At the Mac |
+
+To link every new terminal, [make `claude` mean `claude-glasses`](code-server/README.md#lots-of-sessions). It's one line.
+
 ### 🔔 It finds you
 
 <table>
@@ -526,7 +561,7 @@ and add an Anthropic API key (without one, it runs as a demo).
 | The engine: chat, agents, Assistant, voice routing, memory, reminders, heads-ups, spending limits, saving files to Drive (102 tests against stand-ins for Claude and Google) | The iPhone app in Xcode, and anything on the glasses. Its code has been type-checked against stand-ins for Apple's frameworks. |
 | Every glasses screen, rendered from the app's own code | Calls to the live Claude API and Google Drive |
 | The design kit: sample decks, a document and a flyer, built and looked at. The Office files pass a format check. | A deck made start to finish by a live agent, and the files in Microsoft Office itself |
-| The Mac link with real Claude Code: an open terminal, approvals, questions, alerts | Claude Code cloud sessions, and Cowork in the Claude app |
+| The Mac link with real Claude Code: an open terminal, approvals, questions, alerts, the list of open sessions | Messages to background Claude Code sessions, Claude Code cloud sessions, and Cowork in the Claude app |
 
 Meta's speech feature is experimental for now. It works for your own glasses in developer
 mode, but can't go into an app released to the public.

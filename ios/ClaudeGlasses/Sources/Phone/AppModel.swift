@@ -272,6 +272,7 @@ final class AppModel {
 
   /// Sessions from your own Claude Code that the glasses can pick up.
   var codeSessions: [CodeSession] = [] { didSet { scheduleRender() } }
+  var boardWatch: Task<Void, Never>?
 
   // Moments the phone UI animates on (each bump triggers its animation once).
   var answerLanded = 0
@@ -491,6 +492,8 @@ final class AppModel {
       },
       answer: { [weak self] run, question, answer in self?.answer(runId: run, questionId: question, with: answer) },
       stopRun: { [weak self] in self?.stop(runId: $0) },
+      openSession: { [weak self] in self?.openSession($0) },
+      nextSession: { [weak self] in self?.nextSession() },
       page: { [weak self] in self?.turnPage($0) },
       useTarget: { [weak self] in self?.useTarget($0) },
       startAssistant: { [weak self] in self?.startAssistant() },
@@ -606,7 +609,6 @@ final class AppModel {
 
   func show(_ s: GlassesScreen) {
     if screen == .listening { cancelListening() }
-    if s == .code { refreshCodeSessions() }
     // A task that was waiting for somewhere to run goes when they do something else.
     if s != .code, s != .destinations { waitingTask = nil }
     hint = nil
@@ -615,11 +617,12 @@ final class AppModel {
     // Finished notes are saved, so moving on puts them away.
     if assistant?.result != nil, s != .wrapUp { assistant = nil }
     screen = quiet && s == .home ? .quiet : s
+    if s == .code { watchBoard() }
   }
 
   private var hasPages: Bool {
     if case .run = screen { return true }
-    return [.chat, .wrapUp, .alert].contains(screen) || requestInView != nil
+    return [.chat, .wrapUp, .alert, .code].contains(screen) || requestInView != nil
   }
 
   /// The approval on the display right now, by its own id. While listening, it's the one underneath.
@@ -635,6 +638,7 @@ final class AppModel {
   /// How many screenfuls there are to turn through.
   func pageCount(of s: GlassesScreen) -> Int {
     switch s {
+    case .code: GlassesScreens.boardPages(snapshot).count
     case .wrapUp: GlassesScreens.notePages(assistant ?? AssistantPanel(), large: settings.largeText).count
     case .chat: paginate(parseMarkdown(chat.text), budget: GlassesScreens.budget(large: settings.largeText), fit: settings.largeText ? .large : .regular).count
     case .run(let id): runs.first { $0.id == id }.map { GlassesScreens.report($0.feed, large: settings.largeText).count } ?? 1

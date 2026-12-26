@@ -36,19 +36,31 @@ export function claudeArgs(url: string, rest: string[]): string[] {
   ];
 }
 
+/**
+ * Claude Code's own commands and one-off questions run as they are, so `claude-glasses` can stand in for `claude`.
+ * Background sessions don't take channels.
+ */
+export function plainRun(rest: string[]): boolean {
+  if (/^(accept-program|agents|attach|auth|auto-mode|config|daemon|doctor|gateway|help|import|install|kill|logs|mcp|plugins?|purge|respawn|rm|setup-token|stop|ultrareview|update|upgrade)$/.test(rest[0] ?? "")) return true;
+  const flags = rest.includes("--") ? rest.slice(0, rest.indexOf("--")) : rest;
+  return flags.some((a) => ["-p", "--print", "--bg", "--background", "--cloud", "-v", "--version", "-h", "--help"].includes(a));
+}
+
 export function launchEnv(token: string, url: string): NodeJS.ProcessEnv {
   const { CODE_SERVER_TOKEN: _, ...env } = process.env;
   return { ...env, GLASSES_URL: url, GLASSES_BRIDGE_KEY: bridgeKey(token), GLASSES_SESSION: randomUUID(), GLASSES_CWD: process.cwd() };
 }
 
 if (isMain(import.meta.url)) {
+  const rest = process.argv.slice(2);
+  const plain = plainRun(rest);
   const token = pairingToken();
-  if (!token) {
+  if (!token && !plain) {
     console.error("Run code-server/deploy/mac/install.sh first, so this Mac is paired with your glasses.");
     process.exit(1);
   }
   const url = process.env.GLASSES_URL ?? `http://127.0.0.1:${process.env.PORT ?? 8787}`;
-  const p = spawn(process.env.CLAUDE_BIN ?? "claude", claudeArgs(url, process.argv.slice(2)), { stdio: "inherit", env: launchEnv(token, url) });
+  const p = spawn(process.env.CLAUDE_BIN ?? "claude", plain ? rest : claudeArgs(url, rest), { stdio: "inherit", env: plain ? process.env : launchEnv(token!, url) });
   // The terminal sends Ctrl-C to both of us; Claude Code decides what it means.
   process.on("SIGINT", () => {});
   p.on("error", (e) => { console.error(e.message); process.exit(1); });

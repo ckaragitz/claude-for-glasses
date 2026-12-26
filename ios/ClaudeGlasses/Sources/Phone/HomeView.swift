@@ -484,36 +484,63 @@ struct HomeView: View {
           Spacer()
           destinationMenu
         }
-        let pickUp = model.codeSessions.filter { s in !s.busy && !model.runs.contains { $0.id == s.id } }
-        if !pickUp.isEmpty {
-          SwiftUI.Text("PICK UP WHERE YOU LEFT OFF").font(.caption2.weight(.bold)).tracking(1).foregroundStyle(Theme.secondary)
-          ForEach(pickUp.prefix(4)) { session in
-            Button { model.listen(.codePickup(sessionId: session.id)) } label: {
-              HStack(spacing: 12) {
-                SwiftUI.Image(systemName: icon(session.origin)).foregroundStyle(Theme.accent).frame(width: 26)
-                VStack(alignment: .leading, spacing: 2) {
-                  SwiftUI.Text(session.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                  SwiftUI.Text([session.project, session.origin == .terminal ? "open in your terminal" : AppModel.ago(session.lastModified)]
-                    .filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.system(.caption, design: .monospaced)).foregroundStyle(Theme.secondary)
-                }
-                Spacer()
-                SwiftUI.Image(systemName: "waveform").foregroundStyle(Theme.secondary)
+        let rows = model.codeSessions.filter { s in !model.runs.contains { $0.id == s.id } }
+        if let tally = GlassesScreens.tally(GlassesScreens.board(model.snapshot)) {
+          SwiftUI.Text(tally).font(Theme.title(20)).contentTransition(.numericText())
+        }
+        sessions("NEEDS YOU", rows, .needs)
+        runs(.code)
+        sessions("WORKING", rows, .working)
+        sessions("DONE", rows, .done)
+        sessions("EARLIER", rows, .earlier, most: 5)
+      }
+      .animation(.snappy, value: model.codeSessions)
+      // True for as long as they're looking at it.
+      .task {
+        while !Task.isCancelled {
+          model.refreshCodeSessions()
+          try? await Task.sleep(for: .seconds(5))
+        }
+      }
+    }
+  }
+
+  /// One group of the board. Tap a session to open it, or the waveform to talk to it.
+  @ViewBuilder private func sessions(_ title: String, _ all: [CodeSession], _ state: CodeSession.State, most: Int = 40) -> some View {
+    let rows = all.filter { $0.state == state }.prefix(most)
+    if !rows.isEmpty {
+      SwiftUI.Text(title).font(.caption2.weight(.bold)).tracking(1).foregroundStyle(state == .needs ? Theme.accent : Theme.secondary)
+      ForEach(Array(rows)) { s in
+        HStack(spacing: 12) {
+          Button { model.openSession(s.id) } label: {
+            HStack(spacing: 12) {
+              SwiftUI.Image(systemName: state == .needs ? "exclamationmark.triangle.fill" : icon(s.origin))
+                .foregroundStyle(state == .needs || state == .working ? Theme.accent : Theme.secondary).frame(width: 26)
+              VStack(alignment: .leading, spacing: 2) {
+                SwiftUI.Text(s.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                SwiftUI.Text(AppModel.detail(of: s)).font(.caption).foregroundStyle(Theme.secondary).lineLimit(2).multilineTextAlignment(.leading)
               }
-              .padding(12)
-              .card(16)
+              Spacer(minLength: 0)
             }
-            .buttonStyle(.plain)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          // One in a terminal that isn't linked can only be watched.
+          if s.origin != .open, state != .needs {
+            Button { model.listen(.codePickup(sessionId: s.id)) } label: { SwiftUI.Image(systemName: "waveform").foregroundStyle(Theme.secondary).hitTarget() }
+              .accessibilityLabel("Talk to \(s.title)")
           }
         }
-        runs(.code)
+        .padding(12)
+        .card(16)
       }
-      .onAppear { model.refreshCodeSessions() }
     }
   }
 
   private func icon(_ o: CodeSession.Origin) -> String {
     switch o {
+    case .open: "terminal"
+    case .background: "moon.stars"
     case .terminal: "terminal.fill"
     case .keyboard: "laptopcomputer"
     case .glasses: "eyeglasses"

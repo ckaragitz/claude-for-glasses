@@ -122,15 +122,23 @@ public struct PairingLink: Sendable, Equatable, Identifiable {
 
 /// A Claude Code session the wearer can pick up.
 public struct CodeSession: Sendable, Equatable, Identifiable {
-  /// `terminal` is a session open right now in a terminal that's linked to the glasses.
-  public enum Origin: String, Sendable { case glasses, keyboard, terminal, cloud, cowork }
+  /// `terminal` is a session open right now in a terminal that's linked to the glasses. `open` is in one that isn't,
+  /// so it can be watched but not talked to. `background` is one of Claude Code's own background sessions.
+  public enum Origin: String, Sendable { case glasses, keyboard, terminal, cloud, cowork, open, background }
+  /// Where it stands. `done` is finished and ready for more; `earlier` isn't open anymore.
+  public enum State: String, Sendable, CaseIterable { case needs, working, done, earlier }
   public let id: String
   public let title: String
   public let project: String
   public let lastModified: Date
   public let origin: Origin
   public let busy: Bool
-  public init(id: String, title: String, project: String, lastModified: Date, origin: Origin, busy: Bool) {
+  public let state: State
+  /// One line: what it needs, what it's doing, or what it last said.
+  public let note: String?
+  public init(id: String, title: String, project: String, lastModified: Date, origin: Origin, busy: Bool, state: State? = nil, note: String? = nil) {
+    self.state = state ?? (busy ? .working : origin == .keyboard ? .earlier : .done)
+    self.note = note
     self.id = id
     self.title = title
     self.project = project
@@ -205,7 +213,8 @@ func namedProject(_ task: String, from projects: [String]) -> String? {
 public func openTerminal(for task: String, in sessions: [CodeSession]) -> CodeSession? {
   let t = task.lowercased()
   guard t.range(of: #"\b(new|fresh|separate) (session|task|terminal)\b"#, options: .regularExpression) == nil else { return nil }
-  let open = sessions.filter { $0.origin == .terminal }
+  // With several open in one project: one that's free, then the one used last.
+  let open = sessions.filter { $0.origin == .terminal }.sorted { ($0.state == .done ? 1 : 0, $0.lastModified) > ($1.state == .done ? 1 : 0, $1.lastModified) }
   if let named = namedProject(task, from: Array(Set(sessions.map(\.project)))) { return open.first { $0.project == named } }
   return open.count == 1 ? open[0] : nil
 }
@@ -631,7 +640,8 @@ func codeSession(_ j: JSON) -> CodeSession? {
     id: id, title: j["title"]?.string ?? "Claude Code session", project: j["project"]?.string ?? "",
     lastModified: Date(timeIntervalSince1970: ms / 1000),
     origin: CodeSession.Origin(rawValue: j["origin"]?.string ?? "") ?? .keyboard,
-    busy: j["status"]?.string != "idle")
+    busy: j["status"]?.string != "idle",
+    state: CodeSession.State(rawValue: j["state"]?.string ?? ""), note: j["note"]?.string)
 }
 
 /// Maps one of the server's events to a HUD event.
@@ -793,10 +803,30 @@ public struct DemoCode: CodeStarting {
 
   public func sessions() async throws -> [CodeSession] {
     guard backend == .server else { return [] }
+    func s(_ id: Int, _ title: String, _ project: String, _ minutes: Double, _ state: CodeSession.State, _ note: String? = nil, _ origin: CodeSession.Origin = .terminal) -> CodeSession {
+      CodeSession(id: "demo-\(id)", title: title, project: project, lastModified: Date().addingTimeInterval(-60 * minutes), origin: origin,
+                  busy: state == .needs || state == .working, state: state, note: note)
+    }
     return [
-      CodeSession(id: "demo-1", title: "Add motion to the glasses app", project: "claude-for-glasses", lastModified: Date().addingTimeInterval(-360), origin: .terminal, busy: false),
-      CodeSession(id: "demo-2", title: "Speed up the photo upload", project: "family-photos", lastModified: Date().addingTimeInterval(-3 * 3600), origin: .keyboard, busy: false),
+      s(1, "Checkout redesign", "shop-api", 1, .needs, "Has a question"),
+      s(2, "Move sign-in to passkeys", "shop-api", 4, .needs, "Wants a yes or no"),
+      s(3, "Add motion to the glasses app", "claude-for-glasses", 1, .working, "Running the tests"),
+      s(4, "Speed up the photo upload", "family-photos", 1, .working, "Editing upload.ts"),
+      s(5, "Weekly pipeline report", "sales-tools", 2, .working, "Reading a file", .background),
+      s(6, "Clean up flaky tests", "shop-api", 3, .working, nil, .background),
+      s(7, "Trip planner prototype", "family-site", 5, .working, "Writing"),
+      s(8, "Call notes to follow-ups", "sales-tools", 9, .done, "The follow-up email drafts are ready"),
+      s(9, "Dark mode", "family-site", 14, .done, "Done. Every page has a dark version now"),
+      s(10, "Upgrade the database", "shop-api", 22, .done, "Upgraded, and all 212 tests pass", .background),
+      s(11, "Import the old albums", "family-photos", 60 * 20, .earlier, nil, .keyboard),
     ]
+  }
+
+  public func follow(_ sessionId: String, title: String) async throws -> any AgentRunning {
+    let s = try await sessions().first { $0.id == sessionId }
+    let run = DemoAgentRun(title: title, speed: speed, autoApprove: autoApprove, script: .code, id: sessionId)
+    run.show(s)
+    return run
   }
 
   public func start(_ task: String, at place: WorkPlace) async throws -> any AgentRunning {
@@ -806,7 +836,7 @@ public struct DemoCode: CodeStarting {
   }
 
   public func resume(_ session: CodeSession, with text: String) async throws -> any AgentRunning {
-    let run = DemoAgentRun(title: "\(session.project): \(titleFor(text))", speed: speed, autoApprove: autoApprove, script: .code)
+    let run = DemoAgentRun(title: "\(session.project): \(titleFor(text))", speed: speed, autoApprove: autoApprove, script: .code, id: session.id)
     run.go(text)
     return run
   }

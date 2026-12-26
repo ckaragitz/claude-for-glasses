@@ -125,7 +125,7 @@ public struct DemoAgents: AgentStarting {
 }
 
 final class DemoAgentRun: AgentRunning, @unchecked Sendable {
-  let id = UUID().uuidString
+  let id: String
   let title: String
   let events: AsyncStream<HudEvent>
   private let c: AsyncStream<HudEvent>.Continuation
@@ -136,12 +136,23 @@ final class DemoAgentRun: AgentRunning, @unchecked Sendable {
   private var pending: (id: String, resume: CheckedContinuation<Bool, Never>)?
   private var task: Task<Void, Never>?
 
-  init(title: String, speed: Double, autoApprove: Bool, script: Script = .agent) {
+  init(title: String, speed: Double, autoApprove: Bool, script: Script = .agent, id: String = UUID().uuidString) {
+    self.id = id
     self.title = title
     self.speed = speed
     self.autoApprove = autoApprove
     self.script = script
     (events, c) = AsyncStream.makeStream(bufferingPolicy: .unbounded)
+  }
+
+  /// A session that was already going: what it's doing, or what it said.
+  func show(_ s: CodeSession?) {
+    let note = s?.note ?? "Working"
+    if s?.state == .working { c.yield(.phase(.working, note)); return }
+    c.yield(.phase(.writing, "Latest"))
+    c.yield(.text(s?.state == .needs ? "**\(note).** Answer it at your computer." : "**\(note).**\n\nSay what's next, and I'll carry on."))
+    c.yield(.phase(.done, s?.state == .needs ? note : "Done"))
+    c.yield(.done(stopReason: "end_turn", elapsedMs: 0))
   }
 
   enum Script { case agent, code, cowork }

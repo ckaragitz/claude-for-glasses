@@ -18,6 +18,6 @@ play() {
 
 gif_from_video "$clips/intro.mp4" "$here/intro.gif"
 gif_from_video "$clips/done.mp4" "$here/done.gif"
-for name in ask look agents code assistant everyday ahead away; do play "$name" & done
+for name in ask look agents code board assistant everyday ahead away; do play "$name" & done
 wait
 ls -la "$here"/*.gif

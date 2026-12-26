@@ -372,29 +372,28 @@ struct HudMirror: View {
   }
 
   private var code: some View {
-    let pickUp = (snap.code?.pickUp ?? []).filter { row in !snap.codeRuns.contains { $0.id == row.id } }
+    let pages = GlassesScreens.boardPages(snap), at = min(snap.page, max(pages.count - 1, 0))
     return VStack(alignment: .leading, spacing: 10) {
-      header("Code", active: snap.codeRuns.contains { $0.feed.isBusy }, trailing: snap.code.map { "\($0.offline ? "○" : "●") \($0.label)" })
+      header(GlassesScreens.tally(GlassesScreens.board(snap)) ?? "Code", active: snap.codeRuns.contains { $0.feed.isBusy },
+             trailing: pages.count > 1 ? "\(at + 1)/\(pages.count)" : snap.code.map { "\($0.offline ? "○" : "●") \($0.label)" })
       if snap.code?.offline == true {
         SwiftUI.Text("\(snap.code?.label ?? "Your computer") isn't answering").font(Theme.title(20))
         SwiftUI.Text("It may be asleep. Send code somewhere else for now?").font(.footnote).foregroundStyle(Theme.secondary)
-      } else if snap.codeRuns.isEmpty && pickUp.isEmpty {
+      } else if pages.isEmpty {
         PromptLine(text: "name the project and what to fix", cursor: true).foregroundStyle(Theme.secondary)
       }
-      ForEach(GlassesScreens.sorted(snap.codeRuns).prefix(2)) { runRow($0) }
-      if !pickUp.isEmpty {
-        SwiftUI.Text("PICK UP WHERE YOU LEFT OFF").font(.caption2.weight(.bold)).tracking(1).foregroundStyle(Theme.secondary)
-        ForEach(pickUp.prefix(2)) { row in
-          Button { act.listen(.codePickup(sessionId: row.id)) } label: {
+      if pages.indices.contains(at) {
+        ForEach(pages[at].prefix(snap.code?.offline == true ? 2 : 5)) { row in
+          Button { act.openSession(row.id) } label: {
             HStack(spacing: 10) {
-              SwiftUI.Image(systemName: row.live ? "terminal.fill" : "terminal").foregroundStyle(tint).frame(width: 26)
-              VStack(alignment: .leading, spacing: 2) {
+              SwiftUI.Image(systemName: symbol(row.state)).foregroundStyle(row.state == .needs || row.state == .working ? tint : Theme.secondary).frame(width: 26)
+              VStack(alignment: .leading, spacing: 1) {
                 SwiftUI.Text(row.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                SwiftUI.Text(row.detail).font(.caption).foregroundStyle(Theme.secondary)
+                SwiftUI.Text(row.detail).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
               }
               Spacer()
             }
-            .padding(10)
+            .padding(8)
             .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
           }
           .buttonStyle(.plain)
@@ -403,10 +402,21 @@ struct HudMirror: View {
       Spacer(minLength: 0)
       HStack(spacing: 10) {
         if snap.code?.offline != true { hudButton("New task", "terminal", primary: true) { act.listen(.codeTask) } }
-        if (snap.code?.targets.count ?? 0) > 1 {
+        if at < pages.count - 1 {
+          hudButton("More", "arrow.right") { act.page(1) }
+        } else if (snap.code?.targets.count ?? 0) > 1 {
           hudButton("Switch", "arrow.triangle.2.circlepath", primary: snap.code?.offline == true) { act.show(.destinations) }
         }
       }
+    }
+  }
+
+  private func symbol(_ s: CodeSession.State) -> String {
+    switch s {
+    case .needs: "exclamationmark.triangle.fill"
+    case .working: "arrow.triangle.2.circlepath"
+    case .done: "checkmark.circle.fill"
+    case .earlier: "clock"
     }
   }
 

@@ -23,12 +23,32 @@ stays on the machine running Claude Code.
   session as you walk away, and it keeps going in the same window. This uses Claude Code
   [channels](https://code.claude.com/docs/en/channels), a research preview. On Team and Enterprise plans an Owner has to turn channels
   on first (Organization settings → Claude Code → Channels).
+- **See every session.** All the Claude Code sessions on this computer, linked or not, with what needs you first. [More below](#lots-of-sessions).
 - **Hear from it.** When any session needs an OK, has a question or finishes, it shows up on the glasses and the phone.
 - **Start a session.** *"In claude-for-glasses, figure out why the intro clip stutters."* It picks the project you named, then runs
   Claude Code there with your `CLAUDE.md`, settings and tools.
 - **Pick up an older session** and carry on with all its context. Back at your desk, `claude --resume` shows everything.
 - **Answer chat.** While this computer is awake, chat questions go to `POST /v1/chat` here. It runs a separate, warm Claude Code that can only answer and search the web, saves nothing, and ignores any `ANTHROPIC_API_KEY` so it stays on your plan. Set `CHAT_MODEL` to change the model (`sonnet`). To keep chat on the API key, change Settings → Chat → Answer with.
 - **Start a cloud session.** *"In the cloud, …"* hands the task to `claude --cloud`, so it keeps running after the laptop sleeps.
+
+## Lots of sessions
+
+The board comes from `claude agents --json`, the list behind Claude Code's own agent view. It's read every five seconds while a phone
+is connected. Sessions you start with plain `claude` show up too, but only ones linked to the glasses can take a message or an Allow.
+Claude Code has no safe way to reach into the others, and resuming one that's still open would start a second copy of it. So the
+server refuses, and says why.
+
+To link every new terminal, add this to `~/.zshrc` and open a new window:
+
+```bash
+alias claude=claude-glasses
+```
+
+`claude agents`, `claude -p`, `claude mcp` and the rest still work as usual, because `claude-glasses` passes them straight through.
+Sessions that are already open stay as they are. To link one, quit it and run `claude --continue` in the same folder.
+
+Background sessions (`claude --bg`) take messages too. One that's working gets yours when it finishes. One that's waiting for a yes or
+no has to be answered at the computer, in `claude agents`.
 
 ## Slides, docs and Cowork
 
@@ -139,9 +159,9 @@ All calls need `Authorization: Bearer <CODE_SERVER_TOKEN>`.
 | --- | --- |
 | `GET /v1/health` | Liveness check (no token needed) |
 | `GET /v1/projects` | Project names it can work in |
-| `GET /v1/sessions` | Recent sessions: started from the glasses, and from the keyboard |
+| `GET /v1/sessions` | Every session: open, in the background and recent. `state` is `needs`, `working`, `done` or `earlier`, and `note` says what about. |
 | `POST /v1/sessions` `{prompt, project?, auto?, where?}` | Start a session. `where` is `cowork` for the Claude app or `cloud` for a cloud session. |
-| `POST /v1/sessions/:id/messages` `{text, auto?}` | Follow up, or pick up a keyboard session |
+| `POST /v1/sessions/:id/messages` `{text, auto?}` | Follow up, or pick up an earlier session. 409 if it's open somewhere it can't be reached. |
 | `GET /v1/sessions/:id/stream?after=<seq>` | Live events (SSE), resumable by sequence number |
 | `POST /v1/sessions/:id/decisions` `{approvalId, allow}` | Answer an Allow / Deny |
 | `POST /v1/sessions/:id/answers` `{questionId, answer}` | Answer a question |
@@ -160,4 +180,5 @@ CODE_SERVER_MOCK=1 npm run dev
 ```
 
 Tested against the real Claude Code: messages into an open terminal, approvals relayed from it, its "finished" alerts, and the Agent
-SDK path with approvals and questions. Not tested against the real thing: `claude --cloud`, and Cowork in the Claude app.
+SDK path with approvals and questions, and the list of open sessions. Not tested against the real thing: `claude --cloud`, messages to
+background sessions, and Cowork in the Claude app.

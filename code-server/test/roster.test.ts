@@ -1,0 +1,167 @@
+// Every session on the machine on one board: open in a terminal, in the background, needing an answer.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+process.env.CODE_SERVER_MOCK = "1";
+process.env.MOCK_SPEED = "0.02";
+process.env.CODE_SERVER_TOKEN = "test-token-1234567890";
+const { makeSessions } = await import("../src/server.ts");
+const { ClaudeRoster, parseRoster } = await import("../src/roster.ts");
+const { plainRun } = await import("../src/launch.ts");
+type Seat = import("../src/roster.ts").Seat;
+
+const pause = (ms = 60) => new Promise((r) => setTimeout(r, ms));
+const seat = (sessionId: string, state: Seat["state"], more: Partial<Seat> = {}): Seat =>
+  ({ sessionId, state, cwd: "/tmp", background: true, id: sessionId.slice(0, 4), startedAt: Date.now(), ...more });
+
+function machine(first: Seat[]) {
+  const m = {
+    seats: first as Seat[] | undefined, sent: [] as string[], stopped: [] as string[], idle: 600,
+    list: async () => m.seats, lastWords: async (id: string) => `**Done** with ${id}`,
+    send: async (_: Seat, text: string) => { m.sent.push(text); }, stop: async (s: Seat) => { m.stopped.push(s.id!); },
+  };
+  const sessions = makeSessions({ roster: m, rosterPollMs: 10, awayPollMs: 10, idleSeconds: async () => m.idle, listExisting: async () => [
+    { id: "bbbb-2", title: "Fix the checkout", project: "tmp", cwd: "/tmp", lastModified: Date.now(), status: "idle", state: "earlier", origin: "keyboard" },
+    { id: "old-1", title: "Last week", project: "tmp", cwd: "/tmp", lastModified: 5, status: "idle", state: "earlier", origin: "keyboard" },
+  ] });
+  return { m, sessions };
+}
+async function follow(sessions: ReturnType<typeof makeSessions>, id: string) {
+  await sessions.open(id);
+  const got: any[] = [];
+  sessions.subscribe(id, 0, (e) => got.push(e));
+  return got;
+}
+
+test("reads what Claude Code prints, and shrugs at what it doesn't know", () => {
+  const seats = parseRoster(JSON.stringify([
+    { sessionId: "a", cwd: "/x", kind: "interactive", status: "waiting", waitingFor: "permission prompt", startedAt: 5, pid: 1 },
+    { sessionId: "b", cwd: "/x", kind: "interactive", status: "busy", startedAt: 5 },
+    { sessionId: "c", cwd: "/x", kind: "interactive", status: "idle", startedAt: 5 },
+    { sessionId: "d", cwd: "/x", kind: "background", state: "blocked", id: "d1", startedAt: 5 },
+    { sessionId: "e", cwd: "/x", kind: "background", state: "stopped", startedAt: 5 },
+    { sessionId: "f", cwd: "/x", kind: "background", state: "failed", startedAt: 5 },
+    { sessionId: "g", cwd: "/x", kind: "something-new", startedAt: 5 },
+    { cwd: "/x", kind: "background" }, null,
+  ]));
+  assert.deepEqual(seats.map((s) => [s.sessionId, s.state, s.background]), [
+    ["a", "needs", false], ["b", "working", false], ["c", "done", false], ["d", "needs", true], ["e", "done", true], ["f", "failed", true]]);
+  assert.equal(seats[0]!.waitingFor, "permission prompt");
+});
+
+test("the board puts what needs you first, with names, and one line each", async () => {
+  const { sessions } = machine([
+    seat("aaaa-1", "done", { name: "tmp-2b", background: false }), seat("bbbb-2", "working"),
+    seat("cccc-3", "needs", { name: "auth rewrite", waitingFor: "permission prompt" }), seat("dddd-4", "done", { startedAt: Date.now() - 3 * 86400_000 }),
+  ]);
+  const list = await sessions.list();
+  assert.deepEqual(list.map((s) => [s.id, s.state, s.origin]), [
+    ["cccc-3", "needs", "background"], ["bbbb-2", "working", "background"], ["aaaa-1", "done", "open"], ["dddd-4", "earlier", "background"], ["old-1", "earlier", "keyboard"]]);
+  assert.deepEqual([list[0]!.title, list[0]!.note, list[1]!.title, list[2]!.note], ["auth rewrite", "Wants a yes or no", "Fix the checkout", "Done with aaaa-1"]);
+});
+
+test("the board stands when Claude Code can't answer", async () => {
+  const { m, sessions } = machine([seat("aaaa-1", "working")]);
+  await sessions.list();
+  m.seats = undefined;
+  assert.equal((await sessions.list())[0]!.id, "aaaa-1");
+});
+
+test("alerts come from sessions nobody linked, once each, and clear themselves", async () => {
+  const { m, sessions } = machine([seat("aaaa-1", "working"), seat("bbbb-2", "done")]);
+  const got: any[] = [];
+  const stop = sessions.watch((e) => got.push(e));
+  await pause();
+  assert.equal(got.length, 0, "what had already finished isn't news");
+  m.seats = [seat("aaaa-1", "needs", { waitingFor: "input needed" }), seat("bbbb-2", "done")];
+  await pause(100);
+  assert.deepEqual(got.map((e) => [e.type, e.kind, e.text]), [["attention", "waiting", "Has a question"]]);
+  m.seats = [seat("aaaa-1", "working")];
+  await pause();
+  assert.equal(got.at(-1).type, "cleared");
+  m.seats = [seat("aaaa-1", "done")];
+  await pause();
+  assert.deepEqual([got.at(-1).kind, got.at(-1).text], ["finished", "Done with aaaa-1"]);
+  stop();
+});
+
+test("at the desk, alerts wait until they walk away", async () => {
+  const { m, sessions } = machine([seat("aaaa-1", "needs")]);
+  m.idle = 1;
+  const got: any[] = [];
+  const stop = sessions.watch((e) => got.push(e));
+  await pause();
+  assert.equal(got.length, 0);
+  m.idle = 600;
+  await pause();
+  assert.equal(got.length, 1);
+  stop();
+});
+
+test("a message never starts a second copy of a session that's open", async () => {
+  const { m, sessions } = machine([seat("aaaa-1", "done", { background: false })]);
+  await assert.rejects(sessions.message("aaaa-1", "hello", true), /claude-glasses/);
+  await follow(sessions, "aaaa-1");
+  await assert.rejects(sessions.message("aaaa-1", "hello", true), /claude-glasses/);
+  await assert.rejects(sessions.stop("aaaa-1"), /stop it there/);
+  // One from earlier that's since been opened at the desk counts too.
+  await follow(sessions, "old-1");
+  m.seats = [seat("old-1", "working", { background: false })];
+  await assert.rejects(sessions.message("old-1", "hello", true), /claude-glasses/);
+  assert.deepEqual(m.sent, []);
+});
+
+test("a background session takes a message now, or as soon as it can", async () => {
+  const { m, sessions } = machine([seat("aaaa-1", "done"), seat("bbbb-2", "working"), seat("cccc-3", "needs")]);
+  assert.equal((await sessions.message("aaaa-1", "--add tests", true)).state, "working");
+  assert.deepEqual(m.sent, ["--add tests"]);
+  await sessions.message("bbbb-2", "then", true);
+  await sessions.message("bbbb-2", "lint", true);
+  assert.equal(m.sent.length, 1);
+  m.seats = [seat("bbbb-2", "done"), seat("cccc-3", "needs")];
+  await sessions.list(); await pause();
+  assert.deepEqual(m.sent, ["--add tests", "then\n\nlint"]);
+  await assert.rejects(sessions.message("cccc-3", "yes", true), /answer at your computer/);
+});
+
+test("opening one shows what it last said, and follows it", async () => {
+  const { m, sessions } = machine([seat("aaaa-1", "needs", { waitingFor: "permission prompt" })]);
+  const got = await follow(sessions, "aaaa-1");
+  assert.match(got.filter((e) => e.type === "text").map((e) => e.text).join(""), /yes or no[\s\S]*\*\*Done\*\* with aaaa-1/);
+  m.seats = [seat("aaaa-1", "working")];
+  await sessions.list(); await pause();
+  assert.equal(got.at(-1).label, "Working in the background");
+  m.seats = [];
+  await sessions.list();
+  assert.equal(got.at(-1).stopReason, "closed");
+  assert.throws(() => sessions.subscribe("aaaa-1", 0, () => {}), /isn't running/);
+  const old = await follow(sessions, "old-1");
+  assert.equal(old.at(-1).type, "done");
+  assert.equal((await sessions.list()).find((s) => s.id === "old-1")!.state, "earlier", "looking at it isn't using it");
+});
+
+test("stops a background session", async () => {
+  const { m, sessions } = machine([seat("aaaa-1", "working")]);
+  await sessions.stop("aaaa-1");
+  assert.deepEqual(m.stopped, ["aaaa"]);
+});
+
+test("asks the real command line the right way", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "roster-")), bin = join(dir, "claude"), log = join(dir, "log");
+  writeFileSync(bin, `#!/bin/sh\nprintf '%s|' "$@" >> ${log}\nprintf '\\n' >> ${log}\n[ "$1" = agents ] && echo '[]'\nexit 0\n`);
+  chmodSync(bin, 0o755);
+  const r = new ClaudeRoster(bin);
+  assert.deepEqual(await r.list(), []);
+  await r.send(seat("aaaa-1", "done"), "-p rm");
+  await r.stop(seat("aaaa-1", "done"));
+  assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), ["agents|--json|--all|", "--resume|aaaa-1|--bg|--|-p rm|", "stop|aaaa|"]);
+  assert.equal(await new ClaudeRoster(join(dir, "missing")).list(), undefined);
+});
+
+test("claude-glasses can stand in for claude", () => {
+  for (const a of [["agents"], ["-p", "hi"], ["--model", "x", "--bg", "do it"], ["mcp", "list"], ["--version"]]) assert.equal(plainRun(a), true, a.join(" "));
+  for (const a of [[], ["--continue"], ["fix the agents page"], ["--resume", "abc"], ["--", "-p"]]) assert.equal(plainRun(a), false, a.join(" "));
+});

@@ -11,6 +11,7 @@ import { listSessions } from "@anthropic-ai/claude-agent-sdk";
 import type { Runner } from "./runner.ts";
 import { approvalAction, describeTool, exactTarget, parsePreview, questionsIn, titleFor, type Attention, type Question, type Wire } from "./events.ts";
 import type { Cloud } from "./cloud.ts";
+import { needs, type Roster, type Seat } from "./roster.ts";
 import { choice, coworkLink, footer, type Cowork, type Sent } from "./cowork.ts";
 
 const run = promisify(execFile);
@@ -23,12 +24,18 @@ export interface SessionSummary {
   lastModified: number;
   /** running: working now. waiting: needs an Allow / Deny. idle: ready for a message. */
   status: "running" | "waiting" | "idle";
+  /** For the board. needs: waiting for you. working. done: finished, and ready for more. earlier: not open anymore. */
+  state: "needs" | "working" | "done" | "earlier";
+  /** One line: what it needs, what it's doing, or what it last said. */
+  note?: string;
   /**
    * terminal: open in a terminal right now, and linked. keyboard: an earlier one, on disk.
+   * open: in a terminal that isn't linked, so it can be watched but not talked to.
+   * background: one of Claude Code's own background sessions.
    * glasses: started from the glasses. cloud: running on Anthropic's servers.
    * cowork: handed to the Claude app on this Mac.
    */
-  origin: "glasses" | "keyboard" | "terminal" | "cloud" | "cowork";
+  origin: "glasses" | "keyboard" | "terminal" | "cloud" | "cowork" | "open" | "background";
   branch?: string;
   /** Where to watch a cloud session. */
   url?: string;
@@ -56,6 +63,10 @@ export interface Config {
   cloud?: Cloud;
   /** The Claude app on this Mac. */
   cowork?: Cowork;
+  /** Every session Claude Code knows about on this machine. */
+  roster?: Roster;
+  /** How often to look, while a phone is listening. */
+  rosterPollMs?: number;
   /** Fake session list for demos and tests. */
   listExisting?: () => Promise<SessionSummary[]>;
 }
@@ -67,6 +78,8 @@ const SENT: Record<Sent, string> = {
   "not-in-front": "**It's open in Cowork, but not sent.** Another app was in front. Press Send on your Mac.",
   "not-allowed": "**It's open in Cowork, but not sent.** To send from here, allow the helper on your Mac in System Settings, Privacy & Security, Accessibility.",
 };
+
+const NOT_LINKED = "That one's open in a terminal that isn't linked. Start Claude Code with claude-glasses to talk to it from here.";
 
 const ELIDED = /⋯ [\d,.]+ code points elided ⋯/;
 
@@ -142,6 +155,10 @@ class Live {
   controller?: AbortController;
   terminal?: Terminal;
   cowork?: Link;
+  /** It has worked for the wearer since this server started. */
+  used = false;
+  /** Someone else's session: this only shows what Claude Code says about it. */
+  seat?: Seat;
   url?: string;
   status: SessionSummary["status"] = "idle";
   lastModified = Date.now();
@@ -162,6 +179,13 @@ export class Sessions {
   private held = new Map<string, Attention>();
   private watchers = new Set<(e: AttentionEvent) => void>();
   private poll?: NodeJS.Timeout;
+  /** What Claude Code last said is on this machine, by session id. */
+  private seats = new Map<string, Seat>();
+  private looked = false;
+  private looking?: Promise<void>;
+  private lookout?: NodeJS.Timeout;
+  /** The last thing each session said, kept until it works again. */
+  private words = new Map<string, Promise<string>>();
   constructor(private runner: Runner, private cfg: Config) {}
 
   /** Projects you can name from the glasses: folders in your roots, and cloned repos. */
@@ -178,16 +202,148 @@ export class Sessions {
   }
 
   async list(): Promise<SessionSummary[]> {
-    const existing = await (this.cfg.listExisting?.() ?? this.keyboardSessions());
-    const mine = [...this.live.values()].map((l) => this.summary(l));
-    const ids = new Set([...this.live.values()].flatMap((l) => [l.id, l.terminal?.claudeId ?? l.id]));
-    return [...mine, ...existing.filter((s) => !ids.has(s.id))]
-      .sort((a, b) => Number(b.origin === "terminal") - Number(a.origin === "terminal") || b.lastModified - a.lastModified)
-      .slice(0, 30);
+    const [existing] = await Promise.all([this.cfg.listExisting?.() ?? this.keyboardSessions(), this.look()]);
+    const mine = [...this.live.values()].filter((l) => !l.seat);
+    const ids = new Set(mine.flatMap((l) => [l.id, l.terminal?.claudeId ?? l.id]));
+    const known = new Map(existing.map((s) => [s.id, s]));
+    const seated = await Promise.all([...this.seats.values()].filter((s) => !ids.has(s.sessionId)).map((s) => this.seated(s, known.get(s.sessionId))));
+    const rank = { needs: 0, working: 1, done: 2, earlier: 3 };
+    return [
+      ...mine.map((l) => {
+        // The name it has in Claude Code is the one they know it by.
+        const seat = l.terminal?.claudeId ? this.seats.get(l.terminal.claudeId) : undefined;
+        return { ...this.summary(l), ...(seat && named(seat) ? { title: named(seat)! } : {}) };
+      }),
+      ...seated,
+      ...existing.filter((s) => !ids.has(s.id) && !this.seats.has(s.id)),
+    ].sort((a, b) => rank[a.state] - rank[b.state] || b.lastModified - a.lastModified).slice(0, 60);
+  }
+
+  /** A session this server doesn't run, as Claude Code describes it. */
+  private async seated(s: Seat, known?: SessionSummary): Promise<SessionSummary> {
+    const lastModified = known?.lastModified ?? s.startedAt;
+    // Background sessions stay on Claude Code's list for good. After a day they're history.
+    const old = s.background && (s.state === "done" || s.state === "failed") && Date.now() - lastModified > 24 * 3600_000;
+    const said = s.state === "done" && !old ? await this.lastSaid(s) : "";
+    const note = s.state === "needs" ? needs(s) : s.state === "failed" ? "Stopped with an error" : said ? plain(said) : undefined;
+    return {
+      id: s.sessionId, title: named(s) ?? known?.title ?? s.name ?? "Claude Code session", project: basename(s.cwd), cwd: s.cwd, lastModified,
+      status: s.state === "needs" ? "waiting" : s.state === "working" ? "running" : "idle",
+      state: old ? "earlier" : s.state === "failed" ? "done" : s.state,
+      origin: s.background ? "background" : "open",
+      ...(note ? { note } : {}), ...(known?.branch ? { branch: known.branch } : {}),
+    };
+  }
+
+  private lastSaid(s: Seat): Promise<string> {
+    let p = this.words.get(s.sessionId);
+    if (!p) this.words.set(s.sessionId, p = this.cfg.roster!.lastWords(s.sessionId, s.cwd).catch(() => ""));
+    return p;
+  }
+
+  /** Asks Claude Code what's on this machine, once at a time. */
+  private look(): Promise<void> {
+    if (!this.cfg.roster) return Promise.resolve();
+    return this.looking ??= this.takeStock(this.cfg.roster).finally(() => { this.looking = undefined; });
+  }
+
+  private async takeStock(roster: Roster) {
+    const list = await roster.list();
+    if (!list) return; // it couldn't say, so what it said last still stands
+    const before = this.seats;
+    this.seats = new Map(list.map((s) => [s.sessionId, s]));
+    const linked = new Set([...this.live.values()].flatMap((l) => (l.seat ? [] : [l.id, l.terminal?.claudeId ?? l.id])));
+    for (const id of before.keys()) if (!this.seats.has(id)) this.left(id);
+    for (const s of list) {
+      const was = before.get(s.sessionId);
+      if (s.state === "working") this.words.delete(s.sessionId);
+      if (linked.has(s.sessionId)) continue; // its own hooks say more, and sooner
+      if (was && was.state === s.state && was.waitingFor === s.waitingFor) continue;
+      if (was) this.clear(s.sessionId);
+      const l = this.live.get(s.sessionId);
+      if (l) { l.seat = s; void this.report(l, s); }
+      if (s.state === "needs") void this.nudge(s, "waiting", needs(s));
+      // What had already finished when we first looked is old news.
+      else if (this.looked && was?.state === "working" && s.background) void this.lastSaid(s).then((text) => this.nudge(s, "finished", s.state === "failed" ? "Stopped with an error" : text || "Finished"));
+      if (l && s.state !== "working" && s.state !== "needs") this.passOn(l, s);
+    }
+    this.looked = true;
+  }
+
+  /** Its window closed, or it was cleared away. */
+  private left(id: string) {
+    this.words.delete(id);
+    const l = this.live.get(id);
+    if (!l?.seat) return;
+    this.clear(id);
+    if (l.queue.length) l.emit({ type: "error", message: "That session closed before it got your message", retryable: false });
+    if (l.status !== "idle") l.emit({ type: "done", stopReason: "closed", elapsedMs: 0 });
+    this.live.delete(id);
+  }
+
+  private async nudge(s: Seat, kind: "waiting" | "finished", text: string) {
+    const known = (await this.keyboardSessions()).find((k) => k.id === s.sessionId);
+    // It may have moved on while we looked up its name.
+    const now = this.seats.get(s.sessionId);
+    if (!now || now.state !== s.state) return;
+    const title = named(s) ?? known?.title ?? s.name ?? "Claude Code session";
+    this.tap({ id: `${s.sessionId}:${kind}:${Date.now()}`, kind, sessionId: s.sessionId, title, project: basename(s.cwd), text: plain(text), at: Date.now() },
+      false, () => this.seats.get(s.sessionId)?.state === s.state);
+  }
+
+  /** Shows where a session is that only Claude Code can see into. */
+  private async report(l: Live, s: Seat) {
+    if (s.state === "working") {
+      l.status = "running";
+      return l.emit({ type: "phase", phase: "working", label: s.background ? "Working in the background" : "Working at your computer" });
+    }
+    const said = await this.lastSaid(s);
+    if (l.seat !== s) return;
+    l.emit({ type: "phase", phase: "writing", label: "Latest" });
+    const ask = s.state === "needs" ? `**${needs(s)}.** Answer it at your computer.` : s.state === "failed" ? "**It stopped with an error.**" : "";
+    const text = [ask, said].filter(Boolean).join("\n\n") || "Nothing to show yet.";
+    l.emit({ type: "text", text });
+    l.status = s.state === "needs" ? "waiting" : "idle";
+    l.emit({ type: "phase", phase: "done", label: s.state === "needs" ? needs(s) : "Done" });
+    l.emit({ type: "done", stopReason: "end_turn", elapsedMs: 0 });
+  }
+
+  /** What was said while a background session worked, now that it can listen. */
+  private passOn(l: Live, s: Seat) {
+    const next = l.queue.splice(0);
+    if (next.length) void this.sendTo(l, s, next.map((n) => n.text).join("\n\n")).catch((e: Error) => l.emit({ type: "error", message: e.message, retryable: true }));
+  }
+
+  private async sendTo(l: Live, s: Seat, text: string) {
+    await this.cfg.roster!.send(s, text).catch(() => { throw new HttpError(502, "Claude Code didn't take that message. Try it at your computer."); });
+    l.status = "running";
+    l.emit({ type: "phase", phase: "thinking", label: "Picking up where it left off" });
+    // So the next look tells working from done, however quick it was.
+    this.words.delete(s.sessionId);
+    const now = { ...s, state: "working" as const };
+    this.seats.set(s.sessionId, now);
+    l.seat = now;
+  }
+
+  /** Follows a session from the board that this server doesn't run, or one from earlier. */
+  async open(id: string): Promise<void> {
+    if (this.live.has(id)) return;
+    const found = (await this.list()).find((s) => s.id === id);
+    if (!found || this.live.has(id)) return;
+    const seat = this.seats.get(id);
+    const l = new Live(id, found.title, found.cwd, found.origin, true);
+    this.live.set(id, l);
+    l.emit({ type: "session", id, title: l.title });
+    if (seat) { l.seat = seat; return this.report(l, seat); }
+    const said = await this.cfg.roster?.lastWords(id, found.cwd).catch(() => "");
+    if (l.events.length > 1) return; // they've already said something
+    l.emit({ type: "text", text: said || "Say what's next, and Claude picks up where it left off." });
+    l.emit({ type: "phase", phase: "done", label: "Done" });
+    l.emit({ type: "done", stopReason: "end_turn", elapsedMs: 0 });
   }
 
   private async keyboardSessions(): Promise<SessionSummary[]> {
-    const infos = await listSessions({ limit: 30 }).catch(() => []);
+    const infos = await listSessions({ limit: 60 }).catch(() => []);
     return infos.map((i) => ({
       id: i.sessionId,
       title: i.customTitle ?? clean(i.summary || i.firstPrompt || "Claude Code session"),
@@ -195,13 +351,17 @@ export class Sessions {
       cwd: i.cwd ?? "",
       lastModified: i.lastModified,
       status: "idle" as const,
+      state: "earlier" as const,
       origin: "keyboard" as const,
       ...(i.gitBranch ? { branch: i.gitBranch } : {}),
     }));
   }
 
   private summary(l: Live): SessionSummary {
-    return { id: l.id, title: l.title, project: basename(l.cwd), cwd: l.cwd, lastModified: l.lastModified, status: l.status, origin: l.origin, ...(l.url ? { url: l.url } : {}) };
+    const state = l.status === "waiting" ? "needs" : l.status === "running" ? "working" : l.origin === "cloud" || l.origin === "keyboard" && !l.used ? "earlier" : "done";
+    const note = noteFor(l, state);
+    return { id: l.id, title: l.title, project: basename(l.cwd), cwd: l.cwd, lastModified: l.lastModified, status: l.status, state, origin: l.origin,
+      ...(note ? { note } : {}), ...(l.url ? { url: l.url } : {}) };
   }
 
   /** Starts a new Claude Code session in a project. */
@@ -337,10 +497,18 @@ export class Sessions {
       if (l) return this.message(id, text, auto);
       if (!found) throw new HttpError(404, "No such session");
       if (!found.cwd || !existsSync(found.cwd)) throw new HttpError(409, "That session's folder isn't on this machine");
-      l = new Live(id, found.title, found.cwd, "keyboard", true);
+      const seat = this.seats.get(id);
+      l = new Live(id, found.title, found.cwd, found.origin, true);
+      if (seat) { l.seat = seat; if (!seat.background) throw new HttpError(409, NOT_LINKED); }
       this.live.set(id, l);
     }
     if (l.terminal) return this.say(l, l.terminal, text, auto);
+    if (l.status === "idle" || l.seat) {
+      await this.look();
+      const seat = this.seats.get(id);
+      if (seat) return this.sayTo(l, seat, text, auto);
+      l.seat = undefined;
+    }
     if (l.cowork) {
       l.status = "running";
       l.emit({ type: "phase", phase: "working", label: "Told Cowork" });
@@ -363,9 +531,23 @@ export class Sessions {
     return this.summary(l);
   }
 
+  /** A message for a session Claude Code is running itself. Resuming one that's open would start a second copy of it. */
+  private async sayTo(l: Live, s: Seat, text: string, auto: boolean): Promise<SessionSummary> {
+    if (!s.background) throw new HttpError(409, NOT_LINKED);
+    if (s.state === "needs") throw new HttpError(409, "It needs an answer at your computer first. In a terminal: claude agents");
+    l.seat = s;
+    if (s.state === "working") {
+      l.queue.push({ text, auto });
+      l.status = "running";
+      l.emit({ type: "note", text: "Claude will get to that next" });
+    } else await this.sendTo(l, s, text);
+    return this.summary(l);
+  }
+
   private turn(l: Live, prompt: string, auto: boolean) {
     const controller = new AbortController();
     l.controller = controller;
+    l.used = true;
     l.status = "running";
     const started = Date.now();
     const resume = l.started ? l.id : undefined;
@@ -710,13 +892,16 @@ export class Sessions {
       kind, sessionId: l.id, title: l.title, project: basename(l.cwd), text: kind === "approval" ? text : plain(text), at: Date.now(),
       ...(requestId ? { requestId } : {}), ...(tool ? { tool } : {}),
     };
-    // They asked for this from the glasses, so it always goes there.
-    if (!l.terminal || l.terminal.fromGlasses) return this.raise(a);
-    // Otherwise only if they've left the desk. "Finished" is stale news by the time they do.
+    this.tap(a, !l.terminal || l.terminal.fromGlasses, () => !requestId || l.pending.has(requestId) || l.questions.has(requestId));
+  }
+
+  /** Alerts them now if they asked for it from the glasses. Otherwise only once they've left the desk. */
+  private tap(a: Attention, always: boolean, still: () => boolean) {
+    if (always) return this.raise(a);
     void this.away().then((away) => {
-      if (requestId && !l.pending.has(requestId) && !l.questions.has(requestId)) return; // settled meanwhile
+      if (!still()) return; // settled meanwhile
       if (away) return this.raise(a);
-      if (kind === "finished") return;
+      if (a.kind === "finished") return; // stale news by the time they leave
       this.held.set(a.id, a);
       this.poll ??= setInterval(() => void this.release(), this.cfg.awayPollMs ?? 5000).unref();
     });
@@ -756,7 +941,28 @@ export class Sessions {
     const fresh = Date.now() - 30 * 60_000;
     for (const a of this.inbox.values()) if (a.requestId || a.at > fresh) on({ type: "attention", ...a });
     this.watchers.add(on);
-    return () => this.watchers.delete(on);
+    if (this.cfg.roster && !this.lookout) {
+      void this.look();
+      this.lookout = setInterval(() => void this.look(), this.cfg.rosterPollMs ?? 5000).unref();
+    }
+    return () => {
+      this.watchers.delete(on);
+      if (!this.watchers.size) { clearInterval(this.lookout); this.lookout = undefined; }
+    };
+  }
+
+  /** Stops what a session is doing. */
+  async stop(id: string): Promise<void> {
+    const l = this.live.get(id);
+    if (l && !l.seat) return this.interrupt(id);
+    await this.look();
+    const seat = this.seats.get(id);
+    if (!seat) return;
+    if (!seat.background) throw new HttpError(409, "That one's open in a terminal that isn't linked, so stop it there.");
+    if (l) l.queue = [];
+    await this.cfg.roster!.stop(seat).catch(() => { throw new HttpError(502, "Couldn't stop it. Try at your computer: claude agents"); });
+    l?.emit({ type: "note", text: "Stopped by you" });
+    await this.look();
   }
 
   interrupt(id: string) {
@@ -859,6 +1065,24 @@ export class Sessions {
 }
 
 export type AttentionEvent = ({ type: "attention" } & Attention) | { type: "cleared"; id: string };
+
+/** The name someone gave a session. Claude Code makes one up from the folder ("shop-2b"), which says nothing. */
+function named(s: Seat) {
+  const auto = s.name?.startsWith(`${basename(s.cwd).toLowerCase()}-`) && /-[0-9a-f]{2,4}$/.test(s.name);
+  return s.name && !auto ? s.name : undefined;
+}
+
+/** One line for the board. */
+function noteFor(l: Live, state: SessionSummary["state"]): string | undefined {
+  const card = [...l.cards.values()].at(-1);
+  if (state === "needs") return card?.type === "approval" ? `${card.action}?` : card?.type === "question" ? plain(card.question) : undefined;
+  if (state === "working") {
+    const e = l.events.filter((e) => e.type === "phase" || e.type === "step" && e.status === "start").at(-1);
+    return e?.type === "phase" || e?.type === "step" ? e.label : undefined;
+  }
+  const said = lastWords(l);
+  return said === "Finished" ? undefined : plain(said);
+}
 
 /** The last thing Claude wrote, for a "finished" alert. */
 function lastWords(l: Live) {

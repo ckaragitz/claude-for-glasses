@@ -95,8 +95,8 @@ struct RunSummary: Equatable, Sendable, Identifiable {
 struct CodePanel: Equatable, Sendable {
   /// Where code runs right now ("My Mac").
   var label: String
-  /// Sessions you can pick up (from your own Claude Code).
-  var pickUp: [CodeRow]
+  /// Every session on your own Claude Code, however it was started.
+  var sessions: [CodeRow]
   var targets: [TargetRow] = []
   /// The active computer isn't answering (laptop closed, for example).
   var offline = false
@@ -106,8 +106,9 @@ struct CodeRow: Equatable, Sendable, Identifiable {
   var id: String
   var title: String
   var detail: String
-  /// Open in a terminal right now.
-  var live = false
+  var state: CodeSession.State = .done
+  /// What it needs can only be answered at the computer.
+  var answerThere = false
 }
 
 struct TargetRow: Equatable, Sendable, Identifiable {
@@ -210,6 +211,10 @@ struct GlassesActions: Sendable {
   var decide: @Sendable @MainActor (_ runId: String, _ approvalId: String, _ allow: Bool) -> Void
   var answer: @Sendable @MainActor (_ runId: String, _ questionId: String, _ answer: String) -> Void = { _, _, _ in }
   var stopRun: @Sendable @MainActor (String) -> Void
+  /// Opens a session from the board.
+  var openSession: @Sendable @MainActor (String) -> Void = { _ in }
+  /// Goes to the next session that needs them.
+  var nextSession: @Sendable @MainActor () -> Void = {}
   var page: @Sendable @MainActor (Int) -> Void
   var useTarget: @Sendable @MainActor (String) -> Void = { _ in }
   var startAssistant: @Sendable @MainActor () -> Void = {}
