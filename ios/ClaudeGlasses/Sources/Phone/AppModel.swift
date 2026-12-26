@@ -182,7 +182,9 @@ final class AppModel {
   var listenIntent: ListenIntent = .ask
   var partial = "" { didSet { scheduleRender() } }
   var prompt: String?
-  var photo: UIImage?
+  var photo: UIImage? { didSet { photoOnGlasses = photo.map(Self.forGlasses) } }
+  /// The same photo, drawn to fit the glasses.
+  private var photoOnGlasses: UIImage?
   var chat = Feed() { didSet { scheduleRender() } }
   var page = 0 { didSet { scheduleRender() } }
   var turns: [ChatTurn] = []
@@ -511,7 +513,7 @@ final class AppModel {
 
   var snapshot: GlassesSnapshot {
     var s = GlassesSnapshot(
-      screen: screen, listenIntent: listenIntent, partialTranscript: partial, prompt: prompt, photo: photo,
+      screen: screen, listenIntent: listenIntent, partialTranscript: partial, prompt: prompt, photo: photoOnGlasses,
       chat: chat, page: page, runs: runs.map { RunSummary(id: $0.id, title: $0.title, feed: $0.feed, mode: $0.mode) },
       visionEnabled: settings.lookEnabled, demo: isDemo && macChat == nil, tick: tick, code: codePanel)
     s.assistant = assistant
@@ -888,6 +890,21 @@ final class AppModel {
     let renderer = UIGraphicsImageRenderer(size: size, format: format)
     let resized = renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
     return resized.jpegData(compressionQuality: 0.8)
+  }
+
+  /// The whole photo at one height, whatever its shape, so there's room for their words under it.
+  /// The rest is empty: the display adds light, so nothing shows there.
+  static func forGlasses(_ image: UIImage) -> UIImage {
+    let canvas = CGSize(width: 552, height: 232)
+    let scale = min(canvas.width / max(image.size.width, 1), canvas.height / max(image.size.height, 1))
+    let rect = CGRect(origin: .zero, size: CGSize(width: image.size.width * scale, height: image.size.height * scale))
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    format.opaque = false
+    return UIGraphicsImageRenderer(size: canvas, format: format).image { _ in
+      UIBezierPath(roundedRect: rect, cornerRadius: 18).addClip()
+      image.draw(in: rect)
+    }
   }
 
   // MARK: Agents

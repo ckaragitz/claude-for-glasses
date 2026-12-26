@@ -266,7 +266,7 @@ enum GlassesScreens {
   static func listening(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
     let looking = s.listenIntent == .look && s.photo != nil
     // Only the end of a long one, so the wave and the way out stay in view.
-    let said = s.partialTranscript.isEmpty ? "Go ahead…" : "“\(tail(s.partialTranscript, looking ? 40 : 110))”"
+    let said = s.partialTranscript.isEmpty ? (looking ? s.listenIntent.prompt : "Go ahead…") : "“\(tail(s.partialTranscript, looking ? 54 : 110))”"
     // What they're answering stays up while they answer it.
     var about = s.listenIntent == .command ? "" : s.listenIntent.prompt, choices = ""
     if case .answer(let id, _) = s.listenIntent, let q = s.run(id)?.feed.question {
@@ -276,13 +276,9 @@ enum GlassesScreens {
     return FlexBox(direction: .column, spacing: 18, padding: EdgeInsets(all: 24)) {
       header("Listening", trailing: s.code != nil && s.mode == .code ? s.code?.label : nil, image: mark(for: s.mode, s.tick))
       if s.listenIntent == .look, let photo = s.photo {
-        FlexBox(direction: .row, spacing: 16, crossAlignment: .center) {
-          Image(image: photo, sizePreset: .fill, cornerRadius: .medium).flexGrow(1)
-          FlexBox(direction: .column, spacing: 8) {
-            Text(s.listenIntent.prompt, style: .meta, color: .secondary)
-            Text(said, style: .heading)
-          }.flexGrow(1)
-        }
+        // Their words get the full width, under the photo.
+        Image(image: photo, sizePreset: .fill)
+        Text(said, style: .heading)
       } else {
         if !about.isEmpty { Text(head(about, 120), style: choices.isEmpty ? .meta : .body, color: .secondary) }
         if !choices.isEmpty { Text(choices, style: .meta, color: .secondary) }
@@ -549,7 +545,7 @@ enum GlassesScreens {
         warning(error)
       } else if feed.text.isEmpty {
         if s.photo != nil, page == 0, let photo = s.photo {
-          Image(image: photo, sizePreset: .fill, cornerRadius: .medium)
+          Image(image: photo, sizePreset: .fill)
         }
         // One thing at a time: what it's doing now, or else what it's thinking.
         if let step {

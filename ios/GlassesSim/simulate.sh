@@ -7,7 +7,7 @@ out="${1:-$here/../../docs/simulation/native}"
 mkdir -p "$out/frames"
 cd "$here"
 swift build --product GlassesSim
-ASSETS="$here/../ClaudeGlasses/Resources/Assets.xcassets" PHOTO="$here/photo.jpg" .build/debug/GlassesSim "$out"
+ASSETS="$here/../ClaudeGlasses/Resources/Assets.xcassets" PHOTO="$here/photo-on-glasses.png" .build/debug/GlassesSim "$out"
 node render.mjs "$out"
 # Keep only the see-through composites and the contact sheet.
 find "${out:?}" -maxdepth 1 -type f \( -name "*.html" -o -name "code-*.svg" -o -name "scenes.tsv" \) -delete
