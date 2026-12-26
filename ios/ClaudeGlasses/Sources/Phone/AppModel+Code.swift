@@ -85,6 +85,7 @@ extension AppModel {
     return CodePanel(
       label: active.name,
       sessions: codeSessions.map { CodeRow(id: $0.id, title: $0.title, detail: Self.detail(of: $0), state: $0.state, answerThere: $0.state == .needs && [.open, .background].contains($0.origin)) },
+      only: choosing?.ids,
       targets: settings.code.targets.map { t in
         TargetRow(id: t.id, name: t.name, detail: detail(of: t), active: t.id == active.id, kind: Self.kind(of: t))
       },
@@ -199,6 +200,11 @@ extension AppModel {
 
   /// Opens a session from the board, to read what it said and talk to it.
   func openSession(_ id: String) {
+    // They were asked which one, so what they said goes there.
+    if let c = choosing {
+      choosing = nil
+      if let task = c.task { return tellSession(id, task) }
+    }
     if let r = runs.first(where: { $0.id == id }) { return show(GlassesScreens.screen(for: RunSummary(id: r.id, title: r.title, feed: r.feed, mode: r.mode))) }
     guard let s = codeSessions.first(where: { $0.id == id }), let engine = codeEngine, let target = settings.code.active?.id else { return }
     let title = s.project.isEmpty ? s.title : "\(s.project): \(s.title)"

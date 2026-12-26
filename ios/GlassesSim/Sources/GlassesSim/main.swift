@@ -141,7 +141,8 @@ write("17-home-code", "Home with Code mode on", snap(.home, code: panel))
 write("18-code-board", "Every session at once, what needs you first", snap(.code, code: panel))
 write("18a-code-board-2", "The rest, a swipe away", snap(.code, page: 1, code: panel))
 var which = snap(.code, code: panel)
-which.hint = "A few match “shop api”. Tap the one you mean."
+which.hint = "A few match “shop api”. Say which, or tap it."
+which.code?.only = ["demo-1", "demo-2", "demo-6", "demo-10"]
 write("18a-code-which", "Two sound alike? It asks", which)
 var waitingThere = Feed()
 for e: HudEvent in [.text("**Has a question.** Answer it at your computer.\n\nShould Apple Pay go above the card form, or in the list with the others?"), .phase(.done, "Has a question"), .done(stopReason: "end_turn", elapsedMs: 0)] { waitingThere.apply(e) }

@@ -277,12 +277,13 @@ of them at once**, the ones that need you first: *"2 need you · 5 working · 3 
 | --- | --- |
 | *"Claude, what needs me?"* | Opens the first session that's waiting |
 | *"Claude, next one"* | On to the next |
-| *"Claude, tell the checkout one to add Apple Pay"* | It goes to that session, by name |
+| *"Claude, for the shop-api integration, can you add webhooks?"* | Straight to that session, without opening the board |
+| *"Claude, tell the checkout one to add Apple Pay"* | The same, another way |
 | *"Claude, how's the pipeline report going?"* | Opens it |
 | *"Claude, stop the dark mode one"* | Stops it |
 | *"Claude, my sessions"* | Back to the board |
 
-If two could match, it shows you both instead of guessing. The iPhone's Code tab has the same board.
+If two could match, it shows just those and asks which. Say it or tap it, and your request goes there. The iPhone's Code tab has the same board.
 
 </td>
 <td width="50%"><img src="docs/media/board.gif" alt="Every Claude Code session on one board, then one that needs an answer, then the next"></td>

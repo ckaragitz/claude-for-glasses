@@ -97,6 +97,8 @@ struct CodePanel: Equatable, Sendable {
   var label: String
   /// Every session on your own Claude Code, however it was started.
   var sessions: [CodeRow]
+  /// Only these, while they pick one.
+  var only: [String]? = nil
   var targets: [TargetRow] = []
   /// The active computer isn't answering (laptop closed, for example).
   var offline = false

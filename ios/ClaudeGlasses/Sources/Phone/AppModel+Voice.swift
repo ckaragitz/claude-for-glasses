@@ -116,6 +116,8 @@ extension AppModel {
       return
     }
     screen = .listening
+    // So a session they started a minute ago has a name by the time they've said it.
+    if codeReady { refreshCodeSessions() }
     updateMicrophone()
     armListenDeadline(seconds: 12)
   }
@@ -198,6 +200,12 @@ extension AppModel {
 
   private static func project(of id: String, in sessions: [CodeSession]) -> String { sessions.first { $0.id == id }?.project ?? "" }
 
+  private var spokenSessions: [SpokenSession] {
+    var s = snapshot
+    s.code?.only = nil
+    return GlassesScreens.board(s).map { SpokenSession(id: $0.id, title: $0.title, project: Self.project(of: $0.id, in: codeSessions), open: $0.state != .earlier) }
+  }
+
   private var voiceContext: VoiceContext {
     var c = VoiceContext()
     let run = runInView.flatMap { id in runs.first { $0.id == id } }
@@ -220,13 +228,14 @@ extension AppModel {
     c.lookOn = settings.lookEnabled
     c.agents = settings.agents.map(\.name)
     c.targets = settings.code.targets.map(\.name)
-    if codeReady { c.sessions = GlassesScreens.board(snapshot).map { SpokenSession(id: $0.id, title: $0.title, project: Self.project(of: $0.id, in: codeSessions)) } }
+    if codeReady { c.sessions = spokenSessions }
     return c
   }
 
   /// Does what was asked, from anywhere.
   func command(_ text: String) {
     let run = runInView.flatMap { id in runs.first { $0.id == id } }
+    if let c = choosing, let id = VoiceRouter.choose(text, from: spokenSessions.filter { c.ids.contains($0.id) }) { return openSession(id) }
     switch VoiceRouter.route(text, voiceContext) {
     case .approve(let yes):
       guard let asked = requestWhenAsked else { return }
@@ -286,10 +295,11 @@ extension AppModel {
     case .openSession(let id): openSession(id)
     case .tellSession(let id, let what): tellSession(id, what)
     case .stopSession(let id): stopSession(id)
-    case .whichSession(let name):
+    case .whichSession(let name, let ids, let task):
       show(.code)
+      choosing = (ids, task)
       let words = name.split(separator: " ").filter { !["the", "my", "one", "session"].contains($0) }.joined(separator: " ")
-      hint = "A few match “\(words)”. Tap the one you mean."
+      hint = "A few match “\(words)”. Say which, or tap it."
     case .help: show(.help)
     case .showLast: showLast()
     case .textSize(let bigger):

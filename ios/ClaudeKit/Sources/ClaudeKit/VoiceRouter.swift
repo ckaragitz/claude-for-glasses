@@ -71,16 +71,21 @@ public enum VoiceCommand: Sendable, Equatable {
   case openSession(String)
   case tellSession(String, String)
   case stopSession(String)
-  /// More than one goes by that name.
-  case whichSession(String)
+  /// More than one goes by that name. What they wanted said waits until they pick.
+  case whichSession(String, [String], task: String?)
 }
 
 /// A Claude Code session, by the words someone would call it.
 public struct SpokenSession: Sendable, Equatable {
   public let id: String
   let words: Set<String>
-  public init(id: String, title: String, project: String) {
+  let project: Set<String>
+  /// Open now, not one from last week.
+  let open: Bool
+  public init(id: String, title: String, project: String, open: Bool = true) {
     self.id = id
+    self.open = open
+    self.project = Set(VoiceRouter.plain(project.replacingOccurrences(of: "-", with: " ")).split(separator: " ").map(String.init))
     words = Set(VoiceRouter.plain("\(title) \(project)".replacingOccurrences(of: "-", with: " ")).split(separator: " ").map(String.init))
   }
 }
@@ -371,9 +376,16 @@ public enum VoiceRouter {
     if ["sessions", "my sessions", "show sessions", "show my sessions", "show me my sessions", "all sessions", "show all my sessions", "how are my sessions", "how are my sessions doing", "status", "what's running", "how's everything going",
         "how is everything going", "session status", "what's everyone working on", "what is everyone working on"].contains(t) { return .showCode }
     guard !ctx.sessions.isEmpty else { return nil }
-    func pick(_ name: String, _ found: (String) -> VoiceCommand) -> VoiceCommand? {
+    func pick(_ name: String, task: String? = nil, _ found: (String) -> VoiceCommand) -> VoiceCommand? {
       let hits = sessions(called: name, in: ctx.sessions)
-      return hits.count == 1 ? found(hits[0]) : hits.isEmpty ? nil : .whichSession(name)
+      return hits.count == 1 ? found(hits[0]) : hits.isEmpty ? nil : .whichSession(name, hits, task: task)
+    }
+    if let (name, task) = forSession(text, ctx.sessions), let c = pick(name, task: task, { .tellSession($0, task) }) { return c }
+    // One of their projects, with nothing open in it: start there.
+    if let m = t.firstMatch(of: /^(?:in|for|on) (?:the |my )?(.+)$/) {
+      let words = plain(String(m.1).replacingOccurrences(of: "-", with: " ")).split(separator: " ").map(String.init)
+      let known = ctx.sessions.contains { s in !s.open && s.project.count > 1 && s.project.isSubset(of: words.prefix(s.project.count)) }
+      if known, !ctx.sessions.contains(where: { $0.open && !$0.project.isEmpty && $0.project.isSubset(of: words.prefix($0.project.count)) }), !ctx.runUp { return .code(text, cloud: false) }
     }
     if let name = after(t, ["stop"]), t.range(of: #" (timer|reminder|alarm)$"#, options: .regularExpression) == nil, let c = pick(name, { .stopSession($0) }) { return c }
     if let m = t.wholeMatch(of: /(?:how's|how is|what's|what is) (.+?) (?:doing|going|coming along|up to|at)/), let c = pick(String(m.1), { .openSession($0) }) { return c }
@@ -391,18 +403,65 @@ public enum VoiceRouter {
     let lengths = end.map { [$0] } ?? (stop < words.count ? [stop] : Array((1..<max(words.count, 2)).reversed()))
     for n in lengths where n > 0 && n < words.count {
       let name = words[..<n].joined(separator: " "), task = strip(words[n...].joined(separator: " "), ["to ", "that "])
-      if let c = pick(name, { .tellSession($0, original(task, in: text)) }) { return c }
+      let said = original(task, in: text)
+      if let c = pick(name, task: said, { .tellSession($0, said) }) { return c }
     }
     return nil
   }
 
+  /// "For the shop-api integration, can you add webhooks", "can you add tests in the checkout session".
+  private static func forSession(_ text: String, _ all: [SpokenSession]) -> (name: String, task: String)? {
+    let said = text.replacingOccurrences(of: "’", with: "'")
+    guard said.range(of: #"\b(new|fresh|separate|another) (session|terminal|one)\b"#, options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
+    // Where the name ends: at "can you", at a comma, or after "one" or "session".
+    let first = [#"^(?:for|in|on|with) (.+?),? (?:can you|could you|would you|will you|please|i want you to|i need you to|i'd like you to|go ahead and)(?: please)? (.+)$"#,
+                 #"^(?:for|in|on|with) ([^,:]+)[,:] (.+)$"#, #"^(?:for|in|on|with) ((?:the|my) .+? (?:one|session|terminal)) (.+)$"#]
+    let last = #"^(?:(?:can|could|would|will) you |please )?(.+) (?:for|in|on) ((?:the|my) [^,]+?)[.?!]*$"#
+    func parts(_ p: String) -> (String, String)? {
+      guard let r = try? NSRegularExpression(pattern: p, options: .caseInsensitive), let m = r.firstMatch(in: said, range: NSRange(said.startIndex..., in: said)),
+            let a = Range(m.range(at: 1), in: said), let b = Range(m.range(at: 2), in: said) else { return nil }
+      return (String(said[a]), String(said[b]))
+    }
+    for p in first { if let (name, task) = parts(p), means(name, all, leading: true) { return (name, task) } }
+    if let (task, name) = parts(last), means(name, all, leading: false) { return (name, task) }
+    return nil
+  }
+
+  /// Whether a name is plainly a session's. "For the trip, what should I pack" isn't about the trip planner's code.
+  private static func means(_ name: String, _ all: [SpokenSession], leading: Bool) -> Bool {
+    let hits = sessions(called: name, in: all), words = nameWords(name)
+    if hits.isEmpty { return false }
+    if plain(name).range(of: #" (one|session|terminal)$"#, options: .regularExpression) != nil { return true }
+    // Work on a project whose sessions are all closed gets a new one.
+    guard all.contains(where: { hits.contains($0.id) && $0.open }) else { return false }
+    let whole = all.contains { hits.contains($0.id) && !$0.project.isEmpty && $0.project.isSubset(of: words) }
+    return words.count > 1 || leading && whole
+  }
+
+  /// The one they mean, out of the few they were shown.
+  public static func choose(_ said: String, from few: [SpokenSession]) -> String? {
+    let hits = sessions(called: said, in: few)
+    return hits.count == 1 ? hits[0] : nil
+  }
+
+  private static func nameWords(_ name: String) -> [String] {
+    let filler: Set<String> = ["the", "my", "one", "session", "terminal", "that", "claude", "code", "project"]
+    return plain(name.replacingOccurrences(of: "-", with: " ")).split(separator: " ").map(String.init).filter { !filler.contains($0) }
+  }
+
   /// The sessions a name could mean. Every word has to be in the title or the project.
   static func sessions(called name: String, in all: [SpokenSession]) -> [String] {
-    let filler: Set<String> = ["the", "my", "one", "session", "terminal", "that", "claude", "code", "project"]
-    let words = plain(name.replacingOccurrences(of: "-", with: " ")).split(separator: " ").map(String.init).filter { !filler.contains($0) }
+    let words = nameWords(name)
     // "Me", "him" and "it" aren't names.
     guard !words.isEmpty, words.contains(where: { $0.count > 2 }), !["him", "her", "them", "everyone", "about", "what", "how", "this", "these", "those"].contains(words[0]) else { return [] }
-    return all.filter { s in words.allSatisfy(s.words.contains) }.map(\.id)
+    func found(_ words: [String]) -> [SpokenSession] { words.isEmpty ? [] : all.filter { s in words.allSatisfy(s.words.contains) } }
+    // "The shop-api integration": people add a word for what it is.
+    let kinds: Set<String> = ["integration", "repo", "app", "work", "stuff", "task", "thing", "build", "agent"]
+    var hits = found(words)
+    if hits.isEmpty { hits = found(words.filter { !kinds.contains($0) }) }
+    // One that's open comes before last week's.
+    let open = hits.filter(\.open)
+    return (open.isEmpty ? hits : open).map(\.id)
   }
 
   // MARK: Pieces

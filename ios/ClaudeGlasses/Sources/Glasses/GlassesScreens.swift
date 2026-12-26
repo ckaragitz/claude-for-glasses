@@ -646,7 +646,7 @@ enum GlassesScreens {
     // Opened here, one that's waiting at the computer still counts as needing them.
     let there = s.code?.sessions ?? []
     let all = mine.map { m in there.first { $0.id == m.id && $0.state == .needs && m.state == .done } ?? m } + there.filter { t in !mine.contains { $0.id == t.id } }
-    return CodeSession.State.allCases.flatMap { state in all.filter { $0.state == state } }
+    return CodeSession.State.allCases.flatMap { state in all.filter { row in row.state == state && s.code?.only.map { $0.contains(row.id) } != false } }
   }
 
   /// How many other sessions need them, seen from one of them.

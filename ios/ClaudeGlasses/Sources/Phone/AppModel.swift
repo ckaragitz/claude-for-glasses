@@ -273,6 +273,8 @@ final class AppModel {
   /// Sessions from your own Claude Code that the glasses can pick up.
   var codeSessions: [CodeSession] = [] { didSet { scheduleRender() } }
   var boardWatch: Task<Void, Never>?
+  /// More than one session could be meant: the few to pick from, and what to say to the one they pick.
+  var choosing: (ids: [String], task: String?)? { didSet { scheduleRender() } }
 
   // Moments the phone UI animates on (each bump triggers its animation once).
   var answerLanded = 0
@@ -612,6 +614,7 @@ final class AppModel {
     // A task that was waiting for somewhere to run goes when they do something else.
     if s != .code, s != .destinations { waitingTask = nil }
     hint = nil
+    choosing = nil
     greeting = nil
     if s != .wrapUp, s != .headsUp { offer = nil; offered = nil }
     // Finished notes are saved, so moving on puts them away.

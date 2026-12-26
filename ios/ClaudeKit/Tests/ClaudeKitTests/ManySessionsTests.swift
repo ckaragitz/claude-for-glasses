@@ -29,11 +29,30 @@ final class ManySessionsTests: XCTestCase {
     XCTAssertEqual(route("Tell the checkout one to add Apple Pay"), .tellSession("a", "add Apple Pay"))
     XCTAssertEqual(route("tell dark mode to cover the settings page too"), .tellSession("c", "cover the settings page too"))
     XCTAssertEqual(route("Ask the pipeline report session why the totals changed"), .tellSession("d", "why the totals changed"))
-    XCTAssertEqual(route("tell the shop api one to rebase"), .whichSession("the shop api one"))
-    XCTAssertEqual(route("tell the shop api one to move the logo"), .whichSession("the shop api one"), "words of the request never pick the session")
-    XCTAssertEqual(route("have the shop api one move the logo"), .whichSession("the shop api one"))
+    XCTAssertEqual(route("tell the shop api one to rebase"), .whichSession("the shop api one", ["a", "b"], task: "rebase"))
+    XCTAssertEqual(route("tell the shop api one to move the logo"), .whichSession("the shop api one", ["a", "b"], task: "move the logo"), "words of the request never pick the session")
+    XCTAssertEqual(route("have the shop api one move the logo"), .whichSession("the shop api one", ["a", "b"], task: "move the logo"))
     XCTAssertEqual(route("have dark mode cover settings"), .tellSession("c", "cover settings"))
     XCTAssertEqual(route("tell the shop api passkeys one to rebase"), .tellSession("b", "rebase"))
+  }
+
+  func testNamesTheSessionFirst() {
+    var c = ctx
+    c.sessions = [SpokenSession(id: "s", title: "Webhook retries", project: "shop-api"), SpokenSession(id: "w", title: "Old webhook work", project: "shop-api", open: false),
+                  SpokenSession(id: "t", title: "Trip planner prototype", project: "family-site"), SpokenSession(id: "o", title: "Import albums", project: "family-photos", open: false)]
+    for s in ["for the shop-api integration can you add retries", "for the shop API integration, can you add retries", "In shop-api, add retries", "for the webhook one add retries",
+              "can you add retries in the webhook session", "add retries for the shop-api integration"] {
+      XCTAssertEqual(route(s, c), .tellSession("s", "add retries"), s)
+    }
+    XCTAssertEqual(VoiceRouter.addressed("Hey Claude, for the shop-api integration can you add retries?").map { route($0, c) }, .tellSession("s", "add retries?"))
+    XCTAssertEqual(route("for the shop-api integration, can you rebase"), .whichSession("the shop-api integration", ["a", "b"], task: "rebase"))
+    XCTAssertEqual(VoiceRouter.choose("the passkeys one", from: ctx.sessions), "b")
+    // Not about a session.
+    XCTAssertEqual(route("for the trip, what should I pack?", c), .ask("for the trip, what should I pack?"))
+    XCTAssertEqual(route("for dinner can you find a recipe", c), .ask("for dinner can you find a recipe"))
+    c.sessions.append(SpokenSession(id: "n", title: "No project", project: ""))
+    XCTAssertEqual(route("in family-photos, fix the login bug", c), .code("in family-photos, fix the login bug", cloud: false), "all closed: a new one")
+    if case .tellSession = route("in shop-api, start a new session and fix the login bug", c) { XCTFail("they asked for a new one") }
   }
 
   func testOpensAndStopsByName() {
