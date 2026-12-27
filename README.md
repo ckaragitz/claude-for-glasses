@@ -481,27 +481,33 @@ another place to run code means writing one adapter.
 
 ## 🆚 A big step up from Mira
 
-Mira is a good product built around a different idea. As it's publicly described,
-it's **audio-first** AI glasses: it listens to conversations, keeps text memories
-and summaries of them, and deliberately has **no camera**. It also has a small
-display, translation and a voice assistant.
+[Mira](https://trymira.com/) is a good pair of glasses built around a different idea: it listens all day and remembers.
+This is built for **seeing and doing**.
 
-This setup is built for **seeing and doing**, not only remembering.
+**The four big differences**
 
-| | Mira | Claude for Glasses |
+1. **👀 It can see.** Mira has no camera, on purpose. Here you look at something, press a button and ask about it.
+2. **🎨 Full color.** Mira's display is green. This one shows color, photos and code.
+3. **📊 It finishes the job.** Mira takes notes. This takes the notes, then makes the deck, the doc or the spreadsheet.
+4. **🤖 It has a team.** Hand a whole job to Claude agents, each with its own computer in the cloud, and get on with your day.
+
+| | Mira | Claude for Glasses, on Meta Ray-Ban Display |
 | --- | --- | --- |
-| **Sees what you see** | No camera, by design | **Look**: one photo on demand, then ask |
-| **The AI** | Mira's assistant | **Claude**, on your own key |
-| **Shows its work** | Answers | Live thinking, then web searches with sources, then the answer |
-| **Does jobs for you** | Not its focus | **Agents** that research, write and code in their own cloud computer |
-| **Remembers** | Text memories and summaries of conversations | **Assistant**: notes, who owes what, and a memory map kept only on your iPhone |
-| **Turns talk into work** | Not its focus | From a ramble to a doc, a deck or an agent's to-do list |
-| **Writes software** | Not its focus | **Code mode**: ships pull requests, or steers the terminal you left open |
-| **Detail on screen** | Glanceable info | Paged answers, the key fact in big type, code cards |
-| **Your data** | Mira's service and policies | **Your** Anthropic account and your own devices |
+| **Camera** | None, by design | One photo when you ask |
+| **Display** | Green, in both lenses | Full color, in the right lens |
+| **The AI** | Mira's assistant | **Claude**, on your own key or your Claude plan |
+| **Looks things up** | Answers questions | Searches the web while you watch, and shows its sources |
+| **Meetings** | Notes, summaries and live help | Notes, live help and who owes what, then a doc or deck from it |
+| **Claude Code** | Yes, through Mira's desktop app | Yes: every session on one board, by name, with Allow and Deny on your wrist |
+| **Agents** | Works with Claude Code, Codex and others | Those on your Mac, plus Claude agents in the cloud with nothing to host |
+| **Control** | A ring | A wristband that reads small finger movements |
+| **Make it yours** | An SDK for apps | All of it is here to change |
 
-Mira is built to remember. This is Claude, the same AI people pay for on their
-computers, in your eyeline: it can see, search, take the notes and get real work done.
+**Where Mira is better.** It's lighter (39 g against 69 g) and lasts longer (10 to 15 hours, depending on the page, against about 6).
+It listens all day without being asked. Its AI is included in the price, where this can use your Claude credits. And having no camera
+puts the people around you at ease.
+
+<sub>Checked December 2026 from Mira's own pages and published reviews, as shown in search results, not by using the glasses. Products change, so check before you buy.</sub>
 
 ---
 
