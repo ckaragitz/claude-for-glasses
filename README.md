@@ -495,6 +495,8 @@ This is built for **seeing and doing**.
 | --- | --- | --- |
 | **Camera** | None, by design | One photo when you ask |
 | **Display** | Green, in both lenses | Full color, in the right lens |
+| **Sound** | 2 speakers, 2 microphones | 2 speakers, 6 microphones |
+| **Apps** | Made with Mira's SDK | Phone apps like this one, and [web apps](#web-app--relay) that run right on the glasses |
 | **The AI** | Mira's assistant | **Claude**, on your own key or your Claude plan |
 | **Looks things up** | Answers questions | Searches the web while you watch, and shows its sources |
 | **Meetings** | Notes, summaries and live help | Notes, live help and who owes what, then a doc or deck from it |
