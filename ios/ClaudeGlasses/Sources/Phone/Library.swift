@@ -32,6 +32,8 @@ struct RunRecord: Codable, Equatable, Identifiable {
   var finished = false
   /// What it said at the end.
   var text = ""
+  /// They asked for it from the glasses or the phone. False for one that was only opened to watch.
+  var ours: Bool? = nil
   var files: [File] = []
   var spent = 0.0
   /// What the agent's copies are called, so one that never arrived is fetched after a restart.

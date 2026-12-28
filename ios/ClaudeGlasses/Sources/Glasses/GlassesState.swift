@@ -23,6 +23,16 @@ enum GlassesScreen: Equatable, Sendable {
   case run(String)
   case approval(String)
   case question(String)
+  /// A longer message for Claude Code, as a short list to check before it goes.
+  case check
+  /// It was sent, and its session is on the way.
+  case starting
+  /// A job, the way Claude Code shows it on the computer.
+  case desktop(String)
+  /// All of an answer, a page at a time: a job's, or Chat's when there's no id.
+  case full(String?)
+  /// What they could ask for next.
+  case ideas(String)
   /// Something from a session that isn't open here yet, like a terminal you walked away from.
   case alert
   /// What you can say.
@@ -33,6 +43,39 @@ enum GlassesScreen: Equatable, Sendable {
   case headsUp
   /// Nothing to see, and nothing is heard, until they press the button.
   case quiet
+}
+
+extension GlassesScreen {
+  /// The job this screen is about.
+  var runId: String? {
+    switch self {
+    case .run(let id), .approval(let id), .question(let id), .desktop(let id), .ideas(let id): id
+    case .full(let id): id
+    default: nil
+    }
+  }
+}
+
+/// A longer message for Claude Code. Pausing doesn't send it: they do.
+struct Draft: Equatable, Sendable {
+  var intent: ListenIntent
+  /// Everything they've finished saying. It goes to Claude Code word for word.
+  var words = ""
+  /// What it comes down to, once Claude has read it.
+  var title: String?
+  var steps: [String] = []
+  var project: String?
+  /// Claude is still reading it.
+  var reading = false
+}
+
+/// Something that was just sent, until its session answers.
+struct Sending: Equatable, Sendable {
+  var title: String
+  var project: String?
+  var since = Date()
+  /// They pressed Stop before there was anything to stop.
+  var stop = false
 }
 
 /// Something the app can do for them, one tap or a "yes" away.
@@ -89,6 +132,16 @@ struct RunSummary: Equatable, Sendable, Identifiable {
   /// Which mode started it: an agent, code, or a document made with Assistant.
   var mode: Mode = .agents
   var isCode: Bool { mode == .code }
+  /// What they said to it last, in a few words. Nil for one that was only opened.
+  var asked: String? = nil
+  /// When that was, by the clock here.
+  var sent: Date? = nil
+  /// They saw that nothing's new, and chose to wait.
+  var patient = false
+  /// Its computer isn't answering.
+  var unreachable = false
+
+  func state(at now: Date) -> JobState { feed.state(at: now, patient: patient, unreachable: unreachable) }
 }
 
 /// Code mode on the glasses: shown only once it's set up on the phone.
@@ -170,6 +223,11 @@ struct GlassesSnapshot: Sendable {
   var agentsOff = false
   /// Animation frame, advanced only while something is in progress.
   var tick: Int = 0
+  /// What the clocks on it go by.
+  var now = Date()
+  /// The longer message they're saying or checking.
+  var draft: Draft? = nil
+  var sending: Sending? = nil
   /// Code mode, when it's set up.
   var code: CodePanel? = nil
   /// Assistant, while it's on or its notes are up.
@@ -204,11 +262,12 @@ struct GlassesSnapshot: Sendable {
   var mode: Mode {
     switch screen {
     case .home, .chat, .help, .reminder, .quiet: .chat
-    case .listening: listenIntent == .command && assistant != nil ? .assistant : listenIntent.mode
+    case .listening: draft != nil ? .code : listenIntent == .command && assistant != nil ? .assistant : listenIntent.mode
     case .assistant, .wrapUp, .headsUp: .assistant
     case .agents: .agents
-    case .code, .destinations, .alert: .code
-    case .run(let id), .approval(let id), .question(let id): run(id)?.mode ?? .agents
+    case .code, .destinations, .alert, .check, .starting: .code
+    case .full(nil): .chat
+    case .run, .approval, .question, .desktop, .ideas, .full: screen.runId.flatMap(run)?.mode ?? .agents
     }
   }
 }
@@ -251,4 +310,14 @@ struct GlassesActions: Sendable {
   /// Puts a card away for now. It stays on Home until it's settled.
   var later: @Sendable @MainActor () -> Void = {}
   var offer: @Sendable @MainActor (Bool) -> Void = { _ in }
+  /// Send, start over, add more or cancel, for a longer message.
+  var draft: @Sendable @MainActor (DraftCommand) -> Void = { _ in }
+  /// Asks a job for one of the things it suggested. Always the one that was drawn.
+  var idea: @Sendable @MainActor (_ runId: String, _ idea: String) -> Void = { _, _ in }
+  /// Nothing new for a while, and that's fine.
+  var keepWaiting: @Sendable @MainActor (String) -> Void = { _ in }
+  /// Tries the computer again right away.
+  var reach: @Sendable @MainActor (String) -> Void = { _ in }
+  /// Stops what was sent before its session is there.
+  var stopSending: @Sendable @MainActor () -> Void = {}
 }

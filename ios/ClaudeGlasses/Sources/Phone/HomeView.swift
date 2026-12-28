@@ -230,7 +230,7 @@ struct HomeView: View {
           model.startAgent($0, with: chosen)
         }
       case .code where model.codeReady:
-        TaskField(placeholder: "Build or fix something", icon: "arrow.up", tint: Theme.accent, text: draft("code")) { model.startCode($0) }
+        TaskField(placeholder: "Build or fix something", icon: "arrow.up", tint: Theme.accent, text: draft("code")) { model.sendTask($0) }
       default: composer
       }
     }
@@ -639,7 +639,8 @@ struct RunCard: View {
         StepRow(step: $0).transition(.move(edge: .bottom).combined(with: .opacity))
       }
       if !run.feed.text.isEmpty {
-        StreamingText(text: run.feed.text, writing: run.feed.phase == .writing && !run.feed.done, size: 15)
+        // What Claude Code said between two steps isn't the answer.
+        StreamingText(text: run.isCode ? run.feed.answer : run.feed.text, writing: run.feed.phase == .writing && !run.feed.done, size: 15)
       }
       if let note = run.feed.note { SwiftUI.Text(note).font(.caption).foregroundStyle(Theme.secondary) }
       ForEach(run.files) { f in
@@ -693,6 +694,9 @@ struct RunCard: View {
         .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12))
       }
       if run.feed.done {
+        ForEach(run.feed.ideas.prefix(3), id: \.self) { idea in
+          Button(idea) { model.doIdea(run.id, idea, spoken: true) }.buttonStyle(.bordered).tint(Theme.accent)
+        }
         HStack {
           TextField("Follow up…", text: replying).submitLabel(.send).onSubmit(followUp)
           Button(action: followUp) { SwiftUI.Image(systemName: "arrow.up.circle.fill").font(.title2).hitTarget() }

@@ -6,7 +6,7 @@ public protocol ViewComponent: Sendable { var html: String { get } }
 public protocol DisplayableView: Sendable {}
 public enum ButtonStyle: Sendable { case primary, secondary, outline }
 public enum ActionRole: Sendable { case primary }
-public enum IconName: String, Sendable { case arrowRight, checkmark, checkmarkCircle, code, exclamationTriangle, eye, globeWesternHemisphere, magicWand, pencil, speechBubble, starCircleTriangleAi, twoArrowsClockwise, x }
+public enum IconName: String, Sendable { case arrowLeft, arrowRight, checkmark, checkmarkCircle, code, exclamationTriangle, eye, globeWesternHemisphere, magicWand, pencil, speechBubble, starCircleTriangleAi, twoArrowsClockwise, x }
 public enum IconStyle: Sendable { case filled, outline }
 public enum ImageSize: Sendable { case icon, fill }
 public enum CornerRadius: Sendable { case none, small, medium }
@@ -25,7 +25,7 @@ func esc(_ s: String) -> String { s.replacingOccurrences(of: "&", with: "&amp;")
 func align(_ a: Alignment) -> String { switch a { case .start: "flex-start"; case .center: "center"; case .end: "flex-end"; case .stretch: "stretch" } }
 /// Meta's own icons, by their names in the web toolkit. render.mjs puts the pictures in.
 let toolkit: [IconName: String] = [
-  .arrowRight: "arrowright", .checkmark: "check", .checkmarkCircle: "circlecheck", .code: "code", .exclamationTriangle: "trianglealert", .eye: "eye",
+  .arrowLeft: "arrowleft", .arrowRight: "arrowright", .checkmark: "check", .checkmarkCircle: "circlecheck", .code: "code", .exclamationTriangle: "trianglealert", .eye: "eye",
   .globeWesternHemisphere: "globewesternhemisphere", .magicWand: "wand", .pencil: "pencil", .speechBubble: "speechbubble",
   .starCircleTriangleAi: "starcircletriangleai", .twoArrowsClockwise: "arrowsrefresh", .x: "x",
 ]

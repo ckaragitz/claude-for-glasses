@@ -49,7 +49,12 @@ enum GlassesScreens {
     case .agents: agents(s, act)
     case .code: code(s, act)
     case .destinations: destinations(s, act)
-    case .run(let id): s.run(id).map { run($0, act, tick: s.tick, large: s.largeText, page: s.page, hint: s.hint, others: needing(s, but: id), row: s.code?.sessions.first { $0.id == id }) } ?? agents(s, act)
+    case .check: check(s, act)
+    case .starting: gotIt(title: s.sending?.title ?? "", project: s.sending?.project, since: s.sending?.since, s, act) { act.stopSending() }
+    case .desktop(let id): s.run(id).map { desktop(s, $0, act) } ?? code(s, act)
+    case .full(let id): full(s, id.flatMap(s.run), act)
+    case .ideas(let id): s.run(id).map { ideas(s, $0, act) } ?? code(s, act)
+    case .run(let id): s.run(id).map { $0.isCode ? job(s, $0, act) : run($0, act, tick: s.tick, large: s.largeText, page: s.page, hint: s.hint) } ?? agents(s, act)
     case .approval(let id): s.run(id).map { approval($0, act, tick: s.tick, hint: s.hint, page: s.page) } ?? agents(s, act)
     case .question(let id): s.run(id).map { question($0, act, tick: s.tick, hint: s.hint) } ?? agents(s, act)
     case .alert: alert(s, act)
@@ -163,9 +168,9 @@ enum GlassesScreens {
     return asking > 0 ? "\(asking) need\(asking == 1 ? "s" : "") you" : busy > 0 ? "\(busy) running" : nil
   }
 
-  /// A job's report, in pages.
-  static func report(_ f: Feed, large: Bool) -> [[MDBlock]] {
-    paginate(parseMarkdown(f.text), budget: budget(large: large), fit: large ? .large : .regular)
+  /// An answer or a job's report, in pages.
+  static func report(_ text: String, large: Bool) -> [[MDBlock]] {
+    paginate(parseMarkdown(text), budget: budget(large: large), fit: large ? .large : .regular)
   }
 
   /// How much fits on a page of an answer.
@@ -256,8 +261,13 @@ enum GlassesScreens {
         FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
           status(r.feed)
           FlexBox(direction: .column, spacing: 2) {
-            Text(head(r.title, 34), style: .body)
-            Text(label(r.feed) + (working > 1 ? " · \(working) running" : ""), style: .meta, color: .secondary)
+            if r.isCode {
+              Text([head(name(r), 28), clock(r, s)].compactMap { $0 }.joined(separator: " · "), style: .body)
+              Text(head(r.feed.needsYou ? label(r.feed) : r.state(at: s.now) == .lost ? "Can't reach \(theirs(s))" : r.feed.doing, 34) + (working > 1 ? " · \(working) running" : ""), style: .meta, color: .secondary)
+            } else {
+              Text(head(r.title, 34), style: .body)
+              Text(label(r.feed) + (working > 1 ? " · \(working) running" : ""), style: .meta, color: .secondary)
+            }
           }.flexShrink(1)
         }
         .padding(14).background(.card).alignSelf(.stretch)
@@ -290,6 +300,7 @@ enum GlassesScreens {
 
   @MainActor
   static func listening(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
+    if s.draft != nil { return dictating(s, act) }
     let looking = s.listenIntent == .look && s.photo != nil
     // Only the end of a long one, so the wave and the way out stay in view.
     let said = s.partialTranscript.isEmpty ? (looking ? s.listenIntent.prompt : "Go ahead…") : "“\(tail(s.partialTranscript, looking ? 54 : 110))”"
@@ -564,6 +575,7 @@ enum GlassesScreens {
     let open = writing && feed.text.components(separatedBy: "**").count % 2 == 0
     let pages = paginate(parseMarkdown(feed.text + (open ? "**" : "") + (writing ? " ▍" : "")), budget: budget(large: s.largeText), fit: s.largeText ? .large : .regular)
     let page = min(s.page, max(pages.count - 1, 0))
+    if feed.done, feed.error == nil, pages.count > 1 { return short(s, act) }
     let counter = pages.count > 1 ? "\(page + 1)/\(pages.count)" : (s.demo ? "DEMO" : nil)
     let step = feed.steps.last { $0.status == .running } ?? feed.steps.last
     let sources = feed.sources.prefix(3).map(\.domain).joined(separator: " · ")
@@ -609,8 +621,6 @@ enum GlassesScreens {
         ButtonGroup(alignment: .start) {
           if feed.error != nil, s.canRetry {
             Button(label: "Try again", iconName: .twoArrowsClockwise) { Task { @MainActor in act.retry() } }.actionRole(.primary)
-          } else if page < pages.count - 1 {
-            Button(label: "More", iconName: .arrowRight) { Task { @MainActor in act.page(1) } }.actionRole(.primary)
           } else {
             Button(label: "Ask more", iconName: .speechBubble) { Task { @MainActor in act.listen(.command) } }.actionRole(.primary)
           }
@@ -622,6 +632,57 @@ enum GlassesScreens {
         }
       }
     }
+  }
+
+  /// A long answer, once it's all there: the start that makes sense alone. The rest is a button away.
+  @MainActor
+  static func short(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
+    let feed = s.chat, short = shortVersion(feed.text, budget: budget(large: s.largeText), fit: s.largeText ? .large : .regular)
+    return FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
+      header("Short version", trailing: feed.elapsedMs.flatMap { $0 >= 1000 ? briefly(Double($0) / 1000) : nil } ?? (s.demo ? "DEMO" : nil), image: mark(for: .chat))
+      if let prompt = s.prompt { Text("“\(tail(prompt, 70))”", style: .meta, color: .secondary) }
+      FlexBox(direction: .column, spacing: 10) {
+        for c in blocks(short.blocks, leadWithKeyFact: true, large: s.largeText) { c }
+      }
+      for c in note(s.hint ?? "The full answer is \(short.pages) pages. It's on your iPhone too.") { c }
+      ButtonGroup(alignment: .start) {
+        Button(label: "Full answer", iconName: .arrowRight) { Task { @MainActor in act.show(.full(nil)) } }.actionRole(.primary)
+        Button(label: "Ask more", style: .secondary, iconName: .speechBubble) { Task { @MainActor in act.listen(.command) } }
+        back(s.assistant == nil ? "Home" : "Back", s.assistant == nil ? .home : .assistant, act)
+      }
+    }
+  }
+
+  /// All of an answer, a page at a time.
+  @MainActor
+  static func full(_ s: GlassesSnapshot, _ r: RunSummary?, _ act: GlassesActions) -> FlexBox {
+    let pages = report(r?.feed.answer ?? s.chat.text, large: s.largeText), at = min(s.page, max(pages.count - 1, 0)), last = at >= pages.count - 1
+    let ask = r.map { can($0, s) } ?? true
+    return FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
+      header(r.map(name) ?? s.prompt.map { "“\(head($0, 30))”" } ?? "Full answer", trailing: "\(at + 1) of \(max(pages.count, 1))", image: mark(for: r == nil ? .chat : .code))
+      if pages.indices.contains(at) {
+        FlexBox(direction: .column, spacing: 10) {
+          for c in blocks(pages[at], leadWithKeyFact: at == 0, large: s.largeText) { c }
+        }
+      }
+      if last, r == nil, !s.chat.sources.isEmpty { Text(s.chat.sources.prefix(3).map(\.domain).joined(separator: " · "), style: .meta, color: .secondary) }
+      for c in note(s.hint) { c }
+      ButtonGroup(alignment: .start) {
+        if !last { Button(label: "Next", iconName: .arrowRight) { Task { @MainActor in act.page(1) } }.actionRole(.primary) }
+        else if let r, ask, !r.feed.ideas.isEmpty { Button(label: "What next?") { Task { @MainActor in act.show(.ideas(r.id)) } }.actionRole(.primary) }
+        else if ask { askMore(r, act).actionRole(.primary) }
+        let short = back("Short version", r.map { .run($0.id) } ?? .chat, act)
+        if last, !ask { short.actionRole(.primary) } else { short }
+        if !last, ask { askMore(r, act, first: false) }
+        // Three wide ones don't fit next to each other. The short version leads back too.
+        if last, r?.feed.ideas.isEmpty != false { back(r == nil ? "Home" : "Sessions", r == nil ? .home : .code, act) }
+      }
+    }
+  }
+
+  @MainActor
+  static func askMore(_ r: RunSummary?, _ act: GlassesActions, first: Bool = true) -> Button {
+    Button(label: "Ask more", style: first ? .primary : .secondary, iconName: first ? nil : .speechBubble) { Task { @MainActor in act.listen(r.map { .followUp(runId: $0.id) } ?? .command) } }
   }
 
   /// The way back, on every screen but Home. The glasses keep their own back gesture for leaving the app, so this has to be
@@ -827,20 +888,19 @@ enum GlassesScreens {
   }
 
   @MainActor
-  static func run(_ r: RunSummary, _ act: GlassesActions, tick: Int = 0, large: Bool = false, page: Int = 0, hint: String? = nil, others: Int = 0, row: CodeRow? = nil) -> FlexBox {
-    let feed = r.feed, watching = row?.watchOnly == true
+  static func run(_ r: RunSummary, _ act: GlassesActions, tick: Int = 0, large: Bool = false, page: Int = 0, hint: String? = nil) -> FlexBox {
+    let feed = r.feed
     // Once it's done, the result is what matters.
     let over = feed.done || feed.error != nil
     let steps = over ? [] : feed.steps.suffix(feed.text.isEmpty ? 3 : 1)
-    let pages = report(feed, large: large), at = min(page, max(pages.count - 1, 0)), last = at >= pages.count - 1
+    let pages = report(feed.text, large: large), at = min(page, max(pages.count - 1, 0)), last = at >= pages.count - 1
     let took = feed.elapsedMs.flatMap { $0 >= 60_000 ? "\($0 / 60_000) min" : $0 >= 1000 ? "\($0 / 1000)s" : nil }
     // Something always has the focus, or a pinch does nothing.
-    let there = watching || row?.answerThere == true, leaveFirst = !feed.needsYou && (feed.isBusy || last && there)
-    let leave = back(r.isCode ? "Sessions" : "Agents", r.isCode ? .code : .agents, act)
+    let leaveFirst = !feed.needsYou && feed.isBusy, leave = back("Agents", .agents, act)
     return FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
       header(feed.phaseLabel, trailing: pages.count > 1 ? "\(at + 1)/\(pages.count)" : took, image: mark(for: r.mode, feed.isBusy ? tick : 0))
       if over, !pages.isEmpty { Text(head(r.title, 60), style: .meta, color: .secondary) }
-      else if r.isCode && feed.text.isEmpty { promptLine(head(r.title, 90)) } else { Text(head(r.title, 70), style: .heading) }
+      else { Text(head(r.title, 70), style: .heading) }
       for st in steps {
         FlexBox(direction: .row, spacing: 10, crossAlignment: .center) {
           Icon(name: st.status == .done ? .checkmarkCircle : st.status == .failed ? .x : icon(st.icon),
@@ -855,24 +915,352 @@ enum GlassesScreens {
         }
       }
       if last, let error = feed.error { warning(error) }
-      for c in note(hint ?? (last ? feed.note : nil) ?? (watching && feed.isBusy ? "It's open on your computer, so you can only watch it here." : nil)) { c }
+      for c in note(hint ?? (last ? feed.note : nil)) { c }
       ButtonGroup(alignment: .start) {
-        // One that's open on the computer can't be stopped from here.
-        if feed.isBusy, !watching {
+        if feed.isBusy {
           Button(label: "Stop", style: .outline, iconName: .x) { Task { @MainActor in act.stopRun(r.id) } }
-        } else if !feed.isBusy, !last {
+        } else if !last {
           Button(label: "More", iconName: .arrowRight) { Task { @MainActor in act.page(1) } }.actionRole(.primary)
-        } else if !feed.isBusy, !there {
+        } else {
           Button(label: "Follow up", iconName: .speechBubble) { Task { @MainActor in act.listen(.followUp(runId: r.id)) } }.actionRole(.primary)
         }
         if feed.needsYou {
           Button(label: "Answer", iconName: .exclamationTriangle) { Task { @MainActor in act.show(screen(for: r)) } }.actionRole(.primary)
         }
-        if !leaveFirst { leave }
-        // Straight on to the next one that's waiting, without going through the board.
-        if others > 0, last || feed.isBusy { Button(label: "Next (\(others))", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.nextSession() } } }
         // While it works, a pinch goes back to the list. Stopping the job takes a swipe first.
-        if leaveFirst { leave.actionRole(.primary) }
+        if leaveFirst { leave.actionRole(.primary) } else { leave }
+      }
+    }
+  }
+
+  // MARK: A job of Claude Code
+
+  /// The project it's about, which is how they think of it.
+  static func name(_ r: RunSummary) -> String { splitTitle(r.title).project ?? "Claude Code" }
+  static func asked(_ r: RunSummary) -> String { r.asked ?? splitTitle(r.title).title }
+  static func clock(_ r: RunSummary, _ s: GlassesSnapshot) -> String? { r.feed.lasted(until: s.now).map(stopwatch) }
+  static func row(_ r: RunSummary, _ s: GlassesSnapshot) -> CodeRow? { s.code?.sessions.first { $0.id == r.id } }
+  /// It can be told more from here. One that's open on the computer can only be watched.
+  static func can(_ r: RunSummary, _ s: GlassesSnapshot) -> Bool { row(r, s).map { !$0.watchOnly && !$0.answerThere } ?? true }
+
+  /// "your Mac", or what they call the machine it runs on when that isn't on their desk.
+  static func theirs(_ s: GlassesSnapshot) -> String {
+    let there = s.code?.targets.first(where: \.active)
+    return there?.kind == .cloud ? there?.name ?? "your computer" : "your Mac"
+  }
+
+  @MainActor
+  static func job(_ s: GlassesSnapshot, _ r: RunSummary, _ act: GlassesActions) -> FlexBox {
+    if r.feed.needsYou { return steps(s, r, act) }
+    switch r.state(at: s.now) {
+    case .starting where r.asked != nil: return gotIt(title: asked(r), project: splitTitle(r.title).project, since: r.feed.began ?? r.sent, s, act) { act.stopRun(r.id) }
+    case .lost: return lost(s, r, act)
+    case .quiet: return nothingNew(s, r, act)
+    case .done: return result(s, r, act)
+    default: return steps(s, r, act)
+    }
+  }
+
+  /// It arrived. Shown within a second, long before Claude Code has anything to say.
+  @MainActor
+  static func gotIt(title: String, project: String?, since: Date?, _ s: GlassesSnapshot, _ act: GlassesActions, stop: @escaping @Sendable @MainActor () -> Void) -> FlexBox {
+    FlexBox(direction: .column, spacing: 16, padding: EdgeInsets(all: 24)) {
+      header("Got it", trailing: since.map { stopwatch(s.now.timeIntervalSince($0)) }, image: mark(for: .code, s.tick))
+      Text(head(title, 90), style: .heading)
+      FlexBox(direction: .row, spacing: 16, crossAlignment: .center) {
+        mark(computer)
+        FlexBox(direction: .column, spacing: 2) {
+          Text(project ?? "Claude Code", style: .body)
+          Text(project == nil ? "Starting on \(theirs(s))" : "Starting Claude Code on \(theirs(s))", style: .meta, color: .secondary)
+        }.flexShrink(1)
+      }
+      .padding(14).background(.card).alignSelf(.stretch)
+      Text("You can leave this screen. The result comes up here, or on your iPhone.", style: .meta, color: .secondary)
+      ButtonGroup(alignment: .start) {
+        back("Home", .home, act).actionRole(.primary)
+        Button(label: "Stop", style: .outline, iconName: .x) { Task { @MainActor in stop() } }
+      }
+    }
+  }
+
+  /// What's done, what it's doing, and for how long.
+  @MainActor
+  static func steps(_ s: GlassesSnapshot, _ r: RunSummary, _ act: GlassesActions) -> FlexBox {
+    let feed = r.feed, watching = row(r, s)?.watchOnly == true, planned = !feed.plan.isEmpty, state = r.state(at: s.now)
+    let at = feed.plan.firstIndex { $0.state == .doing } ?? feed.plan.lastIndex { $0.state == .done } ?? 0
+    let trailing = [planned ? "Step \(at + 1) of \(feed.plan.count)" : nil, clock(r, s)].compactMap { $0 }.joined(separator: " · ")
+    // A few of a long list, with the one it's on in view.
+    let room = s.largeText ? 3 : 5, from = max(0, min(at - 2, feed.plan.count - room))
+    return FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
+      header(name(r) + (watching ? " · on \(theirs(s))" : ""), trailing: trailing.isEmpty ? nil : trailing, image: mark(for: .code, s.tick))
+      if planned {
+        for (n, item) in feed.plan.enumerated().dropFirst(from).prefix(room) {
+          if n == at, item.state != .done {
+            now(s, r, heading: item.now ?? item.text)
+          } else {
+            FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
+              if item.state == .done { Icon(name: .checkmarkCircle) } else { Text("•", style: .heading, color: .secondary) }
+              Text(head(item.text, 60), style: .body, color: .secondary).flexShrink(1)
+            }
+          }
+        }
+        if feed.plan.allSatisfy({ $0.state == .done }) { now(s, r, heading: nil) }
+      } else {
+        promptLine(head(asked(r), 84))
+        for d in feed.history.suffix(s.largeText ? 2 : 4) {
+          FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
+            Icon(name: d.failed ? .x : .checkmarkCircle)
+            Text(head(d.text, 60), style: .body, color: .secondary).flexShrink(1)
+          }
+        }
+        now(s, r, heading: nil)
+      }
+      for c in note(s.hint ?? feed.note ?? (watching ? "To stop it, use \(theirs(s))." : nil)) { c }
+      ButtonGroup(alignment: .start) {
+        if feed.needsYou {
+          Button(label: "Answer", iconName: .exclamationTriangle) { Task { @MainActor in act.show(screen(for: r)) } }.actionRole(.primary)
+          back("Sessions", .code, act)
+        } else {
+          (watching ? back("Sessions", .code, act) : back("Home", .home, act)).actionRole(.primary)
+          for b in onward(s, r, act) { b }
+          if !watching, state != .done { stop(r, act) }
+        }
+      }
+    }
+  }
+
+  /// The one thing it's on, in big letters.
+  @MainActor
+  static func now(_ s: GlassesSnapshot, _ r: RunSummary, heading: String?) -> FlexBox {
+    let feed = r.feed, step = feed.current
+    let lines: (String, String?) = {
+      if feed.needsYou { return (label(feed), nil) }
+      if let step {
+        let long = step.began.map { s.now.timeIntervalSince($0) }.flatMap { $0 >= 5 ? inWords($0) + " so far" : nil }
+        let small = heading == nil || heading == feed.doing ? step.words.small ?? step.detail : feed.doing
+        return (heading ?? feed.doing, [small.map { head($0, long == nil ? 44 : 26) }, long].compactMap { $0 }.joined(separator: " · "))
+      }
+      let idle = feed.idleSince.map { s.now.timeIntervalSince($0) } ?? 0
+      if feed.phase == .writing { return (heading ?? "Writing the answer", heading == nil ? nil : "Writing") }
+      let heard = feed.heard == nil ? nil : feed.contact.map { s.now.timeIntervalSince($0) }
+      let alive = heard.map { "heard from \(theirs(s)) \($0 < 15 ? "just now" : inWords($0) + " ago")" }
+      let title = idle >= 10 ? "Still thinking" : feed.phase == .thinking ? feed.phaseLabel : "Thinking"
+      return (heading ?? title, [heading == nil ? nil : title, idle >= 10 ? inWords(idle) : nil, idle >= 10 ? alive : nil].compactMap { $0 }.joined(separator: " · "))
+    }()
+    return FlexBox(direction: .row, spacing: 14, crossAlignment: .center) {
+      if feed.needsYou { Icon(name: .exclamationTriangle) } else if let step { Icon(name: icon(step.icon), style: .outline) } else { mark(bursts[s.tick % bursts.count]) }
+      FlexBox(direction: .column, spacing: 2) {
+        Text(head(lines.0, 60), style: .heading)
+        if let small = lines.1, !small.isEmpty { Text(small, style: .meta, color: .secondary) }
+      }.flexShrink(1)
+    }
+  }
+
+  @MainActor
+  static func stop(_ r: RunSummary, _ act: GlassesActions) -> Button {
+    Button(label: "Stop", style: .outline, iconName: .x) { Task { @MainActor in act.stopRun(r.id) } }
+  }
+
+  /// Desktop view, unless other sessions need them: then straight on to the next of those.
+  @MainActor
+  static func onward(_ s: GlassesSnapshot, _ r: RunSummary, _ act: GlassesActions) -> [Button] {
+    let others = needing(s, but: r.id)
+    if others > 0 { return [Button(label: "Next (\(others))", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.nextSession() } }] }
+    return r.feed.log.isEmpty ? [] : [Button(label: "Desktop view", style: .secondary, iconName: .code) { Task { @MainActor in act.show(.desktop(r.id)) } }]
+  }
+
+  /// The same lines as on the computer.
+  @MainActor
+  static func desktop(_ s: GlassesSnapshot, _ r: RunSummary, _ act: GlassesActions) -> FlexBox {
+    let fit: CodeFit = s.largeText ? .large : .regular, watching = row(r, s)?.watchOnly == true
+    let lines = desktopLines(r.feed, now: s.now, rows: s.largeText ? 6 : 8, columns: fit.columns)
+    return FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
+      header("\(name(r)) · as on \(theirs(s))", trailing: clock(r, s), image: mark(for: .code, s.tick))
+      if let picture = CodePicture.draw(lines, shell: false, fit: fit) {
+        Image(image: picture, sizePreset: .fill)
+      } else {
+        Text(lines.map(\.text).joined(separator: "\n"), style: .body)
+      }
+      for c in note(s.hint) { c }
+      ButtonGroup(alignment: .start) {
+        back("Steps", .run(r.id), act).actionRole(.primary)
+        if r.feed.isBusy, !watching { stop(r, act) }
+      }
+    }
+  }
+
+  /// It's still at it, but there's been no news for a while.
+  @MainActor
+  static func nothingNew(_ s: GlassesSnapshot, _ r: RunSummary, _ act: GlassesActions) -> FlexBox {
+    let quiet = r.feed.news.map { s.now.timeIntervalSince($0) } ?? Feed.quietAfter, doing = r.feed.doing
+    return FlexBox(direction: .column, spacing: 16, padding: EdgeInsets(all: 24)) {
+      header(name(r), trailing: clock(r, s), image: mark(for: .code))
+      FlexBox(direction: .row, spacing: 14, crossAlignment: .center) {
+        Icon(name: .exclamationTriangle, style: .outline)
+        Text(quiet < 120 ? "Nothing new for a minute" : "Nothing new for \(inWords(quiet))", style: .heading).flexShrink(1)
+      }
+      Text("It's still \(head(doing.prefix(1).lowercased() + doing.dropFirst(), 60)). \(theirs(s, first: true)) is connected, so it's probably just slow.", style: .body)
+      ButtonGroup(alignment: .start) {
+        Button(label: "Keep waiting") { Task { @MainActor in act.keepWaiting(r.id) } }.actionRole(.primary)
+        for b in onward(s, r, act) { b }
+        if row(r, s)?.watchOnly != true { stop(r, act) }
+      }
+    }
+  }
+  static func theirs(_ s: GlassesSnapshot, first: Bool) -> String { let t = theirs(s); return first ? t.prefix(1).uppercased() + t.dropFirst() : t }
+
+  /// The computer it runs on went away.
+  @MainActor
+  static func lost(_ s: GlassesSnapshot, _ r: RunSummary, _ act: GlassesActions) -> FlexBox {
+    let seen = r.feed.contact ?? r.feed.heard, doing = r.feed.doing
+    return FlexBox(direction: .column, spacing: 16, padding: EdgeInsets(all: 24)) {
+      header(name(r), trailing: seen.map { "Last seen at \($0.formatted(date: .omitted, time: .shortened))" }, image: mark(for: .code))
+      FlexBox(direction: .row, spacing: 14, crossAlignment: .center) {
+        Icon(name: .exclamationTriangle)
+        Text("I can't reach \(theirs(s))", style: .heading).flexShrink(1)
+      }
+      Text("Is it closed or asleep? I'll keep trying, and show you how the job is doing when it's back.", style: .body)
+      for c in note(s.hint ?? "Last seen: \(head(doing.prefix(1).lowercased() + doing.dropFirst(), 50))") { c }
+      ButtonGroup(alignment: .start) {
+        Button(label: "Try again", iconName: .twoArrowsClockwise) { Task { @MainActor in act.reach(r.id) } }.actionRole(.primary)
+        back("Home", .home, act)
+      }
+    }
+  }
+
+  /// How it came out, in short, and what they could say next.
+  @MainActor
+  static func result(_ s: GlassesSnapshot, _ r: RunSummary, _ act: GlassesActions) -> FlexBox {
+    let feed = r.feed, row = row(r, s), can = can(r, s), stopped = feed.stopReason.map { ["stopped", "interrupted", "interrupt"].contains($0) } == true || feed.phaseLabel == "Stopped"
+    let waits = row?.state == .needs, ideas = can && feed.error == nil && !stopped ? feed.ideas : [], fit: CodeFit = s.largeText ? .large : .regular
+    // With a suggestion under it there's less room.
+    let room = budget(large: s.largeText), short = shortVersion(feed.answer, budget: ideas.isEmpty ? room : room * 3 / 4, fit: fit)
+    let more = short.pages > 1, others = needing(s, but: r.id)
+    let when = waits ? (feed.ended ?? feed.heard).map { ago(s.now.timeIntervalSince($0)) } : feed.lasted(until: s.now).flatMap { $0 >= 1 ? briefly($0) : nil }
+    // Without an end of its own, it's the computer or the app that has something to say about it.
+    let ended = (feed.stopReason ?? "end_turn") == "end_turn"
+    let how = feed.error != nil || !ended && feed.phaseLabel == "Done" ? "Didn't finish" : ended && feed.phaseLabel != "Has a question" ? "Done" : feed.phaseLabel
+    let title = waits ? "\(name(r)) · on \(theirs(s))" : "\(how) · \(name(r))"
+    let leave = back("Sessions", .code, act), say = Button(label: "Say it", style: ideas.isEmpty || waits ? .primary : .secondary, iconName: .speechBubble) { Task { @MainActor in act.listen(.followUp(runId: r.id)) } }
+    return FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
+      header(title, trailing: when, image: mark(for: .code))
+      if stopped {
+        Text("Stopped.", style: .heading)
+        Text("What it changed so far is still there.", style: .body)
+      } else if let error = feed.error {
+        promptLine(head(asked(r), 84))
+        warning(error)
+      } else if short.blocks.isEmpty {
+        promptLine(head(asked(r), 84))
+        Text(!ended ? how + "." : feed.steps.isEmpty ? "Nothing to show yet." : "Done.", style: .heading)
+      } else {
+        FlexBox(direction: .column, spacing: 10) {
+          for c in blocks(short.blocks, leadWithKeyFact: true, large: s.largeText) { c }
+        }
+      }
+      if let idea = ideas.first {
+        FlexBox(direction: .column, spacing: 4) {
+          Text(waits ? "You could say" : "Claude suggests", style: .meta, color: .secondary)
+          Text(head(idea, s.largeText ? 60 : 110), style: .body)
+        }
+        .padding(14).background(.card).alignSelf(.stretch)
+        .onTap { Task { @MainActor in act.idea(r.id, idea) } }
+      }
+      for c in note(s.hint ?? feed.note ?? (can ? nil : row?.answerThere == true ? "Answer it on \(theirs(s))." : "It's open on \(theirs(s)), so you can only read it here.")) { c }
+      ButtonGroup(alignment: .start) {
+        let read = Button(label: "Full answer", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.show(.full(r.id)) } }
+        if !can {
+          leave.actionRole(.primary)
+          if more { read }
+        } else if let idea = ideas.first, !waits {
+          Button(label: "Do it", iconName: .checkmark) { Task { @MainActor in act.idea(r.id, idea) } }.actionRole(.primary)
+          if more { read } else if ideas.count > 1 {
+            Button(label: "Other ideas", style: .secondary, iconName: .magicWand) { Task { @MainActor in act.show(.ideas(r.id)) } }
+          } else { say }
+        } else {
+          say.actionRole(.primary)
+          if more { read }
+        }
+        // Straight on to the next one that's waiting, without going through the board.
+        if others > 0 { Button(label: "Next (\(others))", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.nextSession() } } } else if can { leave }
+      }
+    }
+  }
+
+  static func ago(_ t: TimeInterval) -> String { t < 60 ? "just now" : briefly(t) + " ago" }
+
+  /// A few things they could ask for next. The words on the card are the words that go out.
+  @MainActor
+  static func ideas(_ s: GlassesSnapshot, _ r: RunSummary, _ act: GlassesActions) -> FlexBox {
+    FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
+      header("What next?", trailing: name(r), image: mark(for: .code))
+      for idea in r.feed.ideas.prefix(3) {
+        FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
+          Icon(name: .arrowRight, style: .outline)
+          Text(idea, style: .body).flexShrink(1)
+        }
+        .padding(14).background(.card).alignSelf(.stretch)
+        .onTap { Task { @MainActor in act.idea(r.id, idea) } }
+      }
+      if r.feed.ideas.isEmpty { Text("What should it do next?", style: .heading) }
+      for c in note(s.hint ?? (r.feed.ideas.isEmpty ? nil : "Swipe to one and pinch, or say something else.")) { c }
+      ButtonGroup(alignment: .start) {
+        Button(label: "Say it", iconName: .speechBubble) { Task { @MainActor in act.listen(.followUp(runId: r.id)) } }.actionRole(.primary)
+        back("Result", .run(r.id), act)
+      }
+    }
+  }
+
+  // MARK: A longer message
+
+  /// Listening for something longer. Only they end it.
+  @MainActor
+  static func dictating(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
+    let said = [s.draft?.words ?? "", s.partialTranscript].filter { !$0.isEmpty }.joined(separator: " ")
+    var about = s.draft?.intent.prompt ?? ""
+    if case .followUp(let id)? = s.draft?.intent, let r = s.run(id) { about = "What should \(name(r)) do next?" }
+    return FlexBox(direction: .column, spacing: 16, padding: EdgeInsets(all: 24)) {
+      header("Listening · take your time", image: mark(for: .code, s.tick))
+      Text("Pausing won't send it.", style: .meta, color: .secondary)
+      if said.isEmpty { Text(about, style: .heading) } else { Text(tail(said, s.largeText ? 120 : 210), style: said.count > 90 && !s.largeText ? .body : .heading) }
+      if let wave = (s.partialTranscript.isEmpty ? calmWave : liveWave)[s.tick % 24] { Image(image: wave, sizePreset: .fill) }
+      Text("Say “send it”, or pinch Send.", style: .meta, color: .secondary)
+      ButtonGroup(alignment: .start) {
+        if said.isEmpty {
+          Button(label: "Cancel", style: .outline, iconName: .x) { Task { @MainActor in act.draft(.cancel) } }.actionRole(.primary)
+        } else {
+          Button(label: "Send", iconName: .checkmark) { Task { @MainActor in act.draft(.send) } }.actionRole(.primary)
+          Button(label: "Start over", style: .secondary, iconName: .twoArrowsClockwise) { Task { @MainActor in act.draft(.startOver) } }
+          Button(label: "Cancel", style: .outline, iconName: .x) { Task { @MainActor in act.draft(.cancel) } }
+        }
+      }
+    }
+  }
+
+  /// What a longer message came down to, before it goes.
+  @MainActor
+  static func check(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
+    let d = s.draft ?? Draft(intent: .codeTask)
+    var to = d.project
+    if case .followUp(let id) = d.intent, let r = s.run(id) { to = name(r) }
+    return FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
+      header("Before I send it", trailing: to, image: mark(for: .code))
+      if let title = d.title {
+        Text(head(title, 70), style: .heading)
+        for (n, step) in d.steps.prefix(s.largeText ? 3 : 5).enumerated() {
+          FlexBox(direction: .row, spacing: 10) {
+            Text("\(n + 1).", style: .body, color: .secondary)
+            Text(head(step, 70), style: .body).flexShrink(1)
+          }
+        }
+      } else {
+        Text("“\(tail(d.words, s.largeText ? 140 : 280))”", style: .body)
+      }
+      for c in note(s.hint ?? (d.title != nil ? "Claude Code gets your exact words too." : d.reading ? "Making a short list of it…" : "It goes to Claude Code the way you said it.")) { c }
+      ButtonGroup(alignment: .start) {
+        Button(label: "Send", iconName: .checkmark) { Task { @MainActor in act.draft(.send) } }.actionRole(.primary)
+        Button(label: "Add more", style: .secondary, iconName: .speechBubble) { Task { @MainActor in act.draft(.more) } }
+        Button(label: "Cancel", style: .outline, iconName: .x) { Task { @MainActor in act.draft(.cancel) } }
       }
     }
   }

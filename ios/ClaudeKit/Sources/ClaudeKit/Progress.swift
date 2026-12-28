@@ -29,7 +29,7 @@ extension Feed {
   /// `patient`: they've seen that nothing's new, and chose to wait.
   public func state(at now: Date, patient: Bool = false, unreachable: Bool = false) -> JobState {
     if done || error != nil || phase == .done { return .done }
-    if unreachable || heard.map({ now.timeIntervalSince($0) > Self.lostAfter }) == true { return .lost }
+    if unreachable || heard.map({ now.timeIntervalSince(contact ?? $0) > Self.lostAfter }) == true { return .lost }
     if steps.isEmpty, plan.isEmpty, answer.isEmpty, phase == .thinking, phaseLabel != "Thinking" { return .starting }
     if !patient, !needsYou, let news, now.timeIntervalSince(news) >= Self.quietAfter { return .quiet }
     if current != nil { return .working }
@@ -102,10 +102,11 @@ public func splitTitle(_ title: String) -> (project: String?, title: String) {
 }
 
 /// The start of an answer that makes sense alone, and whether there's more. One that fits on the display is shown whole.
-public func shortVersion(_ text: String, budget: Int = 340, fit: CodeFit = .regular) -> (blocks: [MDBlock], pages: Int) {
-  let all = parseMarkdown(text), pages = paginate(all, budget: budget, fit: fit).count
-  guard pages > 1, case .paragraph(let first)? = all.first(where: { if case .heading = $0 { false } else { true } }) else { return (all, pages) }
-  let most = budget * 2 / 3
+public func shortVersion(_ text: String, budget: Int = 320, fit: CodeFit = .regular) -> (blocks: [MDBlock], pages: Int) {
+  let all = parseMarkdown(text), split = paginate(all, budget: budget, fit: fit), pages = split.count
+  // One that starts with a list or code has no short version. Its first page is the start.
+  guard pages > 1, case .paragraph(let first)? = all.first(where: { if case .heading = $0 { false } else { true } }) else { return (split.first ?? [], pages) }
+  let most = fit == .large ? 110 : 220
   var p = first
   if p.count > most {
     // As many whole sentences as fit, or as many words when there isn't one.

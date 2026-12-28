@@ -109,6 +109,17 @@ final class RunModel: Identifiable {
   @ObservationIgnored var working: Date?
   /// Where it runs, to find it again after the app closes. Nil until that's known.
   var place: RunRecord.Place?
+  /// What they said to it last, in a few words, and when. Nil for one that was only opened.
+  var asked: String?
+  var sent: Date?
+  /// They asked for something here, so its result comes up on the glasses. One that's only watched never takes the display.
+  var ours = true
+  /// They've seen that nothing's new, and chose to wait. Until the next step.
+  var patient = false
+  /// How it looked when it was last drawn.
+  @ObservationIgnored var drawn: JobState?
+  /// When its suggestions came in. A pinch right after that was meant for something else.
+  @ObservationIgnored var ideasAt = ContinuousClock.now
   /// It was still going when the app closed, so its ending is news.
   var resumed = false
   var spent = 0.0
@@ -189,6 +200,9 @@ final class AppModel {
       if screen != .listening, screen != pageOwner { page = 0; pageOwner = screen }
       // Moving on from a reminder puts it down, so the next one can ring.
       if screen != .reminder, screen != .listening { ringing = nil }
+      // A longer message that was put aside for something else is gone.
+      if ![.check, .listening].contains(screen) { draft = nil }
+      if screen != oldValue { screenSince = .now }
       // Only which kind of screen: what's on it stays out of the log.
       if screen != oldValue { glasses.log.notice("Screen: \(String(describing: self.screen).prefix { $0 != "(" }, privacy: .public)") }
       scheduleRender()
@@ -200,6 +214,18 @@ final class AppModel {
   /// The request on the display when they started talking. A yes only counts for that one.
   var requestWhenAsked: String?
   var listenIntent: ListenIntent = .ask
+  /// When what's on the display came up.
+  var screenSince = ContinuousClock.now
+  /// The longer message for Claude Code they're saying, or checking before it goes.
+  var draft: Draft? { didSet { if draft != oldValue { scheduleRender() } } }
+  /// What was just sent, until its session is there.
+  var sending: Sending? { didSet { scheduleRender() } }
+  /// Keeps the clocks on the glasses going.
+  @ObservationIgnored var clock: Task<Void, Never>?
+  @ObservationIgnored var clockEvery: Double?
+  /// When a job's news was last drawn, and the drawing that's waiting its turn.
+  @ObservationIgnored var newsDrawn = ContinuousClock.now
+  @ObservationIgnored var newsWaiting: Task<Void, Never>?
   var partial = "" { didSet { scheduleRender() } }
   var prompt: String?
   var photo: UIImage? { didSet { photoOnGlasses = photo.map(Self.forGlasses) } }
@@ -550,6 +576,8 @@ final class AppModel {
   /// On-display buttons handle select. The action button talks to Claude; the capture button takes a photo.
   func handle(_ input: GlassesInput) {
     switch input {
+    case .action where screen == .check: draftCommand(.more)
+    case .action where screen == .listening && draft != nil: draftCommand(.send)
     case .action: screen == .listening ? finishListening(partial) : listen(.command)
     case .capture where assistant?.result == nil && assistant != nil: capture()
     case .capture where !settings.lookEnabled: tell(nil, Self.lookIsOff)
@@ -568,6 +596,9 @@ final class AppModel {
   func goBack() {
     switch screen {
     case .listening: cancelListening(); screen = before
+    case .check: draftCommand(.cancel)
+    case .desktop(let id), .ideas(let id), .full(.some(let id)): show(.run(id))
+    case .full(nil): show(.chat)
     case .quiet: wake()
     case .headsUp: endHeadsUp()
     case .approval, .question, .alert: later()
@@ -629,14 +660,24 @@ final class AppModel {
       back: { [weak self] in self?.goBack() },
       stopChat: { [weak self] in self?.stopChat() },
       later: { [weak self] in self?.later() },
-      offer: { [weak self] in self?.settleOffer($0) })
+      offer: { [weak self] in self?.settleOffer($0) },
+      draft: { [weak self] in
+        self?.glasses.log.notice("Pressed \(String(describing: $0), privacy: .public) on a longer message")
+        self?.draftCommand($0)
+      },
+      idea: { [weak self] run, idea in self?.doIdea(run, idea) },
+      keepWaiting: { [weak self] in self?.keepWaiting($0) },
+      reach: { [weak self] in self?.reach($0) },
+      stopSending: { [weak self] in self?.stopSending() })
   }
 
   var snapshot: GlassesSnapshot {
     var s = GlassesSnapshot(
       screen: screen, listenIntent: listenIntent, partialTranscript: partial, prompt: prompt, photo: photoOnGlasses,
-      chat: chat, page: page, runs: runs.map { RunSummary(id: $0.id, title: $0.title, feed: $0.feed, mode: $0.mode) },
+      chat: chat, page: page, runs: runs.map(summary(of:)),
       visionEnabled: settings.lookEnabled, demo: isDemo, tick: tick, code: codePanel)
+    s.draft = draft
+    s.sending = sending
     s.notSetUp = !isSetUp && !isDemo
     s.place = isSetUp ? placeForAll?.name ?? "Defaults" : nil
     s.agentsOff = agentsOff
@@ -682,8 +723,11 @@ final class AppModel {
     }
     // Everything rests on its first frame, so nothing is left hanging in the air.
     if !somethingMoving, tick != 0 { tick = 0 }
-    glasses.show(snapshot, actions)
+    let now = snapshot
+    glasses.show(now, actions)
+    for r in now.codeRuns { runs.first { $0.id == r.id }?.drawn = r.state(at: now.now) }
     updateTicker()
+    updateClock()
   }
 
   var somethingMoving: Bool {
@@ -743,8 +787,10 @@ final class AppModel {
   }
 
   private var hasPages: Bool {
-    if case .run = screen { return true }
-    return [.chat, .wrapUp, .alert, .code].contains(screen) || requestInView != nil
+    switch screen {
+    case .run, .full: return true
+    default: return [.chat, .wrapUp, .alert, .code].contains(screen) || requestInView != nil
+    }
   }
 
   /// The approval on the display right now, by its own id. While listening, it's the one underneath.
@@ -762,8 +808,10 @@ final class AppModel {
     switch s {
     case .code: GlassesScreens.boardPages(snapshot).count
     case .wrapUp: GlassesScreens.notePages(assistant ?? AssistantPanel(), large: settings.largeText).count
-    case .chat: paginate(parseMarkdown(chat.text), budget: GlassesScreens.budget(large: settings.largeText), fit: settings.largeText ? .large : .regular).count
-    case .run(let id): runs.first { $0.id == id }.map { GlassesScreens.report($0.feed, large: settings.largeText).count } ?? 1
+    // Once it's done, a long answer shows its short version, and the pages are behind that.
+    case .chat: chat.done && chat.error == nil ? 1 : GlassesScreens.report(chat.text, large: settings.largeText).count
+    case .full(let id): GlassesScreens.report(id.map { id in runs.first { $0.id == id }?.feed.answer ?? "" } ?? chat.text, large: settings.largeText).count
+    case .run(let id): runs.first { $0.id == id }.map { $0.isCode ? 1 : GlassesScreens.report($0.feed.text, large: settings.largeText).count } ?? 1
     case .approval(let id): runs.first { $0.id == id }?.feed.approval.map { approvalPages($0.code, lang: codeLang(tool: $0.tool)).count } ?? 1
     case .alert: alerts.first.flatMap { $0.attention.kind == .approval ? approvalPages($0.attention.text, lang: codeLang(tool: $0.attention.tool)).count : nil } ?? 1
     default: 1
@@ -771,6 +819,7 @@ final class AppModel {
   }
 
   func turnPage(_ delta: Int) {
+    if let to = beside(delta) { return show(to) }
     let to = min(max(page + delta, 0), max(pageCount(of: screen), 1) - 1)
     guard to != page else { return }
     page = to
@@ -778,10 +827,24 @@ final class AppModel {
     if requestInView != nil { cardSince = .now }
   }
 
+  /// A long answer goes on behind its short version, and back again.
+  private func beside(_ delta: Int) -> GlassesScreen? {
+    func long(_ f: Feed, _ text: String) -> Bool { f.done && f.error == nil && GlassesScreens.report(text, large: settings.largeText).count > 1 }
+    switch screen {
+    case .chat where delta > 0 && long(chat, chat.text): return .full(nil)
+    case .run(let id) where delta > 0:
+      guard let r = runs.first(where: { $0.id == id }), r.isCode, long(r.feed, r.feed.answer) else { return nil }
+      return .full(id)
+    case .full(let id) where delta < 0 && page == 0: return id.map { .run($0) } ?? .chat
+    default: return nil
+    }
+  }
+
   // MARK: Requests
 
   /// A request from the glasses (spoken) or the phone (typed).
-  func submit(_ raw: String, intent: ListenIntent, photo phonePhoto: UIImage? = nil) {
+  /// `titled` when a longer one already has a short name.
+  func submit(_ raw: String, intent: ListenIntent, photo phonePhoto: UIImage? = nil, titled: String? = nil) {
     let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     switch intent {
     case .command:
@@ -802,6 +865,10 @@ final class AppModel {
       // It's waiting on an answer, and this isn't one.
       if r.feed.needsYou { screen = r.feed.approval != nil ? .approval(id) : .question(id); return }
       if let over = overToday, usesKey(r) { return tell(text, over) }
+      r.asked = titled ?? Self.brief(text)
+      r.sent = Date()
+      r.ours = true
+      r.patient = false
       r.feed = Feed(phase: .thinking, phaseLabel: "Sending")
       screen = .run(id)
       finishing {
@@ -811,10 +878,10 @@ final class AppModel {
       }
     case .codeTask:
       guard !text.isEmpty else { screen = .code; return }
-      startCode(text)
+      sendTask(text, titled: titled)
     case .codePickup(let sid):
       guard !text.isEmpty, let session = codeSessions.first(where: { $0.id == sid }) else { screen = .code; return }
-      pickUp(session, with: text)
+      pickUp(session, with: text, titled: titled)
     }
   }
 
@@ -905,18 +972,18 @@ final class AppModel {
 
   /// `quietly` is for one that was waiting for a signal: they've moved on, so it doesn't take the display.
   /// `forCode` is for work on their computer that didn't say where: Chat finds the project or session, or asks.
-  func ask(_ text: String, photo image: UIImage? = nil, quietly: Bool = false, forCode: Bool = false) {
+  func ask(_ text: String, photo image: UIImage? = nil, quietly: Bool = false, forCode: Bool = false, titled: String? = nil) {
     waitingQuestion = nil
     // Their plan can still answer after the day's limit. Only the key can't.
     let over = overToday
     if let over, !order(for: Work.of(text, photo: image != nil, web: settings.chatWebSearch)).contains(.local) {
-      return forCode ? say(text, cloud: false, choosing: false) : tell(text, over)
+      return forCode ? say(text, cloud: false, choosing: false, titled: titled) : tell(text, over)
     }
     putAwayTurn()
     prompt = text
     photo = image
     page = 0
-    again = { [weak self] in self?.ask(text, photo: image, forCode: forCode) }
+    again = { [weak self] in self?.ask(text, photo: image, forCode: forCode, titled: titled) }
     chat = Feed(phase: .thinking, phaseLabel: forCode ? "Finding the project" : image == nil ? "Thinking" : "Looking")
     if !quietly { screen = .chat }
     let jpeg = image.flatMap { Self.jpeg($0) }
@@ -943,7 +1010,7 @@ final class AppModel {
           if let r = passing?.request {
             self.glasses.log.notice("Chat passed it on after \(GlassesController.seconds(since: asked), format: .fixed(precision: 1)) s")
             self.chat = Feed()
-            return self.passOn(r, said: text, listed: listed)
+            return self.passOn(r, said: text, listed: listed, titled: titled)
           }
           if let rest = passing?.rest, !rest.isEmpty { self.chat.apply(.text(rest)) }
         }
@@ -957,13 +1024,15 @@ final class AppModel {
         if case .done = e {
           self.glasses.log.notice("Answered after \(GlassesController.seconds(since: asked), format: .fixed(precision: 1)) s")
           self.answerLanded += 1
+          // They'd already gone on to a later page.
+          if self.screen == .chat, self.page > 0 { let at = self.page; self.screen = .full(nil); self.page = at }
           Self.haptic(.success)
           if quietly { self.answerIsReady(text) }
         }
       }
       guard let self, !Task.isCancelled else { return }
       // Without Chat to say where, it goes the way it's worded.
-      if forCode, self.chat.error != nil, self.chat.text.isEmpty { return self.say(text, cloud: false, choosing: false) }
+      if forCode, self.chat.error != nil, self.chat.text.isEmpty { return self.say(text, cloud: false, choosing: false, titled: titled) }
       if self.chat.error == Unavailable.notConnected.description, self.hasKey, self.settings.places.all == .local { self.chat.error? += " Say “Claude, switch to Remote” to use your API key." }
       // Without a signal, the question waits for one instead of being asked twice.
       if self.chat.error != nil, self.chat.retryable, !self.signal.online {
@@ -987,7 +1056,7 @@ final class AppModel {
   }
 
   private func answerIsReady(_ question: String) {
-    guard screen != .chat else { return }
+    guard ![.chat, .full(nil)].contains(screen) else { return }
     hint = "Your answer's ready. Say “Claude, show me that again.”"
     notifier.post(kind: "answer", id: "later", category: "done", title: "Your answer's ready", subtitle: question, body: chat.text)
   }
@@ -1098,10 +1167,19 @@ final class AppModel {
   /// or a meeting it waits as a line on the screen instead.
   var canInterrupt: Bool {
     // A card that's being read stays put, so nobody allows one thing and gets another.
-    if requestInView != nil || [.alert, .reminder, .headsUp].contains(screen) { return false }
+    if requestInView != nil || [.alert, .reminder, .headsUp, .check].contains(screen) { return false }
     if case .question(let id) = screen, runs.contains(where: { $0.id == id && $0.feed.question != nil }) { return false }
     if screen == .listening || chat.isBusy && screen == .chat { return false }
     return assistant == nil || assistant?.result != nil && screen != .wrapUp
+  }
+
+  /// There's an answer up, and they may be in the middle of it.
+  private var reading: Bool {
+    switch screen {
+    case .chat, .full, .ideas, .quiet: true
+    case .run(let id): runs.first { $0.id == id }?.feed.isBusy == false
+    default: false
+    }
   }
 
   func follow(_ model: RunModel) {
@@ -1116,8 +1194,13 @@ final class AppModel {
           continue
         }
         let waited = model.feed.needsYou
+        model.feed.contact = Date()
         switch e {
-        case .text, .thinking, .step: model.working = model.working ?? Date()
+        case .step:
+          model.working = model.working ?? Date()
+          model.patient = false
+        case .text, .thinking: model.working = model.working ?? Date()
+        case .next: model.ideasAt = .now
         case .phase(let p, _) where p != .done: model.working = model.working ?? Date()
         default: break
         }
@@ -1138,7 +1221,8 @@ final class AppModel {
           if model.feed.needsYou { self.raise(model) }
         case .done(let reason, _):
           model.ended = Date()
-          if self.screen == .approval(model.id) || self.screen == .question(model.id) { self.screen = .run(model.id) }
+          if [.approval(model.id), .question(model.id), .desktop(model.id)].contains(self.screen) { self.screen = .run(model.id) }
+          self.suggest(model)
           // Opening an older session, or the computer starting again, replays the past all at once. That isn't news.
           let took = model.working.map { Date().timeIntervalSince($0) } ?? 0
           model.working = nil
@@ -1147,16 +1231,18 @@ final class AppModel {
             model.resumed = false
             Self.haptic(.success)
             self.notifier.post(kind: "run", id: model.id, category: "done", title: "Done", subtitle: model.title, body: model.feed.text)
-            // Celebrate on the glasses unless the wearer is in the middle of something.
-            // or reading something.
-            if self.canInterrupt, self.screen != .chat, self.screen != .quiet {
+            // Celebrate on the glasses unless the wearer is in the middle of something or reading something.
+            // One they only watched, or that was started on the computer, stays where it is.
+            if self.screen == .run(model.id) { self.playMoment(.done) } else if model.ours, self.canInterrupt, !self.reading {
               self.playMoment(.done)
               self.screen = .run(model.id)
+            } else if model.ours, self.screen.runId != nil {
+              self.hint = "“\(splitTitle(model.title).project ?? titleFor(model.title))” is done."
             }
           }
         default: break
         }
-        self.scheduleRender()
+        self.draw(e, of: model)
       }
     }
   }
@@ -1245,6 +1331,6 @@ final class AppModel {
     notifier.clear(kind: "run", id: runId)
     putAway(r)
     if draftId == runId { draftId = nil }
-    if [.run(runId), .approval(runId), .question(runId)].contains(screen) { screen = r.isCode ? .code : .agents }
+    if screen.runId == runId { screen = r.isCode ? .code : .agents }
   }
 }

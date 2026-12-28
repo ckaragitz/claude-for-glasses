@@ -78,7 +78,19 @@ struct HudMirror: View {
         hudButton("Talk", "waveform", primary: true) { act.listen(.command) }
       }
     case .question(let id): if let r = snap.run(id) { question(r) } else { agents }
-    case .run(let id): if let r = snap.run(id) { run(r) } else { agents }
+    case .run(let id), .desktop(let id), .full(.some(let id)), .ideas(let id):
+      if let r = snap.run(id) { if r.isCode { job(r) } else { run(r) } } else { agents }
+    // There's room for all of it here.
+    case .full(nil): chat
+    case .check: check
+    case .starting:
+      VStack(alignment: .leading, spacing: 14) {
+        header("Got it", active: true, trailing: snap.sending?.project)
+        SwiftUI.Text(snap.sending?.title ?? "").font(Theme.title(22)).lineLimit(3)
+        SwiftUI.Text("Starting Claude Code on \(GlassesScreens.theirs(snap)).").font(.footnote).foregroundStyle(Theme.secondary)
+        Spacer(minLength: 0)
+        hudButton("Stop", "stop.fill") { act.stopSending() }
+      }
     case .approval(let id): if let r = snap.run(id) { approval(r) } else { agents }
     }
   }
@@ -150,7 +162,53 @@ struct HudMirror: View {
     .buttonStyle(.plain)
   }
 
-  private var listening: some View {
+  @ViewBuilder private var listening: some View {
+    if let d = snap.draft { dictating(d) } else { oneThing }
+  }
+
+  /// Something longer for Claude Code. Pausing doesn't send it.
+  private func dictating(_ d: Draft) -> some View {
+    let said = [d.words, snap.partialTranscript].filter { !$0.isEmpty }.joined(separator: " ")
+    return VStack(alignment: .leading, spacing: 12) {
+      header("Listening · take your time", active: true)
+      ScrollView(showsIndicators: false) {
+        SwiftUI.Text(said.isEmpty ? d.intent.prompt : said).font(said.count > 90 ? .body : Theme.title(22)).frame(maxWidth: .infinity, alignment: .leading)
+      }
+      .defaultScrollAnchor(.bottom)
+      Waveform(level: max(voiceEnergy, snap.partialTranscript.isEmpty ? 0.3 : 0.45), tint: tint).frame(height: 30)
+      SwiftUI.Text("Pausing won't send it. Say “send it”, or tap Send.").font(.footnote).foregroundStyle(Theme.secondary)
+      HStack(spacing: 10) {
+        if !said.isEmpty {
+          hudButton("Send", "checkmark", primary: true) { act.draft(.send) }
+          hudButton("Start over", "arrow.counterclockwise") { act.draft(.startOver) }
+        }
+        hudButton("Cancel", "xmark") { act.draft(.cancel) }
+      }
+    }
+  }
+
+  @ViewBuilder private var check: some View {
+    if let d = snap.draft {
+      VStack(alignment: .leading, spacing: 12) {
+        header("Before I send it", active: d.reading, trailing: d.project)
+        if let title = d.title { SwiftUI.Text(title).font(Theme.title(22)) }
+        ScrollView(showsIndicators: false) {
+          VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(d.steps.enumerated()), id: \.offset) { n, step in SwiftUI.Text("\(n + 1). \(step)").font(.callout) }
+            SwiftUI.Text("“\(d.words)”").font(d.title == nil ? .callout : .footnote).foregroundStyle(d.title == nil ? .white : Theme.secondary)
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        HStack(spacing: 10) {
+          hudButton("Send", "checkmark", primary: true) { act.draft(.send) }
+          hudButton("Add more", "waveform") { act.draft(.more) }
+          hudButton("Cancel", "xmark") { act.draft(.cancel) }
+        }
+      }
+    }
+  }
+
+  private var oneThing: some View {
     VStack(alignment: .leading, spacing: 14) {
       header("Listening", active: true, trailing: snap.mode == .code ? snap.code?.label : nil)
       HStack(alignment: .top, spacing: 14) {
@@ -491,6 +549,58 @@ struct HudMirror: View {
     } else { run(r) }
   }
 
+  /// A job of Claude Code, with everything the glasses show on several screens.
+  private func job(_ r: RunSummary) -> some View {
+    let feed = r.feed, state = r.state(at: snap.now), can = GlassesScreens.can(r, snap), over = state == .done
+    return VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 8) {
+        ModeMark(mode: .code, active: feed.isBusy, size: 24, mood: feed.mood)
+        SwiftUI.Text(GlassesScreens.name(r)).font(.subheadline.weight(.medium)).foregroundStyle(tint).lineLimit(1)
+        Spacer()
+        TimelineView(.periodic(from: .now, by: 1)) { now in
+          SwiftUI.Text(feed.lasted(until: now.date).map(stopwatch) ?? "").font(.caption.monospacedDigit()).foregroundStyle(Theme.secondary)
+        }
+        .padding(.trailing, 26)
+      }
+      PromptLine(text: GlassesScreens.asked(r))
+      ScrollView(showsIndicators: false) {
+        VStack(alignment: .leading, spacing: 8) {
+          if over {
+            if !feed.answer.isEmpty { MarkdownText(text: feed.answer, size: 15) }
+            if let error = feed.error { Label(error, systemImage: "exclamationmark.triangle.fill").font(.subheadline).foregroundStyle(.orange) }
+          } else {
+            if state == .lost { Label("I can't reach \(GlassesScreens.theirs(snap)). I'll keep trying.", systemImage: "wifi.exclamationmark").font(.subheadline).foregroundStyle(.orange) }
+            ForEach(Array(feed.plan.enumerated()), id: \.offset) { _, item in
+              Label(item.state == .doing ? item.now ?? item.text : item.text, systemImage: item.state == .done ? "checkmark.circle.fill" : item.state == .doing ? "arrow.right.circle" : "circle")
+                .font(item.state == .doing ? .subheadline.weight(.semibold) : .subheadline).foregroundStyle(item.state == .doing ? .white : Theme.secondary)
+            }
+            ForEach(feed.steps.suffix(feed.plan.isEmpty ? 5 : 1)) {
+              StepRow(step: $0).transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            if feed.current == nil { SwiftUI.Text(feed.doing).font(.subheadline).foregroundStyle(Theme.secondary) }
+          }
+          if let note = snap.hint ?? feed.note { SwiftUI.Text(note).font(.caption).foregroundStyle(Theme.secondary) }
+          if over, can {
+            ForEach(feed.ideas.prefix(3), id: \.self) { idea in
+              Button { act.idea(r.id, idea) } label: {
+                SwiftUI.Text(idea).font(.subheadline.weight(.semibold)).padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                  .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+              }
+              .buttonStyle(.plain)
+            }
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .animation(.spring(duration: 0.4), value: feed.steps.count)
+      }
+      HStack(spacing: 10) {
+        if state == .lost { hudButton("Try again", "arrow.triangle.2.circlepath", primary: true) { act.reach(r.id) } }
+        if over, can { hudButton("Say it", "waveform", primary: true) { act.listen(.followUp(runId: r.id)) } }
+        if feed.isBusy, GlassesScreens.row(r, snap)?.watchOnly != true { hudButton("Stop", "stop.fill") { act.stopRun(r.id) } }
+      }
+    }
+  }
+
   private func run(_ r: RunSummary) -> some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 8) {
@@ -498,7 +608,7 @@ struct HudMirror: View {
         SwiftUI.Text(r.feed.phaseLabel).font(.subheadline.weight(.medium)).foregroundStyle(tint)
         Spacer()
       }
-      if r.isCode { PromptLine(text: r.title) } else { SwiftUI.Text(r.title).font(Theme.title(20)).lineLimit(2) }
+      SwiftUI.Text(r.title).font(Theme.title(20)).lineLimit(2)
       ScrollView(showsIndicators: false) {
         VStack(alignment: .leading, spacing: 8) {
           if !r.feed.text.isEmpty { MarkdownText(text: r.feed.text, size: 15) }
@@ -591,8 +701,8 @@ struct StepRow: View {
       }
       .frame(width: 16)
       .animation(.spring(duration: 0.35, bounce: 0.5), value: step.status)
-      SwiftUI.Text(step.label).font(.subheadline)
-      if let d = step.detail {
+      SwiftUI.Text((step.status == .running ? step.words.now : step.words.past) ?? step.label).font(.subheadline)
+      if let d = step.words.small ?? (step.words == StepWords() ? step.detail : nil) {
         SwiftUI.Text(d).font(.system(.caption, design: .monospaced)).foregroundStyle(Theme.accent.opacity(0.85)).lineLimit(1)
       }
     }

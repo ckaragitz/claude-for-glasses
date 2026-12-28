@@ -163,6 +163,10 @@ public struct Feed: Sendable, Equatable {
   public var stopReason: String?
   /// When this turn began and ended, when its computer last said anything, and when there was last something new.
   public var began: Date?, ended: Date?, heard: Date?, news: Date?
+  /// When the last step ended, by the computer's clock.
+  public var idleSince: Date?
+  /// When anything last came in, by the clock here. What happened before that may be old news.
+  public var contact: Date?
   /// Everything in the order it happened, the way the computer shows it.
   public enum Entry: Sendable, Equatable { case said(String), step(String) }
   public var log: [Entry] = []
@@ -202,6 +206,7 @@ public struct Feed: Sendable, Equatable {
     case .began:
       startOver()
       began = heard
+      idleSince = heard
       if phase == .done || phase == .error { phase = .thinking; phaseLabel = "Thinking" }
     case .heard(let at, let thinking):
       heard = at
@@ -235,6 +240,7 @@ public struct Feed: Sendable, Equatable {
       if let i = steps.firstIndex(where: { $0.id == id }) {
         // Keep the original label ("Searching the web"); adopt the result as detail.
         steps[i].status = mapped
+        if mapped != .running { idleSince = heard }
         if status == .start {
           steps[i].detail = detail ?? steps[i].detail
         } else if label != "Done" {

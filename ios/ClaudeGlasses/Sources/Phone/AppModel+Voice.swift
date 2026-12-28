@@ -12,7 +12,7 @@ extension AppModel {
 
   private var microphoneWanted: Bool {
     guard microphoneAllowed || settings.simulatedGlasses, !onCall, !glasses.takingPhoto else { return false }
-    return screen == .listening || handsFreeOn || assisting != nil && assistant?.checkingIn != true
+    return [.listening, .check].contains(screen) || handsFreeOn || assisting != nil && assistant?.checkingIn != true
   }
 
   /// The one place that decides whether the microphone is on.
@@ -41,6 +41,11 @@ extension AppModel {
 
   /// What was being said when the recognizer stopped still counts.
   func flushUnfinished() {
+    // Starting to listen again wipes the words since the last pause. In a longer message they count.
+    if draft != nil, screen == .listening, !partial.isEmpty {
+      draft?.words = Self.joined(draft?.words, partial)
+      partial = ""
+    }
     guard !unfinished.isEmpty else { return }
     let last = unfinished
     unfinished = ""
@@ -67,7 +72,9 @@ extension AppModel {
     if on {
       guard !onCall else { return }
       onCall = true
-      if screen == .listening { cancelListening() }
+      // A longer message is kept, to look over after the call.
+      if screen == .listening, draft != nil { gather() }
+      if screen == .listening { draft?.words.isEmpty == false ? checkDraft() : cancelListening() }
       checkIn(.call)
       updateMicrophone()
     } else if onCall {
@@ -100,10 +107,12 @@ extension AppModel {
       screen = .home
       return
     }
-    if screen != .listening { before = screen }
+    if ![.listening, .check].contains(screen) { before = screen }
     calledByName = false
     greeting = nil
     listenIntent = intent
+    // To Claude Code, people say longer things. So it waits until they send it.
+    draft = Self.takesLong(intent, runs) ? Draft(intent: intent) : nil
     requestWhenAsked = requestInView
     partial = ""
     hint = nil
@@ -123,7 +132,7 @@ extension AppModel {
     if let macChat { Task { await macChat.prepare() } }
     updateMicrophone()
     if !already { glasses.listenAfresh() }
-    armListenDeadline(seconds: 12)
+    if draft != nil { armDraftDeadline() } else { armListenDeadline(seconds: 12) }
   }
 
   func armListenDeadline(seconds: Double) {
@@ -151,6 +160,12 @@ extension AppModel {
       if isFinal || Date().timeIntervalSince(at) > 4 { settledAt = nil }
       if Date().timeIntervalSince(at) <= 4 { return }
     }
+    if screen == .check {
+      // Only what belongs to the list. Anything else wasn't for Claude.
+      if isFinal, let c = VoiceRouter.draft(text), c.message.isEmpty { draftCommand(c.does) }
+      return
+    }
+    if screen == .listening, draft != nil { return dictated(text, isFinal: isFinal) }
     if screen == .listening {
       // They may say "Claude" out of habit after pressing the button.
       let before = partial
@@ -164,6 +179,13 @@ extension AppModel {
           if let assisting, isFinal, assistant?.checkingIn != true { Task { await assisting.hear(text, toClaude: false) } }
           return
         }
+      }
+      // It's turning into a longer one for Claude Code, so a pause doesn't send it any more.
+      if listenIntent == .command, partial.split(separator: " ").count > Self.long, isForCode(partial) {
+        draft = Draft(intent: .command)
+        calledByName = false
+        if isFinal { draft?.words = partial; partial = "" }
+        return armDraftDeadline()
       }
       // Hearing the same words again doesn't mean they're still talking.
       if isFinal, !partial.isEmpty { finishListening(partial) } else if isFinal || partial != before { armListenDeadline(seconds: Self.patience(partial)) }
@@ -198,15 +220,165 @@ extension AppModel {
     submit(text, intent: intent)
   }
 
+  // MARK: A longer message
+
+  /// From this many words, a request for Claude Code is a longer one.
+  static let long = 25
+  /// Up to this many, there's nothing to check.
+  private static let short = 15
+
+  private static func takesLong(_ intent: ListenIntent, _ runs: [RunModel]) -> Bool {
+    switch intent {
+    case .codeTask, .codePickup: true
+    case .followUp(let id): runs.first { $0.id == id }?.isCode == true
+    default: false
+    }
+  }
+
+  static func joined(_ a: String?, _ b: String) -> String { [a ?? "", b].filter { !$0.isEmpty }.joined(separator: " ") }
+
+  /// Whether what they're saying goes to Claude Code.
+  private func isForCode(_ said: String) -> Bool {
+    guard codeReady else { return false }
+    switch VoiceRouter.route(said, voiceContext) {
+    case .code, .tellSession: return true
+    case .followUp: return runInView.map { id in runs.first { $0.id == id }?.isCode == true } ?? false
+    default: return false
+    }
+  }
+
+  /// More of a longer message. Only "send it", the button, or a very long silence ends it.
+  private func dictated(_ text: String, isFinal: Bool) {
+    // "Claude, …" out of habit, at the very start.
+    let said = draft?.words.isEmpty == true ? VoiceRouter.addressed(text) ?? text : text
+    if let c = VoiceRouter.draft(said) {
+      partial = said
+      if isFinal { return settle(c) }
+      // Said clearly and then nothing more: no need to wait for the recognizer to be sure.
+      listenDeadline?.cancel()
+      listenDeadline = Task { @MainActor [weak self] in
+        try? await Task.sleep(for: .seconds(1.2))
+        guard let self, !Task.isCancelled, self.screen == .listening, self.draft != nil, self.partial == said else { return }
+        self.settledAt = Date()
+        self.settle(c)
+      }
+      return
+    }
+    if isFinal {
+      draft?.words = Self.joined(draft?.words, said)
+      partial = ""
+    } else if partial != said { partial = said } else { return }
+    armDraftDeadline()
+  }
+
+  private func settle(_ c: (message: String, does: DraftCommand)) {
+    partial = ""
+    if !c.message.isEmpty { draft?.words = Self.joined(draft?.words, c.message) }
+    draftCommand(c.does)
+  }
+
+  private func armDraftDeadline() {
+    listenDeadline?.cancel()
+    let nothing = draft?.words.isEmpty != false && partial.isEmpty
+    listenDeadline = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(nothing ? 30 : 90))
+      guard let self, !Task.isCancelled, self.screen == .listening, self.draft != nil else { return }
+      if nothing { self.draftCommand(.cancel) } else { self.gather(); self.checkDraft() }
+    }
+  }
+
+  /// The words since the last pause belong to it too.
+  private func gather() {
+    draft?.words = Self.joined(draft?.words, partial)
+    if !partial.isEmpty { settledAt = Date() }
+    partial = ""
+  }
+
+  /// Send, start over, add more or cancel: by voice or with a button.
+  func draftCommand(_ c: DraftCommand) {
+    guard let d = draft else { return }
+    switch c {
+    case .cancel:
+      listenDeadline?.cancel()
+      draft = nil
+      partial = ""
+      screen = before == .check || before == .listening ? .home : before
+      updateMicrophone()
+    case .startOver:
+      partial = ""
+      settledAt = nil
+      draft = Draft(intent: d.intent)
+      armDraftDeadline()
+    case .more:
+      guard screen == .check else { return }
+      var again = Draft(intent: d.intent)
+      again.words = d.words
+      listenIntent = d.intent
+      partial = ""
+      hint = nil
+      draft = again
+      screen = .listening
+      updateMicrophone()
+      glasses.listenAfresh()
+      armDraftDeadline()
+    case .send where screen == .check: sendDraft()
+    case .send:
+      gather()
+      guard let words = draft?.words, !words.isEmpty else { return draftCommand(.cancel) }
+      if words.split(separator: " ").count <= Self.short { sendDraft() } else { checkDraft() }
+    }
+  }
+
+  /// What it came down to, to look over before it goes. Their own words are there until the list is.
+  private func checkDraft() {
+    guard var d = draft, !d.words.isEmpty else { return }
+    listenDeadline?.cancel()
+    let reader = settings.code.active.flatMap(client(for:))
+    d.reading = reader != nil
+    draft = d
+    screen = .check
+    updateMicrophone()
+    guard let reader else { return }
+    Task { @MainActor in
+      let list = await reader.outline(d.words)
+      guard draft?.words == d.words, draft?.reading == true else { return }
+      draft?.reading = false
+      guard let list else { return }
+      draft?.title = list.title
+      draft?.steps = list.steps
+      draft?.project = list.project
+    }
+  }
+
+  private func sendDraft() {
+    guard let d = draft else { return }
+    listenDeadline?.cancel()
+    draft = nil
+    // Their exact words, and the list they said yes to.
+    let list = d.steps.count > 1 ? "\n\nIn short, and checked by me:\n" + d.steps.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n") : ""
+    let text = d.words + list
+    glasses.log.notice("Sending a longer message. Words: \(d.words.split(separator: " ").count), with a list: \(!list.isEmpty)")
+    screen = before == .check || before == .listening ? .home : before
+    updateMicrophone()
+    if d.intent == .command {
+      switch VoiceRouter.route(d.words, voiceContext) {
+      case .code(_, let cloud): cloud ? say(text, cloud: true, titled: d.title) : sendTask(text, project: d.project, titled: d.title)
+      case .tellSession(let id, _): tellSession(id, text, titled: d.title)
+      case .followUp:
+        if let id = runInView { submit(text, intent: .followUp(runId: id), titled: d.title) } else { sendTask(text, project: d.project, titled: d.title) }
+      default: command(d.words)
+      }
+    } else if d.intent == .codeTask {
+      sendTask(text, project: d.project, titled: d.title)
+    } else {
+      submit(text, intent: d.intent, titled: d.title)
+    }
+  }
+
   // MARK: What "Claude, …" means
 
   /// The run a follow-up goes to: the one on the display, or the draft being worked on.
-  private var runInView: String? {
-    switch before {
-    case .run(let id), .approval(let id), .question(let id): id
-    default: nil
-    }
-  }
+  private var runInView: String? { before.runId }
 
   private static func project(of id: String, in sessions: [CodeSession]) -> String { sessions.first { $0.id == id }?.project ?? "" }
 
@@ -232,7 +404,8 @@ extension AppModel {
     c.runUp = run != nil
     c.reminderUp = before == .reminder && ringing != nil
     c.offerUp = offer != nil && [.wrapUp, .headsUp].contains(before)
-    c.answerUp = before == .chat && chat.done && !chat.text.isEmpty
+    c.answerUp = [.chat, .full(nil)].contains(before) && chat.done && !chat.text.isEmpty
+    c.ideaUp = run?.feed.ideas.isEmpty == false && c.runDone
     c.assistantOn = assisting != nil
     c.draftOpen = draftId != nil
     c.codeReady = codeReady
@@ -309,6 +482,8 @@ extension AppModel {
       if page > 0 { turnPage(-1) } else { goBack() }
     case .showAgents: show(.agents)
     case .showCode: show(.code)
+    case .dictate: listen(.codeTask)
+    case .view(let v): view(v, of: run)
     case .nextSession: nextSession()
     case .openSession(let id): openSession(id)
     case .tellSession(let id, let what): tellSession(id, what)
@@ -345,6 +520,24 @@ extension AppModel {
     case .finished(let what): finished(text, what)
     case .undo: tell(text, undo?() ?? "There's nothing to undo."); undo = nil
     case .brief: ask("Brief me on my day: what's coming up, what I should know going in, and what's still open.")
+    }
+  }
+
+  /// Another way to look at what's up, or what they want done about it.
+  private func view(_ v: ProgressView, of run: RunModel?) {
+    screen = before
+    guard let run, run.isCode else {
+      // An answer in Chat, or an agent's report, which has its pages right there.
+      if v == .full { run == nil ? show(.full(nil)) : turnPage(1) } else if v == .short, run == nil { show(.chat) }
+      return
+    }
+    switch v {
+    case .desktop: show(run.feed.isBusy ? .desktop(run.id) : .run(run.id))
+    case .steps, .short: show(.run(run.id))
+    case .full: show(run.feed.done && !run.feed.answer.isEmpty ? .full(run.id) : .run(run.id))
+    case .ideas: show(.ideas(run.id))
+    case .doIt: if let idea = run.feed.ideas.first { doIdea(run.id, idea, spoken: true) }
+    case .keepWaiting: keepWaiting(run.id)
     }
   }
 }

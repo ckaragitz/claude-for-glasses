@@ -219,7 +219,10 @@ extension AppModel {
       choosing = nil
       if let task = c.task { return tellSession(id, task) }
     }
-    if let r = runs.first(where: { $0.id == id }) { return show(GlassesScreens.screen(for: RunSummary(id: r.id, title: r.title, feed: r.feed, mode: r.mode))) }
+    if let r = runs.first(where: { $0.id == id }) {
+      show(GlassesScreens.screen(for: summary(of: r)))
+      return suggest(r)
+    }
     guard let s = codeSessions.first(where: { $0.id == id }), let engine = codeEngine, let target = settings.code.active?.id else { return }
     let title = s.project.isEmpty ? s.title : "\(s.project): \(s.title)"
     screen = .code
@@ -228,10 +231,7 @@ extension AppModel {
 
   /// The next one that needs them, after the one they're on.
   func nextSession() {
-    let here: String? = switch screen == .listening ? before : screen {
-    case .run(let id), .approval(let id), .question(let id): id
-    default: nil
-    }
+    let here = (screen == .listening ? before : screen).runId
     let rows = GlassesScreens.board(snapshot), needing = rows.filter { $0.state == .needs }
     let after = needing.firstIndex { $0.id == here }.map { $0 + 1 } ?? 0
     if let next = (needing[after...] + needing[..<after]).first(where: { $0.id != here }) { return openSession(next.id) }
@@ -240,9 +240,9 @@ extension AppModel {
   }
 
   /// Says something to one session, by name.
-  func tellSession(_ id: String, _ text: String) {
-    if runs.contains(where: { $0.id == id }) { return submit(text, intent: .followUp(runId: id)) }
-    if let s = codeSessions.first(where: { $0.id == id }) { pickUp(s, with: text) }
+  func tellSession(_ id: String, _ text: String, titled: String? = nil) {
+    if runs.contains(where: { $0.id == id }) { return submit(text, intent: .followUp(runId: id), titled: titled) }
+    if let s = codeSessions.first(where: { $0.id == id }) { pickUp(s, with: text, titled: titled) }
   }
 
   func stopSession(_ id: String) {
@@ -265,57 +265,71 @@ extension AppModel {
 
   /// Something said out loud goes to the terminal that's open in the project they named, or starts a new session there.
   /// When they didn't name one, Chat works out where it belongs, unless it's `choosing` no more.
-  func say(_ task: String, cloud: Bool, project given: String? = nil, choosing: Bool = true) {
-    guard !cloud, canHandOver, let engine = codeEngine else { return startCode(task, cloud: cloud) }
+  func say(_ task: String, cloud: Bool, project given: String? = nil, choosing: Bool = true, titled: String? = nil) {
+    guard !cloud, canHandOver, let engine = codeEngine else { return startCode(task, cloud: cloud, titled: titled) }
     let names = codeProjects.map(\.name), project = given ?? VoiceRouter.project(in: task, names)
-    if project == nil, choosing, !names.isEmpty { return ask(task, forCode: true) }
-    screen = .code
+    if project == nil, choosing, !names.isEmpty { return ask(task, forCode: true, titled: titled) }
+    sending = Sending(title: titled ?? Self.brief(task), project: project)
+    screen = .starting
     Task { @MainActor in
       if let list = try? await engine.sessions() { codeSessions = list }
       let open = project.map { p in openTerminal(for: "in the \(p) project, \(task)", in: codeSessions, projects: [p] + names) } ?? openTerminal(for: task, in: codeSessions, projects: names)
-      if let open { pickUp(open, with: task) } else { startCode(task, project: project) }
+      if let open { pickUp(open, with: task, titled: titled) } else { startCode(task, project: project, titled: titled) }
     }
   }
 
   /// Chat found where it goes.
-  func passOn(_ r: HandOver.Request, said: String, listed: [CodeSession]) {
-    let task = r.task.isEmpty ? said : r.task
+  func passOn(_ r: HandOver.Request, said: String, listed: [CodeSession], titled: String? = nil) {
+    // A longer one goes word for word.
+    let task = r.task.isEmpty || titled != nil || said.split(separator: " ").count > Self.long ? said : r.task
     switch r.place {
-    case .session(let n) where listed.indices.contains(n - 1) && listed[n - 1].origin != .open: tellSession(listed[n - 1].id, task)
+    case .session(let n) where listed.indices.contains(n - 1) && listed[n - 1].origin != .open: tellSession(listed[n - 1].id, task, titled: titled)
     // One that's open on the computer can only be watched, and its screen says so.
     case .session(let n) where listed.indices.contains(n - 1), .show(let n) where listed.indices.contains(n - 1): openSession(listed[n - 1].id)
     case .project(let name):
       let names = codeProjects.map(\.name)
-      say(task, cloud: false, project: names.first { $0.caseInsensitiveCompare(name) == .orderedSame } ?? VoiceRouter.nearest(name, names), choosing: false)
-    case .session, .show, .anywhere: startCode(task)
+      say(task, cloud: false, project: names.first { $0.caseInsensitiveCompare(name) == .orderedSame } ?? VoiceRouter.nearest(name, names), choosing: false, titled: titled)
+    case .session, .show, .anywhere: startCode(task, titled: titled)
     }
   }
 
-  func startCode(_ task: String, cloud: Bool = false, project: String? = nil) {
+  func startCode(_ task: String, cloud: Bool = false, project: String? = nil, titled: String? = nil) {
     // "In the cloud": a Claude Code cloud session through the wearer's computer, or the coding agent.
     let target = cloud ? computer ?? settings.code.targets.first { $0.backend == .agent } : settings.code.active
     guard let target, let engine = engine(for: target) else {
+      sending = nil
       return failed(task, "Set up Code mode in the app first.", again: nil)
     }
-    if target.backend == .agent, let over = overToday { return tell(task, over) }
+    if target.backend == .agent, let over = overToday { sending = nil; return tell(task, over) }
     if online[target.id] == false {
+      sending = nil
       // Don't lose the request: it goes out as soon as they pick somewhere else.
       show(settings.code.targets.count > 1 ? .destinations : .code)
       waitingTask = task
       return
     }
     let viaComputer = cloud && target.backend == .server
-    open(task, on: target.id) { viaComputer ? try await engine.start(task, at: .cloud) : try await engine.start(task, project: project) }
+    open(task, on: target.id, sending: Sending(title: titled ?? Self.brief(task), project: project)) {
+      viaComputer ? try await engine.start(task, at: .cloud) : try await engine.start(task, project: project, title: titled)
+    }
   }
 
   /// Sends a message into one of your existing Claude Code sessions, like the terminal you left open.
-  func pickUp(_ session: CodeSession, with text: String) {
+  func pickUp(_ session: CodeSession, with text: String, titled: String? = nil) {
     guard let engine = codeEngine, let target = settings.code.active?.id else { return }
-    open(text, on: target) { try await engine.resume(session, with: text) }
+    open(text, on: target, sending: Sending(title: titled ?? Self.brief(text), project: session.project.isEmpty ? nil : session.project)) { try await engine.resume(session, with: text) }
   }
 
-  private func open(_ task: String, on target: String, _ start: @escaping @Sendable () async throws -> any AgentRunning) {
-    screen = .code
+  /// Brings up a session. `sent` is what it was just told; without that, it's only being looked at.
+  private func open(_ task: String, on target: String, sending sent: Sending? = nil, _ start: @escaping @Sendable () async throws -> any AgentRunning) {
+    let on: GlassesScreen = sent == nil ? .code : .starting
+    var mark = sent
+    if let sent, let already = sending, already.title == sent.title {
+      // They pressed Stop, or went on to something else, while it was looking for the right place.
+      if already.stop { sending = nil; hint = "Stopped before it began."; return }
+      mark?.since = already.since
+    } else { screen = on }
+    if let mark { sending = mark }
     let mine = epoch
     finishing { [self] in
       do {
@@ -324,16 +338,157 @@ extension AppModel {
         // Talking to a session that's already on screen continues it.
         if let i = runs.firstIndex(where: { $0.id == run.id }) { runs.remove(at: i) }
         let m = RunModel(run: run, mode: .code, place: .target(target))
+        m.feed.contact = Date()
+        m.ours = sent != nil
+        m.asked = sent?.title
+        m.sent = mark?.since
+        if sent == nil { m.feed.phaseLabel = "Opening it" }
         runs.insert(m, at: 0)
+        if let mark, sending?.since == mark.since {
+          let stop = sending?.stop == true
+          sending = nil
+          if stop { await run.interrupt() }
+        }
         alerts.removeAll { $0.attention.sessionId == run.id }
-        if screen == .code { screen = .run(m.id) }
+        if screen == on { screen = .run(m.id) }
         follow(m)
         refreshCodeSessions()
       } catch {
         guard epoch == mine else { return }
-        couldnt(task, "Couldn't start Claude Code: \((error as? ClaudeAPIError)?.description ?? String(describing: error))", askedFrom: .code) { [weak self] in self?.open(task, on: target, start) }
+        if sending?.since == mark?.since { sending = nil }
+        couldnt(task, "Couldn't start Claude Code: \((error as? ClaudeAPIError)?.description ?? String(describing: error))", askedFrom: on) { [weak self] in self?.open(task, on: target, sending: sent.map { Sending(title: $0.title, project: $0.project) }, start) }
       }
     }
+  }
+
+  // MARK: While it works
+
+  /// What they asked for, as it stands above its steps.
+  static func brief(_ said: String) -> String {
+    let s = GlassesScreens.head(said.replacingOccurrences(of: "\n", with: " "), 90)
+    return s.prefix(1).uppercased() + s.dropFirst()
+  }
+
+  func summary(of r: RunModel) -> RunSummary {
+    var s = RunSummary(id: r.id, title: r.title, feed: r.feed, mode: r.mode, asked: r.asked, sent: r.sent, patient: r.patient)
+    // The other line to that computer broke too, and nothing has come over this one for a bit.
+    if case .target(let id)? = r.place, online[id] == false, r.feed.contact.map({ Date().timeIntervalSince($0) > 15 }) == true { s.unreachable = true }
+    return s
+  }
+
+  /// Draws what's new about a job. Every new picture makes the buttons blink and takes the focus back to the first one,
+  /// so quick steps share one, and words that keep coming in don't draw anything by themselves.
+  func draw(_ e: HudEvent, of model: RunModel) {
+    guard shows(e, of: model) else { return }
+    guard model.isCode, model.feed.isBusy, !model.feed.needsYou else { return scheduleRender() }
+    let left = .seconds(1.5) - (ContinuousClock.now - newsDrawn)
+    guard left > .zero else {
+      newsDrawn = .now
+      return scheduleRender()
+    }
+    guard newsWaiting == nil else { return }
+    newsWaiting = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: left)
+      self?.newsWaiting = nil
+      self?.newsDrawn = .now
+      self?.scheduleRender()
+    }
+  }
+
+  private func shows(_ e: HudEvent, of model: RunModel) -> Bool {
+    guard model.isCode else { return true }
+    let on = screen.runId == model.id, listed = [.home, .code, .agents].contains(screen)
+    switch e {
+    case .approval, .question, .resolved: return true
+    case .text, .thinking, .heard, .said, .spent:
+      if case .said = e, screen == .desktop(model.id) { return true }
+      return (on || listed) && model.drawn != summary(of: model).state(at: Date())
+    case .next: return on && model.feed.done
+    default: return on || listed
+    }
+  }
+
+  /// The clocks move every ten seconds on a job's own screen, and every minute on Home. More often would get in the way of the buttons.
+  func updateClock() {
+    let every: Double? = switch screen {
+    case .run(let id), .desktop(let id): runs.first { $0.id == id }.flatMap { $0.isCode && $0.feed.isBusy && !$0.feed.needsYou ? 10 : nil }
+    case .starting: 10
+    case .home: runs.contains { $0.isCode && $0.feed.isBusy && !$0.feed.needsYou } ? 60 : nil
+    default: nil
+    }
+    guard every != clockEvery else { return }
+    clock?.cancel()
+    clockEvery = every
+    guard let every else { return }
+    clock = Task { @MainActor [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .seconds(every))
+        guard !Task.isCancelled else { return }
+        self?.scheduleRender()
+      }
+    }
+  }
+
+  func keepWaiting(_ id: String) {
+    runs.first { $0.id == id }?.patient = true
+    scheduleRender()
+  }
+
+  /// Tries the computer again now, instead of when its turn comes.
+  func reach(_ id: String) {
+    guard let r = runs.first(where: { $0.id == id }) else { return }
+    glasses.log.notice("Pressed Try again")
+    hint = "Trying again…"
+    if case .target(let t)? = r.place { followAlerts(restart: t) }
+    Task { @MainActor in
+      await r.run.reconnect()
+      try? await Task.sleep(for: .seconds(6))
+      if hint == "Trying again…" { hint = "Still no answer. I'll keep trying." }
+    }
+  }
+
+  /// Stop, before there was anything to stop.
+  func stopSending() {
+    glasses.log.notice("Pressed Stop while it was starting")
+    sending?.stop = true
+    show(.home)
+    hint = "I'll stop it as soon as it starts."
+  }
+
+  // MARK: What next?
+
+  /// A finished job on the display that didn't say what could come next: Claude thinks of a few things.
+  func suggest(_ r: RunModel) {
+    guard r.isCode, r.feed.done, r.feed.error == nil, r.feed.ideas.isEmpty, r.feed.stopReason != "interrupted" else { return }
+    let ended = r.feed.ended
+    Task { @MainActor in
+      // Claude Code's own suggestion comes a few seconds after the result.
+      try? await Task.sleep(for: .seconds(r.ours ? 5 : 0.7))
+      guard screen == .run(r.id), r.feed.done, r.feed.ideas.isEmpty, r.feed.ended == ended, GlassesScreens.can(summary(of: r), snapshot) else { return }
+      let ideas = await r.run.suggestions()
+      guard !ideas.isEmpty, r.feed.done, r.feed.ideas.isEmpty, r.feed.ended == ended else { return }
+      r.feed.apply(.next(ideas))
+      r.ideasAt = .now
+      if screen.runId == r.id { scheduleRender() }
+    }
+  }
+
+  /// Sends the suggestion that was on the display, word for word.
+  func doIdea(_ id: String, _ idea: String, spoken: Bool = false) {
+    guard let r = runs.first(where: { $0.id == id }), r.feed.done, r.feed.ideas.contains(idea) else { return }
+    // It had only just appeared, so the pinch was for what was there before it.
+    let since = max(r.ideasAt, screenSince)
+    guard spoken || ContinuousClock.now - since > .seconds(1) else { return glasses.log.notice("A pinch came too soon for a suggestion") }
+    glasses.log.notice("Doing a suggestion")
+    submit(idea, intent: .followUp(runId: id))
+  }
+
+  /// A task for Claude Code that was said on its own: to the project it names, or Chat finds the right one.
+  func sendTask(_ task: String, project: String? = nil, titled: String? = nil) {
+    let names = codeProjects.map(\.name)
+    let named = project.flatMap { p in names.first { $0.caseInsensitiveCompare(p) == .orderedSame } } ?? VoiceRouter.project(in: task, names)
+    guard named == nil, canHandOver, !names.isEmpty else { return startCode(task, project: named, titled: titled) }
+    ask(task, forCode: true, titled: titled)
   }
 
   // MARK: Alerts
@@ -415,6 +570,10 @@ extension AppModel {
         return
       }
       let m = RunModel(run: run, mode: .code, title: a.project.isEmpty ? a.title : "\(a.project): \(a.title)", place: .target(t.id))
+      m.feed.contact = Date()
+      m.ours = text != nil
+      m.asked = text.map(Self.brief)
+      m.feed.phaseLabel = "Opening it"
       if !runs.contains(where: { $0.id == m.id }) {
         runs.insert(m, at: 0)
         follow(m)
