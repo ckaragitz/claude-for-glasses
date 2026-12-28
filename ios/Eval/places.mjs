@@ -13,9 +13,10 @@ const system = swift.match(/glassesSystemPrompt = """\n([\s\S]*?)\n {2}"""/)[1].
 // The same words as HandOver.context.
 const computer = `Claude Code is connected to their computer.
 Their projects there: Beach House (folder BoardThing); Photo Glasses Claude (folder claude-photos); shop-api; shop-site; recipe-box; old-blog
-Open sessions that can take a message:
+Open sessions:
 1. Beach House: Dim the porch lights at ten (finished, ready for more)
-2. shop-api: Speed up search (working)`;
+2. shop-api: Speed up search (working)
+3. recipe-box: Import the old cards (working, can be shown but not told anything)`;
 const must = "\n\nThis one is for Claude Code, so don't answer it yourself: pass it on, or ask which project.";
 const code = (name) => new RegExp(`^\\[\\[code: ${name}\\]\\] \\S`), session = (n) => new RegExp(`^\\[\\[session: ${n}\\]\\] \\S`), answer = /^(?!\[\[)/;
 const cases = [
@@ -25,7 +26,9 @@ const cases = [
   ["what files are in the board thing folder", code("Beach House")],
   ["add a search box to my recipes project", code("recipe-box")],
   ["make the porch lights go off at eleven instead", session(1)],
-  ["how's the search work going", session(2)],
+  ["how's the search work going", /^\[\[show: 2\]\]$/],
+  ["what's happening with the recipe cards", /^\[\[show: 3\]\]$/],
+  ["tell the search one to add a test too", session(2)],
   ["fix the checkout bug in the shop", /^(?!\[\[).*shop.*\?/is],
   ["fix the failing tests", /^(?!\[\[).*\?/s, must],
   ["list the biggest files in my downloads folder", /^\[\[code\]\] \S/],
@@ -38,12 +41,14 @@ const cases = [
   ["how do I take better beach photos", answer],
 ];
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "places-"));
+// The app asks for quick answers, whatever's set in this terminal.
+const { CLAUDE_CODE_EFFORT_LEVEL: _, ...env } = process.env;
 
 /** Asks one thing after another in one conversation. Resolves to the last answer and how long its first words took. */
 function ask(turns, extra) {
   return new Promise((resolve, reject) => {
     const p = spawn("claude", ["-p", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands", "--no-session-persistence", "--include-partial-messages", "--output-format", "stream-json", "--verbose",
-      "--input-format", "stream-json", "--model", model, "--effort", "low", "--system-prompt", system, "--tools", "WebSearch", "--allowedTools", "WebSearch"], { cwd: home });
+      "--input-format", "stream-json", "--model", model, "--effort", "low", "--system-prompt", system, "--tools", "WebSearch", "--allowedTools", "WebSearch"], { cwd: home, env });
     const context = `<context>\nIt's Monday, June 1, 2026, 10:00 AM (America/Denver).${bare ? "" : `\n\n${computer}`}${extra ?? ""}\n</context>`;
     // One answer first, so that starting Claude Code isn't part of the time. The app keeps it warm too.
     const left = ["Say hi.", ...turns];

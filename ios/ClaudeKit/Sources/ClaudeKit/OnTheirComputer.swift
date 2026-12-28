@@ -76,6 +76,8 @@ public struct HandOver: Sendable {
     case project(String)
     /// By its number in the list.
     case session(Int)
+    /// Only to see how that session is doing.
+    case show(Int)
     /// No project of theirs, like their downloads.
     case anywhere
   }
@@ -91,8 +93,8 @@ public struct HandOver: Sendable {
       lines.append("Their projects there: " + projects.prefix(150).map { p in p.name + (p.folder.map { " (folder \($0))" } ?? "") }.joined(separator: "; "))
     }
     if !sessions.isEmpty {
-      lines.append("Open sessions that can take a message:\n" + sessions.enumerated().map { i, s in
-        "\(i + 1). \(s.project.isEmpty ? "" : "\(s.project): ")\(s.title) (\(s.state == .needs ? "waiting for the wearer" : s.state == .working ? "working" : "finished, ready for more"))"
+      lines.append("Open sessions:\n" + sessions.enumerated().map { i, s in
+        "\(i + 1). \(s.project.isEmpty ? "" : "\(s.project): ")\(s.title) (\(s.state == .needs ? "waiting for the wearer" : s.state == .working ? "working" : "finished, ready for more")\(s.origin == .open ? ", can be shown but not told anything" : ""))"
       }.joined(separator: "\n"))
     }
     return lines.joined(separator: "\n")
@@ -101,7 +103,7 @@ public struct HandOver: Sendable {
   /// Added when they asked for Claude Code by name, or for work on code.
   public static let mustPass = "This one is for Claude Code, so don't answer it yourself: pass it on, or ask which project."
 
-  private static let marks = ["[[code", "[[session"]
+  private static let marks = ["[[code", "[[session", "[[show"]
   private var held = ""
   private var showing = false
   public init() {}
@@ -118,9 +120,12 @@ public struct HandOver: Sendable {
 
   /// Where it goes, once the answer is complete. Nil when it's an answer to read.
   public var request: Request? {
-    guard !showing, let m = held.trimmingCharacters(in: .whitespacesAndNewlines).wholeMatch(of: /(?s)\[\[(code|session)\s*(?::\s*([^\]]*?))?\s*\]\](.*)/) else { return nil }
+    guard !showing, let m = held.trimmingCharacters(in: .whitespacesAndNewlines).wholeMatch(of: /(?s)\[\[(code|session|show)\s*(?::\s*([^\]]*?))?\s*\]\](.*)/) else { return nil }
     let name = m.2.map(String.init) ?? "", task = m.3.trimmingCharacters(in: .whitespacesAndNewlines)
-    if m.1 == "session" { return Int(name.filter(\.isNumber)).map { Request(place: .session($0), task: task) } }
+    if m.1 != "code" {
+      let show = m.1 == "show"
+      return Int(name.filter(\.isNumber)).map { Request(place: show ? .show($0) : .session($0), task: task) }
+    }
     return Request(place: name.isEmpty ? .anywhere : .project(name), task: task)
   }
 

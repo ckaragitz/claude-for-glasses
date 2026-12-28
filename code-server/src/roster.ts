@@ -87,7 +87,7 @@ async function tail(file: string, most = 256_000): Promise<string> {
 }
 
 /** The last few things Claude did since the last thing it was told, from the end of a session's record. */
-export function latest(lines: string, most = 3): Doing[] {
+export function latest(lines: string, most = 8): Doing[] {
   let all: Doing[] = [];
   for (const line of lines.split("\n")) {
     let m: any;

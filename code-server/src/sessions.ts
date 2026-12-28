@@ -349,6 +349,8 @@ export class Sessions {
         }
         if (d.state !== "going") l.emit({ type: "step", id: d.id, status: d.state === "failed" ? "error" : "end", icon: "check", label: d.state === "failed" ? "Step failed" : "Done" });
         shown.set(d.id, d.state);
+        // Between two steps it's thinking about the next one.
+        if (d.state !== "going" && ![...shown.values()].includes("going")) l.emit({ type: "phase", phase: "thinking", label: "Thinking" });
       }
       await new Promise((r) => setTimeout(r, this.cfg.peekMs ?? 2000).unref());
     }

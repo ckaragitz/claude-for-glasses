@@ -257,9 +257,9 @@ extension AppModel {
 
   // MARK: Running
 
-  /// The open sessions something can be said to, the ones used last first.
-  var messageable: [CodeSession] {
-    Array(codeSessions.filter { $0.inPlay && ![.open, .background, .cloud, .cowork].contains($0.origin) }.sorted { $0.lastModified > $1.lastModified }.prefix(12))
+  /// The open sessions Chat can point at, the ones used last first.
+  var pointable: [CodeSession] {
+    Array(codeSessions.filter { $0.inPlay && ![.cloud, .cowork].contains($0.origin) }.sorted { $0.lastModified > $1.lastModified }.prefix(12))
   }
 
   /// Something said out loud goes to the terminal that's open in the project they named, or starts a new session there.
@@ -280,11 +280,13 @@ extension AppModel {
   func passOn(_ r: HandOver.Request, said: String, listed: [CodeSession]) {
     let task = r.task.isEmpty ? said : r.task
     switch r.place {
-    case .session(let n) where listed.indices.contains(n - 1): tellSession(listed[n - 1].id, task)
+    case .session(let n) where listed.indices.contains(n - 1) && listed[n - 1].origin != .open: tellSession(listed[n - 1].id, task)
+    // One that's open on the computer can only be watched, and its screen says so.
+    case .session(let n) where listed.indices.contains(n - 1), .show(let n) where listed.indices.contains(n - 1): openSession(listed[n - 1].id)
     case .project(let name):
       let names = codeProjects.map(\.name)
       say(task, cloud: false, project: names.first { $0.caseInsensitiveCompare(name) == .orderedSame } ?? VoiceRouter.nearest(name, names), choosing: false)
-    case .session, .anywhere: startCode(task)
+    case .session, .show, .anywhere: startCode(task)
     }
   }
 

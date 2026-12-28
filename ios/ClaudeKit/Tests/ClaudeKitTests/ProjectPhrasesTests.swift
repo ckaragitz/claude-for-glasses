@@ -91,6 +91,7 @@ final class ProjectPhrasesTests: XCTestCase {
     XCTAssertEqual(h.request, .init(place: .project("Beach House"), task: "dim the lights at ten"))
     XCTAssertEqual(h.rest, "")
     XCTAssertEqual(read(["[[session: 2]] add a test"]).1.request, .init(place: .session(2), task: "add a test"))
+    XCTAssertEqual(read(["[[sh", "ow: 3]]"]).1.request, .init(place: .show(3), task: ""))
     XCTAssertEqual(read(["\n[[code]]\nlist my\ndownloads"]).1.request, .init(place: .anywhere, task: "list my\ndownloads"))
     for answer in ["[1] is the first", "It's sunny.", "[", "[[session: which]] hm"] {
       let (shown, h) = read(answer.map(String.init))
@@ -101,13 +102,15 @@ final class ProjectPhrasesTests: XCTestCase {
 
   func testWhatChatIsToldAboutTheComputer() {
     let s = [CodeSession(id: "a", title: "Fix the lights", project: "Beach House", lastModified: Date(), origin: .glasses, busy: true),
-             CodeSession(id: "b", title: "New cover", project: "PhotoBook", lastModified: Date(), origin: .terminal, busy: false)]
+             CodeSession(id: "b", title: "New cover", project: "PhotoBook", lastModified: Date(), origin: .terminal, busy: false),
+             CodeSession(id: "c", title: "Tidy up", project: "PhotoBook", lastModified: Date(), origin: .open, busy: true)]
     XCTAssertEqual(HandOver.context(projects: [CodeProject(name: "Beach House", folder: "BoardThing"), CodeProject(name: "PhotoBook")], sessions: s), """
       Claude Code is connected to their computer.
       Their projects there: Beach House (folder BoardThing); PhotoBook
-      Open sessions that can take a message:
+      Open sessions:
       1. Beach House: Fix the lights (working)
       2. PhotoBook: New cover (finished, ready for more)
+      3. PhotoBook: Tidy up (working, can be shown but not told anything)
       """)
   }
 }

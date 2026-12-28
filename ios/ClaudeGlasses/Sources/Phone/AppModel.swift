@@ -917,7 +917,7 @@ final class AppModel {
     let known = context(for: text)
     let asked = ContinuousClock.now
     // The list as Chat sees it now. It answers with a number.
-    let listed = messageable, mayPass = image == nil && canHandOver
+    let listed = pointable, mayPass = image == nil && canHandOver
     let task = Task { @MainActor [weak self] in
       let sofar = await live?.context()
       await (engine as? MacChat)?.setPlanOnly(over != nil)

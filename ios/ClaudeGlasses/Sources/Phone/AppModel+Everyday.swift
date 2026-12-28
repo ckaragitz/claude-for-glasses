@@ -25,7 +25,7 @@ extension AppModel {
     }
     if settings.memory, let known = library.memory.context(for: topic, asking: true) { parts.append(known) }
     if canHandOver {
-      parts.append(HandOver.context(projects: codeProjects, sessions: messageable))
+      parts.append(HandOver.context(projects: codeProjects, sessions: pointable))
     }
     return parts.joined(separator: "\n\n")
   }
