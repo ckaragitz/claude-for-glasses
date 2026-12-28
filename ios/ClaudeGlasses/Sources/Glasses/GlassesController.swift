@@ -175,6 +175,7 @@ final class GlassesController {
   /// Back on the home screen: gives the display back, and leaves it that way.
   func close() {
     guard session != nil else { return }
+    log.notice("Left from the home screen")
     closed = true
     retry?.cancel()
     drop()
@@ -277,8 +278,10 @@ final class GlassesController {
     do {
       let s = try w.createSession(deviceSelector: selector)
       session = s
+      // Made before it starts. A task runs too late, and would miss how it began.
+      let states = s.stateStream(), errors = s.errorStream()
       tasks.append(Task { [weak self] in
-        for await state in s.stateStream() {
+        for await state in states {
           // An old session ending late mustn't touch the new one.
           guard let self, self.session === s else { return }
           self.log.notice("Session: \(String(describing: state), privacy: .public)")
@@ -297,7 +300,7 @@ final class GlassesController {
         }
       })
       tasks.append(Task { [weak self] in
-        for await error in s.errorStream() {
+        for await error in errors {
           guard let self else { return }
           self.log.notice("Session error: \(String(describing: error), privacy: .public)")
           if case .datAppOnTheGlassesUpdateRequired = error {
