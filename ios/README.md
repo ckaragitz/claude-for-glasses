@@ -64,7 +64,7 @@ API directly with your own key. No server is needed.
    the app, trust it under **Settings → General → VPN & Device Management**. On a free Apple account it stops working after 7 days,
    so press Run again.
 6. The app walks you through the rest: a Claude API key from [platform.claude.com](https://platform.claude.com/settings/keys) (add
-   credit there first), then **Connect glasses**, then your voice. Without a key you get the demo.
+   credit there first), then **Connect glasses**, then your voice. With your Mac connected, the key is optional. The demo only runs on simulated glasses.
 7. Say *"Claude, what can I say?"* Leave the app open in the background. Swiping it closed turns Claude off.
 
 According to Meta's docs, the action and capture buttons and "Hey Meta, open Claude" also need approval in the Meta Wearables Developer Center.
@@ -97,7 +97,7 @@ Quick questions and Assistant's live board use Claude Sonnet 5.6. Agents, code a
 | Notes, memory, reminders, job list, spending | One protected file on the iPhone, excluded from backups. Memory entries related to a question are sent with it. |
 | About you | Name, city and what you do, if filled in. Kept in the app's settings, which iPhone backups include. Sent with questions and jobs for the built-in agent. The city also goes to Anthropic's web search. |
 | Calendar | Off by default, read-only. The next week is sent with questions about your schedule. Assistant gets the current meeting's name and invitees. |
-| Camera | Closed unless Look is on *and* you ask for a photo. Opened for one photo, then closed. Camera permission is asked only when you turn Look on. |
+| Camera | Closed unless Look is on *and* you ask for a photo. Opened as a small video stream for a few seconds, because that's how one photo comes through over Bluetooth, then closed. Only the photo is used. Camera permission is asked only when you turn Look on. |
 | DAT analytics / crash reports | Opted out in `Info.plist` (`MWDAT > Analytics` and `MWDAT > CrashReporting`, `OptOut = YES`). |
 | Chat history | In memory only. Resets after 15 quiet minutes or "Start a fresh conversation". |
 | Agent sessions | Kept on your Anthropic account until dismissed. Dismissing deletes them by default, and retries later if it can't reach Anthropic. |

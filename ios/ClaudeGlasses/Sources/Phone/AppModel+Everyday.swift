@@ -243,7 +243,7 @@ extension AppModel {
   /// Once a morning: what's first, and what's due. Worked out here, and only titles, since others can see a screen.
   func greet(at now: Date = Date()) {
     let cal = Calendar.current, hour = cal.component(.hour, from: now)
-    guard settings.headsUps, !isDemo || settings.simulatedGlasses, (5..<12).contains(hour), library.greeted.map({ cal.isDate($0, inSameDayAs: now) }) != true else { return }
+    guard settings.headsUps, (5..<12).contains(hour), library.greeted.map({ cal.isDate($0, inSameDayAs: now) }) != true else { return }
     library.greeted = now
     library.save()
     let name = settings.situation.name.split(separator: " ").first.map { ", \($0)" } ?? ""
@@ -329,7 +329,7 @@ extension AppModel {
     guard needsMemory(said) else { return }
     guard settings.lookEnabled else { return tell(said, Self.lookIsOff) }
     let over = overToday
-    if let over, macChat == nil { return tell(said, over) }
+    if let over, !order(for: .look).contains(.local) { return tell(said, over) }
     tell(said, "")
     chat = Feed(phase: .thinking, phaseLabel: "Taking a photo")
     let engine = chatEngine

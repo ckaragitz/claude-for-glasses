@@ -60,6 +60,12 @@
 		<string>processing</string>
 		<!-- Silence, so iOS doesn't pause the app while the glasses are connected (StayAwake). -->
 		<string>audio</string>
+		<!-- Photos over Bluetooth, for a free Apple account, which can't have the Wi-Fi entitlements in project.yml. -->
+		<string>external-accessory</string>
+	</array>
+	<key>UISupportedExternalAccessoryProtocols</key>
+	<array>
+		<string>com.meta.ar.wearable</string>
 	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Claude connects to your glasses over Bluetooth to show answers on the display.</string>

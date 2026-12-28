@@ -127,7 +127,7 @@ func board(from j: JSON) -> AssistantBoard {
 public actor AssistantEngine: Assisting {
   public nonisolated let updates: AsyncStream<AssistantUpdate>
   private let out: AsyncStream<AssistantUpdate>.Continuation
-  private let http: ClaudeHTTP
+  private let brain: any AssistantBrain
   private let about: String?
   private let memory: MemoryGraph
   private let pause: Double
@@ -154,10 +154,13 @@ public actor AssistantEngine: Assisting {
 
   /// Updates after a `pause` in the talking, and at least every `longest` seconds while it goes on.
   /// Never sooner than three pauses after the last one, so the board stays calm and an hour stays cheap.
-  public init(config: ClaudeConfig, about: String?, memory: MemoryGraph, who: Situation? = nil, pause: Double = 8, longest: Double = 60, budget: Double? = nil) {
+  ///
+  /// The wearer's own computers do the thinking when one is awake, on their plan. `config` is for their key, if they have one.
+  public init(config: ClaudeConfig?, computers: [CodeServerClient] = [], about: String?, memory: MemoryGraph, who: Situation? = nil, pause: Double = 8, longest: Double = 60, budget: Double? = nil) {
     self.budget = budget
     self.who = who
-    http = ClaudeHTTP(config: config)
+    let key = config.map { KeyBrain(http: ClaudeHTTP(config: $0)) }
+    if computers.isEmpty, let key { brain = key } else { brain = MacBrain(computers: computers, key: key) }
     self.about = about
     self.memory = memory
     self.pause = pause
@@ -216,7 +219,7 @@ public actor AssistantEngine: Assisting {
       Update the board with what's new.
       """
     do {
-      let j = try await complete(ask, photos: shown, schema: boardSchema, model: http.config.model, effort: "low", maxTokens: 8000, timeout: 60)
+      let j = try await complete(ask, photos: shown, schema: boardSchema, careful: false, timeout: 60)
       // A reply with nothing in it must not wipe the board.
       guard j["points"]?.array != nil, j["decisions"]?.array != nil else { throw ClaudeAPIError(status: 200, type: "bad_response", message: "Claude's reply couldn't be read.") }
       if !ended {
@@ -277,10 +280,10 @@ public actor AssistantEngine: Assisting {
       """
     let j: JSON
     do {
-      do { j = try await complete(ask, photos: photos, schema: resultSchema, model: http.config.workModel, effort: "medium", maxTokens: 16000, timeout: 180) } catch let e as ClaudeAPIError where e.retryable {
+      do { j = try await complete(ask, photos: photos, schema: resultSchema, careful: true, timeout: 180) } catch let e as ClaudeAPIError where e.retryable {
         // Once more by itself. After that it's the wearer's call.
         try await Task.sleep(nanoseconds: 2_000_000_000)
-        j = try await complete(ask, photos: photos, schema: resultSchema, model: http.config.workModel, effort: "medium", maxTokens: 16000, timeout: 180)
+        j = try await complete(ask, photos: photos, schema: resultSchema, careful: true, timeout: 180)
       }
       guard !(j["notes"]?.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ClaudeAPIError(status: 200, type: "bad_response", message: "Claude's notes came back empty.") }
     } catch let e as ClaudeAPIError where ["refusal", "bad_response", "max_tokens", "schema_enforcement_failed"].contains(e.type) && hasBoard {
@@ -317,7 +320,7 @@ public actor AssistantEngine: Assisting {
     out.finish()
   }
 
-  private func complete(_ ask: String, photos: [Data], schema: JSON, model: String, effort: String, maxTokens: Int, timeout: Double) async throws -> JSON {
+  private func complete(_ ask: String, photos: [Data], schema: JSON, careful: Bool, timeout: Double) async throws -> JSON {
     var content: [JSON] = []
     if let who { content.append(["type": "text", "text": .string("<context>\n\(who.text())\n</context>")]) }
     if let about { content.append(["type": "text", "text": .string("They said they're working on: \(about)")]) }
@@ -328,24 +331,16 @@ public actor AssistantEngine: Assisting {
       content.append(["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": .string(p.base64EncodedString())]])
     }
     content.append(["type": "text", "text": .string(ask)])
-    let body: JSON = [
-      "model": .string(model),
-      "max_tokens": .int(maxTokens),
-      "fallbacks": "default",
-      "output_config": ["effort": .string(effort), "format": ["type": "json_schema", "schema": schema]],
-      "system": .string(assistantPrompt),
-      "messages": [["role": "user", "content": .array(content)]],
-    ]
-    let reply = try await http.send("POST", "/v1/messages", body: body, betas: ["server-side-fallback-2026-07-01"], timeout: timeout)
-    let cost = Spend.cost(of: reply["usage"], model: reply["model"]?.string ?? model)
-    spent += cost
-    out.yield(.spent(cost))
-    let stop = reply["stop_reason"]?.string
+    let thought = try await brain.think(system: assistantPrompt, content: content, schema: schema, careful: careful, timeout: timeout)
+    if thought.cost > 0 {
+      spent += thought.cost
+      out.yield(.spent(thought.cost))
+    }
+    let stop = thought.stop
     guard stop == "end_turn" else {
       throw ClaudeAPIError(status: 200, type: stop, message: stop == "refusal" ? "Claude can't help with this one." : "Claude's reply was cut short.")
     }
-    let text = (reply["content"]?.array ?? []).compactMap { $0["type"]?.string == "text" ? $0["text"]?.string : nil }.joined()
-    guard let j = try? JSON.parse(text), j.object != nil else {
+    guard let j = try? JSON.parse(thought.text), j.object != nil else {
       throw ClaudeAPIError(status: 200, type: "bad_response", message: "Claude's reply couldn't be read.")
     }
     return j

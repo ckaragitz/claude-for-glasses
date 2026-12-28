@@ -386,6 +386,9 @@ final class GlassesController {
         Task { @MainActor in
           guard let self else { return }
           self.results += 1
+          self.resultAt = .now
+          // One or two can come just before it goes silent again.
+          if self.results > 10 { self.silences = 0 }
           // Silence comes through as results without words. They'd wipe the words before them.
           guard !r.text.isEmpty else { return }
           self.heardAt = .now
@@ -443,6 +446,8 @@ final class GlassesController {
     playingClip = false
     pendingView = nil
     lastView = nil
+    drawn = nil
+    rest?.cancel()
     drawing += 1
     bag.clear()
   }
@@ -454,25 +459,44 @@ final class GlassesController {
   /// Draw the screen for this state (coalesced).
   func show(_ snapshot: GlassesSnapshot, _ actions: GlassesActions) {
     guard displayReady else { return }
-    render(GlassesScreens.view(snapshot, actions))
+    let new = snapshot.screen != drawn
+    drawn = snapshot.screen
+    render(GlassesScreens.view(snapshot, actions), now: new)
   }
+  /// The screen that was drawn last, whatever was on it.
+  private var drawn: GlassesScreen?
+  /// The wait between two frames. A new screen cuts it short, so a press shows right away.
+  private var rest: Task<Void, Never>?
+  private var hurry = false
 
-  func render(_ view: FlexBox) {
+  func render(_ view: FlexBox, now: Bool = false) {
     lastView = view
+    // The photo needs the link, so only a new screen is worth it.
+    if takingPhoto, !now { return }
     pendingView = view
+    if now {
+      hurry = true
+      rest?.cancel()
+    }
     guard !sending, !playingClip, displayReady else { return }
     sending = true
     let mine = drawing
     Task { [weak self] in
       while let self, self.drawing == mine, !self.playingClip, let next = self.pendingView {
         self.pendingView = nil
+        self.hurry = false
         let began = ContinuousClock.now
         await self.deliver(next)
         // The wait includes the time it took, so a slow link doesn't get slower.
         let took = ContinuousClock.now - began
         // At most two thirds of the time goes to sending. On a slower link it eases off, so frames never pile up.
         self.pace = min(max(self.quickest, (self.pace + took * 1.5) / 2), .milliseconds(800))
-        if took < self.pace { try? await Task.sleep(for: self.pace - took) }
+        if took < self.pace, !self.hurry {
+          let left = self.pace - took
+          let rest = Task { try? await Task.sleep(for: left) }
+          self.rest = rest
+          _ = await rest.value
+        }
       }
       if let self, self.drawing == mine { self.sending = false }
     }
@@ -549,8 +573,12 @@ final class GlassesController {
   private var heardAt = ContinuousClock.now
   /// Results since it started, to tell from the log whether any came.
   private var results = 0
+  private var resultAt = ContinuousClock.now
+  /// How many times in a row it went silent and was started again.
+  private var silences = 0
 
   func startListening() {
+    guard !takingPhoto else { return }
     if speech == nil, displayReady, let session { attachSpeech(session) }
     guard let speech, speech.state == .stopped else { return }
     speech.start()
@@ -563,15 +591,24 @@ final class GlassesController {
 
   private func renewSpeechInTime() {
     listeningSince = .now
+    resultAt = .now
     results = 0
     renewal?.cancel()
     renewal = Task { [weak self] in
-      try? await Task.sleep(for: .seconds(45))
-      // Between two sentences if there's a gap, so no words are lost.
-      while let self, !Task.isCancelled {
-        let now = ContinuousClock.now
-        if now - self.heardAt > .seconds(1.5) || now - self.listeningSince > .seconds(56) { return self.restartSpeech() }
+      while !Task.isCancelled {
         try? await Task.sleep(for: .milliseconds(300))
+        guard let self, !Task.isCancelled else { return }
+        let now = ContinuousClock.now
+        // Even silence brings a result several times a second. When none come at all, nothing would be heard.
+        // It waits longer each time, in case something else has the microphone.
+        if now - self.resultAt > .seconds(min(30, 3 * pow(2, Double(self.silences)))) {
+          self.silences += 1
+          self.log.notice("No results for \(Self.seconds(since: self.resultAt), format: .fixed(precision: 1)) s")
+          return self.restartSpeech()
+        }
+        guard now - self.listeningSince > .seconds(45) else { continue }
+        // Between two sentences if there's a gap, so no words are lost.
+        if now - self.heardAt > .seconds(1.5) || now - self.listeningSince > .seconds(56) { return self.restartSpeech() }
       }
     }
   }
@@ -609,7 +646,7 @@ final class GlassesController {
     var errorDescription: String? {
       switch self {
       case .notConnected: "Glasses aren't connected"
-      case .timedOut: "The photo took too long"
+      case .timedOut: "The photo took too long. Try again."
       case .failed(let m): m
       }
     }
@@ -622,23 +659,106 @@ final class GlassesController {
     return (try? await w.requestPermission(.camera)) == .granted
   }
 
+  /// The camera and the microphone can't be on together, so listening waits.
+  private(set) var takingPhoto = false
+
   /// Takes one photo with the glasses camera and closes the camera again.
   /// The photo stays on the phone until it's sent to Claude with the question.
   func capturePhoto() async throws -> Data {
     guard let s = session else { throw LookError.notConnected }
+    let began = ContinuousClock.now
+    takingPhoto = true
+    defer {
+      takingPhoto = false
+      // Whatever was held back meanwhile.
+      if let lastView { render(lastView, now: true) }
+    }
+    if speech?.state == .started {
+      speech?.stop()
+      for _ in 0..<20 where speech?.state != .stopped { try? await Task.sleep(for: .milliseconds(50)) }
+    }
+    let data = mock == nil ? try await still(from: s) : try await simulatedPhoto(from: s)
+    log.notice("Photo after \(Self.seconds(since: began), format: .fixed(precision: 1)) s, \(data.count / 1024) KB")
+    // Taking one can put the display away for a moment.
+    for _ in 0..<30 where !displayReady && session != nil && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+    return data
+  }
+
+  static func seconds(since: ContinuousClock.Instant) -> Double { (ContinuousClock.now - since) / .seconds(1) }
+
+  /// A still out of a small video stream. The toolkit's own way of taking a photo starts, then sends nothing when the
+  /// glasses are on Bluetooth (github.com/meta/meta-wearables-dat-ios/issues/432). This one works there and on Wi-Fi.
+  private func still(from s: DeviceSession) async throws -> Data {
     let camera: Camera
     do {
-      guard let c = try s.addCamera() else { throw LookError.failed("Camera unavailable") }
+      // Not raw video: that stops while the iPhone is locked.
+      guard let c = try s.addCamera(config: StreamConfiguration(videoCodec: .hvc1, resolution: .low, frameRate: 7)) else { throw LookError.failed("The camera isn't available") }
       camera = c
     } catch let e as LookError {
       throw e
     } catch {
+      log.notice("No camera: \(String(describing: error), privacy: .public)")
       throw LookError.failed(error.localizedDescription)
     }
+    let localBag = ListenerTokenBag()
+    defer {
+      localBag.clear()
+      camera.stop()
+    }
+    let (photos, out) = AsyncThrowingStream<Data, Error>.makeStream()
+    camera.stream.photoDataPublisher.listen { out.yield($0.data) }.store(in: localBag)
+    camera.stream.errorPublisher.listen { [log] error in
+      log.notice("Camera error: \(String(describing: error), privacy: .public)")
+      out.finish(throwing: LookError.failed(Self.words(for: error)))
+    }.store(in: localBag)
+    camera.stream.statePublisher.listen { [weak self, log] state in
+      log.notice("Camera: \(String(describing: state), privacy: .public)")
+      if state == .streaming { Task { @MainActor in self?.press(camera, out) } }
+    }.store(in: localBag)
+    pressed = false
+    camera.stream.start()
+    let deadline = Task {
+      try await Task.sleep(for: .seconds(20))
+      out.finish(throwing: LookError.timedOut)
+    }
+    defer { deadline.cancel() }
+    // It ends without a photo when they stop it.
+    for try await data in photos { return data }
+    throw CancellationError()
+  }
+
+  /// The video carries on after the photo, which mustn't take another.
+  private var pressed = false
+  private func press(_ camera: Camera, _ out: AsyncThrowingStream<Data, Error>.Continuation) {
+    guard !pressed else { return }
+    pressed = true
+    Task { [log] in
+      // It can say no for a moment while the link settles.
+      for _ in 0..<6 {
+        if camera.stream.capturePhoto(format: .jpeg) { return }
+        try? await Task.sleep(for: .milliseconds(500))
+      }
+      log.notice("The camera didn't start on a photo")
+      out.finish(throwing: LookError.failed("The camera didn't start. Try again."))
+    }
+  }
+
+  private nonisolated static func words(for error: StreamError) -> String {
+    switch error {
+    case .hingesClosed: "Open your glasses to take a photo."
+    case .thermalHot: "Your glasses are too warm for a photo. Try again in a few minutes."
+    case .batteryLow, .peakPowerLimit: "Your glasses' battery is too low for a photo."
+    case .permissionDenied: "The camera isn't allowed. Turn Look off and on again in the app's Settings."
+    case .localNetworkPermissionDenied: "Allow Local Network for Claude in the iPhone's Settings, then try again."
+    default: "The photo didn't come through. Try again."
+    }
+  }
+
+  private func simulatedPhoto(from s: DeviceSession) async throws -> Data {
+    guard let camera = try s.addCamera() else { throw LookError.failed("Camera unavailable") }
     defer { camera.stop() }
     let localBag = ListenerTokenBag()
     defer { localBag.clear() }
-
     return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
       let once = OnceBox(cont)
       camera.photo.photoDataPublisher.listen { data in once.resume(.success(data.imageData)) }.store(in: localBag)
@@ -648,8 +768,7 @@ final class GlassesController {
       }.store(in: localBag)
       camera.photo.start()
       Task {
-        // The glasses may set up their own Wi-Fi link first, and iOS may ask about it.
-        try? await Task.sleep(for: .seconds(45))
+        try? await Task.sleep(for: .seconds(20))
         once.resume(.failure(LookError.timedOut))
       }
     }

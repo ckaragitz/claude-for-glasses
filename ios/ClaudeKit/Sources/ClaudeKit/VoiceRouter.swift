@@ -54,6 +54,8 @@ public enum VoiceCommand: Sendable, Equatable {
   /// Says something to the run that's on the display.
   case followUp(String)
   case switchTo(String)
+  /// Everything on Remote (Claude's API) or Local (their own computer). Nil is each kind of work in its own place.
+  case switchPlace(Place?)
   /// Turns Assistant on. `about` is what they're working on, if they said.
   case assistant(about: String?)
   /// Wraps Assistant up, optionally sending the result somewhere.
@@ -136,7 +138,7 @@ public enum VoiceRouter {
   public static func addressed(_ text: String) -> String? {
     let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
     // "cloud" is a real word, so it only counts with a greeting or a pause after it.
-    let pattern = #"^(?:(?:(?:um|uh|so|oh|well|now|and|yes|yeah|no|alright|all right|please|excuse me)[,.]?\s+){1,3}(?=(?:(?:hey|hi|hello|ok|okay)[,.!]?\s+)?claud))?(?:(?:um|uh|so|oh|well|excuse me)[,.]?\s+)?(?:(?:hey|hi|hello)[,.!]?\s+(?:claude|claud|clawed|clod|cloud)|(?:ok|okay|yo)[,.!]?\s+(?:claude|claud|clawed|clod|cloud(?=$|[,.!?]))|claude|claud|(?:clod|clawed)(?=$|[,.!?])|cloud(?=[,.!?]|\s+(?:what's|what is|who's|who is|remind me|set (?:a|an)|take notes|wrap up|never mind|stop$|undo|brief me)\b))(?=$|[\s,.!?:])[\s,.!?:]*"#
+    let pattern = #"^(?:(?:(?:um|uh|so|oh|well|now|and|yes|yeah|no|alright|all right|please|excuse me)[,.]?\s+){1,3}(?=(?:(?:hey|hi|hello|ok|okay)[,.!]?\s+)?claud))?(?:(?:um|uh|so|oh|well|excuse me)[,.]?\s+)?(?:(?:hey|hi|hello)[,.!]?\s+(?:claude|claud|clawed|clod|cloud)|(?:ok|okay|yo)[,.!]?\s+(?:claude|claud|clawed|clod|cloud(?=$|[,.!?]))|claude|claud|(?:clod|clawed)(?=$|[,.!?])|(?:cloud|clod|clawed)(?=[,.!?]|\s+(?:what's|what is|what are|who's|who is|where's|when's|how do|how long|how many|how much|remind me|set (?:a|an)|take notes|wrap up|never mind|stop$|undo|brief me|show me|tell me|give me|make me|make a|open|start (?:a|an)|look at|look up|can you|could you|switch to|go (?:back|home)|my sessions|be quiet|help(?: me)?|find me|read)\b))(?=$|[\s,.!?:])[\s,.!?:]*"#
     guard let r = t.range(of: pattern, options: [.regularExpression, .caseInsensitive]) else { return nil }
     let rest = String(t[r.upperBound...])
     // "Claude, has the market closed?" is to Claude: they paused, or asked.
@@ -146,6 +148,11 @@ public enum VoiceRouter {
     // About Claude (or someone called Claude), not to Claude.
     let about = #"^(and (i|he|she|we|they|chat ?gpt|gemini|copilot)|or (chat ?gpt|gemini|copilot)|said|says|told|thinks|wants|was|has|had|monet|is (a|an|coming|going|done|not|in|on|at|really|great|good|pretty|so|just|probably|also|what|better|cheaper|faster|slower)|(can|could|will|would|might|may) (be|do|write|handle|make|also|probably|just)|did (that|this|it) (for|on|in|by)|does (it|that) (automatically|for)|wrote|helped|gave|made|might|costs?|seems?|works|already|just|code is)\b"#
     return rest.range(of: about, options: [.regularExpression, .caseInsensitive]) == nil ? rest : nil
+  }
+
+  /// The name on its own, as the recognizer may write it. Only for a whole utterance: "cloud" also starts real sentences.
+  public static func soundsLikeName(_ text: String) -> Bool {
+    plain(text).range(of: #"^((hey|hi|hello|ok|okay|yo|a|uh|um|so) )?(claud(e|es|ia|s)?|cloud(s|ed|y)?|clawed|clawd|claw(s)?|clod|clot|cla?us|clause|clyde|klaud(e|s)?|klaus|laud|quad)( (claude|cloud))?$"#, options: .regularExpression) != nil
   }
 
   /// They've started something and are thinking about the rest, so give them longer.
@@ -289,6 +296,10 @@ public enum VoiceRouter {
     // Destinations
     if let r = after(t, ["switch to", "switch over to", "use my", "use the", "route to", "send code to"]), !ctx.targets.isEmpty,
        let hit = named(r, ctx.targets) { return .switchTo(hit) }
+
+    if t.range(of: #"^(switch|change|go|use|turn on)( over| back)?( to)?( the| my)? (local|remote|defaults?)( mode)?$"#, options: .regularExpression) != nil {
+      return .switchPlace(t.contains("remote") ? .remote : t.contains("local") ? .local : nil)
+    }
 
     // Agents by name: "ask Research to compare…", "tell Bookkeeper…"
     for name in ctx.agents.sorted(by: { $0.count > $1.count }) {

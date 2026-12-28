@@ -48,6 +48,20 @@ final class SpokenWordsTests: XCTestCase {
                  "Claude did that for us", "And Claude said no", "Cloud costs are up", "Cloud storage is next", "Yes, cloud migration is next"] { XCTAssertNil(VoiceRouter.addressed(said), said) }
   }
 
+  func testJustTheName() {
+    for said in ["Claude", "cloud", "Clouds", "Clyde.", "hey clod", "Claude, Claude", "Clawed"] { XCTAssertTrue(VoiceRouter.soundsLikeName(said), said) }
+    for said in ["", "a", "okay", "cloudy today", "cloud storage", "close", "quadrant"] { XCTAssertFalse(VoiceRouter.soundsLikeName(said), said) }
+    for said in ["cloud show me my sessions", "clawed open Beach House", "clod tell me a joke", "Cloud can you help"] { XCTAssertNotNil(VoiceRouter.addressed(said), said) }
+    for said in ["Clawed at the door", "Cloud openings are rare", "Cloud readiness is next", "Cloud storage is expensive"] { XCTAssertNil(VoiceRouter.addressed(said), said) }
+  }
+
+  func testSwitchingPlaces() {
+    for said in ["switch to remote", "Use local", "go back to local mode", "switch over to the remote"] { XCTAssertEqual(VoiceRouter.route(said), .switchPlace(said.contains("local") ? .local : .remote), said) }
+    XCTAssertEqual(VoiceRouter.route("switch to my defaults"), .switchPlace(nil))
+    var c = VoiceContext(); c.targets = ["Remote box"]
+    XCTAssertEqual(VoiceRouter.route("switch to the remote box", c), .switchTo("Remote box"))
+  }
+
   func testStopMeansStop() {
     var c = VoiceContext(); c.runUp = true
     for said in ["stop", "stop stop stop", "stop now", "wait, stop", "no no stop", "stop, Claude", "cancel it", "stop everything", "wait", "hang on"] { XCTAssertEqual(VoiceRouter.route(said, c), .stop, said) }

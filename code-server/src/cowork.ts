@@ -5,7 +5,7 @@
 // Cowork reports back through a small local connector (glasses-connector.ts), which
 // `npm run cowork` adds to the Claude app. Without it, the glasses stop at "sent".
 import { execFile } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -112,10 +112,16 @@ export function isLinked(file = CONFIG): boolean {
   try { return Boolean(read(file).mcpServers?.[NAME]); } catch { return false; }
 }
 
+/** Homebrew keeps each version of Node in its own folder and removes old ones. Its link to the latest stays put. */
+export function steady(node: string, real = realpathSync): string {
+  const [, prefix] = /^(.+)\/Cellar\/node[^/]*\/[^/]+\/bin\/node$/.exec(node) ?? [];
+  try { return prefix && real(`${prefix}/bin/node`) === node ? `${prefix}/bin/node` : node; } catch { return node; }
+}
+
 /** Adds the connector to the Claude app's config, keeping everything else and a copy of the old file. */
 export function link(file = CONFIG) {
   const config = read(file); // a file we can't read throws here, before anything is written
-  const entry = { command: process.execPath, args: ["--import", join(here, "../node_modules/tsx/dist/loader.mjs"), join(here, "glasses-connector.ts")] };
+  const entry = { command: steady(process.execPath), args: ["--import", join(here, "../node_modules/tsx/dist/loader.mjs"), join(here, "glasses-connector.ts")] };
   config.mcpServers = { ...config.mcpServers, [NAME]: entry };
   mkdirSync(dirname(file), { recursive: true });
   if (existsSync(file)) copyFileSync(file, `${file}.before-glasses`);

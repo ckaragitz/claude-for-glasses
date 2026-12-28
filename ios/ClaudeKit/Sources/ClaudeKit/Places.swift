@@ -1,0 +1,68 @@
+import Foundation
+
+/// Where Claude does something: on the wearer's own computer, on their Claude plan, or through Claude's API, with their key.
+public enum Place: String, Codable, Sendable, CaseIterable {
+  case local, remote
+  public var name: String { self == .local ? "Local" : "Remote" }
+  public var other: Place { self == .local ? .remote : .local }
+}
+
+/// What can be done in either place. Claude Code always runs where it's set up, and their own agents only run in their Anthropic account.
+public enum Work: String, Codable, Sendable, CaseIterable {
+  case chat, look, assistant, files
+  public var name: String {
+    switch self {
+    case .chat: "Chat"
+    case .look: "Look"
+    case .assistant: "Assistant"
+    case .files: "Slides, documents and research"
+    }
+  }
+}
+
+/// Where each kind of work goes.
+public struct Places: Codable, Equatable, Sendable {
+  /// Everything in one place, and nowhere else. Nil goes by each one's own.
+  public var all: Place?
+  /// Only the ones they changed.
+  public var chosen: [Work: Place] = [:]
+  /// Seconds until the first words, timed from this phone.
+  public var timed: [Work: [Place: Double]] = [:]
+  public init() {}
+
+  /// Whichever was quicker from this phone. Local until both are timed, or when it's too close to notice.
+  public func usual(_ w: Work) -> Place {
+    guard let t = timed[w], let local = t[.local], let remote = t[.remote] else { return .local }
+    return remote + 0.2 <= local ? .remote : .local
+  }
+
+  public func place(for w: Work) -> Place { all ?? chosen[w] ?? usual(w) }
+
+  /// First choice first. The other place fills in when that one can't, unless they've put everything in one.
+  public func order(for w: Work) -> [Place] {
+    if let all { return [all] }
+    let first = place(for: w)
+    return [first, first.other]
+  }
+
+  public mutating func choose(_ p: Place, for w: Work) { chosen[w] = p == usual(w) ? nil : p }
+}
+
+/// Seconds until the first words of an answer, the middle of a few tries, and what it cost. No time means it didn't answer.
+public func firstWords(_ engine: any ChatAnswering, asking questions: [String], photo: Data? = nil) async -> (seconds: Double?, cost: Double) {
+  var times: [Double] = [], cost = 0.0
+  for q in questions {
+    await engine.reset()
+    // It gets ready while they talk, so that isn't part of the wait.
+    await (engine as? MacChat)?.prepare()
+    let began = Date()
+    var first: Double?
+    for await e in engine.ask(q, photo: photo, context: nil) {
+      if case .text = e, first == nil { first = Date().timeIntervalSince(began) }
+      if case .spent(let d) = e { cost += d }
+    }
+    if let first { times.append(first) }
+  }
+  await engine.reset()
+  return (times.isEmpty ? nil : times.sorted()[times.count / 2], cost)
+}

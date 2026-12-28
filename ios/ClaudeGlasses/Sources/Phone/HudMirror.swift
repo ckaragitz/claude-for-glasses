@@ -101,7 +101,7 @@ struct HudMirror: View {
         StarburstView(active: snap.handsFree, size: 40)
         VStack(alignment: .leading, spacing: 3) {
           SwiftUI.Text(snap.greeting ?? (snap.handsFree ? "“Claude, …”" : "Hi, I'm Claude")).font(Theme.title(24))
-          SwiftUI.Text(snap.hint ?? snap.greetingLine ?? (snap.demo ? "Demo mode" : snap.handsFree ? "Just say it" : "Press the action button to talk"))
+          SwiftUI.Text(snap.hint ?? snap.greetingLine ?? (snap.demo ? "Demo mode" : snap.notSetUp ? "Not set up yet" : snap.handsFree ? "Just say it" : "Press the action button to talk"))
             .font(.footnote).foregroundStyle(Theme.secondary)
         }
       }
@@ -109,12 +109,13 @@ struct HudMirror: View {
       Spacer(minLength: 0)
       HStack(spacing: 10) {
         tile(.assistant, "Assistant") { if snap.assistant == nil { act.startAssistant() } else { act.show(.assistant) } }
-        tile(.agents, "Agents") { act.show(.agents) }
+        tile(.agents, "Agents") { act.show(.agents) }.disabled(snap.agentsOff).opacity(snap.agentsOff ? 0.4 : 1)
         if snap.code != nil { tile(.code, "Code") { act.show(.code) } }
       }
       HStack(spacing: 10) {
         hudButton("Talk", "waveform", primary: true) { act.listen(.command) }
         if snap.visionEnabled { hudButton("Look", "eye.fill") { act.look() } }
+        if let place = snap.place { hudButton(place, "arrow.triangle.2.circlepath") { act.nextPlace() } }
       }
     }
   }

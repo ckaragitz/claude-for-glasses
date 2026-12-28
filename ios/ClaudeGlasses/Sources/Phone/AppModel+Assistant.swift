@@ -5,13 +5,15 @@ import UIKit
 extension AppModel {
   func startAssistant(about: String? = nil) {
     guard assisting == nil else { show(.assistant); return }
+    guard isSetUp || isDemo else { return tell(nil, Unavailable.notSetUp.description) }
     guard !deaf else {
       hint = "Put your glasses on first. Assistant listens through them."
       screen = .home
       return
     }
-    if let over = overToday { return tell(nil, over) }
-    guard microphoneAllowed || settings.simulatedGlasses || isDemo else {
+    let macs = workers(for: .assistant)
+    if macs.isEmpty, let over = overToday { return tell(nil, over) }
+    guard microphoneAllowed || settings.simulatedGlasses else {
       Task { @MainActor in
         if await allowMicrophone() { startAssistant(about: about) } else {
           hint = "I need the microphone. Turn on voice in the app's Settings."
@@ -20,9 +22,12 @@ extension AppModel {
       }
       return
     }
-    let engine: any Assisting = if let key = KeyStore.load() {
-      AssistantEngine(config: ClaudeConfig(apiKey: key), about: about ?? meetingNow, memory: settings.memory ? library.memory : MemoryGraph(), who: settings.situation, budget: assistantBudget)
-    } else { DemoAssistant(about: about) }
+    let demo = isDemo
+    // Their computer does the thinking when it's awake. The key steps in only if they allow it, and has money left.
+    let key = overToday == nil && order(for: .assistant).contains(.remote) ? KeyStore.load() : nil
+    let engine: any Assisting = demo ? DemoAssistant(about: about)
+      : AssistantEngine(config: key.map { ClaudeConfig(apiKey: $0) }, computers: macs, about: about ?? meetingNow, memory: settings.memory ? library.memory : MemoryGraph(),
+                        who: settings.situation, budget: key == nil ? nil : assistantBudget)
     lastHeard = Date()
     checkInAt = 60
     assisting = engine
@@ -39,7 +44,7 @@ extension AppModel {
           self.assistant?.board = b
           self.assistant?.problem = nil
           // Saved as it goes: only the board, never what was said.
-          if !b.markdown.isEmpty {
+          if !b.markdown.isEmpty, !demo {
             self.library.draft = SavedNote(id: self.library.draft?.id ?? UUID(), title: b.title.isEmpty ? "Notes" : b.title, text: b.markdown)
             self.library.save()
           }
@@ -49,7 +54,14 @@ extension AppModel {
         }
       }
     }
-    let demo = isDemo
+    // With no key to fall back on, say right away when there's nobody there, instead of listening for nothing.
+    if !demo, key == nil {
+      Task { @MainActor [weak self] in
+        guard await firstAwake(macs).isEmpty, let self, self.assisting === engine else { return }
+        self.discardAssistant()
+        self.failed("Assistant", Unavailable.notConnected.description) { [weak self] in self?.startAssistant(about: about) }
+      }
+    }
     assistantClock = Task { @MainActor [weak self] in
       let script = ["Sam says testing needs two more weeks", "Okay, let's go with October fourteenth. Priya, can you book the venue?"]
       var seconds = 0
@@ -118,6 +130,10 @@ extension AppModel {
 
   /// A session the app never got to finish still leaves its notes.
   func recoverDraft() {
+    // Samples from the demo aren't anyone's notes.
+    let samples = DemoAssistant.boards.map(\.markdown)
+    if let d = library.draft, samples.contains(d.text) { library.draft = nil }
+    library.notes.removeAll { samples.contains($0.text) }
     guard var d = library.draft else { return }
     d.title += " (unfinished)"
     library.notes.insert(d, at: 0)
@@ -274,12 +290,12 @@ extension AppModel {
   /// the Mac is asleep, locked or not connected.
   func make(_ kind: Handoff, _ request: String, from note: SavedNote? = nil) {
     let live = assisting
-    if let over = overToday { return tell(request, over) }
+    if workers(for: .files).isEmpty, let over = overToday { return tell(request, over) }
     // The last meeting's notes only go along when that's what they mean.
     let meant = request.range(of: #"\b(this|these|that|those|it|notes?|meeting|we (said|talked|discussed))\b"#, options: [.regularExpression, .caseInsensitive]) != nil
     let source = note ?? lastNote.flatMap { meant && Date().timeIntervalSince($0.date) < 900 ? $0 : nil }
     let title = titleFor(request)
-    let agents = agentEngine, mine = epoch
+    let agents = workEngine, mine = epoch
     if assistant?.result != nil { assistant = nil }
     offer = nil
     offered = nil
@@ -321,7 +337,7 @@ extension AppModel {
         follow(m)
       } catch {
         guard epoch == mine else { return }
-        couldnt(request, "Couldn't start on that: \((error as? ClaudeAPIError)?.description ?? (error as? CodeModeError)?.description ?? error.localizedDescription)", askedFrom: .home) { [weak self] in
+        couldnt(request, Self.why(error, "Couldn't start on that"), askedFrom: .home) { [weak self] in
           self?.make(kind, request, from: source)
         }
       }
@@ -334,19 +350,20 @@ extension AppModel {
   private func begin(_ kind: Handoff, _ request: String, notes: String?, brand: Brand?, personal: Bool,
                      with agents: any AgentStarting) async throws -> (run: any AgentRunning, note: String?, place: RunRecord.Place) {
     var why: String?
-    if kind != .agent {
+    // Asking for Cowork by name is asking for their Mac.
+    if kind == .cowork || !workers(for: .files).isEmpty {
       switch await startCowork(makePrompt(kind, request: request, notes: notes, inCowork: true, brand: brand, personal: personal)) {
       case .started(let r, let target): return (r, nil, .target(target))
       case .unavailable(let reason): why = reason
       }
     }
     if kind == .cowork {
-      throw CodeModeError(why.map { "\($0), so Cowork can't open. Ask for slides, a document or a flyer and an agent will make it now." } ?? "Cowork needs your Mac. Connect it in Settings, My Mac.")
+      throw CodeModeError(why.map { "\($0), so Cowork can't open. Ask for slides, a document or a flyer and I'll make it another way." } ?? "Cowork needs your Mac. Connect it in Settings, My Mac.")
     }
     let task = makePrompt(kind, request: request, notes: notes, inCowork: false, brand: brand, personal: personal)
-    let note = why.map { "\($0), so an agent is making this" }
-    guard let rubric = makeRubric(kind, brand: brand) else { return (try await agents.start(task), note, .agent) }
-    return (try await agents.make(task, rubric: rubric, brand: brand?.id), note, .agent)
+    let run = if let rubric = makeRubric(kind, brand: brand) { try await agents.make(task, rubric: rubric, brand: brand?.id) } else { try await agents.start(task) }
+    let note = why.map { "\($0), so \(computer(of: run) == nil ? "an agent" : "Claude Code") is doing this" }
+    return (run, note, place(of: run))
   }
 
   func forget(_ id: String) {

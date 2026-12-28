@@ -116,7 +116,7 @@ Chat can then use your Claude plan instead of the paid key, decks open in the Cl
   cd ~/claude-glasses/code-server && npm run cowork
   ```
 
-- [ ] In the iPhone app, **Settings → My Mac** should show it connected. Leave **Settings → Chat → Answer with** on Automatic.
+- [ ] In the iPhone app, **Settings → My Mac** should show it connected. **Settings → Local or Remote** shows what your Mac does and what needs an API key.
 
 ## 6. Link your Claude Code sessions
 

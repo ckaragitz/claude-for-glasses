@@ -160,6 +160,12 @@ struct GlassesSnapshot: Sendable {
   var runs: [RunSummary]
   var visionEnabled: Bool
   var demo: Bool
+  /// Nobody can answer until their Mac is connected, or there's a key.
+  var notSetUp = false
+  /// Where Claude works: Local, Remote or Defaults. Nil when nothing is set up.
+  var place: String? = nil
+  /// Agents run in their Anthropic account, which takes a key.
+  var agentsOff = false
   /// Animation frame, advanced only while something is in progress.
   var tick: Int = 0
   /// Code mode, when it's set up.
@@ -220,6 +226,8 @@ struct GlassesActions: Sendable {
   var page: @Sendable @MainActor (Int) -> Void
   var useTarget: @Sendable @MainActor (String) -> Void = { _ in }
   var startAssistant: @Sendable @MainActor () -> Void = {}
+  /// Local, Remote, or each kind of work in its own place.
+  var nextPlace: @Sendable @MainActor () -> Void = {}
   var capture: @Sendable @MainActor () -> Void = {}
   /// Writes up the notes, and sends them somewhere if a place is given.
   var wrapUp: @Sendable @MainActor (Handoff?) -> Void = { _ in }

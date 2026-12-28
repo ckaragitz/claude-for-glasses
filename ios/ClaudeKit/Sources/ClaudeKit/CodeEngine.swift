@@ -450,6 +450,17 @@ public struct CodeServerClient: Sendable {
     return json
   }
 
+  /// A file, as it is.
+  func data(_ path: String) async throws -> Data {
+    let req = try request("GET", path, timeout: 120)
+    return try await withCheckedThrowingContinuation { cont in
+      quietSession.dataTask(with: req) { data, response, error in
+        guard error == nil, (response as? HTTPURLResponse)?.statusCode == 200, let data else { return cont.resume(throwing: CodeModeError("Can't get that file from your computer right now.")) }
+        cont.resume(returning: data)
+      }.resume()
+    }
+  }
+
   /// The live event stream for one session, resuming after sequence number `after`.
   public func stream(_ id: String, after: Int) throws -> AsyncThrowingStream<JSON, Error> {
     try open(request("GET", "/v1/sessions/\(id)/stream", query: [URLQueryItem(name: "after", value: String(after))]))
@@ -606,8 +617,15 @@ public actor CodeServerEngine: CodeStarting {
     return try run(for: s)
   }
 
+  /// Work that isn't about a project. It gets a folder of its own there, and its files come to the phone.
+  func startAtDesk(_ task: String, title: String) async throws -> any AgentRunning {
+    let s = try await client.send("POST", "/v1/sessions", body: ["prompt": .string(task), "title": .string(title), "auto": .bool(autoApprove), "where": "desk", "request": number(for: "desk" + task)], timeout: 60)
+    asking = nil
+    return try run(for: s)
+  }
+
   public nonisolated func reopen(_ past: PastRun) -> (any AgentRunning)? {
-    let run = CodeServerRun(client: client, id: past.sessionId, title: past.title, autoApprove: autoApprove)
+    let run = CodeServerRun(client: client, id: past.sessionId, title: past.title, autoApprove: autoApprove, have: past.files)
     run.follow()
     return run
   }
@@ -672,6 +690,8 @@ func hudEvent(fromServer e: JSON) -> HudEvent? {
     return .resolved(id: id, label: e["label"]?.string ?? "Answered")
   case "note":
     return e["text"]?.string.map { .note($0) }
+  case "files":
+    return .files((e["files"]?.array ?? []).compactMap { f in f["id"]?.string.flatMap { id in f["name"]?.string.map { MadeFile(id: id, name: $0) } } })
   case "error":
     return .error(e["message"]?.string ?? "Claude Code hit an error.", retryable: e["retryable"]?.bool ?? true)
   case "done":
@@ -691,9 +711,14 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
   private let autoApprove: Bool
   private let lock = NSLock()
   private var lastSeq = 0
+  /// Files that already made it to the phone. Following a session again replays it.
+  private var have: Set<String>
   private var task: Task<Void, Never>?
+  /// Which computer it's on, as `CodeServerClient.identity`.
+  var computer: String { client.identity }
 
-  init(client: CodeServerClient, id: String, title: String, autoApprove: Bool) {
+  init(client: CodeServerClient, id: String, title: String, autoApprove: Bool, have: [String] = []) {
+    self.have = Set(have)
     self.client = client
     self.id = id
     self.title = title
@@ -703,6 +728,14 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
 
   func emit(_ e: HudEvent) { continuation.yield(e) }
   public func sessionId() async -> String? { id }
+
+  private func pass(_ e: HudEvent) {
+    guard case .files(let made) = e else { return emit(e) }
+    let new = lock.withLock { made.filter { have.insert($0.id).inserted } }
+    if !new.isEmpty { emit(.files(new)) }
+  }
+
+  public func download(_ file: MadeFile) async throws -> Data { try await client.data("/v1/sessions/\(id)/files/\(file.name)") }
 
   /// Starts following, unless it already is.
   func follow() {
@@ -725,7 +758,7 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
             delay = 1_000_000_000
             missing = nil
             if let seq = e["seq"]?.int { self.lock.withLock { self.lastSeq = max(self.lastSeq, seq) } }
-            if let h = hudEvent(fromServer: e) { self.emit(h) }
+            if let h = hudEvent(fromServer: e) { self.pass(h) }
           }
         } catch is CancellationError {
           return

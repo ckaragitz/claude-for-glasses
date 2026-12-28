@@ -200,15 +200,16 @@ export class Sessions {
 
   /** Projects you can name from the glasses: folders in your roots, and cloned repos. */
   projects(): { name: string; cwd: string }[] {
-    const out: { name: string; cwd: string }[] = [];
+    // Theirs first, so a name they gave wins over a folder that's called nearly the same.
+    const out = Object.entries(this.cfg.names?.() ?? {}).filter(([cwd]) => existsSync(cwd)).map(([cwd, name]) => ({ name, cwd }));
+    const given = new Set(out.map((p) => p.cwd));
     for (const root of new Set([...this.cfg.roots, this.cfg.reposDir])) {
       if (!existsSync(root)) continue;
       for (const name of readdirSync(root)) {
         const cwd = join(root, name);
-        try { if (statSync(cwd).isDirectory() && !name.startsWith(".")) out.push({ name: this.called(cwd) ?? name.split("--").at(-1)!, cwd }); } catch { /* skip */ }
+        try { if (statSync(cwd).isDirectory() && !name.startsWith(".") && !given.has(cwd)) out.push({ name: name.split("--").at(-1)!, cwd }); } catch { /* skip */ }
       }
     }
-    for (const [cwd, name] of Object.entries(this.cfg.names?.() ?? {})) if (existsSync(cwd) && !out.some((p) => p.cwd === cwd)) out.push({ name, cwd });
     return out;
   }
 
@@ -1161,14 +1162,17 @@ export class Sessions {
   async resolveProject(project: string | undefined, prompt: string): Promise<string> {
     const projects = this.projects();
     if (project && /^[\w-][\w.-]*\/[\w-][\w.-]*$/.test(project)) return this.clone(project);
-    // Whole words, said the way people say them: "claude for glasses" is claude-for-glasses.
-    const said = (s: string) => ` ${s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()} `;
-    const hit = project ? projects.find((p) => said(p.name) === said(project))
+    // Whole words, said the way people say them: "claude for glasses" is claude-for-glasses, and "photo book" is PhotoBook.
+    const said = (s: string) => ` ${s.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()} `;
+    const same = (a: string, b: string) => said(a).replaceAll(" ", "") === said(b).replaceAll(" ", "");
+    const hit = project ? projects.find((p) => said(p.name) === said(project)) ?? projects.find((p) => same(p.name, project))
       : projects.filter((p) => p.name.length > 2 && said(prompt).includes(said(p.name))).sort((a, b) => b.name.length - a.name.length)[0];
     if (hit) return hit.cwd;
     // "In the shop project": part of the name will do, when only one folder has it.
     const part = project ? undefined : /^(?:hey )?(?:claude )?(?:in|for|on) (?:the|my) ((?:[a-z0-9]+ ){1,4}?)project\b/.exec(said(prompt).trim())?.[1];
     if (part) {
+      const exact = projects.find((p) => same(p.name, part));
+      if (exact) return exact.cwd;
       const near = projects.filter((p) => part.trim().split(" ").every((w) => said(p.name).includes(` ${w} `)));
       if (near.length === 1) return near[0]!.cwd;
       if (near.length) throw new HttpError(409, `More than one matches: ${near.slice(0, 3).map((p) => p.name).join(", ")}. Say which.`);

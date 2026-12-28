@@ -19,7 +19,7 @@ extension AppModel {
   func engine(for t: CodeTarget) -> (any CodeStarting)? {
     switch t.backend {
     case .agent:
-      guard let key = KeyStore.load() else { return DemoCode(autoApprove: settings.autoApprove, backend: .agent) }
+      guard let key = KeyStore.load() else { return isDemo ? DemoCode(autoApprove: settings.autoApprove, backend: .agent) : nil }
       let github = KeyStore.load(.github)
       guard t.ownAgent != nil || github != nil && !t.repos.isEmpty else { return nil }
       let saved = UserDefaults.standard.data(forKey: Self.setupKey(t.id)).flatMap { try? JSONDecoder().decode(CodeSetup.self, from: $0) }
@@ -58,6 +58,12 @@ extension AppModel {
   /// Whether one of the wearer's computers could open Cowork sessions.
   var hasComputer: Bool { settings.code.targets.contains { $0.backend == .server } }
 
+  /// Where a job went, to find it again after the app closes.
+  func place(of run: any AgentRunning) -> RunRecord.Place {
+    guard let on = computer(of: run), let t = settings.code.targets.first(where: { client(for: $0)?.identity == on }) else { return .agent }
+    return .target(t.id)
+  }
+
   enum Cowork {
     case started(any AgentRunning, target: String)
     /// Why not, in words for the wearer. Nil when they have no Mac connected.
@@ -70,11 +76,11 @@ extension AppModel {
     var why: String?
     for t in own.filter({ $0.id == settings.code.active?.id }) + own.filter({ $0.id != settings.code.active?.id }) {
       guard let e = engine(for: t) else { continue }
-      if let c = client(for: t), !(await c.awake()) { why = "Your Mac is asleep"; continue }
+      if let c = client(for: t), !(await c.awake(within: 2)) { why = "Your Mac is asleep"; continue }
       do { return .started(try await e.start(message, at: .cowork), target: t.id) } catch {
-        let said = (error as? CodeModeError)?.description ?? ""
+        let e = error as? CodeModeError, said = e?.description ?? ""
         // A cloud VM has no Claude app. That's not a problem with the Mac.
-        if !said.hasPrefix("Cowork needs") { why = said.contains("locked") ? "Your Mac is locked" : "Your Mac isn't answering" }
+        if !said.hasPrefix("Cowork needs") { why = e?.status == 409 ? said : "Your Mac isn't answering" }
       }
     }
     return .unavailable(why)

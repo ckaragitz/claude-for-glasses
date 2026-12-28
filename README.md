@@ -390,10 +390,20 @@ about $75 a month.
 3. To never pay more than the credits, leave auto-reload off and don't buy extra ones. When they run
    out, Claude stops answering until the next month's arrive. Unused credits don't roll over.
 
-**Chat on your Mac.** Once your Mac is connected, the Claude Code there answers your questions while it's awake,
-and your API key does when it isn't. The conversation carries over. Chat there can only answer and search the web:
-it can't open your files or run anything. To always use the key, or never, change **Settings → Chat → Answer with**.
-Assistant and agents still use the key.
+**Local or Remote.** Once your Mac is connected, there are two places Claude can work:
+
+| | Local | Remote |
+|---|---|---|
+| What it is | Your Mac, with Claude Code and Cowork | Claude's API |
+| What it uses | Your Claude plan | Your API key, so credits |
+| While your Mac is asleep | Not connected | Works |
+| Agents you built | No | Yes |
+
+You don't need both. With both, **Settings → Local or Remote** shows where Chat, Look, Assistant and documents go.
+They start out Local, and the other place fills in when the first can't answer. **Time Local and Remote** there times
+Chat and Look from your iPhone and makes the quicker one the default. To put everything in one place, press the
+**Defaults** button on the glasses until it says **Local** or **Remote**, or say "Claude, switch to Remote". The
+conversation carries over. Chat on your Mac can only answer and search the web: it can't open your files or run anything.
 
 Work you send to your own Mac doesn't touch these credits. It runs in Claude Code and Cowork, signed in as
 you, and counts toward your plan's usual limits. The app itself can't sign in with a Claude account: Anthropic
@@ -535,7 +545,7 @@ wants Claude rather than Meta's AI.
 | 🧠 **Your memory stays home** | Notes and the memory map are one encrypted file on your iPhone, left out of backups. What was said is never saved, only the notes. What relates to a question goes to Claude with it, and so do your name, city and what you do, if you've filled them in (those three are part of your iPhone backup). Turning a note into slides sends that note. |
 | 📅 **Calendar, if you say so** | Off by default and read-only. The next week goes to Claude only with a question about your schedule. Assistant gets the name of the meeting you're in and who's invited. |
 | 🔑 **Your key stays put** | It's saved in the iPhone Keychain and locked to **this phone**. It never syncs to iCloud. |
-| 📷 **Camera off unless you ask** | Look is off out of the box. When it's on, it takes one photo when you ask, then closes. No video, nothing in the background. |
+| 📷 **Camera off unless you ask** | Look is off out of the box. When it's on, it opens for a few seconds when you ask, takes one photo, then closes. Nothing else it sees is kept or sent, and nothing runs in the background. |
 | 🚫 **Toolkit analytics off** | The app opts out of the Meta developer toolkit's analytics and crash reports. |
 | 🧹 **Nothing piles up** | Chats are never saved: they're gone when the app closes, and Claude starts fresh after 15 quiet minutes. Agent jobs stay on your iPhone until you dismiss them, which also deletes them from your Anthropic account. If that can't be done right then, it tries again later. |
 | 🗑️ **Erase everything** | One button clears the iPhone (notes, memory, keys, sign-ins) and deletes what this app made in your Anthropic account. If anything couldn't be deleted, it says exactly what. Files you saved and Anthropic's own short-term records aren't covered. |
@@ -570,7 +580,7 @@ see-through).*
 
 **Status:** the app is written, but it hasn't been built in Xcode or tried on real
 glasses yet. To get there: get a verified Meta developer account, turn on Developer Mode, build the app on a Mac,
-and add an Anthropic API key (without one, it runs as a demo).
+and connect your Mac or add an Anthropic API key (without either, it says it isn't set up).
 
 | Checked for real | Not yet |
 | --- | --- |

@@ -437,5 +437,10 @@ test("project names are heard the way people say them", async () => {
   assert.equal(await where("in the shop project, fix the checkout bug"), "shop-api", "part of the name will do");
   assert.equal(await where("For my shop project can you fix the checkout bug"), "shop-api");
   await assert.rejects(where("in the sales project, fix the totals"), /sales-(tools|site), sales-(tools|site)\. Say which/);
+  for (const d of ["PhotoBook", "photo-book-tools"]) mkdirSync(join(root, d));
+  assert.equal(await where("in the photo book project, fix the cover"), "PhotoBook", "the whole name beats part of one");
+  assert.equal(await where("in the photobook project, fix the cover"), "PhotoBook");
+  assert.equal(await where("in photo book, fix the cover"), "PhotoBook");
+  assert.equal((await s.resolveProject("Photo Book", "hi")).slice(root.length + 1), "PhotoBook");
   await assert.rejects(where("in the garden project, fix the bug"), /no garden project/, "better than starting in the wrong folder");
 });

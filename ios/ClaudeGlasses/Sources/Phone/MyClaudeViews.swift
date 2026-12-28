@@ -57,7 +57,7 @@ struct KeySetupView: View {
           Button("Remove key", role: .destructive) { confirming = true }
             .confirmationDialog("Remove the key from this iPhone?", isPresented: $confirming, titleVisibility: .visible) {
               Button("Remove key", role: .destructive) { model.removeKey(); problem = nil }
-            } message: { SwiftUI.Text("Claude goes back to demo mode. Agents and files in your Anthropic account stay there. To delete those too, use Erase everything in Settings.") }
+            } message: { SwiftUI.Text("Your Mac answers from then on, if it's connected. Agents and files in your Anthropic account stay there. To delete those too, use Erase everything in Settings.") }
         } else {
           SecureField("sk-ant-…", text: $draft).textInputAutocapitalization(.never).autocorrectionDisabled()
           KeyHelp(key: $draft)

@@ -10,6 +10,7 @@ process.env.CODE_SERVER_MOCK = "1";
 process.env.CODE_SERVER_TOKEN = "test-token-1234567890";
 const { makeServer, names } = await import("../src/server.ts");
 const { Sessions } = await import("../src/sessions.ts");
+const { steady } = await import("../src/cowork.ts");
 
 const root = mkdtempSync(join(tmpdir(), "desk-"));
 const turns: any[] = [];
@@ -71,6 +72,13 @@ test("a folder goes by the name the wearer gave it", async () => {
   const s = await sessions.create("In the beach house project, tidy up", undefined, false);
   assert.deepEqual([s.cwd, s.project], [named, "Beach House"]);
   assert.equal(turns.at(-1).desk, undefined);
+  mkdirSync(join(root, "BeachHouse"), { recursive: true });
+  const near = new Sessions({} as never, { roots: [root], reposDir: join(root, "none"), names: () => ({ [named]: "Beach House" }) } as never);
+  assert.equal(await near.resolveProject(undefined, "in the beach house project, tidy up"), named, "a name they gave wins over a folder like it");
+  const node = "/opt/homebrew/Cellar/node/25.6.1_1/bin/node";
+  assert.equal(steady(node, (() => node) as never), "/opt/homebrew/bin/node");
+  assert.equal(steady(node, (() => "/opt/homebrew/Cellar/node/26.0.0/bin/node") as never), node);
+  assert.equal(steady("/usr/local/bin/node"), "/usr/local/bin/node");
   const file = join(root, "names.json");
   assert.deepEqual(names(file), {});
   writeFileSync(file, JSON.stringify({ "/a/b/": " Shop ", "/c": 4 }));

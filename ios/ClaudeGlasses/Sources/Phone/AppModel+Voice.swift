@@ -8,10 +8,10 @@ extension AppModel {
   var handsFreeOn: Bool { settings.handsFree && microphoneAllowed && glassesStatus == .connected && !quiet && !onCall }
 
   /// Nothing can be heard: the glasses are off, asleep or out of range.
-  var deaf: Bool { !isDemo && !settings.simulatedGlasses && glassesStatus != .connected }
+  var deaf: Bool { !settings.simulatedGlasses && glassesStatus != .connected }
 
   private var microphoneWanted: Bool {
-    guard microphoneAllowed || settings.simulatedGlasses, !onCall else { return false }
+    guard microphoneAllowed || settings.simulatedGlasses, !onCall, !glasses.takingPhoto else { return false }
     return screen == .listening || handsFreeOn || assisting != nil && assistant?.checkingIn != true
   }
 
@@ -120,6 +120,7 @@ extension AppModel {
     screen = .listening
     // So a session they started a minute ago has a name by the time they've said it.
     if codeReady { refreshCodeSessions() }
+    if let macChat { Task { await macChat.prepare() } }
     updateMicrophone()
     if !already { glasses.listenAfresh() }
     armListenDeadline(seconds: 12)
@@ -143,26 +144,30 @@ extension AppModel {
   }
 
   func heard(_ text: String, isFinal: Bool) {
-    if isFinal { glasses.log.notice("Heard speech. Listening: \(self.screen == .listening), for Claude: \(VoiceRouter.addressed(text) != nil)") }
+    // The recognizer may write just the name as a word like it. That only counts once it's sure nothing follows.
+    let called = VoiceRouter.addressed(text) ?? (isFinal && VoiceRouter.soundsLikeName(text) ? "" : nil)
+    if isFinal { glasses.log.notice("Heard speech. Words: \(text.split(separator: " ").count), listening: \(self.screen == .listening), for Claude: \(called != nil)") }
     if let at = settledAt {
       if isFinal || Date().timeIntervalSince(at) > 4 { settledAt = nil }
       if Date().timeIntervalSince(at) <= 4 { return }
     }
     if screen == .listening {
       // They may say "Claude" out of habit after pressing the button.
-      partial = VoiceRouter.addressed(text) ?? text
+      let before = partial
+      partial = called ?? text
       if calledByName {
         if isFinal { calledByName = false }
         // "Claude said he'd send it" starts like a request. It was about Claude, not to Claude.
-        if VoiceRouter.addressed(text) == nil {
+        if called == nil {
           calledByName = false
           cancelListening()
           if let assisting, isFinal, assistant?.checkingIn != true { Task { await assisting.hear(text, toClaude: false) } }
           return
         }
       }
-      if isFinal, !partial.isEmpty { finishListening(partial) } else { armListenDeadline(seconds: Self.patience(partial)) }
-    } else if let said = VoiceRouter.addressed(text) {
+      // Hearing the same words again doesn't mean they're still talking.
+      if isFinal, !partial.isEmpty { finishListening(partial) } else if isFinal || partial != before { armListenDeadline(seconds: Self.patience(partial)) }
+    } else if let said = called {
       // Show the words as they arrive, from the moment Claude is called.
       listen(.command, already: true)
       calledByName = !isFinal
@@ -179,7 +184,7 @@ extension AppModel {
   }
 
   /// Longer when they've stopped in the middle: "remind me to…"
-  private static func patience(_ said: String) -> Double { said.isEmpty || VoiceRouter.unfinished(said) ? 8 : 3 }
+  private static func patience(_ said: String) -> Double { said.isEmpty || VoiceRouter.unfinished(said) ? 8 : 2 }
 
   func cancelListening() {
     listenDeadline?.cancel()
@@ -271,6 +276,7 @@ extension AppModel {
       submit(t, intent: .followUp(runId: id))
     case .switchTo(let name):
       if let t = settings.code.targets.first(where: { $0.name == name }) { useTarget(t.id) }
+    case .switchPlace(let place): switchPlace(place)
     case .assistant(let about): startAssistant(about: about)
     case .wrapUp(let h): wrapUp(h)
     case .capture: capture()

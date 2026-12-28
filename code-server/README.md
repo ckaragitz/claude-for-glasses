@@ -168,6 +168,8 @@ sudo -u claude bash -c 'cd ~/claude-for-glasses/code-server && npm run pair'
 | `CODE_SERVER_TOKEN` | required | The pairing token the app sends. Use 24+ random bytes. |
 | `CODE_ROOTS` | `~/code` | Comma-separated folders whose sub-folders are your projects. |
 | `REPOS_DIR` | `~/glasses-repos` | Where `owner/repo` projects get cloned. Their CLAUDE.md, settings and hooks load the same as in any other project. |
+| `WORK_DIR` | `~/glasses-work` | Slides, documents and research that aren't about a project each get a folder here. |
+| `PROJECT_NAMES` | `~/.claude-glasses-names.json` | What you call your folders, when it isn't their name: `{"~/code/api2": "Shop"}`. Read again each time. |
 | `GITHUB_TOKEN` | none | Lets it clone private repos. Sent as a header, never written to `.git/config`, and Claude Code doesn't get it. |
 | `CLAUDE_MODEL` | Claude Code's default | Model override. |
 | `APPROVAL_TIMEOUT_S` | `180` | Seconds to wait for Allow / Deny before it's skipped. Claude is told you didn't answer, not that you said no. |
@@ -183,7 +185,9 @@ All calls need `Authorization: Bearer <CODE_SERVER_TOKEN>`.
 | `GET /v1/health` | Liveness check (no token needed) |
 | `GET /v1/projects` | Project names it can work in |
 | `GET /v1/sessions` | Every session: open, in the background and recent. `state` is `needs`, `working`, `done` or `earlier`, and `note` says what about. |
-| `POST /v1/sessions` `{prompt, project?, auto?, where?}` | Start a session. `where` is `cowork` for the Claude app or `cloud` for a cloud session. |
+| `POST /v1/sessions` `{prompt, project?, auto?, where?}` | Start a session. `where` is `cowork` for the Claude app, `cloud` for a cloud session, or `desk` (with a `title`) for work that isn't about a project. |
+| `GET /v1/sessions/:id/files/:name` | A file that a `desk` session made |
+| `POST /v1/chat`, `POST /v1/chat/warm` | One answer (SSE), and getting ready for one while you're still talking |
 | `POST /v1/sessions/:id/messages` `{text, auto?}` | Follow up, or pick up an earlier session. 409 if it's open somewhere it can't be reached. |
 | `GET /v1/sessions/:id/stream?after=<seq>` | Live events (SSE), resumable by sequence number |
 | `POST /v1/sessions/:id/decisions` `{approvalId, allow}` | Answer an Allow / Deny |

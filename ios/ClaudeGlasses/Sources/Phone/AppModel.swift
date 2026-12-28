@@ -8,8 +8,8 @@ struct AppSettings: Codable, Equatable {
   var lookEnabled = false
   /// Lets chat answers use web search (queries go through Anthropic's search tool).
   var chatWebSearch = true
-  /// Who answers chat. Automatic is the key until they connect a computer of their own, then that while it's awake.
-  var chatRoute = ChatRoute.auto
+  /// Which work goes to their own computer, on their plan, and which to Claude's API, with their key.
+  var places = Places()
   /// Lets agents search and read the web.
   var agentWebAccess = true
   /// Agents take every step without asking. They work in the cloud, away from the wearer's own things.
@@ -60,7 +60,7 @@ struct AppSettings: Codable, Equatable {
     let d = AppSettings()
     lookEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .lookEnabled)) ?? d.lookEnabled
     chatWebSearch = (try? c.decodeIfPresent(Bool.self, forKey: .chatWebSearch)) ?? d.chatWebSearch
-    chatRoute = (try? c.decodeIfPresent(ChatRoute.self, forKey: .chatRoute)) ?? d.chatRoute
+    places = (try? c.decodeIfPresent(Places.self, forKey: .places)) ?? d.places
     agentWebAccess = (try? c.decodeIfPresent(Bool.self, forKey: .agentWebAccess)) ?? d.agentWebAccess
     autoApprove = (try? c.decodeIfPresent(Bool.self, forKey: .autoApprove)) ?? d.autoApprove
     autoApproveComputer = (try? c.decodeIfPresent(Bool.self, forKey: .autoApproveComputer)) ?? d.autoApproveComputer
@@ -150,10 +150,10 @@ final class AppModel {
         if settings.simulatedGlasses { glasses.useSimulatedGlasses() } else { microphoneAllowed = false; glasses.stopSimulating() }
       }
       // A new engine forgets the conversation, so only rebuild for settings an engine uses.
-      if settings.chatWebSearch != oldValue.chatWebSearch || settings.agentWebAccess != oldValue.agentWebAccess
+      if settings.simulatedGlasses != oldValue.simulatedGlasses || settings.chatWebSearch != oldValue.chatWebSearch || settings.agentWebAccess != oldValue.agentWebAccess
           || settings.autoApprove != oldValue.autoApprove || settings.autoApproveComputer != oldValue.autoApproveComputer
           || settings.budgetCents != oldValue.budgetCents || settings.situation.here != oldValue.situation.here || settings.deleteAgentSessions != oldValue.deleteAgentSessions
-          || settings.chatRoute != oldValue.chatRoute || settings.brands != oldValue.brands || settings.code != oldValue.code { rebuildEngines() }
+          || settings.places != oldValue.places || settings.brands != oldValue.brands || settings.code != oldValue.code { rebuildEngines() }
       if settings.code.targets != oldValue.code.targets { followAlerts() }
       if settings.calendar != oldValue.calendar || settings.headsUps != oldValue.headsUps || settings.memory != oldValue.memory { watchCalendar() }
       if settings.stayAwake != oldValue.stayAwake { updateAwake() }
@@ -162,7 +162,15 @@ final class AppModel {
     }
   }
   var hasKey = false
-  var isDemo: Bool { !hasKey }
+  /// The wearer's own computers. Kept here because their pairing lives in the Keychain.
+  var computers: [CodeServerClient] = []
+  /// There's someone to ask: their computer, on their plan, or Claude's API with their key.
+  var isSetUp: Bool { hasKey || !computers.isEmpty }
+  /// Agents live in their Anthropic account, which takes a key.
+  var agentsOff: Bool { !hasKey && !isDemo }
+  /// The scripted demo, only on simulated glasses with nothing set up. Real glasses never show anything made up.
+  var isDemo: Bool { !isSetUp && settings.simulatedGlasses }
+  private var wasDemo = false
 
   // Glasses
   let glasses = GlassesController()
@@ -292,11 +300,11 @@ final class AppModel {
   var ticker: Task<Void, Never>?
   var introPlayed = false
 
-  var chatEngine: any ChatAnswering = DemoChat()
+  var chatEngine: any ChatAnswering = NotSetUp()
   /// What the engine was made with. It remembers the conversation, so it's only replaced when this changes.
   var chatMadeWith = ""
   var driveConnected = KeyStore.load(.google) != nil
-  var agentEngine: any AgentStarting = DemoAgents()
+  var agentEngine: any AgentStarting = NotSetUp()
   /// Nil until Code mode is set up (it's optional).
   var codeEngine: (any CodeStarting)?
   var chatTask: Task<Void, Never>?
@@ -332,19 +340,19 @@ final class AppModel {
     guard !k.isEmpty else { return "Paste your key first." }
     let problem = await ClaudeHTTP(config: ClaudeConfig(apiKey: k)).problemWithKey()
     if let problem, problem.contains("didn't accept") { return problem }
-    let wasDemo = isDemo
     guard KeyStore.save(k) else { return "Couldn't save the key on this iPhone." }
     rebuildEngines()
-    if wasDemo {
-      // Nothing made up carries over into the real thing.
-      if assisting is DemoAssistant { discardAssistant() }
-      runs.removeAll { !$0.recorded }
-      newConversation()
-      turns = []
-      reopenRuns()
-    }
     scheduleRender()
     return problem.map { "Saved. \($0)" }
+  }
+
+  /// Nothing made up carries over into the real thing.
+  private func leaveDemo() {
+    if assisting is DemoAssistant { discardAssistant() }
+    runs.removeAll { !$0.recorded }
+    newConversation()
+    turns = []
+    reopenRuns()
   }
 
   /// Takes the key off this iPhone. What agents made in the account stays there (see `eraseEverything`).
@@ -366,42 +374,86 @@ final class AppModel {
                   deleteWhenDismissed: settings.deleteAgentSessions, budgetCents: settings.budgetCents > 0 ? settings.budgetCents : nil)
   }
 
+  /// Where this kind of work goes, first choice first. Only places that are set up count.
+  func order(for w: Work) -> [Place] {
+    guard !computers.isEmpty else { return hasKey ? [.remote] : [] }
+    return hasKey ? settings.places.order(for: w) : [.local]
+  }
+  /// The computers this goes to. None when it goes to Claude's API first.
+  func workers(for w: Work) -> [CodeServerClient] { order(for: w).first == .local ? computers : [] }
+
+  /// What the switch says. Nil when each kind of work goes to its own place.
+  var placeForAll: Place? { computers.isEmpty ? .remote : hasKey ? settings.places.all : .local }
+
+  /// Everything in one place, or nil for each one's own.
+  func switchPlace(_ p: Place?) {
+    show(.home)
+    if p != .local, !hasKey {
+      hint = "Remote isn't set up. Add an API key on your iPhone, in Claude's Settings."
+    } else if p != .remote, computers.isEmpty {
+      hint = "Local isn't set up. Connect your Mac on your iPhone, in Claude's Settings."
+    } else {
+      settings.places.all = p
+      hint = switch p {
+      case .local: "Everything's Local. Your Mac does the work, on your Claude plan."
+      case .remote: "Everything's Remote. Claude's API does the work, with your key."
+      case nil: "Back to your defaults for each kind of work."
+      }
+    }
+  }
+
+  /// The button on the glasses goes round: defaults, all Local, all Remote.
+  func nextPlace() {
+    switch placeForAll {
+    case nil: switchPlace(.local)
+    case .local: switchPlace(.remote)
+    case .remote: switchPlace(computers.isEmpty ? .local : nil)
+    }
+  }
+
+  /// After the day's limit, their plan can still do the work. Only the key can't.
+  var workEngine: any AgentStarting { overToday == nil ? agentEngine : (agentEngine as? MacAgents)?.planOnly ?? agentEngine }
+
   func rebuildEngines() {
+    computers = settings.code.targets.compactMap(client(for:))
     if let key = KeyStore.load() {
       hasKey = true
       let config = ClaudeConfig(apiKey: key, webSearch: settings.chatWebSearch, city: settings.situation.here)
       setChat("\(key)|\(settings.situation.here)") { ChatEngine(config: config) }
       let saved = UserDefaults.standard.data(forKey: "agentSetup").flatMap { try? JSONDecoder().decode(AgentSetup.self, from: $0) }
-      agentEngine = AgentEngine(config: config, settings: agentSettings, setup: saved, brandKit: brandKits) { setup in
+      let agents = AgentEngine(config: config, settings: agentSettings, setup: saved, brandKit: brandKits) { setup in
         UserDefaults.standard.set(try? JSONEncoder().encode(setup), forKey: "agentSetup")
       }
+      let macs = workers(for: .files)
+      agentEngine = macs.isEmpty ? agents : MacAgents(computers: macs, key: agents, standIn: order(for: .files).contains(.remote), autoApprove: settings.autoApproveComputer)
     } else {
       hasKey = false
       setChat("") { nil }
-      agentEngine = DemoAgents(autoApprove: settings.autoApprove)
+      if !computers.isEmpty { agentEngine = MacAgents(computers: computers, key: nil, autoApprove: settings.autoApproveComputer) }
+      else if isDemo { agentEngine = DemoAgents(autoApprove: settings.autoApprove) } else { agentEngine = NotSetUp() }
     }
     codeEngine = settings.code.active.flatMap(engine(for:))
+    let before = wasDemo
+    wasDemo = isDemo
+    if before, !isDemo { leaveDemo() }
   }
 
-  /// The wearer's own computers, when chat may use them.
-  private var chatComputers: [CodeServerClient] {
-    settings.chatRoute == .key ? [] : settings.code.targets.compactMap(client(for:))
-  }
-
-  /// Chat on their own computer, if that's how it's set up.
+  /// Chat when they have their own computer connected. It asks the key too, if that's how it's set up.
   var macChat: MacChat? { chatEngine as? MacChat }
 
   /// A new chat engine forgets the conversation, so there's only a new one when something it uses changed.
   private func setChat(_ made: String, keyed: () -> ChatEngine?) {
-    let macs = chatComputers
-    let with = "\(made)|\(settings.chatWebSearch)|\(settings.chatRoute.rawValue)|" + macs.map(\.identity).joined(separator: ",")
+    let macs = computers
+    // Where questions go can change in the middle of a conversation.
+    let chat = order(for: .chat), look = order(for: .look)
+    defer { if let macChat { Task { await macChat.setRoute(chat, photos: look) } } }
+    let with = "\(made)|\(isDemo)|\(settings.chatWebSearch)|" + macs.map(\.identity).joined(separator: ",")
     guard with != chatMadeWith else { return }
     chatMadeWith = with
     if macs.isEmpty {
-      if let key = keyed() { chatEngine = key } else { chatEngine = DemoChat() }
+      if let key = keyed() { chatEngine = key } else if isDemo { chatEngine = DemoChat() } else { chatEngine = NotSetUp() }
     } else {
-      let key: ChatEngine? = settings.chatRoute == .mac ? nil : keyed()
-      chatEngine = MacChat(computers: macs, key: key, web: settings.chatWebSearch)
+      chatEngine = MacChat(computers: macs, key: keyed(), web: settings.chatWebSearch)
     }
   }
 
@@ -520,6 +572,7 @@ final class AppModel {
       page: { [weak self] in self?.turnPage($0) },
       useTarget: { [weak self] in self?.useTarget($0) },
       startAssistant: { [weak self] in self?.startAssistant() },
+      nextPlace: { [weak self] in self?.nextPlace() },
       capture: { [weak self] in self?.capture() },
       wrapUp: { [weak self] in self?.wrapUp($0) },
       alert: { [weak self] id, allow in
@@ -541,7 +594,10 @@ final class AppModel {
     var s = GlassesSnapshot(
       screen: screen, listenIntent: listenIntent, partialTranscript: partial, prompt: prompt, photo: photoOnGlasses,
       chat: chat, page: page, runs: runs.map { RunSummary(id: $0.id, title: $0.title, feed: $0.feed, mode: $0.mode) },
-      visionEnabled: settings.lookEnabled, demo: isDemo && macChat == nil, tick: tick, code: codePanel)
+      visionEnabled: settings.lookEnabled, demo: isDemo, tick: tick, code: codePanel)
+    s.notSetUp = !isSetUp && !isDemo
+    s.place = isSetUp ? placeForAll?.name ?? "Defaults" : nil
+    s.agentsOff = agentsOff
     s.assistant = assistant
     s.alert = alerts.first?.attention
     s.agentNames = settings.agents.map(\.name)
@@ -743,6 +799,12 @@ final class AppModel {
     screen = .chat
   }
 
+  /// What to say when something didn't start.
+  static func why(_ error: Error, _ couldnt: String) -> String {
+    if let e = error as? Unavailable { return e.description }
+    return "\(couldnt): \((error as? ClaudeAPIError)?.description ?? (error as? CodeModeError)?.description ?? error.localizedDescription)"
+  }
+
   /// Something that didn't work, and how to try it again.
   func failed(_ said: String, _ message: String, again retry: (() -> Void)?) {
     putAwayTurn()
@@ -804,7 +866,7 @@ final class AppModel {
     waitingQuestion = nil
     // Their plan can still answer after the day's limit. Only the key can't.
     let over = overToday
-    if let over, macChat == nil { return tell(text, over) }
+    if let over, !order(for: image == nil ? .chat : .look).contains(.local) { return tell(text, over) }
     putAwayTurn()
     prompt = text
     photo = image
@@ -817,6 +879,7 @@ final class AppModel {
     let live = assistant?.result == nil ? assisting : nil
     // What Claude remembers about this goes along with the question.
     let known = context(for: text)
+    let asked = ContinuousClock.now
     let task = Task { @MainActor [weak self] in
       let sofar = await live?.context()
       await (engine as? MacChat)?.setPlanOnly(over != nil)
@@ -825,15 +888,20 @@ final class AppModel {
         guard let self, !Task.isCancelled else { return }
         let wasEmpty = self.chat.text.isEmpty
         self.chat.apply(e)
-        if case .text = e, wasEmpty { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
+        if case .text = e, wasEmpty {
+          UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+          self.glasses.log.notice("First words after \(GlassesController.seconds(since: asked), format: .fixed(precision: 1)) s, photo: \(image != nil)")
+        }
         if case .spent(let d) = e { self.spent(d) }
         if case .done = e {
+          self.glasses.log.notice("Answered after \(GlassesController.seconds(since: asked), format: .fixed(precision: 1)) s")
           self.answerLanded += 1
           Self.haptic(.success)
           if quietly { self.answerIsReady(text) }
         }
       }
       guard let self, !Task.isCancelled else { return }
+      if self.chat.error == Unavailable.notConnected.description, self.hasKey, self.settings.places.all == .local { self.chat.error? += " Say “Claude, switch to Remote” to use your API key." }
       // Without a signal, the question waits for one instead of being asked twice.
       if self.chat.error != nil, self.chat.retryable, !self.signal.online {
         self.waitingQuestion = (text, image, Date())
@@ -938,6 +1006,8 @@ final class AppModel {
   // MARK: Agents
 
   func startAgent(_ task: String, with agent: ConnectedAgent? = nil) {
+    // Their own computer does everything but their own agents, which live in their Anthropic account.
+    if agent == nil, !workers(for: .files).isEmpty { return make(.agent, task) }
     if let over = overToday { return tell(task, over) }
     let engine = agentEngine, mine = epoch
     screen = .agents
@@ -955,7 +1025,7 @@ final class AppModel {
         follow(model)
       } catch {
         guard epoch == mine else { return }
-        couldnt(task, "Couldn't start the agent: \((error as? ClaudeAPIError)?.description ?? error.localizedDescription)", askedFrom: .agents) { [weak self] in
+        couldnt(task, Self.why(error, "Couldn't start the agent"), askedFrom: .agents) { [weak self] in
           self?.startAgent(task, with: agent)
         }
       }

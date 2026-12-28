@@ -73,7 +73,7 @@ struct HomeView: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
           if m == .chat {
-            if model.isDemo, model.macChat == nil { demoBanner }
+            if !model.isSetUp { setUpBanner }
             if !model.microphoneAllowed, model.glassesStatus == .connected { voiceBanner }
           }
           if model.screen == .listening, !showsLens, m == mode { listening }
@@ -219,6 +219,7 @@ struct HomeView: View {
   private func field(_ m: Mode) -> some View {
     Group {
       switch m {
+      case .agents where model.agentsOff: EmptyView()
       case .agents:
         TaskField(placeholder: chosen.map { "Hand \($0.name) a job" } ?? "Hand off a job", icon: "arrow.up", tint: Theme.accent, text: draft("agents")) {
           model.startAgent($0, with: chosen)
@@ -240,13 +241,13 @@ struct HomeView: View {
     }
   }
 
-  private var demoBanner: some View {
+  private var setUpBanner: some View {
     Button { showSettings = true } label: {
       HStack(spacing: 12) {
         ClawdView(mood: .idle, size: 34)
         VStack(alignment: .leading, spacing: 2) {
-          SwiftUI.Text("You're in demo mode").font(.subheadline.weight(.semibold))
-          SwiftUI.Text("Add your Claude API key to get real answers.").font(.caption).foregroundStyle(Theme.secondary)
+          SwiftUI.Text(model.isDemo ? "You're in demo mode" : "Not set up yet").font(.subheadline.weight(.semibold))
+          SwiftUI.Text("\(model.isDemo ? "These answers are samples. " : "")Connect your Mac to use your Claude plan, or add an API key.").font(.caption).foregroundStyle(Theme.secondary)
         }
         Spacer()
         SwiftUI.Image(systemName: "chevron.right").foregroundStyle(Theme.secondary)
@@ -425,7 +426,15 @@ struct HomeView: View {
           }
         }
       }
-      if !model.runs.contains(where: { $0.mode == .agents }) {
+      if model.agentsOff {
+        VStack(alignment: .leading, spacing: 8) {
+          SwiftUI.Text("Agents need Remote").font(.subheadline.weight(.semibold))
+          SwiftUI.Text("They run in the cloud, in your Anthropic account, so they need an API key. Until then, ask for slides, a document or research, and your Mac does it on your Claude plan.")
+            .font(.footnote).foregroundStyle(Theme.secondary)
+          NavigationLink("Add an API key") { KeySetupView() }.font(.footnote.weight(.semibold)).tint(Theme.accent)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).padding(14).card()
+      } else if !model.runs.contains(where: { $0.mode == .agents }) {
         SwiftUI.Text("Agents work in the cloud on your Anthropic account and keep going while you do other things. Connect the ones you've built and call them by name.")
           .font(.footnote).foregroundStyle(Theme.secondary)
       }
@@ -812,7 +821,7 @@ struct PairingSheet: View {
       ModeMark(mode: .code, active: true, size: 84).padding(.top, 30)
       SwiftUI.Text("Connect \(link.name)?").font(Theme.title(28))
       SwiftUI.Text(link.host).font(.system(.footnote, design: .monospaced)).foregroundStyle(Theme.accent)
-      SwiftUI.Text("What you ask Code mode to do will run on this computer\(model.settings.chatRoute == .key ? "" : ", and it will answer chat on your Claude plan while it's awake"). Only continue if you just scanned the code on its screen.")
+      SwiftUI.Text("What you ask Code mode to do will run on this computer, and it can answer your questions on your Claude plan while it's awake. Only continue if you just scanned the code on its screen.")
         .font(.subheadline).foregroundStyle(Theme.secondary).multilineTextAlignment(.center)
       if let problem { SwiftUI.Text(problem).font(.footnote).foregroundStyle(.orange).multilineTextAlignment(.center) }
     }.padding(24) }

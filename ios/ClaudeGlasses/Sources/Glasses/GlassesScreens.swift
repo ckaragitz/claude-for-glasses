@@ -222,11 +222,25 @@ enum GlassesScreens {
     .onTap { Task { @MainActor in go() } }
   }
 
+  /// One that can't be used yet, and why. Nothing happens on a press, so it doesn't take the focus.
+  @MainActor
+  static func off(_ mode: Mode, _ name: String, _ why: String) -> any ViewComponent {
+    FlexBox(direction: .row, spacing: 14, crossAlignment: .center) {
+      mark(mark(for: mode, 0))
+      FlexBox(direction: .column, spacing: 2) {
+        Text(name, style: .body, color: .secondary)
+        Text(why, style: .meta, color: .secondary)
+      }.flexShrink(1)
+    }
+    .padding(14).alignSelf(.stretch)
+  }
+
   @MainActor
   static func home(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
     let working = s.runs.filter { $0.feed.isBusy }.count
     let title = s.greeting ?? (s.handsFree ? "“Claude, …”" : "Hi, I'm Claude")
-    let line = s.hint ?? s.greetingLine ?? (s.demo ? "Demo mode · add your key on the phone"
+    let line = s.hint ?? s.greetingLine ?? (s.demo ? "Demo mode · these are samples"
+      : s.notSetUp ? "Not set up yet · open Claude on your iPhone"
       : s.handsFree ? "Just say it, or press the action button" : "Press the action button to talk")
     return FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
       FlexBox(direction: .row, spacing: 14, crossAlignment: .center) {
@@ -252,7 +266,13 @@ enum GlassesScreens {
       tile(.assistant, s.assistant == nil ? "Assistant" : "Assistant is on", s.assistant == nil ? "Think out loud, or bring me to a meeting" : "Back to your board", s.tick) {
         if s.assistant == nil { act.startAssistant() } else { act.show(.assistant) }
       }
-      tile(.agents, "Agents", s.agentNames.isEmpty ? "Hand off a job" : head(s.agentNames.prefix(3).joined(separator: " · "), 42), s.tick) { act.show(.agents) }
+      if s.agentsOff, let jobs = tally(sorted(s.agentRuns)) {
+        tile(.agents, "Jobs", jobs, s.tick) { act.show(.agents) }
+      } else if s.agentsOff {
+        off(.agents, "Agents", "Needs Remote: an API key")
+      } else {
+        tile(.agents, "Agents", s.agentNames.isEmpty ? "Hand off a job" : head(s.agentNames.prefix(3).joined(separator: " · "), 42), s.tick) { act.show(.agents) }
+      }
       if let code = s.code {
         tile(.code, "Code", code.offline ? "\(code.label) is asleep" : tally(board(s)) ?? "On \(code.label)", s.tick) { act.show(.code) }
       }
@@ -260,6 +280,9 @@ enum GlassesScreens {
         Button(label: "Talk", iconName: .speechBubble) { Task { @MainActor in act.listen(.command) } }.actionRole(.primary)
         if s.visionEnabled {
           Button(label: "Look", style: .secondary, iconName: .eye) { Task { @MainActor in act.look() } }
+        }
+        if let place = s.place {
+          Button(label: place, style: .outline, iconName: .twoArrowsClockwise) { Task { @MainActor in act.nextPlace() } }
         }
       }
     }
@@ -327,9 +350,12 @@ enum GlassesScreens {
     // Something else to show takes a line's place, so the way out stays in view.
     if !b.suggestion.isEmpty || p.problem != nil || s.waiting != nil || s.alert != nil { lines = Array(lines.suffix(s.largeText ? 1 : 2)) }
     return FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
-      header(p.thinking ? "Thinking along" : "Listening", trailing: "\(p.minutes) min", image: mark(for: .assistant, p.thinking ? s.tick : 0))
+      header(p.thinking ? "Thinking along" : "Listening", trailing: s.demo ? "DEMO" : "\(p.minutes) min", image: mark(for: .assistant, p.thinking ? s.tick : 0))
       Text(b.now.isEmpty ? (b.title.isEmpty ? "I'm with you. Just talk." : b.title) : b.now, style: .heading)
-      if b.now.isEmpty, lines.isEmpty { Text("With other people? Let them know you're taking notes.", style: .meta, color: .secondary) }
+      if b.now.isEmpty, lines.isEmpty {
+        Text("I take notes on what's said. To ask for something, start with “Claude, …”", style: .meta, color: .secondary)
+        Text("With other people? Let them know.", style: .meta, color: .secondary)
+      }
       for (icon, line) in lines {
         FlexBox(direction: .row, spacing: 10, crossAlignment: .center) {
           Icon(name: icon, style: .outline)
@@ -602,8 +628,11 @@ enum GlassesScreens {
   static func agents(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
     let runs = sorted(s.agentRuns)
     return FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
-      header("Agents", trailing: tally(runs), image: clawd)
-      if runs.isEmpty {
+      header(s.agentsOff ? "Jobs" : "Agents", trailing: tally(runs), image: clawd)
+      if s.agentsOff, runs.isEmpty {
+        Text("Agents need Remote", style: .heading)
+        Text("Add an API key on your iPhone. Until then, ask me for slides, a document or research, and your Mac does it.", style: .body, color: .secondary)
+      } else if runs.isEmpty {
         Text("What should we hand off?", style: .heading)
         Text("Give an agent a job and keep going. I'll ping you if it needs you.", style: .body, color: .secondary)
       } else {
