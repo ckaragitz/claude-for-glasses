@@ -466,7 +466,7 @@ struct HomeView: View {
       }
       if !over.isEmpty {
         group("DONE")
-        ForEach(over) { FinishedJob(run: $0, inView: mode == .agents).transition(.opacity) }
+        ForEach(over) { FinishedJob(run: $0, inView: mode == .agents && !showSettings).transition(.opacity) }
       }
     }
   }

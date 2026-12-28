@@ -402,8 +402,8 @@ extension AppModel {
     guard let place = m.place, let sid = await m.run.sessionId(), runs.contains(where: { $0 === m }) else { return }
     m.recorded = true
     let r = RunRecord(id: m.id, sessionId: sid, title: m.title, mode: m.mode.rawValue, place: place, started: m.started, finished: m.feed.done,
-                      text: m.feed.text, ours: m.ours, files: m.files.map { .init(name: $0.name, saved: $0.url.lastPathComponent, driveId: $0.driveId, driveLink: $0.driveLink) }, spent: m.spent,
-                      fileIds: m.fileIds, ended: m.ended, handed: m.handed, fresh: m.fresh)
+                      text: m.detailed ? m.feed.answer : m.feed.text, ours: m.ours, files: m.files.map { .init(name: $0.name, saved: $0.url.lastPathComponent, driveId: $0.driveId, driveLink: $0.driveLink) }, spent: m.spent,
+                      fileIds: m.fileIds, ended: m.ended, reason: m.feed.stopReason, handed: m.handed, fresh: m.fresh)
     if let i = library.runs.firstIndex(where: { $0.sessionId == sid }) { library.runs[i] = r } else { library.runs.insert(r, at: 0) }
     library.save()
   }
@@ -438,13 +438,15 @@ extension AppModel {
         guard let url = try? Self.folder().appendingPathComponent(f.saved), FileManager.default.fileExists(atPath: url.path) else { return nil }
         return RunFile(name: f.name, url: url, driveId: f.driveId, driveLink: f.driveLink)
       }
-      // Sessions on a computer replay themselves. Cloud ones come back from what was written down.
       let cloud = r.place == .agent || settings.code.targets.contains { r.place == .target($0.id) && $0.backend == .agent }
       m.resumed = cloud && !r.finished
-      if cloud, r.finished {
+      // It comes back from what was written down. A computer then tells it again with every step, once it's awake.
+      if r.finished {
         m.feed.apply(.text(r.text))
         m.feed.apply(.phase(.done, "Done"))
-        m.feed.done = true
+        m.feed.apply(.done(stopReason: r.reason ?? "end_turn", elapsedMs: 0))
+        m.fromNotes = !cloud
+        m.notes = cloud ? "" : r.text
       }
       runs.append(m)
       follow(m)

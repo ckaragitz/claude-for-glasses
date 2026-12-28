@@ -135,6 +135,10 @@ final class RunModel: Identifiable {
   var resumed = false
   /// It's from before the app was opened. An ending later than the one that was written down is news.
   var reopened = false
+  /// What it shows is what was written down when it ended. Its computer hasn't said anything yet.
+  var fromNotes = false
+  /// The answer as it was written down, in case its computer has lost it.
+  @ObservationIgnored var notes = ""
   /// They gave it to an agent, and it went to Claude Code because it's about a project.
   var handed = false
   /// It finished, and they haven't looked at what came out.
@@ -1222,11 +1226,14 @@ final class AppModel {
 
   // MARK: Agents
 
+  static let stopping = "I'll stop it as soon as it starts."
+
   /// It has begun, or it won't. Says whether they pressed Stop meanwhile, and whether they're still looking at it.
   @discardableResult
   func settle(_ mark: Sending?) -> (stop: Bool, inView: Bool) {
     guard let mark else { return (false, false) }
     let stop = starting.first { $0.since == mark.since }?.stop == true, front = sending?.since == mark.since
+    if stop, hint == Self.stopping { hint = nil }
     if front { sending = nil }
     behind.removeAll { $0.since == mark.since }
     return (stop, front && screen == .starting)
@@ -1297,6 +1304,13 @@ final class AppModel {
           if case .spent(let d) = e { self.library.spend.add(d); self.library.save() }
           continue
         }
+        if model.fromNotes {
+          // It's too old for its computer to have it, but how it ended is known.
+          if case .error = e { continue }
+          // It tells all of it again, so that takes the place of the notes.
+          model.fromNotes = false
+          model.feed = Feed(phase: .thinking, phaseLabel: "Opening it")
+        }
         let waited = model.feed.needsYou
         model.feed.contact = Date()
         switch e {
@@ -1324,9 +1338,11 @@ final class AppModel {
           // It may have more than one thing to ask.
           if model.feed.needsYou { self.raise(model) }
         case .done(let reason, _):
+          if model.feed.answer.isEmpty, !model.notes.isEmpty { model.feed.apply(.text(model.notes)) }
+          model.notes = ""
           // Its computer says when that was. It may have been while this app was closed.
           let at = model.feed.heard ?? Date()
-          let missed = model.reopened && at.timeIntervalSince(model.ended ?? model.started) > 30
+          let missed = model.reopened && at > (model.ended.map { $0 + 30 } ?? model.started - 5)
           model.ended = max(model.ended ?? at, at)
           if [.approval(model.id), .question(model.id), .desktop(model.id)].contains(self.screen) { self.screen = .run(model.id) }
           self.suggest(model)
@@ -1340,7 +1356,7 @@ final class AppModel {
           if reason == "end_turn", news {
             model.resumed = false
             Self.haptic(.success)
-            self.notifier.post(kind: "run", id: model.id, category: "done", title: "Done", subtitle: model.title, body: model.feed.text)
+            self.notifier.post(kind: "run", id: model.id, category: "done", title: "Done", subtitle: model.title, body: model.detailed ? model.feed.answer : model.feed.text)
             // One that ended a while ago, like while the app was closed, is in the list. Hearing about it out of the blue would only confuse.
             if model.ours, took > 1, Date().timeIntervalSince(at) < 120 { self.announce(Spoken.done(self.spokenName(model), model.feed.answer, self.settings.speech)) { model.feed.done } }
             // Celebrate on the glasses unless the wearer is in the middle of something or reading something.

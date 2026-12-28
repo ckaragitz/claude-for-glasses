@@ -39,6 +39,8 @@ struct RunRecord: Codable, Equatable, Identifiable {
   /// What the agent's copies are called, so one that never arrived is fetched after a restart.
   var fileIds: [String]?
   var ended: Date?
+  /// How it ended, when that wasn't on its own.
+  var reason: String?
   /// Given to an agent, though Claude Code does it.
   var handed: Bool?
   /// Finished, and not looked at yet.
