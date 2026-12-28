@@ -63,6 +63,20 @@ test("the board puts what needs you first, with names, and one line each", async
   assert.deepEqual([list[0]!.title, list[0]!.note, list[1]!.title, list[2]!.note], ["auth rewrite", "Wants a yes or no", "Fix the checkout", "Done with aaaa-1"]);
 });
 
+test("chat from the glasses isn't a session on the board, and doesn't alert", async () => {
+  const chat = (state: Seat["state"]) => seat("chat-1", state, { background: false, cwd: join(tmpdir(), "claude-glasses-chat"), name: "current weather" });
+  const { m, sessions } = machine([chat("working"), seat("aaaa-1", "working")]);
+  const got: any[] = [];
+  const stop = sessions.watch((e) => got.push(e));
+  await pause();
+  m.seats = [chat("needs"), seat("aaaa-1", "working")];
+  await pause(100);
+  stop();
+  assert.equal(got.length, 0);
+  assert.equal((await sessions.list()).some((s) => s.id === "chat-1"), false);
+  assert.equal((await sessions.list())[0]!.id, "aaaa-1");
+});
+
 test("the board stands when Claude Code can't answer", async () => {
   const { m, sessions } = machine([seat("aaaa-1", "working")]);
   await sessions.list();

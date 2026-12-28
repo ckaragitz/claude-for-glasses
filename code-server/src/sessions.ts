@@ -12,6 +12,7 @@ import type { Runner } from "./runner.ts";
 import { approvalAction, describeTool, exactTarget, parsePreview, questionsIn, titleFor, type Attention, type Question, type Wire } from "./events.ts";
 import type { Cloud } from "./cloud.ts";
 import { needs, type Roster, type Seat } from "./roster.ts";
+import { CHAT_FOLDER } from "./chat.ts";
 import { choice, coworkLink, footer, type Cowork, type Sent } from "./cowork.ts";
 
 const run = promisify(execFile);
@@ -252,7 +253,7 @@ export class Sessions {
   }
 
   private async takeStock(roster: Roster) {
-    const list = await roster.list();
+    const list = (await roster.list())?.filter((s) => !ownChat(s.cwd));
     if (!list) return; // it couldn't say, so what it said last still stands
     const before = this.seats;
     this.seats = new Map(list.map((s) => [s.sessionId, s]));
@@ -348,7 +349,7 @@ export class Sessions {
 
   private async keyboardSessions(): Promise<SessionSummary[]> {
     const infos = await listSessions({ limit: 60 }).catch(() => []);
-    return infos.map((i) => ({
+    return infos.filter((i) => !ownChat(i.cwd ?? "")).map((i) => ({
       id: i.sessionId,
       title: i.customTitle ?? clean(i.summary || i.firstPrompt || "Claude Code session"),
       project: i.cwd ? folder(i.cwd) : "",
@@ -1182,6 +1183,9 @@ export type AttentionEvent = ({ type: "attention" } & Attention) | { type: "clea
 
 /** The project a session is in. Claude Code gives some sessions their own copy of it, a few folders down. */
 const folder = (cwd: string) => basename(cwd.split("/.claude/worktrees/")[0]!);
+
+/** Chat from the glasses, which answers there. On the board it would look like a session to talk to. */
+const ownChat = (cwd: string) => basename(cwd) === CHAT_FOLDER;
 
 /** The name someone gave a session. Claude Code makes one up from the folder ("shop-2b"), which says nothing. */
 function named(s: Seat) {

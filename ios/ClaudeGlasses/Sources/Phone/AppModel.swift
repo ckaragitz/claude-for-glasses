@@ -171,6 +171,8 @@ final class AppModel {
       if screen != .listening, screen != pageOwner { page = 0; pageOwner = screen }
       // Moving on from a reminder puts it down, so the next one can ring.
       if screen != .reminder, screen != .listening { ringing = nil }
+      // Only which kind of screen: what's on it stays out of the log.
+      if screen != oldValue { glasses.log.notice("Screen: \(String(describing: self.screen).prefix { $0 != "(" }, privacy: .public)") }
       scheduleRender()
     }
   }
@@ -489,13 +491,19 @@ final class AppModel {
     GlassesActions(
       listen: { [weak self] in self?.listen($0) },
       look: { [weak self] in self?.look() },
-      show: { [weak self] in self?.show($0) },
+      show: { [weak self] in
+        self?.glasses.log.notice("Pressed a button that opens a screen")
+        self?.show($0)
+      },
       decide: { [weak self] run, approval, allow in
         guard let self, !(allow && self.tooSoon) else { return }
         self.decide(runId: run, approvalId: approval, allow: allow)
       },
       answer: { [weak self] run, question, answer in self?.answer(runId: run, questionId: question, with: answer) },
-      stopRun: { [weak self] in self?.stop(runId: $0) },
+      stopRun: { [weak self] in
+        self?.glasses.log.notice("Pressed Stop")
+        self?.stop(runId: $0)
+      },
       openSession: { [weak self] in self?.openSession($0) },
       nextSession: { [weak self] in self?.nextSession() },
       page: { [weak self] in self?.turnPage($0) },

@@ -8,6 +8,9 @@ import { query, type Options, type Query, type SDKMessage, type SDKUserMessage }
 import type { Wire } from "./events.ts";
 import { TurnMapper } from "./runner.ts";
 
+/** Where chat runs. Claude Code lists it like any session someone opened, but it's no project of the wearer's. */
+export const CHAT_FOLDER = "claude-glasses-chat";
+
 export interface Ask {
   /** The conversation, and how many exchanges it already has. */
   chat: string;
@@ -182,7 +185,7 @@ export class Chats implements Chatting {
   }
 
   private start(a: Ask, key: string): Live {
-    const cwd = join(tmpdir(), "claude-glasses-chat");
+    const cwd = join(tmpdir(), CHAT_FOLDER);
     mkdirSync(cwd, { recursive: true, mode: 0o700 });
     const live = new Live(this.opts.start ?? ((prompt, options) => query({ prompt, options })), key, chatOptions(a, this.opts.model ?? "sonnet", cwd));
     live.heard = a.history.map((t) => t.q.trim());

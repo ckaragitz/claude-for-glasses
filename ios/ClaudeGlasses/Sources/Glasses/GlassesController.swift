@@ -467,7 +467,7 @@ final class GlassesController {
       while let self, self.drawing == mine, !self.playingClip, let next = self.pendingView {
         self.pendingView = nil
         let began = ContinuousClock.now
-        try? await self.display?.send(next)
+        await self.deliver(next)
         // The wait includes the time it took, so a slow link doesn't get slower.
         let took = ContinuousClock.now - began
         // At most two thirds of the time goes to sending. On a slower link it eases off, so frames never pile up.
@@ -477,6 +477,39 @@ final class GlassesController {
       if let self, self.drawing == mine { self.sending = false }
     }
   }
+  /// How many in a row the display didn't take.
+  private var lost = 0
+
+  /// A frame can hang when the link hiccups, and nothing else would be drawn while it's waited for: the screen
+  /// freezes, buttons and all. So it gets a few seconds, and after three of those the connection starts over.
+  private func deliver(_ view: FlexBox) async {
+    guard let d = display, let s = session else { return }
+    let arrived = try? await withCheckedThrowingContinuation { (c: CheckedContinuation<Bool, Error>) in
+      let once = OnceBox(c)
+      Task { @MainActor in
+        do {
+          try await d.send(view)
+          once.resume(.success(true))
+        } catch { once.resume(.failure(error)) }
+      }
+      Task {
+        try? await Task.sleep(for: .seconds(4))
+        once.resume(.success(false))
+      }
+    }
+    guard session === s else { return }
+    if arrived == true { lost = 0; return }
+    lost += 1
+    log.notice("The display didn't take a frame. In a row: \(self.lost)")
+    // What it missed is drawn again, unless there's something newer.
+    if pendingView == nil { pendingView = lastView }
+    guard lost >= 3 else { return }
+    lost = 0
+    drop()
+    status = .waitingForGlasses
+    reconnectLater()
+  }
+
   /// Counts connections, so a loop left over from the last one stops.
   private var drawing = 0
 

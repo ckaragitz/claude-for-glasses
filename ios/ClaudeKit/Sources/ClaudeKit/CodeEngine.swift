@@ -767,7 +767,12 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
   }
 
   public func interrupt() async {
-    if (try? await client.send("POST", "/v1/sessions/\(id)/interrupt")) == nil { emit(.note("Couldn't reach your computer to stop it. It may still be working.")) }
+    do {
+      try await client.send("POST", "/v1/sessions/\(id)/interrupt")
+    } catch {
+      // When the computer did answer, it said why not.
+      emit(.note((error as? CodeModeError)?.status == nil ? "Couldn't reach your computer to stop it. It may still be working." : "\(error)"))
+    }
   }
 
   public func send(_ text: String) async {
@@ -775,7 +780,10 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
       try await client.send("POST", "/v1/sessions/\(id)/messages", body: ["text": .string(text), "auto": .bool(autoApprove)])
       follow()
     } catch {
-      emit(.note("That didn't get through: \(error)"))
+      // It mustn't go on saying "Sending". Without an answer it may have arrived all the same.
+      emit(.phase(.done, (error as? CodeModeError)?.status == nil ? "No answer" : "Not sent"))
+      emit(.note("\(error)"))
+      emit(.done(stopReason: "not_sent", elapsedMs: 0))
     }
   }
 
