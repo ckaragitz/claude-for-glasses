@@ -451,6 +451,8 @@ final class AppModel {
     case .left where hasPages && requestInView == nil, .up where hasPages: turnPage(-1)
     case .right where hasPages && requestInView == nil, .down where hasPages: turnPage(1)
     case .select where screen == .quiet: wake()
+    // There's nothing behind the home screen, so this is how they leave for another app.
+    case .back where screen == .home: glasses.close()
     case .back: goBack()
     default: break
     }

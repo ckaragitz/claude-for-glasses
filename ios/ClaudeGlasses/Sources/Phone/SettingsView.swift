@@ -72,7 +72,7 @@ struct SettingsView: View {
           if model.glassesStatus == .needsRegistration {
             Button("Connect glasses") { Task { await model.glasses.register() } }
           }
-          if model.glassesStatus != .connected, model.glassesStatus != .needsRegistration { Button("Try to connect again") { model.glasses.reconnect() } }
+          if model.glassesStatus != .connected, model.glassesStatus != .needsRegistration { Button(model.glassesStatus == .closed ? "Open on the glasses" : "Try to connect again") { model.glasses.reopen() } }
           Toggle("Bigger text in answers", isOn: $model.settings.largeText)
           Toggle("Intro and celebration animations", isOn: $model.settings.glassesAnimations)
           NavigationLink("Try it without glasses") { SimulatedGlassesView() }

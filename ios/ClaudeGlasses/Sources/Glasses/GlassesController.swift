@@ -5,6 +5,7 @@ import MWDATDisplay
 import MWDATInputs
 import MWDATMockDevice
 import MWDATSpeech
+import OSLog
 import UIKit
 
 /// Owns the connection to the glasses through Meta's Wearables Device Access Toolkit.
@@ -21,6 +22,8 @@ final class GlassesController {
     case waitingForGlasses
     case connecting
     case connected
+    /// The wearer left Claude on the glasses. It stays that way until they open it again.
+    case closed
     case failed(String)
 
     var label: String {
@@ -31,6 +34,7 @@ final class GlassesController {
       case .waitingForGlasses: "Waiting for glasses"
       case .connecting: "Connecting"
       case .connected: "Connected"
+      case .closed: "Closed on your glasses. Tap to open"
       case .failed(let m): m
       }
     }
@@ -57,6 +61,11 @@ final class GlassesController {
   private var tasks: [Task<Void, Never>] = []
   private var retry: Task<Void, Never>?
   private var tries = 0
+  /// This session got as far as the display.
+  private var shown = false
+  /// The wearer left, so nothing here may take the display back on its own.
+  private var closed = false
+  private let log = Logger(subsystem: "ClaudeGlasses", category: "glasses")
 
   /// Finds the glasses on its own, a moment after it's made. One made while connecting is still empty, and connecting fails.
   private var selector: AutoDeviceSelector?
@@ -93,7 +102,7 @@ final class GlassesController {
         guard let self else { return }
         switch state {
         case .registered:
-          if self.session == nil { self.status = .waitingForGlasses }
+          if self.session == nil { self.status = self.closed ? .closed : .waitingForGlasses }
         case .registering: self.status = .registering
         case .available, .unavailable: self.status = .needsRegistration
         @unknown default: break
@@ -144,7 +153,7 @@ final class GlassesController {
     MockDeviceKit.shared.disable()
     teardown()
     status = .waitingForGlasses
-    reconnect()
+    reopen()
   }
 
   func simulatedPreview() -> UIView? { mock?.services.display.createPreviewView() }
@@ -160,8 +169,25 @@ final class GlassesController {
 
   // MARK: Session
 
-  /// Tries again right now: when the app comes to the front, or the wearer taps the status.
+  /// Back on the home screen: gives the display back, and leaves it that way.
+  func close() {
+    guard let s = session else { return }
+    closed = true
+    retry?.cancel()
+    teardown()
+    s.stop()
+    status = .closed
+  }
+
+  /// Opens Claude on the glasses again, because the wearer asked for it.
+  func reopen() {
+    closed = false
+    reconnect()
+  }
+
+  /// Tries again right now, like when the app comes to the front. Leaves it closed if the wearer closed it.
   func reconnect() {
+    guard !closed else { return }
     if needsUpdate, let w = wearables {
       needsUpdate = false
       Task { try? await w.openDATGlassesAppUpdate() }
@@ -183,14 +209,38 @@ final class GlassesController {
     }
   }
 
+  /// The glasses don't say why a session ended. If they're still connected and being worn, the wearer
+  /// left Claude or opened something else. If not, they were folded, taken off or out of range.
+  /// When it can't tell, it counts as leaving: having to open Claude again beats being stuck in it.
+  private func ended(on device: DeviceIdentifier) {
+    // Closed until it's known otherwise, so nothing reconnects in the meantime.
+    closed = true
+    retry?.cancel()
+    retry = Task { [weak self] in
+      // The connection and the hinges can take a moment to report.
+      try? await Task.sleep(for: .seconds(2))
+      guard let self, !Task.isCancelled, self.session == nil else { return }
+      let d = self.wearables?.deviceForIdentifier(device)
+      let link = d?.linkState ?? .disconnected, worn = d?.donState ?? .unknown, hinge = d?.hingeState ?? .unknown
+      self.log.notice("Session ended. Link: \(String(describing: link), privacy: .public), worn: \(String(describing: worn), privacy: .public), hinge: \(String(describing: hinge), privacy: .public)")
+      if link == .connected, worn != .doffed, hinge != .closed {
+        self.status = .closed
+      } else {
+        self.closed = false
+        self.reconnectLater()
+      }
+    }
+  }
+
   private func connect() {
-    guard let w = wearables, let selector, session == nil else { return }
+    guard let w = wearables, let selector, session == nil, !closed else { return }
     // Out of reach or in their case. activeDeviceStream() comes back here when they turn up.
     guard selector.activeDevice != nil else {
       status = .waitingForGlasses
       return reconnectLater()
     }
     status = .connecting
+    shown = false
     do {
       let s = try w.createSession(deviceSelector: selector)
       session = s
@@ -205,9 +255,10 @@ final class GlassesController {
           case .stopped:
             // An old session ending late mustn't take the new one with it.
             guard self.session === s else { return }
+            let left = self.shown && !self.needsUpdate
             self.teardown()
             if !self.needsUpdate { self.status = .waitingForGlasses }
-            self.reconnectLater()
+            if left { self.ended(on: s.deviceId) } else { self.reconnectLater() }
           default: break
           }
         }
@@ -218,7 +269,7 @@ final class GlassesController {
           if case .datAppOnTheGlassesUpdateRequired = error {
             self.needsUpdate = true
             self.status = .failed("Update your glasses. Tap to open the Meta AI app")
-          } else {
+          } else if !self.closed {
             self.status = .failed(error.localizedDescription)
           }
         }
@@ -240,6 +291,7 @@ final class GlassesController {
           guard let self else { return }
           self.displayReady = state == .started
           if self.displayReady {
+            self.shown = true
             self.status = .connected
             self.tries = 0
             self.needsUpdate = false

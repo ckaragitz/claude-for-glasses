@@ -117,7 +117,7 @@ struct OnboardingView: View {
     .scrollBounceBehavior(.basedOnSize)
   }
 
-  private var glassesReady: Bool { [.waitingForGlasses, .connecting, .connected].contains(model.glassesStatus) }
+  private var glassesReady: Bool { [.waitingForGlasses, .connecting, .connected, .closed].contains(model.glassesStatus) }
 
   private var connect: some View {
     ScrollView { VStack(alignment: .leading, spacing: 26) {

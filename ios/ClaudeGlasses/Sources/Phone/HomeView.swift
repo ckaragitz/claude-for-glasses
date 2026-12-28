@@ -140,7 +140,7 @@ struct HomeView: View {
   }
 
   private var status: some View {
-    Button { if model.glassesStatus == .needsRegistration { Task { await model.glasses.register() } } else { model.glasses.reconnect() } } label: {
+    Button { if model.glassesStatus == .needsRegistration { Task { await model.glasses.register() } } else { model.glasses.reopen() } } label: {
       HStack(spacing: 6) {
         PulsingDot(color: statusColor, pulsing: false)
         SwiftUI.Text(model.glassesStatus.label).font(.subheadline).foregroundStyle(Theme.secondary)
@@ -148,7 +148,7 @@ struct HomeView: View {
       .fixedSize()
     }
     .buttonStyle(.plain)
-    .accessibilityHint(model.glassesStatus == .connected ? "" : "Tries to connect again")
+    .accessibilityHint(model.glassesStatus == .connected ? "" : model.glassesStatus == .closed ? "Opens Claude on your glasses" : "Tries to connect again")
   }
 
   // MARK: Hero
@@ -235,7 +235,7 @@ struct HomeView: View {
     switch model.glassesStatus {
     case .connected: .green
     case .failed: .red
-    case .needsRegistration: Theme.secondary
+    case .needsRegistration, .closed: Theme.secondary
     default: .yellow
     }
   }
