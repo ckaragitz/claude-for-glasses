@@ -44,7 +44,7 @@ final class Turning {
 
 extension View {
   /// Room for a fingertip around a small icon.
-  func hitTarget() -> some View { frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
+  nonisolated func hitTarget() -> some View { frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()) }
 
   /// The return key sends. A field that grows with its text would add a line instead.
   func sends(_ text: Binding<String>, _ send: @escaping () -> Void) -> some View {
