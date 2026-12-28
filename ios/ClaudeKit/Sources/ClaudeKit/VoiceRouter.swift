@@ -67,6 +67,10 @@ public enum VoiceCommand: Sendable, Equatable {
   case make(Handoff, String)
   case stop, home, next, back
   case showAgents, showCode
+  /// They're about to give Claude Code something longer, so listening doesn't end when they pause.
+  case dictate
+  /// Another view of the job or the answer that's up.
+  case view(ProgressView)
   /// The next Claude Code session that needs them.
   case nextSession
   /// One session out of many, by what they called it.
@@ -76,6 +80,12 @@ public enum VoiceCommand: Sendable, Equatable {
   /// More than one goes by that name. What they wanted said waits until they pick.
   case whichSession(String, [String], task: String?)
 }
+
+/// The views of one job, and what they can do from there.
+public enum ProgressView: Sendable, Equatable { case desktop, steps, full, short, ideas, doIt, keepWaiting }
+
+/// What someone says to a long message they're dictating, or to the list of what it came down to.
+public enum DraftCommand: Sendable, Equatable { case send, startOver, more, cancel }
 
 /// A Claude Code session, by the words someone would call it.
 public struct SpokenSession: Sendable, Equatable {
@@ -132,6 +142,10 @@ public struct VoiceContext: Sendable {
   public var sessions: [SpokenSession] = []
   /// The folders Claude Code can work in on their computer.
   public var projects: [String] = []
+  /// A job of Claude Code is up, with something it suggests to do next.
+  public var ideaUp = false
+  /// What's up is waiting for a yes, a no or an answer.
+  public var needsAnswer: Bool { approvalUp || approvalChanged || options != nil }
   /// The project of the session on the display.
   public var runProject: String?
   public init() {}
@@ -158,6 +172,36 @@ public enum VoiceRouter {
   /// The name on its own, as the recognizer may write it. Only for a whole utterance: "cloud" also starts real sentences.
   public static func soundsLikeName(_ text: String) -> Bool {
     plain(text).range(of: #"^((hey|hi|hello|ok|okay|yo|a|uh|um|so) )?(claud(e|es|ia|s)?|cloud(s|ed|y)?|clawed|clawd|claw(s)?|clod|clot|cloth|cla?us|clause|clyde|klaud(e|s)?|klaus|laud|quad)( (claude|cloud))?$"#, options: .regularExpression) != nil
+  }
+
+  private static func progressView(_ t: String, _ ctx: VoiceContext) -> ProgressView? {
+    let said = t.replacingOccurrences(of: #"^(show me|show|open|go to|back to|give me|read me|read|let me see|see) (the |its |your )?|^the "#, with: "", options: .regularExpression)
+    if ["full answer", "whole answer", "rest", "rest of it", "whole thing", "all of it", "everything", "more"].contains(said) { return .full }
+    if ["short version", "short answer", "summary"].contains(said) { return .short }
+    guard ctx.runUp else { return nil }
+    if ["desktop view", "desktop", "computer view", "what's on my mac", "terminal view", "details", "what it looks like on my mac"].contains(said) { return .desktop }
+    if ["steps", "progress", "how it's going", "where it is"].contains(said) { return .steps }
+    if ["keep waiting", "just wait", "give it time", "it's fine"].contains(t) { return .keepWaiting }
+    if ["what next", "what's next", "what now", "other ideas", "ideas", "suggestions", "what do you suggest", "what should i say", "what should i do next"].contains(said) { return ctx.runDone ? .ideas : nil }
+    if ctx.ideaUp, ["do it", "do that", "yes do it", "yes do that", "yes", "yes please", "go ahead", "sounds good do it", "ok do it", "okay do it"].contains(t) { return .doIt }
+    return nil
+  }
+
+  /// "…and then run the tests. Send it": the message, and what to do with it. Nil while it's only the message.
+  public static func draft(_ said: String) -> (message: String, does: DraftCommand)? {
+    let whole = plain(said).replacingOccurrences(of: #"^(ok|okay|alright|all right|yes|yeah|yep|so|um|uh|no|actually|please|hey|claude)( claude)? "#, with: "", options: .regularExpression)
+    let send = "(send it|send that|send this|send|send it now|send it off|send it please|that's it send it|that's all send it|go ahead and send it|you can send it|please send it)"
+    if whole.range(of: "^\(send)$", options: .regularExpression) != nil { return ("", .send) }
+    if whole.range(of: #"^(start over|start again|start from the beginning|scratch that|scratch all that|delete that|let me start over|let me start again)$"#, options: .regularExpression) != nil { return ("", .startOver) }
+    if whole.range(of: #"^(add more|add something|add to it|there's more|one more thing|wait there's more|let me add something)$"#, options: .regularExpression) != nil { return ("", .more) }
+    if whole.range(of: #"^(cancel|cancel it|cancel that|never mind|nevermind|forget it|don't send it|do not send it|don't send that|stop)$"#, options: .regularExpression) != nil { return ("", .cancel) }
+    // At the end of a sentence it's for us, unless it belongs to it: "…and then send it".
+    let end = #"[\s,;:]+(?:ok(?:ay)?[,.]?\s+|alright[,.]?\s+|that's (?:it|all)[,.]?\s+|claude[,.]?\s+|now[,.]?\s+)*send (?:it|that|this)(?: now| off| please)?[.!?]*$"#
+    guard let r = said.range(of: end, options: [.regularExpression, .caseInsensitive]) else { return nil }
+    let message = String(said[..<r.lowerBound]), before = message.split(separator: " ").last.map { $0.lowercased() } ?? ""
+    let joins = ["and", "then", "to", "or", "but", "can", "could", "you", "i", "i'll", "we", "we'll", "they", "it", "he", "she", "don't", "not", "never", "should", "must", "will", "would", "who", "please", "just", "also", "automatically", "before", "after", "when", "that", "which"]
+    if joins.contains(before) { return nil }
+    return (message.trimmingCharacters(in: CharacterSet(charactersIn: " ,;:")), .send)
   }
 
   /// They've started something and are thinking about the rest, so give them longer.
@@ -198,6 +242,9 @@ public enum VoiceRouter {
     if ctx.checkingIn, ["yes", "yeah", "yep", "keep going", "yes keep going", "still going", "carry on", "keep listening", "i'm still here", "still here", "yes i am", "yes please", "sure", "continue", "go on"].contains(t) { return .keepGoing }
     if ctx.checkingIn, ["no", "nope", "no thanks", "no thank you", "no we're done", "no i'm done"].contains(t) { return .wrapUp(nil) }
     if let options = ctx.options, let exact = options.first(where: { normalize($0) == t }) { return ctx.assistantOn ? .confirmByTap : .answer(exact) }
+    if ctx.codeReady, !ctx.assistantOn, ["new task", "a new task", "new code task", "new coding task", "start a new task", "i have a new task", "give claude code a task", "i have a long one", "this is a long one",
+        "this will be long", "this will take a while", "take your time", "let me explain", "let me explain it"].contains(t) { return .dictate }
+    if ctx.runUp && !ctx.needsAnswer || ctx.answerUp, let v = progressView(t, ctx) { return .view(v) }
     if ["help", "what can i say", "what can i ask", "what can you do", "what can i ask you", "what do i say", "how does this work"].contains(t), !(ctx.assistantOn && t == "what do i say") { return .help }
     if ["show that again", "show me that again", "say that again", "repeat that", "what did you say", "what was that", "last answer", "show the last answer",
         "show me the last answer", "what was the answer", "bring that back"].contains(t) { return .showLast }

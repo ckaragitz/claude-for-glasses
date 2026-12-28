@@ -155,6 +155,8 @@ public struct CodeSession: Sendable, Equatable, Identifiable {
 public protocol CodeStarting: Sendable {
   /// Starts a coding task. `project` is a repo or project name; nil picks one named in the task, or the default.
   func start(_ task: String, project: String?) async throws -> any AgentRunning
+  /// The same, with a title that was already settled.
+  func start(_ task: String, project: String?, title: String?) async throws -> any AgentRunning
   /// Recent sessions that can be picked up (only the Claude Code server has these).
   func sessions() async throws -> [CodeSession]
   /// Sends a message to an existing session and follows it.
@@ -176,6 +178,7 @@ public enum WorkPlace: String, Sendable, Equatable {
 }
 
 extension CodeStarting {
+  public func start(_ task: String, project: String?, title: String?) async throws -> any AgentRunning { try await start(task, project: project) }
   public func reopen(_ past: PastRun) -> (any AgentRunning)? { nil }
   public func follow(_ sessionId: String, title: String) async throws -> any AgentRunning {
     throw CodeModeError("There's no live session to follow here.")
@@ -471,7 +474,8 @@ public struct CodeServerClient: Sendable {
 
   /// The live event stream for one session, resuming after sequence number `after`.
   public func stream(_ id: String, after: Int) throws -> AsyncThrowingStream<JSON, Error> {
-    try open(request("GET", "/v1/sessions/\(id)/stream", query: [URLQueryItem(name: "after", value: String(after))]))
+    // The computer says something every 10 to 15 seconds. When it goes to sleep there's no goodbye, only silence.
+    try open(request("GET", "/v1/sessions/\(id)/stream", query: [URLQueryItem(name: "after", value: String(after))]), silence: 40)
   }
 
   /// Asks the Claude Code there one question for chat, and streams its answer.
@@ -504,9 +508,9 @@ public struct CodeServerClient: Sendable {
     }
   }
 
-  private func open(_ base: URLRequest) throws -> AsyncThrowingStream<JSON, Error> {
+  private func open(_ base: URLRequest, silence: Double = 3600) throws -> AsyncThrowingStream<JSON, Error> {
     var req = base
-    req.timeoutInterval = 3600
+    req.timeoutInterval = silence
     req.setValue("text/event-stream", forHTTPHeaderField: "accept")
     let request = req
     return AsyncThrowingStream { continuation in
@@ -535,6 +539,24 @@ public struct CodeServerClient: Sendable {
 
   public func health() async -> Bool {
     (try? await send("GET", "/v1/sessions")) != nil
+  }
+}
+
+/// A long spoken task as a short list, to check before it's sent.
+public struct Outline: Sendable, Equatable {
+  public var title: String, steps: [String], project: String?
+  public init(title: String, steps: [String], project: String? = nil) {
+    self.title = title
+    self.steps = steps
+    self.project = project
+  }
+}
+
+extension CodeServerClient {
+  /// Nil when it takes too long. Their own words are there to check then.
+  public func outline(_ said: String) async -> Outline? {
+    guard let o = try? await send("POST", "/v1/outline", body: ["text": .string(said)], timeout: 10), let title = o["title"]?.string else { return nil }
+    return Outline(title: title, steps: (o["steps"]?.array ?? []).compactMap(\.string), project: o["project"]?.string)
   }
 }
 
@@ -616,9 +638,12 @@ public actor CodeServerEngine: CodeStarting {
     self.knows = knows
   }
 
-  public func start(_ task: String, project: String?) async throws -> any AgentRunning {
+  public func start(_ task: String, project: String?) async throws -> any AgentRunning { try await start(task, project: project, title: nil) }
+
+  public func start(_ task: String, project: String?, title: String?) async throws -> any AgentRunning {
     var body: [String: JSON] = ["prompt": .string(task), "auto": .bool(autoApprove)]
     if let project { body["project"] = .string(project) }
+    if let title { body["title"] = .string(title) }
     if let about = knows(task) { body["about"] = .string(about) }
     body["request"] = number(for: task)
     // Cloning a project can take a while.
@@ -706,6 +731,14 @@ func hudEvent(fromServer e: JSON) -> HudEvent? {
     return .resolved(id: id, label: e["label"]?.string ?? "Answered")
   case "note":
     return e["text"]?.string.map { .note($0) }
+  case "began":
+    return .began
+  case "said":
+    return e["text"]?.string.map { .said($0) }
+  case "plan":
+    return .plan((e["items"]?.array ?? []).compactMap { i in i["text"]?.string.map { PlanItem($0, now: i["now"]?.string, PlanItem.State(rawValue: i["state"]?.string ?? "") ?? .todo) } })
+  case "next":
+    return .next((e["ideas"]?.array ?? []).compactMap(\.string))
   case "files":
     return .files((e["files"]?.array ?? []).compactMap { f in f["id"]?.string.flatMap { id in f["name"]?.string.map { MadeFile(id: id, name: $0) } } })
   case "error":
@@ -715,6 +748,18 @@ func hudEvent(fromServer e: JSON) -> HudEvent? {
   default:
     return nil
   }
+}
+
+/// Everything one of the server's events says: when it was, what it is, and more words for a step.
+func hudEvents(fromServer e: JSON) -> [HudEvent] {
+  var out: [HudEvent] = []
+  if let ms = e["at"]?.double { out.append(.heard(Date(timeIntervalSince1970: ms / 1000), thinking: e["thinking"]?.bool == true)) }
+  if let h = hudEvent(fromServer: e) { out.append(h) }
+  if e["type"]?.string == "step", let id = e["id"]?.string {
+    let w = StepWords(now: e["now"]?.string, past: e["past"]?.string, small: e["small"]?.string, line: e["line"]?.string, out: e["out"]?.string)
+    if w != StepWords() { out.append(.words(id: id, w)) }
+  }
+  return out
 }
 
 /// Follows one session on the Claude Code server, reconnecting from the last event it saw.
@@ -757,11 +802,26 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
   func follow() {
     lock.withLock {
       guard task == nil else { return }
+      times += 1
+      let mine = times
       task = Task { [weak self] in
         await self?.listen()
-        self?.lock.withLock { self?.task = nil }
+        self?.lock.withLock { if self?.times == mine { self?.task = nil } }
       }
     }
+  }
+  /// How many times it has started following, so an old one that ends doesn't pass for the one after it.
+  private var times = 0
+
+  /// Tries again right away instead of waiting its turn.
+  public func reconnect() async {
+    lock.withLock { task?.cancel(); task = nil }
+    follow()
+  }
+
+  /// What they may want to say next in a session that was already done.
+  public func suggestions() async -> [String] {
+    ((try? await client.send("GET", "/v1/sessions/\(id)/ideas"))?["ideas"]?.array ?? []).compactMap(\.string)
   }
 
   private func listen() async {
@@ -774,7 +834,7 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
             delay = 1_000_000_000
             missing = nil
             if let seq = e["seq"]?.int { self.lock.withLock { self.lastSeq = max(self.lastSeq, seq) } }
-            if let h = hudEvent(fromServer: e) { self.pass(h) }
+            for h in hudEvents(fromServer: e) { self.pass(h) }
           }
         } catch is CancellationError {
           return

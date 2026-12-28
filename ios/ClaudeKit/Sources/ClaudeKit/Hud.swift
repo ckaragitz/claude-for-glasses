@@ -65,6 +65,18 @@ public enum HudEvent: Sendable, Equatable {
   case spent(Double)
   /// Files the agent finished, ready to download.
   case files([MadeFile])
+  /// A new turn has started. What came before it is history.
+  case began
+  /// The computer it runs on says so: when the next event happened, or only that it's still there.
+  case heard(Date, thinking: Bool)
+  /// More about a step, after its own event.
+  case words(id: String, StepWords)
+  /// What it says it will do, when it keeps a list. All of it each time.
+  case plan([PlanItem])
+  /// Its words between two steps, in a session that's only watched.
+  case said(String)
+  /// What they might want to say next, likeliest first.
+  case next([String])
   case done(stopReason: String, elapsedMs: Int)
   case error(String, retryable: Bool)
 }
@@ -75,6 +87,36 @@ public struct MadeFile: Sendable, Equatable, Identifiable {
   public init(id: String, name: String) { self.id = id; self.name = name }
 }
 
+/// A step of Claude Code in plain words.
+public struct StepWords: Sendable, Equatable {
+  /// "Running the tests", and "Ran the tests" once it's over.
+  public var now: String?, past: String?
+  /// The command, or how much an edit changes.
+  public var small: String?
+  /// How Claude Code shows it on the computer: "Bash(npm test)".
+  public var line: String?
+  /// The end of what a command printed.
+  public var out: String?
+  public init(now: String? = nil, past: String? = nil, small: String? = nil, line: String? = nil, out: String? = nil) {
+    self.now = now
+    self.past = past
+    self.small = small
+    self.line = line
+    self.out = out
+  }
+}
+
+/// One thing on Claude's list of what to do.
+public struct PlanItem: Sendable, Equatable {
+  public enum State: String, Sendable { case todo, doing, done }
+  public var text: String, now: String?, state: State
+  public init(_ text: String, now: String? = nil, _ state: State = .todo) {
+    self.text = text
+    self.now = now
+    self.state = state
+  }
+}
+
 public struct Step: Sendable, Equatable, Identifiable {
   public enum Status: Sendable, Equatable { case running, done, failed }
   public let id: String
@@ -82,6 +124,9 @@ public struct Step: Sendable, Equatable, Identifiable {
   public let label: String
   public var detail: String?
   public var status: Status
+  public var words = StepWords()
+  /// By the clock of the computer it runs on. Nil when nobody said.
+  public var began: Date?
 }
 
 /// Everything shown for one Claude turn or agent run, folded from HUD events.
@@ -111,6 +156,23 @@ public struct Feed: Sendable, Equatable {
   public var elapsedMs: Int?
   /// Advances with every streamed fragment; drives the starburst's motion.
   public var pulse = 0
+  /// Its list of what to do, if it keeps one.
+  public var plan: [PlanItem] = []
+  /// What they might want to say next.
+  public var ideas: [String] = []
+  public var stopReason: String?
+  /// When this turn began and ended, when its computer last said anything, and when there was last something new.
+  public var began: Date?, ended: Date?, heard: Date?, news: Date?
+  /// Everything in the order it happened, the way the computer shows it.
+  public enum Entry: Sendable, Equatable { case said(String), step(String) }
+  public var log: [Entry] = []
+  /// How much of `text` came before the last step.
+  private var saidBefore = 0
+  /// What it said since the last step: once it's done, that's the answer.
+  public var answer: String {
+    let last = String(text.dropFirst(saidBefore)).trimmingCharacters(in: .whitespacesAndNewlines)
+    return last.isEmpty && done ? text.trimmingCharacters(in: .whitespacesAndNewlines) : last
+  }
 
   public init(phase: Phase = .listening, phaseLabel: String = "Ready") {
     self.phase = phase
@@ -124,13 +186,41 @@ public struct Feed: Sendable, Equatable {
     !done && error == nil && [.thinking, .searching, .working, .writing, .waiting].contains(phase)
   }
 
+  /// Someone gave it more to do: what comes now is about that.
+  private mutating func startOver() {
+    text = ""; thinking = ""; steps = []; note = nil; error = nil
+    plan = []; ideas = []; log = []; saidBefore = 0; stopReason = nil; ended = nil; elapsedMs = nil
+    done = false
+  }
+
   public mutating func apply(_ event: HudEvent) {
     switch event {
+    case .heard, .next, .words: break
+    default: news = heard
+    }
+    switch event {
+    case .began:
+      startOver()
+      began = heard
+      if phase == .done || phase == .error { phase = .thinking; phaseLabel = "Thinking" }
+    case .heard(let at, let thinking):
+      heard = at
+      if thinking { news = at }
+    case .words(let id, let w):
+      guard let i = steps.firstIndex(where: { $0.id == id }) else { break }
+      let old = steps[i].words
+      steps[i].words = StepWords(now: w.now ?? old.now, past: w.past ?? old.past, small: w.small ?? old.small, line: w.line ?? old.line, out: w.out ?? old.out)
+    case .plan(let items):
+      plan = items
+    case .said(let words):
+      log.append(.said(words))
+      pulse += 1
+    case .next(let list):
+      ideas = list
     case .phase(let p, let label):
       // Other work going on doesn't answer the wearer's card. Only .resolved and .done take it away.
       if needsYou, p != .waiting, p != .done { break }
-      // Someone gave it more to do: what comes now is about that.
-      if done, p != .done { text = ""; thinking = ""; steps = []; note = nil; error = nil }
+      if done, p != .done { startOver() }
       phase = p
       phaseLabel = label
       if p != .done { done = false }
@@ -151,7 +241,13 @@ public struct Feed: Sendable, Equatable {
           steps[i].detail = label
         }
       } else {
-        steps.append(Step(id: id, icon: icon, label: label, detail: detail, status: mapped))
+        // What it said on the way here isn't the answer yet.
+        let words = String(text.dropFirst(saidBefore)).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !words.isEmpty { log.append(.said(words)) }
+        saidBefore = text.count
+        ideas = []
+        steps.append(Step(id: id, icon: icon, label: label, detail: detail, status: mapped, began: heard))
+        log.append(.step(id))
       }
       pulse += 1
     case .approval(let a):
@@ -167,9 +263,13 @@ public struct Feed: Sendable, Equatable {
     case .note(let text):
       note = text
     case .files, .spent: break
-    case .done(_, let ms):
+    case .done(let reason, let ms):
       done = true
+      stopReason = reason
+      ended = heard
       elapsedMs = ms
+      // Nothing is still going when it's over. Its own end may have been missed.
+      for i in steps.indices where steps[i].status == .running { steps[i].status = reason == "end_turn" ? .done : .failed }
       approvals = []
       questions = []
     case .error(let message, let again):

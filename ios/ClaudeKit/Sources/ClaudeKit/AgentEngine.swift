@@ -104,11 +104,17 @@ public protocol AgentRunning: AnyObject, Sendable {
   func download(_ file: MadeFile) async throws -> Data
   /// Looks again for files it made.
   func collectAgain() async
+  /// Tries its computer again right away.
+  func reconnect() async
+  /// What they may want to say next, when it didn't say so itself.
+  func suggestions() async -> [String]
 }
 
 extension AgentRunning {
   public func sessionId() async -> String? { nil }
   public func collectAgain() async {}
+  public func reconnect() async {}
+  public func suggestions() async -> [String] { [] }
   public func download(_ file: MadeFile) async throws -> Data { throw CodeModeError("There's nothing to download") }
 }
 
