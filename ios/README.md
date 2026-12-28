@@ -152,7 +152,7 @@ differ in fonts and spacing. Check on the glasses, or with the simulated-glasses
 preview in the app.
 
 **Not yet verified on a device:** the app target (the SwiftUI UI and the DAT
-calls in `GlassesController.swift`) was written against the DAT 1.2.0 Swift
-interfaces but hasn't been compiled in Xcode yet. ClaudeKit, the glasses
+calls in `GlassesController.swift`) builds in Xcode 27.3 against DAT 1.2.0, but
+hasn't run on an iPhone or the glasses yet. ClaudeKit, the glasses
 screens and the app's logic (`AppModel*.swift`) compile on Linux with Swift 6. The SwiftUI views have been type-checked there too, against stand-ins
 for Apple's frameworks and Meta's real 1.2.0 interfaces.
