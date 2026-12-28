@@ -322,6 +322,9 @@ If two could match, it shows just those and asks which. Say it or tap it, and yo
   as a short list to check first, and Claude Code gets your exact words too.
 - **The result comes first**, in a sentence or two, with **Full answer** behind it, and what Claude suggests to do next. **Do it** sends exactly that.
 - Leave the screen whenever you like. A job you started from the glasses comes back when it's done. One you only looked at stays where it is.
+- An agent's job that your Mac does looks the same. Name one of your projects and it goes to Claude Code there, even from Agents.
+- Take the glasses off and the iPhone still tells you when a job is done or needs an OK. It waits half an hour for that OK.
+- Jobs from the glasses think at most at the *high* level, even when Claude Code on your Mac is set higher. [You can change that](code-server/README.md#settings).
 
 The board lists every Claude Code session on your Mac, however you started it. What you can do depends on how:
 

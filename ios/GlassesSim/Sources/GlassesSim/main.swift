@@ -307,6 +307,20 @@ write("64b-board-stopped", "One that was stopped", snap(.code, code: mixed))
 var dozing = mixed; dozing.offline = true
 var unsent = snap(.code, code: dozing); unsent.hint = "“Fix the stutter in the intro” wasn't sent."
 write("64c-not-sent", "Your Mac isn't answering", unsent)
+// The same screens for a job that was given to an agent, which their Mac does.
+@MainActor func handedOff(_ s: GlassesSnapshot) -> GlassesSnapshot {
+  var s = s
+  s.runs[0] = RunSummary(id: "long", title: "Compare three printers for the photo book", feed: s.runs[0].feed, mode: .agents, onComputer: true, asked: "Compare three printers for the photo book")
+  return s
+}
+var passing = snap(.starting, code: calm); passing.sending = Sending(title: "Compare three printers for the photo book", since: t0, mode: .agents); passing.now = t0.addingTimeInterval(9)
+write("70-agent-starting", "An agent's job, on its way", passing)
+let research1 = [(0, .began), (4, .phase(.thinking, "Thinking"))] as [(Double, HudEvent)] + step(20, 6, .globe, "Reading printers.example", "Read printers.example", "Fetch(printers.example)") + step(30, nil, .globe, "Searching the web", "Searched the web", "Web Search(photo book printers)", small: "photo book printers")
+write("71-agent-steps", "An agent's job on your Mac", handedOff(during(.run("long"), job(research1), at: 53)))
+write("72-agent-quiet", "Nothing new for a while", handedOff(during(.run("long"), job(research1), at: 130)))
+write("73-agent-lost", "Your Mac went to sleep", handedOff(during(.run("long"), job(research1), at: 130, silent: 90)))
+write("74-agent-done", "An agent's job is done", handedOff(during(.run("long"), job(tested + [(230, .text(answer))] + ending), at: 260)))
+write("75-agent-home", "Home, while an agent works", handedOff(during(.home, job(research1), at: 53)))
 write("65-watching", "Watching a session on your Mac", during(.run("long"), job(testing), at: 83, asked: nil, panel: there))
 there.sessions[0].state = .needs; there.sessions[0].watchOnly = false
 let asks: [(Double, HudEvent)] = [(30, .text("Two ways to fix it: wait for the clip to end, or draw only what changed. Waiting is simpler. Which one do you want?")), (30, .next(["Wait for the clip to end", "Draw only what changed"])), (31, .phase(.done, "Done")), (31, .done(stopReason: "end_turn", elapsedMs: 31_000))]

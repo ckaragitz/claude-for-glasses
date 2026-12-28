@@ -109,6 +109,12 @@ final class RunModel: Identifiable {
   let run: any AgentRunning
   let mode: Mode
   var isCode: Bool { mode == .code }
+  /// Claude does it on their computer and says what it's doing as it goes, wherever it was asked for.
+  /// Not in Cowork, which only sends word now and then.
+  var detailed: Bool {
+    guard !isCode, case .target = place else { return isCode }
+    return !feed.phaseLabel.contains("Cowork")
+  }
   let started: Date
   /// When the work that's going on now began, as seen from here.
   @ObservationIgnored var working: Date?
@@ -567,7 +573,11 @@ final class AppModel {
     if !settings.stayAwake || settings.simulatedGlasses || glassesStatus == .needsRegistration { awake.stop() }
     else if glassesStatus == .connected { awake.start() }
     // They left for another app. "Hey Meta, open the Claude app" only gets through while this one is awake.
-    else { awake.stopLater(after: glassesStatus == .closed ? .seconds(4 * 3600) : .seconds(600)) }
+    else {
+      awake.stopLater(after: glassesStatus == .closed ? .seconds(4 * 3600) : .seconds(600)) { [weak self] in
+        self?.runs.contains { $0.ours && !$0.feed.done && $0.feed.error == nil } == true
+      }
+    }
   }
 
   /// Opens Claude on the glasses again, and starts listening there if they just asked for it by voice.
@@ -745,7 +755,7 @@ final class AppModel {
     if !somethingMoving, tick != 0 { tick = 0 }
     let now = snapshot
     glasses.show(now, actions)
-    for r in now.codeRuns { runs.first { $0.id == r.id }?.drawn = r.state(at: now.now) }
+    for r in now.runs where r.detailed { runs.first { $0.id == r.id }?.drawn = r.state(at: now.now) }
     updateTicker()
     updateClock()
   }
@@ -849,7 +859,7 @@ final class AppModel {
     // Once it's done, a long answer shows its short version, and the pages are behind that.
     case .chat: chat.done && chat.error == nil ? 1 : GlassesScreens.report(chat.text, large: settings.largeText).count
     case .full(let id): GlassesScreens.report(id.map { id in runs.first { $0.id == id }?.feed.answer ?? "" } ?? chat.text, large: settings.largeText).count
-    case .run(let id): runs.first { $0.id == id }.map { $0.isCode ? 1 : GlassesScreens.report($0.feed.text, large: settings.largeText).count } ?? 1
+    case .run(let id): runs.first { $0.id == id }.map { $0.detailed ? 1 : GlassesScreens.report($0.feed.text, large: settings.largeText).count } ?? 1
     case .approval(let id): runs.first { $0.id == id }?.feed.approval.map { approvalPages($0.code, lang: codeLang(tool: $0.tool)).count } ?? 1
     case .alert: alerts.first.flatMap { $0.attention.kind == .approval ? approvalPages($0.attention.text, lang: codeLang(tool: $0.attention.tool)).count : nil } ?? 1
     default: 1
@@ -871,7 +881,7 @@ final class AppModel {
     switch screen {
     case .chat where delta > 0 && long(chat, chat.text): return .full(nil)
     case .run(let id) where delta > 0:
-      guard let r = runs.first(where: { $0.id == id }), r.isCode, long(r.feed, r.feed.answer) else { return nil }
+      guard let r = runs.first(where: { $0.id == id }), r.detailed, long(r.feed, r.feed.answer) else { return nil }
       return .full(id)
     case .full(let id) where delta < 0 && page == 0: return id.map { .run($0) } ?? .chat
     default: return nil
@@ -1188,6 +1198,7 @@ final class AppModel {
   // MARK: Agents
 
   func startAgent(_ task: String, with agent: ConnectedAgent? = nil) {
+    if agent == nil, canHandOver, VoiceRouter.belongsToCode(task, projects: codeProjects.map(\.name)) { return say(task, cloud: false) }
     // Their own computer does everything but their own agents, which live in their Anthropic account.
     if agent == nil, !workers(for: .files).isEmpty { return make(.agent, task) }
     if let over = overToday { return tell(task, over) }

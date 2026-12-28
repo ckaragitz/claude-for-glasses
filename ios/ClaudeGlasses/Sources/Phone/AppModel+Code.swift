@@ -374,7 +374,7 @@ extension AppModel {
   }
 
   func summary(of r: RunModel) -> RunSummary {
-    var s = RunSummary(id: r.id, title: r.title, feed: r.feed, mode: r.mode, asked: r.asked, sent: r.sent, patient: r.patient)
+    var s = RunSummary(id: r.id, title: r.title, feed: r.feed, mode: r.mode, onComputer: r.detailed && !r.isCode, asked: r.asked, sent: r.sent, patient: r.patient)
     // The other line to that computer broke too, and nothing has come over this one for a bit.
     if case .target(let id)? = r.place, online[id] == false, r.feed.contact.map({ Date().timeIntervalSince($0) > 15 }) == true { s.unreachable = true }
     return s
@@ -384,7 +384,7 @@ extension AppModel {
   /// so quick steps share one, and words that keep coming in don't draw anything by themselves.
   func draw(_ e: HudEvent, of model: RunModel) {
     guard shows(e, of: model) else { return }
-    guard model.isCode, model.feed.isBusy, !model.feed.needsYou else { return scheduleRender() }
+    guard model.detailed, model.feed.isBusy, !model.feed.needsYou else { return scheduleRender() }
     let left = .seconds(1.5) - (ContinuousClock.now - newsDrawn)
     guard left > .zero else {
       newsDrawn = .now
@@ -400,7 +400,7 @@ extension AppModel {
   }
 
   private func shows(_ e: HudEvent, of model: RunModel) -> Bool {
-    guard model.isCode else { return true }
+    guard model.detailed else { return true }
     let on = screen.runId == model.id, listed = [.home, .code, .agents].contains(screen)
     switch e {
     case .approval, .question, .resolved: return true
@@ -415,9 +415,9 @@ extension AppModel {
   /// The clocks move every ten seconds on a job's own screen, and every minute on Home. More often would get in the way of the buttons.
   func updateClock() {
     let every: Double? = switch screen {
-    case .run(let id), .desktop(let id): runs.first { $0.id == id }.flatMap { $0.isCode && $0.feed.isBusy && !$0.feed.needsYou ? 10 : nil }
+    case .run(let id), .desktop(let id): runs.first { $0.id == id }.flatMap { $0.detailed && $0.feed.isBusy && !$0.feed.needsYou ? 10 : nil }
     case .starting: 10
-    case .home: runs.contains { $0.isCode && $0.feed.isBusy && !$0.feed.needsYou } ? 60 : nil
+    case .home: runs.contains { $0.detailed && $0.feed.isBusy && !$0.feed.needsYou } ? 60 : nil
     default: nil
     }
     guard every != clockEvery else { return }
@@ -463,7 +463,7 @@ extension AppModel {
 
   /// A finished job on the display that didn't say what could come next: Claude thinks of a few things.
   func suggest(_ r: RunModel) {
-    guard r.isCode, r.feed.done, r.feed.error == nil, r.feed.ideas.isEmpty, r.feed.stopReason != "interrupted" else { return }
+    guard r.detailed, r.feed.done, r.feed.error == nil, r.feed.ideas.isEmpty, r.feed.stopReason != "interrupted" else { return }
     let ended = r.feed.ended
     Task { @MainActor in
       // Claude Code's own suggestion comes a few seconds after the result.

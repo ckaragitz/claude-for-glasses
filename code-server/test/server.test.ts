@@ -7,7 +7,7 @@ import type { Chatting } from "../src/chat.ts";
 process.env.CODE_SERVER_MOCK = "1";
 process.env.MOCK_SPEED = "0.02";
 process.env.CODE_SERVER_TOKEN = "test-token-1234567890";
-const { makeServer } = await import("../src/server.ts");
+const { makeServer, effortCap } = await import("../src/server.ts");
 const { TurnMapper } = await import("../src/runner.ts");
 const { describeTool, ending } = await import("../src/events.ts");
 
@@ -222,6 +222,10 @@ test("steps say what's going on in plain words", () => {
   assert.deepEqual(d("Bash", { command: "x", description: "Run the full test suite and show the final files" }).slice(0, 2), ["Running the full test suite", "Ran the full test suite"]);
   assert.deepEqual(d("Bash", { command: "x", description: "Compare cats and dogs" })[0], "Comparing cats and dogs");
   assert.equal(d("mcp__github__list_issues", {})[3], "github - list issues");
+});
+
+test("jobs from the glasses don't think harder than they're told to", () => {
+  assert.deepEqual([undefined, "", "max", " XHigh ", "a lot"].map(effortCap), ["high", "high", "max", "xhigh", "high"]);
 });
 
 test("a command that's over says how it went", () => {

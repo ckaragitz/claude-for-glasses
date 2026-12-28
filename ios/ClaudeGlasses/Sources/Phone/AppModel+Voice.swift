@@ -554,7 +554,7 @@ extension AppModel {
   /// Another way to look at what's up, or what they want done about it.
   private func view(_ v: ProgressView, of run: RunModel?) {
     screen = before
-    guard let run, run.isCode else {
+    guard let run, run.detailed else {
       // An answer in Chat, or an agent's report, which has its pages right there.
       if v == .full { run == nil ? show(.full(nil)) : turnPage(1) } else if v == .short, run == nil { show(.chat) }
       return

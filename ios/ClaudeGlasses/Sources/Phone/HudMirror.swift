@@ -79,7 +79,7 @@ struct HudMirror: View {
       }
     case .question(let id): if let r = snap.run(id) { question(r) } else { agents }
     case .run(let id), .desktop(let id), .full(.some(let id)), .ideas(let id):
-      if let r = snap.run(id) { if r.isCode { job(r) } else { run(r) } } else { agents }
+      if let r = snap.run(id) { if r.detailed { job(r) } else { run(r) } } else { agents }
     // There's room for all of it here.
     case .full(nil): chat
     case .check: check
@@ -87,7 +87,7 @@ struct HudMirror: View {
       VStack(alignment: .leading, spacing: 14) {
         header("Got it", active: true, trailing: snap.sending?.project)
         SwiftUI.Text(snap.sending?.title ?? "").font(Theme.title(22)).lineLimit(3)
-        SwiftUI.Text("Starting Claude Code on \(GlassesScreens.theirs(snap)).").font(.footnote).foregroundStyle(Theme.secondary)
+        SwiftUI.Text(snap.sending?.remote == true ? "Starting on Claude's servers." : "Starting \(snap.sending?.mode == .code ? "Claude Code " : "")on \(GlassesScreens.theirs(snap)).").font(.footnote).foregroundStyle(Theme.secondary)
         Spacer(minLength: 0)
         hudButton("Stop", "stop.fill") { act.stopSending() }
       }

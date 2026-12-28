@@ -54,13 +54,18 @@ const demoSessions: SessionSummary[] = [
   { id: "demo-keyboard-2", title: "Speed up the photo upload", project: "family-photos", cwd: "/tmp", lastModified: Date.now() - 3 * 3600_000, status: "idle", state: "earlier", origin: "keyboard" },
 ];
 
+/** How hard jobs from the glasses may think, whatever Claude Code here is set to. */
+export function effortCap(said: string | undefined) {
+  return (["low", "medium", "high", "xhigh", "max"] as const).find((e) => e === said?.trim().toLowerCase()) ?? "high";
+}
+
 export function makeSessions(extra: Partial<Config> = {}) {
-  return new Sessions(mock ? new MockRunner(Number(env.MOCK_SPEED ?? 1)) : new ClaudeCodeRunner(env.CLAUDE_MODEL ? { model: env.CLAUDE_MODEL } : {}), {
+  return new Sessions(mock ? new MockRunner(Number(env.MOCK_SPEED ?? 1)) : new ClaudeCodeRunner({ ...(env.CLAUDE_MODEL ? { model: env.CLAUDE_MODEL } : {}), maxEffort: effortCap(env.MAX_EFFORT) }), {
     roots: mock && roots.length === 0 ? ["/tmp"] : roots,
     reposDir: expand(env.REPOS_DIR ?? join(homedir(), "glasses-repos")),
     workDir: expand(env.WORK_DIR ?? join(mock ? tmpdir() : homedir(), "glasses-work")),
     ...(githubToken ? { githubToken } : {}),
-    approvalTimeoutMs: Number(env.APPROVAL_TIMEOUT_S ?? 180) * 1000,
+    approvalTimeoutMs: Number(env.APPROVAL_TIMEOUT_S ?? 1800) * 1000,
     awayAfterS: Number(env.AWAY_AFTER_S ?? 45),
     ...(mock ? {
       listExisting: async () => demoSessions,
