@@ -11,7 +11,7 @@ import { listSessions } from "@anthropic-ai/claude-agent-sdk";
 import type { Runner } from "./runner.ts";
 import { approvalAction, describeTool, exactTarget, parsePreview, questionsIn, titleFor, type Attention, type Question, type Wire } from "./events.ts";
 import type { Cloud } from "./cloud.ts";
-import { needs, type Roster, type Seat } from "./roster.ts";
+import { needs, type Doing, type Roster, type Seat } from "./roster.ts";
 import { CHAT_FOLDER } from "./chat.ts";
 import { meant, nearest } from "./heard.ts";
 import { choice, coworkLink, footer, type Cowork, type Sent } from "./cowork.ts";
@@ -337,20 +337,35 @@ export class Sessions {
 
   /** Shows what it's doing, for as long as someone is looking. */
   private async peek(l: Live, s: Seat) {
-    const roster = this.cfg.roster!, shown = new Map<string, string>();
+    const roster = this.cfg.roster!, shown = new Map<string, Doing["state"]>();
+    let thinking = false;
+    const end = (id: string, state: Doing["state"]) => {
+      l.emit({ type: "step", id, status: state === "failed" ? "error" : "end", icon: "check", label: state === "failed" ? "Step failed" : "Done" });
+      shown.set(id, state);
+    };
     while (roster.doing && this.live.get(l.id) === l && l.seat === s && l.status === "running") {
       // Nobody has it on their display right now.
-      if (l.listeners.size) for (const d of await roster.doing(s.sessionId, s.cwd).catch(() => [])) {
-        if (l.seat !== s || shown.get(d.id) === d.state) continue;
+      const now = l.listeners.size ? await roster.doing(s.sessionId, s.cwd).catch(() => undefined) : undefined;
+      if (l.seat !== s) return;
+      for (const d of now ?? []) {
+        if (shown.get(d.id) === d.state) continue;
         const { label, detail, icon } = describeTool(d.tool, d.input);
         if (!shown.has(d.id)) {
           l.emit({ type: "phase", phase: "working", label });
           l.emit({ type: "step", id: d.id, status: "start", icon, label, ...(detail ? { detail } : {}) });
+          shown.set(d.id, "going");
+          thinking = false;
         }
-        if (d.state !== "going") l.emit({ type: "step", id: d.id, status: d.state === "failed" ? "error" : "end", icon: "check", label: d.state === "failed" ? "Step failed" : "Done" });
-        shown.set(d.id, d.state);
+        if (d.state !== "going") end(d.id, d.state);
+      }
+      if (now) {
+        // One that ended just before it was told something new isn't on the list any more.
+        for (const [id, state] of shown) if (state === "going" && !now.some((d) => d.id === id)) end(id, "done");
         // Between two steps it's thinking about the next one.
-        if (d.state !== "going" && ![...shown.values()].includes("going")) l.emit({ type: "phase", phase: "thinking", label: "Thinking" });
+        if (!thinking && shown.size && !now.some((d) => d.state === "going")) {
+          thinking = true;
+          l.emit({ type: "phase", phase: "thinking", label: "Thinking" });
+        }
       }
       await new Promise((r) => setTimeout(r, this.cfg.peekMs ?? 2000).unref());
     }
