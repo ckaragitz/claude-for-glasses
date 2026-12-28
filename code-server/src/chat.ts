@@ -1,20 +1,26 @@
 // "Chat on my Mac": answers questions from the glasses with the Claude Code that's signed in here,
 // so they count toward your Claude plan. It can only answer and search the web: it gets no files,
-// no commands, none of your settings or connectors, and nothing is written to disk.
+// no commands, none of your settings or connectors, and nothing is written to disk. If you turn that on,
+// questions about your email go to another one, which can read your Gmail and nothing else (mail.ts).
+import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { query, type Options, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { Wire } from "./events.ts";
+import { asksMail, findGmail, GMAIL_SIGN_IN, HIDDEN, MAIL_HINT, MAIL_MARK, MAIL_RULES, mailOptions, NoMarks, type Mailbox } from "./mail.ts";
 import { TurnMapper } from "./runner.ts";
 
 /** Where chat runs. Claude Code lists it like any session someone opened, but it's no project of the wearer's. */
 export const CHAT_FOLDER = "claude-glasses-chat";
 
+/** One exchange. `mail` when the answer came from their email. */
+export interface Said { q: string; a: string; mail?: boolean }
+
 export interface Ask {
   /** The conversation, and how many exchanges it already has. */
   chat: string;
-  history: Array<{ q: string; a: string }>;
+  history: Said[];
   question: string;
   system: string;
   context?: string;
@@ -32,7 +38,7 @@ export interface Ask {
 }
 
 /** `failed` means there's no answer from here, so the phone may ask somewhere else. */
-export type ChatWire = Wire | { type: "failed"; message: string };
+export type ChatWire = Wire | { type: "failed"; message: string } | { type: "done"; stopReason: string; elapsedMs: number; mail?: boolean };
 
 export interface Chatting {
   ask(a: Ask, emit: (e: ChatWire) => void, signal: AbortSignal): Promise<void>;
@@ -42,6 +48,9 @@ export interface Chatting {
 }
 
 export type Conversation = Pick<Ask, "chat" | "history" | "system" | "web">;
+
+/** How a question is asked: `box` when it's about their mail, `hint` when it may turn out to be. */
+interface How { box?: Mailbox; hint?: boolean }
 
 /** Your plan pays, so a key or another provider set up in the environment must not be used instead. */
 const PAID = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"];
@@ -64,6 +73,12 @@ export function chatOptions(a: Pick<Ask, "system" | "web" | "schema" | "careful"
     includePartialMessages: true,
     env: planEnv(),
   };
+}
+
+function folder() {
+  const cwd = join(tmpdir(), CHAT_FOLDER);
+  mkdirSync(cwd, { recursive: true, mode: 0o700 });
+  return cwd;
 }
 
 /** What Claude reads for one question. `replay` tells a fresh start what was said before. */
@@ -138,12 +153,39 @@ const keyOf = (a: Pick<Ask, "web" | "system">) => JSON.stringify([a.web, a.syste
 
 /** Something the wearer can be told in these words. */
 export class Reason extends Error {}
+/** The connector didn't let Claude Code in. */
+class NoMail extends Error {}
+
+const digest = (answer: string) => createHash("sha256").update(answer.trim()).digest("base64");
 
 export class Chats implements Chatting {
   /** By conversation, least recently used first. */
   private kept = new Map<string, Live>();
+  /** Which answers came from their mail, so the one that searches the web is never told what they said. */
+  private mailed = new Set<string>();
+  private box?: Promise<Mailbox | string>;
 
-  constructor(private opts: { model?: string; idleMs?: number; start?: Start } = {}) {}
+  /** `mail` lets it read Gmail. */
+  constructor(private opts: { model?: string; idleMs?: number; start?: Start; mail?: boolean } = {}) {
+    if (opts.mail) void this.gmail();
+  }
+
+  /** The Gmail connector. Finding it takes a few seconds, so that's done before the first question about mail. */
+  gmail(): Promise<Mailbox | string> {
+    const look = this.box ??= findGmail(this.starter, chatOptions({ system: "Wait.", web: false }, this.model, folder()));
+    // What didn't work is looked up again the next time.
+    const again = () => { if (this.box === look) this.box = undefined; };
+    look.then((b) => { if (typeof b === "string") again(); }, again);
+    return look;
+  }
+
+  private get starter(): Start { return this.opts.start ?? ((prompt, options) => query({ prompt, options })); }
+  private get model() { return this.opts.model ?? "sonnet"; }
+
+  /** The conversation as the one without mail may know it. */
+  private apart<T extends Conversation>(a: T): T {
+    return { ...a, system: a.system + MAIL_HINT, history: a.history.map((t) => (t.mail || this.mailed.has(digest(t.a)) ? { q: t.q, a: HIDDEN } : t)) };
+  }
 
   close() {
     for (const l of this.kept.values()) l.close();
@@ -176,8 +218,9 @@ export class Chats implements Chatting {
     (live.idle = setTimeout(() => this.drop(chat, live), this.opts.idleMs ?? 15 * 60_000)).unref();
   }
 
-  warm(a: Conversation) {
-    if (this.kept.get(a.chat)?.busy) return;
+  warm(c: Conversation) {
+    if (this.kept.get(c.chat)?.busy) return;
+    const a = this.opts.mail ? this.apart(c) : c;
     const live = this.waiting(a) ?? this.start(a, keyOf(a));
     this.keep(a.chat, live);
     this.rest(a.chat, live);
@@ -185,13 +228,50 @@ export class Chats implements Chatting {
 
   async ask(a: Ask, emit: (e: ChatWire) => void, signal: AbortSignal): Promise<void> {
     const started = Date.now();
-    const done = (stopReason: string) => emit({ type: "done", stopReason, elapsedMs: Date.now() - started });
     emit({ type: "phase", phase: "thinking", label: a.photo ? "Looking" : "Thinking" });
+    const mail = !!this.opts.mail && !a.once && !a.schema;
+    let end = mail && asksMail(a.question) ? "mail" : await this.turn(mail ? this.apart(a) : a, emit, signal, { hint: mail });
+    const mailed = end === "mail";
+    if (mailed) end = await this.readMail(a, emit, signal);
+    if (end) emit({ type: "done", stopReason: end, elapsedMs: Date.now() - started, ...(mailed ? { mail: true } : {}) });
+  }
+
+  /** Answers from their Gmail, and only from that. */
+  private async readMail(a: Ask, emit: (e: ChatWire) => void, signal: AbortSignal): Promise<string | undefined> {
+    emit({ type: "phase", phase: "searching", label: "Opening your email" });
+    const instead = (text: string) => { emit({ type: "text", text }); return "end_turn"; };
+    const box = await this.gmail().catch((err) => { console.error("mail:", err); return GMAIL_SIGN_IN; });
+    if (signal.aborted) return undefined;
+    if (typeof box === "string") return instead(box);
+    const marks = new NoMarks();
+    let answer = "";
+    const only = (e: ChatWire) => {
+      // Suggestions for what to say next would be an email's words, a press away from being said.
+      if (e.type === "next") return;
+      if (e.type !== "text") return emit(e);
+      const text = marks.take(e.text);
+      answer += text;
+      if (text) emit({ type: "text", text });
+    };
+    try {
+      const end = await this.turn({ ...a, chat: `${a.chat} mail`, system: a.system + MAIL_RULES, web: false }, only, signal, { box });
+      if (end) this.mailed.add(digest(answer));
+      for (const d of this.mailed) { if (this.mailed.size > 500) this.mailed.delete(d); }
+      return end;
+    } catch (err) {
+      if (!(err instanceof NoMail)) throw err;
+      this.box = undefined;
+      return instead(GMAIL_SIGN_IN);
+    }
+  }
+
+  /** One question to one Claude Code. Resolves to why it stopped, or to nothing when there's no answer and that has been said. */
+  private async turn(a: Ask, emit: (e: ChatWire) => void, signal: AbortSignal, how: How): Promise<string | undefined> {
     const old = a.once ? undefined : this.waiting(a);
 
     // One that was left waiting may have died since. If it hasn't said anything yet, a new one can answer.
     for (const reused of old ? [old, undefined] : [undefined]) {
-      const live = reused ?? this.start(a, keyOf(a));
+      const live = reused ?? this.start(a, keyOf(a), how.box);
       if (!a.once) this.keep(a.chat, live);
       const fresh = !live.asked;
       live.asked = true;
@@ -202,16 +282,18 @@ export class Chats implements Chatting {
       signal.addEventListener("abort", stop, { once: true });
       const said = { text: false };
       try {
-        const stopReason = await this.answer(live, a, fresh, said, emit);
+        const stopReason = await this.answer(live, a, fresh, said, emit, how);
         if (stopReason === "refusal") this.drop(a.chat, live);
         else live.heard.push(a.question.trim());
-        return done(stopReason);
+        return stopReason;
       } catch (err) {
         this.drop(a.chat, live);
-        if (signal.aborted) return;
+        if (signal.aborted) return undefined;
         if (reused && !said.text && !(err instanceof Reason)) continue;
+        if (err instanceof NoMail) throw err;
         if (!(err instanceof Reason)) console.error("chat:", err);
-        return emit({ type: "failed", message: err instanceof Reason ? err.message : reason("") });
+        emit({ type: "failed", message: err instanceof Reason ? err.message : reason("") });
+        return undefined;
       } finally {
         signal.removeEventListener("abort", stop);
         live.busy = false;
@@ -219,25 +301,43 @@ export class Chats implements Chatting {
         else if (!live.closed) this.rest(a.chat, live);
       }
     }
+    return undefined;
   }
 
-  private start(a: Conversation, key: string): Live {
-    const cwd = join(tmpdir(), CHAT_FOLDER);
-    mkdirSync(cwd, { recursive: true, mode: 0o700 });
-    const live = new Live(this.opts.start ?? ((prompt, options) => query({ prompt, options })), key, chatOptions(a, this.opts.model ?? "sonnet", cwd));
+  private start(a: Conversation, key: string, box?: Mailbox): Live {
+    const options = chatOptions(a, this.model, folder());
+    const live = new Live(this.starter, key, box ? mailOptions(options, box) : options);
     live.heard = a.history.map((t) => t.q.trim());
     return live;
   }
 
   /** Passes one answer along. Resolves to why it stopped, or throws when there's no whole answer. */
-  private async answer(live: Live, a: Ask, fresh: boolean, said: { text: boolean }, emit: (e: ChatWire) => void): Promise<string> {
+  private async answer(live: Live, a: Ask, fresh: boolean, said: { text: boolean }, emit: (e: ChatWire) => void, how: How): Promise<string> {
     // What's said on the way to an answer in a set shape isn't part of it.
     let plain = "";
+    // The start is held back until it's clear that it isn't the mark for a question about their mail.
+    let held = how.hint ? "" : undefined, mail = false;
     const map = new TurnMapper((e) => {
       if (e.type === "text" && a.schema) { plain += e.text; return; }
+      if (held !== undefined && (e.type === "text" || (e.type === "phase" && e.phase === "writing"))) {
+        if (e.type === "phase") return;
+        held += e.text;
+        const start = held.trim().toLowerCase();
+        if (start.startsWith(MAIL_MARK)) mail = true;
+        if (mail || MAIL_MARK.startsWith(start)) return;
+        return release();
+      }
       if (e.type === "text") said.text = true;
       emit(e);
     });
+    const release = () => {
+      const text = held;
+      held = undefined;
+      if (!text?.trim()) return;
+      said.text = true;
+      emit({ type: "phase", phase: "writing", label: "Writing" });
+      emit({ type: "text", text });
+    };
     const refused = () => {
       emit({ type: "text", text: said.text ? "\n\nI can't help with that one." : "I can't help with that one." });
       return "refusal";
@@ -248,6 +348,7 @@ export class Chats implements Chatting {
         if (m.subtype === "init" && KEYED.includes(m.apiKeySource)) {
           throw new Reason("Claude Code on your computer is signed in with an API account, not a Claude plan.");
         }
+        if (m.subtype === "init" && how.box && !["connected", "pending"].includes(m.mcp_servers?.find((s) => s.name === how.box!.name)?.status ?? "")) throw new NoMail();
         continue;
       }
       if (m.type === "assistant" && m.error) {
@@ -261,6 +362,8 @@ export class Chats implements Chatting {
           const text = m.structured_output ? JSON.stringify(m.structured_output) : plain.trim();
           if (text) { said.text = true; emit({ type: "text", text }); }
         }
+        if (mail && m.subtype === "success" && !m.is_error) return "mail";
+        if (!mail) release();
         if (m.subtype !== "success" || m.is_error || !said.text) throw new Reason(reason(""));
         return "end_turn";
       }
@@ -306,6 +409,6 @@ export class MockChats implements Chatting {
     const text = `From your Mac: ${a.question}. Heard ${a.history.length} before${a.photo ? ", with a photo" : ""}${a.context ? `, knowing ${a.context}` : ""}.`;
     for (const w of text.split(/(?<= )/)) emit({ type: "text", text: w });
     if (/cut off/.test(a.question)) return;
-    emit({ type: "done", stopReason: "end_turn", elapsedMs: 5 });
+    emit({ type: "done", stopReason: "end_turn", elapsedMs: 5, ...(asksMail(a.question) ? { mail: true } : {}) });
   }
 }

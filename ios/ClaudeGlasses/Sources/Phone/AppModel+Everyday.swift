@@ -448,6 +448,7 @@ extension AppModel {
         m.feed.apply(.done(stopReason: r.reason ?? "end_turn", elapsedMs: 0))
         m.fromNotes = !cloud
         m.notes = cloud ? "" : r.text
+        m.reason = cloud || r.reason == "end_turn" ? nil : r.reason
       }
       runs.append(m)
       follow(m)

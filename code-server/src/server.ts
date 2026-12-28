@@ -176,9 +176,9 @@ function askFrom(b: Record<string, unknown>): Ask {
     ...(photos.length ? { photos } : {}), ...(schema ? { schema } : {}), ...(b.careful === true ? { careful: true } : {}) };
 }
 
-const said = (b: Record<string, unknown>) => (Array.isArray(b.history) ? b.history : []).map((t) => ({ q: String(t?.q ?? ""), a: String(t?.a ?? "") }));
+const said = (b: Record<string, unknown>) => (Array.isArray(b.history) ? b.history : []).map((t) => ({ q: String(t?.q ?? ""), a: String(t?.a ?? ""), ...(t?.mail === true ? { mail: true } : {}) }));
 
-export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? new MockChats() : new Chats(env.CHAT_MODEL ? { model: env.CHAT_MODEL } : {}),
+export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? new MockChats() : new Chats({ ...(env.CHAT_MODEL ? { model: env.CHAT_MODEL } : {}), mail: env.CHAT_GMAIL === "1" }),
                            memory = new Memory(mock ? undefined : expand(env.MEMORY_FILE ?? "~/.claude-glasses-memory.json")),
                            claude = mock ? { linkMemory: async () => ({ code: true, restart: false }), askClaudeApp: async () => "sent" as const } : { linkMemory, askClaudeApp },
                            planner: Planning = mock ? new MockPlanner() : new ProjectPlanner(env.PLAN_MODEL ? { model: env.PLAN_MODEL } : {})) {

@@ -139,6 +139,8 @@ final class RunModel: Identifiable {
   var fromNotes = false
   /// The answer as it was written down, in case its computer has lost it.
   @ObservationIgnored var notes = ""
+  /// How it ended, when that wasn't on its own. Its computer forgets that when the helper starts again.
+  @ObservationIgnored var reason: String?
   /// They gave it to an agent, and it went to Claude Code because it's about a project.
   var handed = false
   /// It finished, and they haven't looked at what came out.
@@ -1322,6 +1324,11 @@ final class AppModel {
           model.fromNotes = false
           model.feed = Feed(phase: .thinking, phaseLabel: "Opening it")
         }
+        // A job heard from its computer, so that's awake, whatever the other line to it still thinks.
+        if case .heard = e, case .target(let id)? = model.place, self.online[id] == false {
+          self.online[id] = nil
+          self.followAlerts(restart: id)
+        }
         let waited = model.feed.needsYou
         model.feed.contact = Date()
         switch e {
@@ -1355,6 +1362,8 @@ final class AppModel {
           let at = model.feed.heard ?? Date()
           let missed = model.reopened && at > (model.ended.map { $0 + 30 } ?? model.started - 5)
           model.ended = max(model.ended ?? at, at)
+          if !missed, reason == "end_turn", let known = model.reason { model.feed.stopReason = known }
+          model.reason = nil
           if [.approval(model.id), .question(model.id), .desktop(model.id)].contains(self.screen) { self.screen = .run(model.id) }
           self.suggest(model)
           // Opening an older session, or the computer starting again, replays the past all at once. That isn't news.
