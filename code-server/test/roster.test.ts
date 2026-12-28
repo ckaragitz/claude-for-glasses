@@ -9,9 +9,10 @@ process.env.CODE_SERVER_MOCK = "1";
 process.env.MOCK_SPEED = "0.02";
 process.env.CODE_SERVER_TOKEN = "test-token-1234567890";
 const { makeSessions } = await import("../src/server.ts");
-const { ClaudeRoster, parseRoster } = await import("../src/roster.ts");
+const { ClaudeRoster, latest, parseRoster } = await import("../src/roster.ts");
 const { plainRun } = await import("../src/launch.ts");
 type Seat = import("../src/roster.ts").Seat;
+type Doing = import("../src/roster.ts").Doing;
 
 const pause = (ms = 60) => new Promise((r) => setTimeout(r, ms));
 const seat = (sessionId: string, state: Seat["state"], more: Partial<Seat> = {}): Seat =>
@@ -21,9 +22,10 @@ function machine(first: Seat[]) {
   const m = {
     seats: first as Seat[] | undefined, sent: [] as string[], stopped: [] as string[], idle: 600,
     list: async () => m.seats, lastWords: async (id: string) => `**Done** with ${id}`,
+    now: [] as Doing[], looks: 0, doing: async () => { m.looks++; return m.now; },
     send: async (_: Seat, text: string) => { m.sent.push(text); }, stop: async (s: Seat) => { m.stopped.push(s.id!); },
   };
-  const sessions = makeSessions({ roster: m, rosterPollMs: 10, awayPollMs: 10, idleSeconds: async () => m.idle, listExisting: async () => [
+  const sessions = makeSessions({ roster: m, rosterPollMs: 10, peekMs: 10, awayPollMs: 10, idleSeconds: async () => m.idle, listExisting: async () => [
     { id: "bbbb-2", title: "Fix the checkout", project: "tmp", cwd: "/tmp", lastModified: Date.now(), status: "idle", state: "earlier", origin: "keyboard" },
     { id: "old-1", title: "Last week", project: "tmp", cwd: "/tmp", lastModified: 5, status: "idle", state: "earlier", origin: "keyboard" },
   ] });
@@ -84,6 +86,38 @@ test("the board stands when Claude Code can't answer", async () => {
   assert.equal((await sessions.list())[0]!.id, "aaaa-1");
 });
 
+test("one that's open on the computer shows what it's doing, only while someone looks", async () => {
+  const { m, sessions } = machine([seat("aaaa-1", "working", { background: false })]);
+  await sessions.list();
+  await sessions.open("aaaa-1");
+  await pause();
+  assert.equal(m.looks, 0);
+  m.now = [{ id: "t1", tool: "Bash", input: { command: "npm test" }, state: "going" }];
+  const got: any[] = [], stop = sessions.subscribe("aaaa-1", 0, (e) => got.push(e));
+  await pause();
+  m.now = [{ ...m.now[0]!, state: "done" }, { id: "t2", tool: "Read", input: { file_path: "/tmp/a.md" }, state: "going" }];
+  await pause();
+  assert.deepEqual(got.filter((e) => e.type === "step").map((e) => [e.id, e.status]), [["t1", "start"], ["t1", "end"], ["t2", "start"]], "each once");
+  assert.equal(got.find((e) => e.id === "t1").detail, "npm test");
+  await assert.rejects(sessions.stop("aaaa-1"), /Claude app or a terminal/);
+  stop();
+  const looks = m.looks;
+  await pause();
+  assert.ok(m.looks <= looks + 1);
+  m.seats = [seat("aaaa-1", "done", { background: false })];
+  await sessions.list();
+});
+
+test("what a session is doing is read from the end of its record", () => {
+  const line = (type: string, content: unknown, more = {}) => JSON.stringify({ type, message: { content }, ...more });
+  const use = (id: string, name = "Bash") => ({ type: "tool_use", id, name, input: { command: id } });
+  const end = (id: string, bad = false) => ({ type: "tool_result", tool_use_id: id, ...(bad ? { is_error: true } : {}) });
+  const said = [`cut off": 1}`, line("user", "the task before"), line("assistant", [use("old")]), line("user", "do this now"), line("assistant", [use("a"), use("b")]), line("user", [end("a")]),
+    line("assistant", [use("inner")], { isSidechain: true }), line("user", [end("b", true)]), line("assistant", [{ type: "text", text: "Hm" }, use("c")]), `{"type":"assis`].join("\n");
+  assert.deepEqual(latest(said).map((d) => [d.id, d.state]), [["a", "done"], ["b", "failed"], ["c", "going"]]);
+  assert.deepEqual(latest(""), []);
+});
+
 test("alerts come from sessions nobody linked, once each, and clear themselves", async () => {
   const { m, sessions } = machine([seat("aaaa-1", "working"), seat("bbbb-2", "done")]);
   const got: any[] = [];
@@ -120,7 +154,7 @@ test("a message never starts a second copy of a session that's open", async () =
   await assert.rejects(sessions.message("aaaa-1", "hello", true), /claude-glasses/);
   await follow(sessions, "aaaa-1");
   await assert.rejects(sessions.message("aaaa-1", "hello", true), /claude-glasses/);
-  await assert.rejects(sessions.stop("aaaa-1"), /stop it there/);
+  await assert.rejects(sessions.stop("aaaa-1"), /Stop it there/);
   // One from earlier that's since been opened at the desk counts too.
   await follow(sessions, "old-1");
   m.seats = [seat("old-1", "working", { background: false })];

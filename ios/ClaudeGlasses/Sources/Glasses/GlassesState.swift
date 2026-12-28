@@ -111,6 +111,8 @@ struct CodeRow: Equatable, Sendable, Identifiable {
   var state: CodeSession.State = .done
   /// What it needs can only be answered at the computer.
   var answerThere = false
+  /// Open in the Claude app or a terminal on the computer, where it can't be stopped or told anything from here.
+  var watchOnly = false
 }
 
 struct TargetRow: Equatable, Sendable, Identifiable {

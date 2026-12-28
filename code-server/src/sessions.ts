@@ -73,6 +73,8 @@ export interface Config {
   roster?: Roster;
   /** How often to look, while a phone is listening. */
   rosterPollMs?: number;
+  /** How often to look what a session that's on the display is doing. */
+  peekMs?: number;
   /** Fake session list for demos and tests. */
   listExisting?: () => Promise<SessionSummary[]>;
 }
@@ -85,7 +87,7 @@ const SENT: Record<Sent, string> = {
   "not-allowed": "**It's open in Cowork, but not sent.** To send from here, allow the helper on your Mac in System Settings, Privacy & Security, Accessibility.",
 };
 
-const NOT_LINKED = "That one's open in a terminal that isn't linked. Start Claude Code with claude-glasses to talk to it from here.";
+const NOT_LINKED = "That one's open in the Claude app or a terminal on your computer, so you can only watch it from here. Start Claude Code with claude-glasses to talk to it.";
 
 const ELIDED = /⋯ [\d,.]+ code points elided ⋯/;
 
@@ -318,7 +320,9 @@ export class Sessions {
   private async report(l: Live, s: Seat) {
     if (s.state === "working") {
       l.status = "running";
-      return l.emit({ type: "phase", phase: "working", label: s.background ? "Working in the background" : "Working at your computer" });
+      l.emit({ type: "phase", phase: "working", label: s.background ? "Working in the background" : "Working at your computer" });
+      void this.peek(l, s);
+      return;
     }
     const said = await this.lastSaid(s);
     if (l.seat !== s) return;
@@ -329,6 +333,25 @@ export class Sessions {
     l.status = s.state === "needs" ? "waiting" : "idle";
     l.emit({ type: "phase", phase: "done", label: s.state === "needs" ? needs(s) : "Done" });
     l.emit({ type: "done", stopReason: "end_turn", elapsedMs: 0 });
+  }
+
+  /** Shows what it's doing, for as long as someone is looking. */
+  private async peek(l: Live, s: Seat) {
+    const roster = this.cfg.roster!, shown = new Map<string, string>();
+    while (roster.doing && this.live.get(l.id) === l && l.seat === s && l.status === "running") {
+      // Nobody has it on their display right now.
+      if (l.listeners.size) for (const d of await roster.doing(s.sessionId, s.cwd).catch(() => [])) {
+        if (l.seat !== s || shown.get(d.id) === d.state) continue;
+        const { label, detail, icon } = describeTool(d.tool, d.input);
+        if (!shown.has(d.id)) {
+          l.emit({ type: "phase", phase: "working", label });
+          l.emit({ type: "step", id: d.id, status: "start", icon, label, ...(detail ? { detail } : {}) });
+        }
+        if (d.state !== "going") l.emit({ type: "step", id: d.id, status: d.state === "failed" ? "error" : "end", icon: "check", label: d.state === "failed" ? "Step failed" : "Done" });
+        shown.set(d.id, d.state);
+      }
+      await new Promise((r) => setTimeout(r, this.cfg.peekMs ?? 2000).unref());
+    }
   }
 
   /** What was said while a background session worked, now that it can listen. */
@@ -1116,7 +1139,7 @@ export class Sessions {
     await this.look();
     const seat = this.seats.get(id);
     if (!seat) return;
-    if (!seat.background) throw new HttpError(409, "That one's open in a terminal that isn't linked, so stop it there.");
+    if (!seat.background) throw new HttpError(409, "That one's open in the Claude app or a terminal on your computer. Stop it there.");
     if (l) l.queue = [];
     await this.cfg.roster!.stop(seat).catch(() => { throw new HttpError(502, "Couldn't stop it. Try at your computer: claude agents"); });
     l?.emit({ type: "note", text: "Stopped by you" });

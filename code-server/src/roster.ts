@@ -2,6 +2,9 @@
 // terminal, in the background, needing an answer. This is the list behind
 // Claude Code's own agent view (`claude agents`), which only the CLI can read.
 import { execFile } from "node:child_process";
+import { open } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
 
@@ -22,11 +25,20 @@ export interface Seat {
   waitingFor?: string;
 }
 
+export interface Doing {
+  id: string;
+  tool: string;
+  input: Record<string, unknown>;
+  state: "going" | "done" | "failed";
+}
+
 export interface Roster {
   /** Undefined when Claude Code can't say: not installed, or too old. */
   list(): Promise<Seat[] | undefined>;
   /** The last thing Claude said in a session. */
   lastWords(sessionId: string, cwd: string): Promise<string>;
+  /** What it's doing right now: its latest commands, edits and so on, oldest first. */
+  doing?(sessionId: string, cwd: string): Promise<Doing[]>;
   /** Carries on a background session that isn't working. */
   send(seat: Seat, text: string): Promise<void>;
   /** Stops a background session. */
@@ -64,6 +76,35 @@ export function needs(seat: Seat): string {
   return "Waiting for you";
 }
 
+/** The end of a file, which can be very long. */
+async function tail(file: string, most = 256_000): Promise<string> {
+  const f = await open(file);
+  try {
+    const { size } = await f.stat(), from = Math.max(0, size - most);
+    const { buffer, bytesRead } = await f.read(Buffer.alloc(Math.min(size, most)), 0, Math.min(size, most), from);
+    return buffer.toString("utf8", 0, bytesRead);
+  } finally { await f.close(); }
+}
+
+/** The last few things Claude did since the last thing it was told, from the end of a session's record. */
+export function latest(lines: string, most = 3): Doing[] {
+  let all: Doing[] = [];
+  for (const line of lines.split("\n")) {
+    let m: any;
+    try { m = JSON.parse(line); } catch { continue; } // the first one may be cut, and the last one half written
+    if (m?.isSidechain || !Array.isArray(m?.message?.content)) {
+      if (m?.type === "user" && typeof m.message?.content === "string" && !m.isSidechain && !m.isMeta) all = [];
+      continue;
+    }
+    for (const b of m.message.content) {
+      if (m.type === "assistant" && b?.type === "tool_use" && str(b.id) && str(b.name)) all.push({ id: b.id, tool: b.name, input: b.input ?? {}, state: "going" });
+      const of = m.type === "user" && b?.type === "tool_result" ? all.find((d) => d.id === b.tool_use_id) : undefined;
+      if (of) of.state = b.is_error ? "failed" : "done";
+    }
+  }
+  return all.slice(-most);
+}
+
 export class ClaudeRoster implements Roster {
   constructor(private bin = "claude") {}
 
@@ -85,6 +126,12 @@ export class ClaudeRoster implements Roster {
       if (text) return text;
     }
     return "";
+  }
+
+  async doing(sessionId: string, cwd: string): Promise<Doing[]> {
+    // Claude Code writes a session down as it goes, in a folder named after the project's path.
+    const file = join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${sessionId}.jsonl`);
+    return latest(await tail(file).catch(() => ""));
   }
 
   async send(seat: Seat, text: string): Promise<void> {

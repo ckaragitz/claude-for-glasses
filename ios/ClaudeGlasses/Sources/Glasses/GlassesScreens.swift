@@ -49,7 +49,7 @@ enum GlassesScreens {
     case .agents: agents(s, act)
     case .code: code(s, act)
     case .destinations: destinations(s, act)
-    case .run(let id): s.run(id).map { run($0, act, tick: s.tick, large: s.largeText, page: s.page, hint: s.hint, others: needing(s, but: id), answerThere: s.code?.sessions.first { $0.id == id }?.answerThere == true) } ?? agents(s, act)
+    case .run(let id): s.run(id).map { run($0, act, tick: s.tick, large: s.largeText, page: s.page, hint: s.hint, others: needing(s, but: id), row: s.code?.sessions.first { $0.id == id }) } ?? agents(s, act)
     case .approval(let id): s.run(id).map { approval($0, act, tick: s.tick, hint: s.hint, page: s.page) } ?? agents(s, act)
     case .question(let id): s.run(id).map { question($0, act, tick: s.tick, hint: s.hint) } ?? agents(s, act)
     case .alert: alert(s, act)
@@ -827,13 +827,15 @@ enum GlassesScreens {
   }
 
   @MainActor
-  static func run(_ r: RunSummary, _ act: GlassesActions, tick: Int = 0, large: Bool = false, page: Int = 0, hint: String? = nil, others: Int = 0, answerThere: Bool = false) -> FlexBox {
-    let feed = r.feed
+  static func run(_ r: RunSummary, _ act: GlassesActions, tick: Int = 0, large: Bool = false, page: Int = 0, hint: String? = nil, others: Int = 0, row: CodeRow? = nil) -> FlexBox {
+    let feed = r.feed, watching = row?.watchOnly == true
     // Once it's done, the result is what matters.
     let over = feed.done || feed.error != nil
     let steps = over ? [] : feed.steps.suffix(feed.text.isEmpty ? 3 : 1)
     let pages = report(feed, large: large), at = min(page, max(pages.count - 1, 0)), last = at >= pages.count - 1
     let took = feed.elapsedMs.flatMap { $0 >= 60_000 ? "\($0 / 60_000) min" : $0 >= 1000 ? "\($0 / 1000)s" : nil }
+    // Something always has the focus, or a pinch does nothing.
+    let there = watching || row?.answerThere == true, leaveFirst = !feed.needsYou && (feed.isBusy || last && there)
     let leave = back(r.isCode ? "Sessions" : "Agents", r.isCode ? .code : .agents, act)
     return FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
       header(feed.phaseLabel, trailing: pages.count > 1 ? "\(at + 1)/\(pages.count)" : took, image: mark(for: r.mode, feed.isBusy ? tick : 0))
@@ -853,23 +855,24 @@ enum GlassesScreens {
         }
       }
       if last, let error = feed.error { warning(error) }
-      for c in note(hint ?? (last ? feed.note : nil)) { c }
+      for c in note(hint ?? (last ? feed.note : nil) ?? (watching && feed.isBusy ? "It's open on your computer, so you can only watch it here." : nil)) { c }
       ButtonGroup(alignment: .start) {
-        if feed.isBusy {
+        // One that's open on the computer can't be stopped from here.
+        if feed.isBusy, !watching {
           Button(label: "Stop", style: .outline, iconName: .x) { Task { @MainActor in act.stopRun(r.id) } }
-        } else if !last {
+        } else if !feed.isBusy, !last {
           Button(label: "More", iconName: .arrowRight) { Task { @MainActor in act.page(1) } }.actionRole(.primary)
-        } else if !answerThere {
+        } else if !feed.isBusy, !there {
           Button(label: "Follow up", iconName: .speechBubble) { Task { @MainActor in act.listen(.followUp(runId: r.id)) } }.actionRole(.primary)
         }
         if feed.needsYou {
           Button(label: "Answer", iconName: .exclamationTriangle) { Task { @MainActor in act.show(screen(for: r)) } }.actionRole(.primary)
         }
-        if !feed.isBusy || feed.needsYou { leave }
+        if !leaveFirst { leave }
         // Straight on to the next one that's waiting, without going through the board.
         if others > 0, last || feed.isBusy { Button(label: "Next (\(others))", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.nextSession() } } }
         // While it works, a pinch goes back to the list. Stopping the job takes a swipe first.
-        if feed.isBusy, !feed.needsYou { leave.actionRole(.primary) }
+        if leaveFirst { leave.actionRole(.primary) }
       }
     }
   }

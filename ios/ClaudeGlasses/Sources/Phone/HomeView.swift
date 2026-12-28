@@ -621,7 +621,7 @@ struct RunCard: View {
         Spacer()
         Menu {
           Button("Show on glasses") { model.show(.run(run.id)) }
-          if run.feed.isBusy { Button("Stop", role: .destructive) { model.stop(runId: run.id) } }
+          if run.feed.isBusy, !model.codeSessions.contains(where: { $0.id == run.id && $0.origin == .open }) { Button("Stop", role: .destructive) { model.stop(runId: run.id) } }
           Button(model.settings.deleteAgentSessions ? "Dismiss and delete" : "Dismiss", role: .destructive) {
             model.dismiss(runId: run.id)
           }

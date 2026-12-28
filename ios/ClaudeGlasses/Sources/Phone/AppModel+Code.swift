@@ -93,7 +93,7 @@ extension AppModel {
     guard codeReady, let active = settings.code.active else { return nil }
     return CodePanel(
       label: active.name,
-      sessions: codeSessions.map { CodeRow(id: $0.id, title: $0.title, detail: Self.detail(of: $0), state: $0.state, answerThere: $0.state == .needs && [.open, .background].contains($0.origin)) },
+      sessions: codeSessions.map { CodeRow(id: $0.id, title: $0.title, detail: Self.detail(of: $0), state: $0.state, answerThere: $0.state == .needs && [.open, .background].contains($0.origin), watchOnly: $0.origin == .open) },
       only: choosing?.ids,
       targets: settings.code.targets.map { t in
         TargetRow(id: t.id, name: t.name, detail: detail(of: t), active: t.id == active.id, kind: Self.kind(of: t))
