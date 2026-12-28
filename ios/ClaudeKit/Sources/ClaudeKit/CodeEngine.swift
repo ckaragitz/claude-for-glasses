@@ -669,7 +669,7 @@ public actor CodeServerEngine: CodeStarting {
   }
 
   public nonisolated func reopen(_ past: PastRun) -> (any AgentRunning)? {
-    let run = CodeServerRun(client: client, id: past.sessionId, title: past.title, autoApprove: autoApprove, have: past.files)
+    let run = CodeServerRun(client: client, id: past.sessionId, title: past.title, autoApprove: autoApprove, have: past.files, back: true)
     run.follow()
     return run
   }
@@ -781,8 +781,11 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
   /// Which computer it's on, as `CodeServerClient.identity`.
   var computer: String { client.identity }
 
-  init(client: CodeServerClient, id: String, title: String, autoApprove: Bool, have: [String] = []) {
+  /// `back`: it was followed before this app was opened again. Any number but 0 tells the computer so. The real ones are far
+  /// higher, so nothing is skipped, and files that came in the meantime are sent too.
+  init(client: CodeServerClient, id: String, title: String, autoApprove: Bool, have: [String] = [], back: Bool = false) {
     self.have = Set(have)
+    lastSeq = back ? 1 : 0
     self.client = client
     self.id = id
     self.title = title

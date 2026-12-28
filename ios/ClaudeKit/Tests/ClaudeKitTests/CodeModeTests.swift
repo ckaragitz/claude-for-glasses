@@ -178,6 +178,13 @@ final class CodeModeTests: XCTestCase {
     await follower.decide(request, allow: true)
     for await a in client.alerts() { if case .needsYou(let x) = a, x.sessionId == run.id, x.kind == .finished { break } }
 
+    // The app was opened again since: what it did is all there.
+    let back = try XCTUnwrap(engine.reopen(PastRun(id: "kept", sessionId: run.id, title: "x", finished: false)))
+    var again = Feed()
+    for await e in back.events { again.apply(e); if case .done = e { break } }
+    XCTAssertFalse(again.text.isEmpty)
+    XCTAssertFalse(again.steps.isEmpty)
+
     let desk = try await engine.start("ask me about the deck", at: .cowork)
     for await e in desk.events {
       if case .question(let q) = e { await desk.answer(q.id, with: q.options.first ?? "ok") }

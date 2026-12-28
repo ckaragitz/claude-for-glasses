@@ -304,8 +304,8 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
         return;
       }
       if (action === "stream" && req.method === "GET") {
-        await sessions.open(id);
         const after = Number(url.searchParams.get("after") ?? 0) || 0;
+        await sessions.open(id, after > 0);
         let write: ((e: unknown) => void) | undefined;
         const early: unknown[] = [];
         // Subscribing first means an unknown session is still a plain 404.

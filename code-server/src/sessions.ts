@@ -411,8 +411,11 @@ export class Sessions {
     l.seat = now;
   }
 
-  /** Follows a session from the board that this server doesn't run, or one from earlier. */
-  async open(id: string): Promise<void> {
+  /**
+   * Follows a session from the board that this server doesn't run, or one from earlier. `back`: the phone was following it
+   * when this server restarted, so it may have missed the files.
+   */
+  async open(id: string, back = false): Promise<void> {
     if (this.live.has(id)) return;
     const found = (await this.list()).find((s) => s.id === id);
     if (!found || this.live.has(id)) return;
@@ -424,6 +427,9 @@ export class Sessions {
     const { text, ideas } = takeIdeas(await this.cfg.roster?.lastWords(id, found.cwd).catch(() => "") ?? "");
     if (l.events.length > 1) return; // they've already said something
     l.emit({ type: "text", text: text || "Say what's next, and Claude picks up where it left off." });
+    // The phone knows which ones it already has.
+    const files = back ? this.made(l.cwd) : [];
+    if (files.length) l.emit({ type: "files", files });
     if (ideas.length) l.emit({ type: "next", ideas });
     l.emit({ type: "phase", phase: "done", label: "Done" });
     l.emit({ type: "done", stopReason: "end_turn", elapsedMs: 0 }, found.lastModified);
