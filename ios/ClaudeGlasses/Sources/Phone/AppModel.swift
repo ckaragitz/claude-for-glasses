@@ -1338,6 +1338,11 @@ final class AppModel {
               self.hint = "“\(splitTitle(model.title).project ?? titleFor(model.title))” is done."
             }
           }
+        case .error(_, retryable: false) where model.detailed && !model.feed.done:
+          // Its computer doesn't have it any more, so no end will come. Without one it'd be back as running the next time.
+          model.feed.apply(.done(stopReason: "closed", elapsedMs: 0))
+          model.ended = model.ended ?? Date()
+          await self.record(model)
         default: break
         }
         self.draw(e, of: model)
