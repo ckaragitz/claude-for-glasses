@@ -14,6 +14,8 @@ API directly with your own key. No server is needed.
 
 - **Voice**: say "Claude, …" while the glasses are connected, press the action button, or use "Hey Meta, open Claude".
   `VoiceRouter` in ClaudeKit turns the words into an action on the phone, with no model call.
+- **Claude's voice** (opt-in): `Speaker` streams ElevenLabs speech to the glasses while it's being made. `SpokenWords` in ClaudeKit decides
+  what's said and what stays on the display, and tells Claude's own voice from the wearer's, since the microphone hears both.
 - **Chat**: live thinking summary, web searches and the answer. Long answers are paged, the key fact is shown big.
 - **Look** (opt-in): one photo, then your question about it.
 - **Assistant**: a live board while you talk, a suggestion when it matters, photo capture, finished notes, a memory map, and hand-offs to a
@@ -93,6 +95,7 @@ Quick questions and Assistant's live board use Claude Sonnet 5.6. Agents, code a
 | Questions, answers, Look photos | iPhone → `api.anthropic.com` with your key. |
 | API key | iPhone Keychain, this device only (`…AfterFirstUnlockThisDeviceOnly`), never iCloud. |
 | Voice | Transcribed by the DAT speech capability. Only the text reaches the app. With hands-free on, text that doesn't start with "Claude" is dropped on the phone, unless Assistant is on. |
+| Claude's voice (optional) | What Claude says out loud goes iPhone → `api.elevenlabs.io` with your ElevenLabs key, which is kept in the Keychain like the API key. That's answers or their first line, and the names of jobs, reminders and meetings, never code or commands. ElevenLabs keeps the text and the sound under your account's settings there. |
 | Assistant | What it hears goes to `api.anthropic.com` to keep the board. The transcript lives in memory and is dropped at the end. |
 | Notes, memory, reminders, job list, spending | One protected file on the iPhone, excluded from backups. Memory entries related to a question, or to a job for the built-in agent, are sent with it. A question about yourself takes up to 12,000 characters of them. |
 | Memory on your computer | Off by default. While Memory → Use on my computer is on, your computer keeps a copy for the Claude app and Claude Code there. Turning it off, disconnecting the computer or erasing everything deletes it. What Claude there wants to add is kept only after a yes on the iPhone. |

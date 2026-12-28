@@ -635,8 +635,9 @@ final class GlassesController {
   }
 
   /// Enough time to talk, for when they've just pressed Talk. Starting again takes a moment, so only when it's needed.
-  func listenAfresh() {
-    if ContinuousClock.now - listeningSince > .seconds(30) { restartSpeech() }
+  /// `now` when it's in the middle of hearing something that isn't theirs, like Claude's own voice.
+  func listenAfresh(now: Bool = false) {
+    if now || ContinuousClock.now - listeningSince > .seconds(30) { restartSpeech() }
   }
 
   private func renewSpeechInTime() {

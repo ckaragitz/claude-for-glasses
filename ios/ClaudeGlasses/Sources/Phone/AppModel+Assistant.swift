@@ -30,6 +30,7 @@ extension AppModel {
                         who: settings.situation, budget: key == nil ? nil : assistantBudget)
     lastHeard = Date()
     checkInAt = 60
+    hush()
     assisting = engine
     assistant = AssistantPanel(board: AssistantBoard(title: about ?? ""))
     screen = .assistant

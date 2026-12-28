@@ -35,6 +35,7 @@ That's the whole interface. While the glasses are connected to the app, say
 | *"Claude, remind me at five to call Sam"* | It taps you at five, even with the app closed |
 | *"Claude, what did I miss?"* | Whatever came in while you were busy |
 | *"Claude, save that"* | The answer goes in your notes, on your iPhone |
+| *"Claude, read it to me"* | You hear the whole answer, once Claude has [its own voice](#-it-talks-if-you-like) |
 | *"Claude, go quiet"* | The view clears and the microphone goes off |
 | *"Claude, what can I say?"* | Ideas, right in your view |
 
@@ -72,6 +73,16 @@ answers fit you. The calendar is off until you turn it on, and the app only read
 </td>
 </tr>
 </table>
+
+## 🔊 It talks, if you like
+
+Add an [ElevenLabs](https://elevenlabs.io) key in **Settings → Claude's voice** and Claude
+answers out loud, in a British voice you pick. You need one of their paid plans.
+
+- Ask out loud and you hear one short line. The rest is in your view. Or have it read whole answers.
+- It tells you when a job is done or needs you, and about reminders and heads-ups.
+- *"Claude, stop"* or the action button ends it. *"Claude, voice off"* turns it off.
+- It never reads code or commands out loud, and never uses the iPhone's own speaker.
 
 ## ✨ It's a step ahead
 
@@ -562,7 +573,7 @@ wants Claude rather than Meta's AI.
 
 | | The promise |
 | --- | --- |
-| 🔒 **Straight to Claude** | Questions, answers and photos go from your iPhone to Anthropic, encrypted, with no server of ours in between. The only other places are ones you connect: your Google Drive, your GitHub (through Anthropic), and your own computer. An agent can also visit websites for a job. This app sends nothing to us or to Meta. |
+| 🔒 **Straight to Claude** | Questions, answers and photos go from your iPhone to Anthropic, encrypted, with no server of ours in between. The only other places are ones you connect: your Google Drive, your GitHub (through Anthropic), your own computer, and ElevenLabs if you give Claude a voice. An agent can also visit websites for a job. This app sends nothing to us or to Meta. |
 | 📁 **Files are yours** | What agents make is saved on your iPhone. It goes to your Google Drive only if you connect it, straight from the phone, and the app can only see files it put there. |
 | 💼 **Work look, work jobs** | Your work logo and template are kept on this iPhone. They're added to your own Anthropic account only when an agent makes something for work, personal jobs never get them, and removing them in the app removes them there. Notes and memory aren't split into work and personal, and it's all your personal Claude account, so check that your company is fine with that. |
 | 🌐 **Agents use the web** | On by default: they can search and open any site from Anthropic's computers. They ask before steps that Anthropic's own safety check flags as risky, unless you turn on auto mode. Your computer has a separate auto mode switch. |

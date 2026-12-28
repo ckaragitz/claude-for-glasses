@@ -550,6 +550,15 @@ extension AppModel {
       let notice = x.kind == .approval ? approvalNotice(x.text) : x.text
       notifier.post(kind: "alert", id: x.id, request: x.requestId ?? "", category: x.kind == .approval ? "approval" : urgent ? "question" : "done",
                     title: x.headline, subtitle: [x.project, x.title].filter { !$0.isEmpty }.joined(separator: ": "), body: notice)
+      // One that only finished was started somewhere else, so it's shown and not said.
+      let name = x.project.isEmpty ? x.title : x.project
+      let news: [String] = switch x.kind {
+      case .approval: Spoken.needsOK(name)
+      case .question: Spoken.question(name, x.text, choices: false)
+      case .waiting: Spoken.waiting(name)
+      case .finished: []
+      }
+      announce(news) { [weak self] in self?.alerts.contains { $0.id == x.id } == true }
       if canInterrupt, alerts.first?.id == x.id, urgent || screen != .chat, screen != .quiet { beforeCard = screen; screen = .alert }
     }
   }
