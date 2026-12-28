@@ -213,13 +213,14 @@ func namedProject(_ task: String, from projects: [String]) -> String? {
 }
 
 /// The open terminal a spoken request belongs to, if there's one. Asking for a new session, or naming
-/// another project, means it doesn't.
-public func openTerminal(for task: String, in sessions: [CodeSession]) -> CodeSession? {
+/// another project, means it doesn't. `projects` are the folders on that computer, with or without a session.
+public func openTerminal(for task: String, in sessions: [CodeSession], projects: [String] = []) -> CodeSession? {
   let t = task.lowercased()
   guard t.range(of: #"\b(new|fresh|separate) (session|task|terminal)\b"#, options: .regularExpression) == nil else { return nil }
   // With several open in one project: one that's free, then the one used last.
   let open = sessions.filter { $0.origin == .terminal }.sorted { ($0.state == .done ? 1 : 0, $0.lastModified) > ($1.state == .done ? 1 : 0, $1.lastModified) }
-  if let named = namedProject(task, from: Array(Set(sessions.map(\.project)))) { return open.first { $0.project == named } }
+  let known = Array(Set(sessions.map(\.project) + projects))
+  if let named = VoiceRouter.project(in: task, known) ?? namedProject(task, from: known) { return open.first { $0.project == named } }
   return open.count == 1 ? open[0] : nil
 }
 
@@ -434,6 +435,11 @@ public struct CodeServerClient: Sendable {
   }
 
   @discardableResult
+  /// The folders it can work in.
+  public func projects() async throws -> [String] {
+    (try await send("GET", "/v1/projects", timeout: 10)["data"]?.array ?? []).compactMap(\.string)
+  }
+
   public func send(_ method: String, _ path: String, body: JSON? = nil, timeout: Double = 60) async throws -> JSON {
     let req = try request(method, path, body: body, timeout: timeout)
     let (data, status): (Data, Int) = try await withCheckedThrowingContinuation { cont in
@@ -596,14 +602,19 @@ public actor CodeServerEngine: CodeStarting {
     return .string(id)
   }
 
-  public init(client: CodeServerClient, autoApprove: Bool) {
+  /// What the app knows about the wearer that bears on a task.
+  private let knows: @Sendable (String) -> String?
+
+  public init(client: CodeServerClient, autoApprove: Bool, knows: @escaping @Sendable (String) -> String? = { _ in nil }) {
     self.client = client
     self.autoApprove = autoApprove
+    self.knows = knows
   }
 
   public func start(_ task: String, project: String?) async throws -> any AgentRunning {
     var body: [String: JSON] = ["prompt": .string(task), "auto": .bool(autoApprove)]
     if let project { body["project"] = .string(project) }
+    if let about = knows(task) { body["about"] = .string(about) }
     body["request"] = number(for: task)
     // Cloning a project can take a while.
     let s = try await client.send("POST", "/v1/sessions", body: .object(body), timeout: 120)

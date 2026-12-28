@@ -13,6 +13,7 @@ import { approvalAction, describeTool, exactTarget, parsePreview, questionsIn, t
 import type { Cloud } from "./cloud.ts";
 import { needs, type Roster, type Seat } from "./roster.ts";
 import { CHAT_FOLDER } from "./chat.ts";
+import { meant, nearest } from "./heard.ts";
 import { choice, coworkLink, footer, type Cowork, type Sent } from "./cowork.ts";
 
 const run = promisify(execFile);
@@ -169,6 +170,8 @@ class Live {
   /** Someone else's session: this only shows what Claude Code says about it. */
   seat?: Seat;
   url?: string;
+  /** What the glasses app knows about the wearer that may help. */
+  about?: string;
   status: SessionSummary["status"] = "idle";
   lastModified = Date.now();
   constructor(public id: string, public title: string, public cwd: string, public origin: SessionSummary["origin"], public started: boolean) {}
@@ -385,8 +388,8 @@ export class Sessions {
   }
 
   /** Starts a new Claude Code session in a project. */
-  async create(prompt: string, project: string | undefined, auto: boolean): Promise<SessionSummary> {
-    return this.begin(prompt, await this.resolveProject(project, prompt), auto);
+  async create(prompt: string, project: string | undefined, auto: boolean, about?: string): Promise<SessionSummary> {
+    return this.begin(prompt, await this.resolveProject(project, prompt), auto, undefined, about);
   }
 
   /** Starts something that isn't about a project, in a new folder of its own. What it makes there goes to the phone. */
@@ -417,8 +420,9 @@ export class Sessions {
     return join(l.cwd, name);
   }
 
-  private begin(prompt: string, cwd: string, auto: boolean, title = titleFor(prompt)): SessionSummary {
+  private begin(prompt: string, cwd: string, auto: boolean, title = titleFor(prompt), about?: string): SessionSummary {
     const l = new Live(randomUUID(), title, cwd, "glasses", false);
+    l.about = about;
     this.live.set(l.id, l);
     l.emit({ type: "session", id: l.id, title: l.title });
     this.turn(l, prompt, auto);
@@ -608,6 +612,7 @@ export class Sessions {
         sessionId: l.id,
         ...(resume ? { resume } : {}),
         ...(this.atDesk(l.cwd) ? { desk: true } : {}),
+        ...(l.about ? { about: l.about } : {}),
         signal: controller.signal,
         emit: (e) => l.emit(e),
         decide: (req) => this.ask(l, req, auto, controller.signal),
@@ -1165,6 +1170,9 @@ export class Sessions {
     // Whole words, said the way people say them: "claude for glasses" is claude-for-glasses, and "photo book" is PhotoBook.
     const said = (s: string) => ` ${s.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()} `;
     const same = (a: string, b: string) => said(a).replaceAll(" ", "") === said(b).replaceAll(" ", "");
+    // "What's in the photo glass folder": heard nearly right is enough, when one folder fits best.
+    const close = project ? undefined : meant(prompt, projects);
+    if (close) return close.cwd;
     const hit = project ? projects.find((p) => said(p.name) === said(project)) ?? projects.find((p) => same(p.name, project))
       : projects.filter((p) => p.name.length > 2 && said(prompt).includes(said(p.name))).sort((a, b) => b.name.length - a.name.length)[0];
     if (hit) return hit.cwd;
@@ -1178,6 +1186,8 @@ export class Sessions {
       if (near.length) throw new HttpError(409, `More than one matches: ${near.slice(0, 3).map((p) => p.name).join(", ")}. Say which.`);
       throw new HttpError(404, `There's no ${part.trim()} project in your code folder`);
     }
+    const like = project && nearest(project, projects);
+    if (like) return like.cwd;
     if (project) throw new HttpError(404, `No project called ${project} on this machine`);
     const fallback = this.cfg.roots[0];
     if (!fallback) throw new HttpError(400, "Say which project, or set CODE_ROOTS on the server");

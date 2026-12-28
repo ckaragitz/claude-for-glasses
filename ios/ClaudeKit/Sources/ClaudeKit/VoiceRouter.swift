@@ -87,8 +87,9 @@ public struct SpokenSession: Sendable, Equatable {
   public init(id: String, title: String, project: String, open: Bool = true) {
     self.id = id
     self.open = open
-    self.project = Set(VoiceRouter.plain(project.replacingOccurrences(of: "-", with: " ")).split(separator: " ").map(String.init))
-    words = Set(VoiceRouter.plain("\(title) \(project)".replacingOccurrences(of: "-", with: " ")).split(separator: " ").map(String.init))
+    let name = project.replacingOccurrences(of: "([a-z0-9])([A-Z])", with: "$1 $2", options: .regularExpression)
+    self.project = Set(VoiceRouter.plain(name.replacingOccurrences(of: "-", with: " ")).split(separator: " ").map(String.init))
+    words = Set(VoiceRouter.plain("\(title) \(name)".replacingOccurrences(of: "-", with: " ")).split(separator: " ").map(String.init))
   }
 }
 
@@ -129,6 +130,8 @@ public struct VoiceContext: Sendable {
   public var targets: [String] = []
   /// Every Claude Code session on the board.
   public var sessions: [SpokenSession] = []
+  /// The folders Claude Code can work in on their computer.
+  public var projects: [String] = []
   public init() {}
 }
 
@@ -314,6 +317,8 @@ public enum VoiceRouter {
     if let r = after(t, ["start an agent to", "start an agent", "have an agent", "get an agent to", "ask an agent to", "send an agent to", "kick off an agent to", "agent"]) {
       let task = strip(r, ["to ", "that ", "and "])
       if task.isEmpty { return .showAgents }
+      // An agent works in the cloud and can't see their folders.
+      if ctx.codeReady, needsComputer(task, projects: ctx.projects) { return .code(original(task, in: text), cloud: false) }
       return .agent(task: original(task, in: text), name: nil)
     }
 
@@ -352,6 +357,7 @@ public enum VoiceRouter {
         return .code(original(strip(r, ["to "]), in: spoken), cloud: cloud)
       }
       if cloud || ctx.onCode && !ctx.runUp { return .code(spoken, cloud: cloud) }
+      if !ctx.runUp, needsComputer(spoken, projects: ctx.projects) { return .code(spoken, cloud: false) }
       // "In the shop project, fix the checkout bug", with no session there yet.
       let task = c.firstMatch(of: /^(?:in|for|on) (?:the|my) .+? project,? (?:(?:can|could|would|will) you )?(?:please )?(.+)$/).map { String($0.1) }
       if !ctx.runUp, looksLikeCode(task ?? c) { return .code(spoken, cloud: false) }

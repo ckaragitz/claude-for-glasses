@@ -23,7 +23,10 @@ extension AppModel {
     if !library.reminders.isEmpty, DayPlan.isAbout(text) || text.range(of: #"\b(remind|reminders?|timers?|alarms?|how (much|long)|time (is )?left)\b"#, options: [.regularExpression, .caseInsensitive]) != nil {
       parts.append("Set on this phone:\n" + library.reminders.sorted { $0.at < $1.at }.prefix(12).map { "- \($0.isTimer ? "Timer" + ($0.text.isEmpty ? "" : " (\($0.text))") : $0.text), \($0.when())" }.joined(separator: "\n"))
     }
-    if settings.memory, let known = library.memory.context(for: topic) { parts.append(known) }
+    if settings.memory, let known = library.memory.context(for: topic, asking: true) { parts.append(known) }
+    if canHandOver {
+      parts.append("Claude Code is connected to their computer." + (codeProjects.isEmpty ? "" : " Projects there: \(codeProjects.prefix(40).joined(separator: ", "))."))
+    }
     return parts.joined(separator: "\n\n")
   }
 

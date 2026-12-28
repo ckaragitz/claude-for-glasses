@@ -166,6 +166,8 @@ final class AppModel {
   var computers: [CodeServerClient] = []
   /// There's someone to ask: their computer, on their plan, or Claude's API with their key.
   var isSetUp: Bool { hasKey || !computers.isEmpty }
+  /// Chat can pass a request on to Claude Code on their computer.
+  var canHandOver: Bool { codeReady && settings.code.active?.backend == .server && online[settings.code.active?.id ?? ""] != false }
   /// Agents live in their Anthropic account, which takes a key.
   var agentsOff: Bool { !hasKey && !isDemo }
   /// The scripted demo, only on simulated glasses with nothing set up. Real glasses never show anything made up.
@@ -287,6 +289,10 @@ final class AppModel {
 
   /// Sessions from your own Claude Code that the glasses can pick up.
   var codeSessions: [CodeSession] = [] { didSet { scheduleRender() } }
+  /// They asked for Claude by voice, so it listens as soon as it's on the glasses.
+  private var opening: ContinuousClock.Instant?
+  /// The folders Claude Code can work in on their computer, by name.
+  var codeProjects: [String] = []
   var boardWatch: Task<Void, Never>?
   /// More than one session could be meant: the few to pick from, and what to say to the one they pick.
   var choosing: (ids: [String], task: String?)? { didSet { scheduleRender() } }
@@ -310,6 +316,9 @@ final class AppModel {
   var chatTask: Task<Void, Never>?
   var listenDeadline: Task<Void, Never>?
   var renderQueued = false
+
+  /// Siri can start the app without its screen, and needs the same one.
+  static let shared = AppModel()
 
   init() {
     KeyStore.wipeIfNewInstall()
@@ -479,6 +488,10 @@ final class AppModel {
     glasses.onDisplayReady = { [weak self] in
       guard let self else { return }
       self.renderNow()
+      if let asked = self.opening {
+        self.opening = nil
+        if ContinuousClock.now - asked < .seconds(60) { self.introPlayed = true; self.listen(.command) }
+      }
       if !self.introPlayed {
         self.introPlayed = true
         self.playMoment(.intro)
@@ -486,9 +499,9 @@ final class AppModel {
     }
     glasses.onTranscript = { [weak self] text, isFinal in self?.heard(text, isFinal: isFinal) }
     glasses.onVoiceLaunch = { [weak self] in
-      // The glasses just said "Claude is listening", so it has to be.
-      self?.introPlayed = true
-      self?.listen(.command)
+      guard let self else { return }
+      if self.glasses.isDisplayReady { self.introPlayed = true; return self.listen(.command) }
+      self.openOnGlasses(listening: true)
     }
     glasses.onInput = { [weak self] input in self?.handle(input) }
     glasses.start()
@@ -496,8 +509,28 @@ final class AppModel {
   }
 
   func updateAwake() {
-    if !settings.stayAwake || settings.simulatedGlasses || glassesStatus == .closed || glassesStatus == .needsRegistration { awake.stop() }
-    else if glassesStatus == .connected { awake.start() } else { awake.stopLater() }
+    if !settings.stayAwake || settings.simulatedGlasses || glassesStatus == .needsRegistration { awake.stop() }
+    else if glassesStatus == .connected { awake.start() }
+    // They left for another app. "Hey Meta, open the Claude app" only gets through while this one is awake.
+    else { awake.stopLater(after: glassesStatus == .closed ? .seconds(4 * 3600) : .seconds(600)) }
+  }
+
+  /// Opens Claude on the glasses again, and starts listening there if they just asked for it by voice.
+  func openOnGlasses(listening: Bool) {
+    if listening { opening = .now }
+    if settings.stayAwake, !settings.simulatedGlasses { awake.start() }
+    glasses.reopen()
+  }
+
+  /// The same for Siri, which says how it went.
+  func openForSiri() async -> String {
+    if glassesStatus == .needsRegistration { return "Connect your glasses in the app first." }
+    if !glasses.isDisplayReady { openOnGlasses(listening: false) }
+    for _ in 0..<40 {
+      if glasses.isDisplayReady { return "Claude is on your glasses." }
+      try? await Task.sleep(for: .milliseconds(500))
+    }
+    return "Your glasses didn't answer. Check that they're on and near your iPhone."
   }
 
   func handleURL(_ url: URL) {
@@ -880,12 +913,26 @@ final class AppModel {
     // What Claude remembers about this goes along with the question.
     let known = context(for: text)
     let asked = ContinuousClock.now
+    let mayPass = image == nil && canHandOver
     let task = Task { @MainActor [weak self] in
       let sofar = await live?.context()
       await (engine as? MacChat)?.setPlanOnly(over != nil)
       let context = [known, sofar].compactMap { $0 }.joined(separator: "\n\n")
-      for await e in engine.ask(text, photo: jpeg, context: context.isEmpty ? nil : context) {
+      var passing = mayPass ? HandOver() : nil
+      for await event in engine.ask(text, photo: jpeg, context: context.isEmpty ? nil : context) {
         guard let self, !Task.isCancelled else { return }
+        var e = event
+        if case .text(let piece) = event, let step = passing?.take(piece) {
+          switch step {
+          case .wait: continue
+          case .show(let all): e = .text(all)
+          case .code:
+            self.glasses.log.notice("Chat passed it on to Claude Code")
+            self.chat = Feed()
+            return self.say(text, cloud: false)
+          }
+        }
+        if case .done = event, let rest = passing?.rest, !rest.isEmpty { self.chat.apply(.text(rest)) }
         let wasEmpty = self.chat.text.isEmpty
         self.chat.apply(e)
         if case .text = e, wasEmpty {

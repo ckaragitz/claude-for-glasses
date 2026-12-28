@@ -468,7 +468,7 @@ enum GlassesScreens {
       }
       ButtonGroup(alignment: .start) {
         Button(label: "Talk", iconName: .speechBubble) { Task { @MainActor in act.listen(.command) } }.actionRole(.primary)
-        Button(label: "Home", style: .secondary) { Task { @MainActor in act.show(.home) } }
+        back("Home", .home, act)
       }
     }
   }
@@ -614,7 +614,7 @@ enum GlassesScreens {
           } else {
             Button(label: "Ask more", iconName: .speechBubble) { Task { @MainActor in act.listen(.command) } }.actionRole(.primary)
           }
-          Button(label: s.assistant == nil ? "Home" : "Back", style: .secondary) { Task { @MainActor in act.show(s.assistant == nil ? .home : .assistant) } }
+          back(s.assistant == nil ? "Home" : "Back", s.assistant == nil ? .home : .assistant, act)
         }
       } else if feed.isBusy {
         ButtonGroup(alignment: .start) {
@@ -622,6 +622,13 @@ enum GlassesScreens {
         }
       }
     }
+  }
+
+  /// The way back, on every screen but Home. The glasses keep their own back gesture for leaving the app, so this has to be
+  /// easy to find: the same arrow, right after the first button.
+  @MainActor
+  static func back(_ to: String, _ screen: GlassesScreen, _ act: GlassesActions) -> Button {
+    Button(label: to, style: .secondary, iconName: .arrowLeft) { Task { @MainActor in act.show(screen) } }
   }
 
   @MainActor
@@ -647,7 +654,7 @@ enum GlassesScreens {
       }
       ButtonGroup(alignment: .start) {
         Button(label: "New task", iconName: .magicWand) { Task { @MainActor in act.listen(.agentTask) } }.actionRole(.primary)
-        Button(label: "Home", style: .secondary) { Task { @MainActor in act.show(.home) } }
+        back("Home", .home, act)
       }
     }
   }
@@ -747,13 +754,15 @@ enum GlassesScreens {
           Button(label: "Switch", iconName: .twoArrowsClockwise) { Task { @MainActor in act.show(.destinations) } }.actionRole(.primary)
         } else {
           Button(label: "New task", iconName: .code) { Task { @MainActor in act.listen(.codeTask) } }.actionRole(.primary)
+        }
+        back("Home", .home, act)
+        if !(offline && targets > 1) {
           if !last {
             Button(label: "More", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.page(1) } }
           } else if targets > 1 {
             Button(label: "Switch", style: .secondary, iconName: .twoArrowsClockwise) { Task { @MainActor in act.show(.destinations) } }
           }
         }
-        Button(label: "Home", style: .secondary) { Task { @MainActor in act.show(.home) } }
       }
     }
   }
@@ -825,7 +834,7 @@ enum GlassesScreens {
     let steps = over ? [] : feed.steps.suffix(feed.text.isEmpty ? 3 : 1)
     let pages = report(feed, large: large), at = min(page, max(pages.count - 1, 0)), last = at >= pages.count - 1
     let took = feed.elapsedMs.flatMap { $0 >= 60_000 ? "\($0 / 60_000) min" : $0 >= 1000 ? "\($0 / 1000)s" : nil }
-    let leave = Button(label: r.isCode ? "Code" : "Agents", style: .secondary) { Task { @MainActor in act.show(r.isCode ? .code : .agents) } }
+    let leave = back(r.isCode ? "Sessions" : "Agents", r.isCode ? .code : .agents, act)
     return FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
       header(feed.phaseLabel, trailing: pages.count > 1 ? "\(at + 1)/\(pages.count)" : took, image: mark(for: r.mode, feed.isBusy ? tick : 0))
       if over, !pages.isEmpty { Text(head(r.title, 60), style: .meta, color: .secondary) }
@@ -856,10 +865,11 @@ enum GlassesScreens {
         if feed.needsYou {
           Button(label: "Answer", iconName: .exclamationTriangle) { Task { @MainActor in act.show(screen(for: r)) } }.actionRole(.primary)
         }
+        if !feed.isBusy || feed.needsYou { leave }
         // Straight on to the next one that's waiting, without going through the board.
         if others > 0, last || feed.isBusy { Button(label: "Next (\(others))", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.nextSession() } } }
         // While it works, a pinch goes back to the list. Stopping the job takes a swipe first.
-        if feed.isBusy, !feed.needsYou { leave.actionRole(.primary) } else { leave }
+        if feed.isBusy, !feed.needsYou { leave.actionRole(.primary) }
       }
     }
   }

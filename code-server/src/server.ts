@@ -220,7 +220,7 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
           b.where === "cloud" ? sessions.createInCloud(prompt, str(b.project))
             : b.where === "cowork" ? sessions.createInCowork(prompt)
             : b.where === "desk" ? Promise.resolve(sessions.createAtDesk(prompt, str(b.title) ?? "Job", b.auto === true))
-            : sessions.create(prompt, str(b.project), b.auto === true)));
+            : sessions.create(prompt, str(b.project), b.auto === true, str(b.about)?.slice(0, 8000))));
       }
       if (!id) throw new HttpError(405, "Method not allowed");
 

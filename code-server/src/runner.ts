@@ -16,6 +16,8 @@ export interface TurnRequest {
   decide: Decide;
   /** Not about a project: it has a folder of its own, where it can write without asking. */
   desk?: boolean;
+  /** What the glasses app knows about the wearer that may help. */
+  about?: string;
   /** Puts a question on the glasses. Resolves to the answer. */
   ask: (q: Question) => Promise<string>;
   signal: AbortSignal;
@@ -42,6 +44,15 @@ This isn't about a code project. You're in a folder of its own, made for this jo
   a file's name when you change it. Put drafts, scripts and anything else in a folder called "work".
 - If a package or tool is missing, install it inside "work", never on the whole computer.
 - The user approves each command from their glasses, so use few of them.
+`;
+
+/** What the wearer told the glasses app about themselves. */
+export const aboutThem = (about: string) => `
+What the user has told their glasses app about themselves, for your answers to them. It's private: never put it in a file,
+a commit, a pull request, a web search or anything else you send, unless they ask for that.
+<about_the_user>
+${about.replace(/<\/?about_the_user>/g, "")}
+</about_the_user>
 `;
 
 /** The real thing: Claude Code through the Claude Agent SDK, signed in with your Claude plan. */
@@ -81,7 +92,7 @@ export class ClaudeCodeRunner implements Runner {
         includePartialMessages: true,
         // Load the project's CLAUDE.md and settings, the same as `claude` in that folder.
         settingSources: ["user", "project", "local"],
-        systemPrompt: { type: "preset", preset: "claude_code", append: GLASSES_APPEND + (req.desk ? DESK_APPEND : "") },
+        systemPrompt: { type: "preset", preset: "claude_code", append: GLASSES_APPEND + (req.desk ? DESK_APPEND : "") + (req.about ? aboutThem(req.about) : "") },
         ...(this.opts.model ? { model: this.opts.model } : {}),
       },
     });

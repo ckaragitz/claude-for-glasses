@@ -302,7 +302,8 @@ The board lists every Claude Code session on your Mac, however you started it. W
 To link every new terminal, [make `claude` mean `claude-glasses`](code-server/README.md#lots-of-sessions). It's one line.
 
 **Projects, both kinds.** *"Claude, in the shop project, fix the checkout bug"* goes to whatever's working there, or starts a new
-session in that folder on your Mac. Part of the name is enough. For a Project in the Claude app, leave `claude-glasses projects`
+session in that folder on your Mac. Part of the name is enough, and so is nearly the right name. *"What's in my photo book
+folder?"* goes there too: anything about your folders and files does, since Chat and agents can't see your Mac. For a Project in the Claude app, leave `claude-glasses projects`
 running in its folder and choose **Work locally** in the Project. Its threads are on your board, and their questions and approvals
 come to your glasses. Starting a new thread is still done in the Claude app, because Claude doesn't let other apps do that yet.
 [How it works](code-server/README.md#projects-in-the-claude-app).
@@ -489,10 +490,11 @@ another place to run code means writing one adapter.
 | Say "Claude, …" | Do anything |
 | Action button | Talk, or finish talking |
 | Capture button | Take a photo and ask about it. With Assistant on, add it to the board. |
-| "Hey Meta, open Claude" | Open Claude and start listening |
+| "Hey Meta, open the Claude app" | Open Claude and start listening, also after you've left it |
+| "Hey Siri, open Claude on my glasses" | The same, from the iPhone in your pocket |
 | Swipe or D-pad | Move between buttons. **More** turns the page of a long answer. |
 | Pinch **Allow** / **Deny** | Answer Claude |
-| Back | Go back, or cancel listening. On the home screen it closes Claude, until you open it again from the iPhone app. |
+| Back | Go back, or cancel listening. On the home screen it closes Claude, until you open it again. Every screen also has a button with a back arrow. |
 
 ---
 
@@ -557,7 +559,7 @@ wants Claude rather than Meta's AI.
 software, and they pair through the Meta AI app. This app controls what *it* does,
 not what Meta's own software does. Meta's speech feature turns your voice into
 text: the app receives only the text, but where that conversion happens is up to
-Meta's software. "Hey Meta" is Meta's wake word. Saying "Hey Meta, open Claude"
+Meta's software. "Hey Meta" is Meta's wake word. Saying "Hey Meta, open the Claude app"
 hands over to Claude, and from then on your questions go to Claude. Take five
 minutes in the Meta AI app's privacy settings and turn off what you don't want.
 

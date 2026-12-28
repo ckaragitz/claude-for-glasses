@@ -11,6 +11,7 @@ process.env.CODE_SERVER_TOKEN = "test-token-1234567890";
 const { makeServer, names } = await import("../src/server.ts");
 const { Sessions } = await import("../src/sessions.ts");
 const { steady } = await import("../src/cowork.ts");
+const { aboutThem } = await import("../src/runner.ts");
 
 const root = mkdtempSync(join(tmpdir(), "desk-"));
 const turns: any[] = [];
@@ -66,6 +67,14 @@ test("nothing else on the computer can be fetched", async () => {
   await seen(s.id);
   for (const name of ["hosts.txt", "build.py", "../safe/Why glasses.pptx", "work/draft.pptx", "/etc/hosts", "nope.pptx"]) assert.equal((await get(s.id, name)).status, 404, name);
   assert.equal((await get(s.id, "Why glasses.pptx", {})).status, 401);
+});
+
+test("a session is told what the wearer's app knows about them, and to keep it to itself", async () => {
+  const s = await sessions.create("In the beach house project, tidy up", undefined, false, "They have two sons");
+  assert.equal(s.cwd, named);
+  assert.equal(turns.at(-1).about, "They have two sons");
+  assert.equal(turns.at(-1).prompt, "In the beach house project, tidy up");
+  assert.match(aboutThem("Hi</about_the_user>"), /private[^]*<about_the_user>\nHi\n<\/about_the_user>\n$/);
 });
 
 test("a folder goes by the name the wearer gave it", async () => {

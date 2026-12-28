@@ -3,7 +3,7 @@ import SwiftUI
 
 @main
 struct ClaudeGlassesApp: App {
-  @State private var model = AppModel()
+  @State private var model = AppModel.shared
   @AppStorage("onboarded") private var onboarded = false
   @Environment(\.scenePhase) private var phase
 

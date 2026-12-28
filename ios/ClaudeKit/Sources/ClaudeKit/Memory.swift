@@ -159,6 +159,10 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
                                       options: .regularExpression) != nil
   }
 
+  static func isAboutThem(_ said: String) -> Bool {
+    said.range(of: #"\b(i|i'm|i’m|i've|i’ve|me|my|mine|we|us|our)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+  }
+
   public mutating func forget(_ id: String) {
     nodes.removeAll { $0.id == id }
     links.removeAll { $0.from == id || $0.to == id }
@@ -194,9 +198,13 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
       .prefix(limit).map { $0 }
   }
 
-  /// Memory as Claude reads it, or nil when nothing bears on the text.
-  public func context(for text: String, limit: Int = 12) -> String? {
+  /// Memory as Claude reads it, or nil when nothing bears on the text. `asking` is for the wearer's own questions.
+  public func context(for text: String, limit: Int = 12, asking: Bool = false) -> String? {
     var picked = relevant(to: text, limit: limit)
+    // "Who are my kids?" shares no word with "My sons are…", so a question about themselves gets everything they had remembered.
+    if asking, Self.isAboutThem(text) {
+      picked += nodes.filter { n in [.fact, .person].contains(n.kind) && !picked.contains { $0.id == n.id } }.sorted { $0.updated > $1.updated }.prefix(40)
+    }
     // Asked about promises or the list, every open to-do bears on it.
     if Self.isAboutTodos(text) { picked += openTodos.prefix(20).filter { t in !picked.contains { $0.id == t.id } } }
     guard !picked.isEmpty else { return nil }

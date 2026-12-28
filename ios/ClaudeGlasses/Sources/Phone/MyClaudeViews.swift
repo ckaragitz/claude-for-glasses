@@ -2,6 +2,7 @@ import AuthenticationServices
 import ClaudeKit
 import CryptoKit
 import SwiftUI
+import UIKit
 
 // Settings → My Claude: the key, the Mac and Google Drive, each on its own screen.
 
@@ -84,17 +85,28 @@ struct KeySetupView: View {
 /// Who they are, where, and their calendar: what makes "what's next?" and "do I need a coat?" just work.
 struct AboutYouView: View {
   @Environment(AppModel.self) private var model
+  @State private var copied = false
   @State private var me = Situation()
 
   var body: some View {
     Form {
       Section {
         TextField("Your name", text: $me.name).textContentType(.givenName)
-        TextField("What you do, and anything Claude should know", text: $me.about, axis: .vertical).lineLimit(2...5)
+        TextField("What you do, your family, and anything Claude should know", text: $me.about, axis: .vertical).lineLimit(2...12)
         TextField("City", text: $me.city).textContentType(.addressCity)
       } footer: {
         if !me.away.isEmpty { Button("You're in \(me.away) for now. Tap when you're home") { me.away = "" }.font(.footnote) }
         SwiftUI.Text("Kept on this iPhone and sent to Claude with your questions. Your city also helps web searches. The app never looks up where you are.")
+      }
+      Section {
+        Button(copied ? "Copied. Paste it in a chat in the Claude app" : "Copy a question for the Claude app", systemImage: copied ? "checkmark" : "doc.on.doc") {
+          UIPasteboard.general.string = "Write a short profile of me from what you remember about me: who I am, my family, my work and projects, where I live, and what I like. Plain sentences, under 300 words. Leave out anything you're not sure of."
+          copied = true
+        }
+      } header: {
+        SwiftUI.Text("Bring what Claude knows about you")
+      } footer: {
+        SwiftUI.Text("This app can't read the Claude app's memory. Ask Claude there with this question, copy the answer, and paste it above.")
       }
       Section {
         AskingToggle(title: "Use my calendar", icon: "calendar", isOn: model.settings.calendar,

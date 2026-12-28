@@ -215,7 +215,7 @@ extension AppModel {
     s.code?.only = nil
     return GlassesScreens.board(s).map { row in
       let session = codeSessions.first { $0.id == row.id }
-      return SpokenSession(id: row.id, title: row.title, project: session?.project ?? "", open: session?.inPlay ?? (row.state != .earlier))
+      return SpokenSession(id: row.id, title: row.title, project: session?.project ?? "", open: session.map { $0.inPlay && ![.open, .background].contains($0.origin) } ?? (row.state != .earlier))
     }
   }
 
@@ -241,7 +241,10 @@ extension AppModel {
     c.lookOn = settings.lookEnabled
     c.agents = settings.agents.map(\.name)
     c.targets = settings.code.targets.map(\.name)
-    if codeReady { c.sessions = spokenSessions }
+    if codeReady {
+      c.sessions = spokenSessions
+      c.projects = codeProjects
+    }
     return c
   }
 

@@ -32,7 +32,10 @@ extension AppModel {
     case .server:
       // Your own Claude Code: runs on your Claude plan, no API key needed here.
       if t.serverURL == "demo" { return DemoCode(autoApprove: settings.autoApproveComputer, backend: .server) }
-      return client(for: t).map { CodeServerEngine(client: $0, autoApprove: settings.autoApproveComputer) }
+      let who = settings.situation, memory = settings.memory ? library.memory : MemoryGraph()
+      return client(for: t).map { c in
+        CodeServerEngine(client: c, autoApprove: settings.autoApproveComputer) { task in [who.text(), memory.context(for: task)].compactMap { $0 }.joined(separator: "\n\n") }
+      }
     }
   }
 
@@ -187,6 +190,10 @@ extension AppModel {
       guard let list = try? await engine.sessions(), settings.code.active?.id == target, codeSessions != list else { return }
       codeSessions = list
     }
+    guard let active = settings.code.active, active.backend == .server, let client = client(for: active) else { codeProjects = []; return }
+    Task { @MainActor in
+      if let names = try? await client.projects(), settings.code.active?.id == target, codeProjects != names { codeProjects = names }
+    }
   }
 
   /// Keeps the board true for as long as it's on the glasses.
@@ -258,7 +265,7 @@ extension AppModel {
     screen = .code
     Task { @MainActor in
       if let list = try? await engine.sessions() { codeSessions = list }
-      if let s = openTerminal(for: task, in: codeSessions) { pickUp(s, with: task) } else { startCode(task) }
+      if let s = openTerminal(for: task, in: codeSessions, projects: codeProjects) { pickUp(s, with: task) } else { startCode(task) }
     }
   }
 

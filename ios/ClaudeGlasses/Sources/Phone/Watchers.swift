@@ -105,11 +105,11 @@ final class StayAwake {
   }
 
   /// Folded or out of range: they may be back any minute, and by then it couldn't start again.
-  func stopLater() {
+  func stopLater(after wait: Duration) {
     guard wanted else { return }
     ending?.cancel()
     ending = Task { [weak self] in
-      try? await Task.sleep(for: .seconds(600))
+      try? await Task.sleep(for: wait)
       if !Task.isCancelled { self?.stop() }
     }
   }

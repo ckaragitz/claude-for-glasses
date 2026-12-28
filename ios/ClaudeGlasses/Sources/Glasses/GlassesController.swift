@@ -55,7 +55,11 @@ final class GlassesController {
   private var display: Display?
   private var speech: Speech?
   private var inputs: Inputs?
+  /// "Hey Meta, open the Claude app". It needs no session, so it also works after Claude was closed on the glasses,
+  /// where voice is the only way to open an app like this one.
   private var voice: VoiceInvocationsStream?
+  private let voiceBag = ListenerTokenBag()
+  private var voiceFrom: DeviceIdentifier?
   private var displayReady = false
   private let bag = ListenerTokenBag()
   private var tasks: [Task<Void, Never>] = []
@@ -118,6 +122,7 @@ final class GlassesController {
     tasks.append(Task { [weak self] in
       for await device in picker.activeDeviceStream() {
         guard let self else { return }
+        self.takeVoiceLaunches(from: device)
         if device != nil, self.session == nil { self.connect() }
       }
     })
@@ -357,24 +362,39 @@ final class GlassesController {
       inputs = i
       tasks.append(Task { [weak self] in
         for await event in i.events {
-          guard let self, let input = Self.map(event) else { continue }
-          self.onInput?(input)
+          guard let self else { return }
+          self.log.notice("Input: \(String(describing: event).prefix(80), privacy: .public)")
+          if let input = Self.map(event) { self.onInput?(input) }
         }
       })
     }
 
     attachSpeech(s)
+  }
 
-    if let w = wearables, let v = try? VoiceInvocationsStream(wearables: w) {
-      voice = v
-      v.invocationsPublisher.listen { [weak self] invocation in
-        guard let launch = invocation as? LaunchApp else { return }
-        Task {
-          _ = await launch.responseHandle.sendSuccess(actionOutput: "Claude is listening")
-        }
-        Task { @MainActor in self?.onVoiceLaunch?() }
-      }.store(in: bag)
-      try? v.start(deviceIdentifier: s.deviceId)
+  private func takeVoiceLaunches(from device: DeviceIdentifier?) {
+    guard let w = wearables, voiceFrom != device else { return }
+    if voiceFrom != nil { voice?.stop() }
+    voiceFrom = nil
+    guard let device else { return }
+    do {
+      if voice == nil {
+        let v = try VoiceInvocationsStream(wearables: w)
+        voice = v
+        v.invocationsPublisher.listen { [weak self] invocation in
+          guard let launch = invocation as? LaunchApp else { return }
+          Task { _ = await launch.responseHandle.sendSuccess(actionOutput: "Opening Claude") }
+          Task { @MainActor in
+            self?.log.notice("Opened with Hey Meta")
+            self?.onVoiceLaunch?()
+          }
+        }.store(in: voiceBag)
+      }
+      try voice?.start(deviceIdentifier: device)
+      voiceFrom = device
+      log.notice("Ready for Hey Meta")
+    } catch {
+      log.notice("Hey Meta can't open this app: \(String(describing: error), privacy: .public)")
     }
   }
 
@@ -431,8 +451,6 @@ final class GlassesController {
 
   private func teardown() {
     deadline?.cancel()
-    voice?.stop()
-    voice = nil
     renewal?.cancel()
     speech?.stop()
     speech = nil
