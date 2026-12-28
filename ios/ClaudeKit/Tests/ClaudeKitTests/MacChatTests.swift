@@ -169,6 +169,8 @@ final class MacChatTests: XCTestCase {
   func testEmailStaysWithTheirComputer() async throws {
     for q in ["Do I have any new emails?", "check my inbox", "emails from Sam", "who emailed me today"] { XCTAssertTrue(Work.isMail(q), q) }
     for q in ["how do I write an email to my boss", "what's an email server", "boil an egg"] { XCTAssertFalse(Work.isMail(q), q) }
+    // Nothing else in the app takes them first.
+    for q in ["any new emails", "check my inbox", "open my inbox", "read my latest email", "emails from Sam"] { XCTAssertEqual(VoiceRouter.route(q), .ask(q)) }
     // It's asked there first, even when the key is quicker.
     let key = KeyChat()
     let c = MacChat(computers: [try mac()], key: key)
