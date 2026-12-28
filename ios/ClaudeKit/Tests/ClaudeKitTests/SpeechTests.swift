@@ -62,12 +62,12 @@ final class SpokenWordsOutLoudTests: XCTestCase {
   }
 
   func testNews() {
-    XCTAssertEqual(Spoken.done("Beach Life", "The login works again. All 40 tests pass.", .short), ["Beach Life is done.", "The login works again."])
+    XCTAssertEqual(Spoken.done("Photo Book", "The login works again. All 40 tests pass.", .short), ["Photo Book is done.", "The login works again."])
     XCTAssertEqual(Spoken.done("family-photos", "", .short), ["family photos is done."])
     XCTAssertEqual(Spoken.done("family-photos", "```\ncode\n```", .short), ["family photos is done."])
-    XCTAssertEqual(Spoken.needsOK("Beach Life", "Run a command"), ["Beach Life needs your OK to run a command."])
+    XCTAssertEqual(Spoken.needsOK("Photo Book", "Run a command"), ["Photo Book needs your OK to run a command."])
     XCTAssertEqual(Spoken.needsOK("Fix the login bug on the…"), ["Fix the login bug on the needs your OK."])
-    XCTAssertEqual(Spoken.question("Beach Life", "Which database should I use?", choices: true), ["Beach Life has a question.", "Which database should I use?", "The choices are on your display."])
+    XCTAssertEqual(Spoken.question("Photo Book", "Which database should I use?", choices: true), ["Photo Book has a question.", "Which database should I use?", "The choices are on your display."])
     XCTAssertEqual(Spoken.reminder(Reminder(text: "call Sam", at: Date())), ["Reminder: call Sam."])
     XCTAssertEqual(Spoken.reminder(Reminder(text: "", at: Date(), timer: true)), ["Time's up."])
     let now = Date()

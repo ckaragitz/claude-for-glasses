@@ -54,7 +54,7 @@ extension AppModel {
     }
   }
 
-  /// "Beach Life", or a few words of what it's about.
+  /// "Photo Book", or a few words of what it's about.
   func spokenName(_ m: RunModel) -> String { splitTitle(m.title).project ?? titleFor(m.title) }
 
   /// "Claude, read it to me."
