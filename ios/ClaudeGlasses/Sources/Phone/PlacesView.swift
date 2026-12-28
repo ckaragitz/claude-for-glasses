@@ -48,14 +48,14 @@ struct PlacesView: View {
           }
         } label: {
           HStack {
-            Label(timing ? "Timing both, about a minute" : "Time Local and Remote", systemImage: "stopwatch")
+            Label(timing ? "Timing both, about two minutes" : "Time Local and Remote", systemImage: "stopwatch")
             if timing { Spacer(); ProgressView() }
           }
         }
         .disabled(timing || !both)
         if let problem { SwiftUI.Text(problem).font(.footnote).foregroundStyle(.orange) }
       } footer: {
-        SwiftUI.Text("Asks a few short questions, with and without a photo, in both places. Chat and Look then default to the quicker one. It costs a few cents.")
+        SwiftUI.Text("Asks a few short questions in both places: plain ones, ones that need the web, and ones with a photo. Each kind then defaults to the quicker place. It costs a few cents.")
       }
     }
     .scrollContentBackground(.hidden)
@@ -95,7 +95,8 @@ extension AppModel {
     let remote = ChatEngine(config: ClaudeConfig(apiKey: key, webSearch: settings.chatWebSearch, city: settings.situation.here))
     let questions = ["What's a good stretch for a stiff neck?", "How long do I boil an egg?", "What's the difference between a crow and a raven?"]
     let picture = Self.jpeg(Self.busyPicture())
-    for (w, asked, photo) in [(Work.chat, questions, nil as Data?), (.look, ["What's in this picture?", "Which color stands out here?", "Is there any writing in this?"], picture)] {
+    let web = ["What's the weather in Paris right now?", "What's the top news story today?", "What's the price of gold right now?"]
+    for (w, asked, photo) in [(Work.chat, questions, nil as Data?), (.web, settings.chatWebSearch ? web : [], nil), (.look, ["What's in this picture?", "Which color stands out here?", "Is there any writing in this?"], picture)] where !asked.isEmpty {
       let a = await firstWords(local, asking: asked, photo: photo), b = await firstWords(remote, asking: asked, photo: photo)
       spent(a.cost + b.cost)
       guard let l = a.seconds else { return "Your Mac didn't answer. Is it awake?" }

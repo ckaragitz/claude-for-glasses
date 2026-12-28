@@ -105,16 +105,16 @@ final class MacChatTests: XCTestCase {
   func testEachKindOfQuestionGoesWhereItsBest() async throws {
     let key = KeyChat()
     let c = MacChat(computers: [try mac()], key: key)
-    await c.setRoute([.remote, .local], photos: [.local, .remote])
+    await c.setRoutes([.chat: [.remote, .local]])
     let words = await ask(c, "hello"), photo = await ask(c, "what is it", photo: Data([1]))
     XCTAssertEqual(words.feed.text, "Key: hello")
     XCTAssertTrue(photo.feed.text.hasPrefix("From your Mac") && photo.feed.text.contains("Heard 1 before"), "the same conversation")
     // Everything in one place, and only there.
-    await c.setRoute([.local], photos: [.local])
+    await c.setRoutes([.chat: [.local], .look: [.local]])
     let local = await ask(c, "and now")
     XCTAssertTrue(local.feed.text.hasPrefix("From your Mac"))
     let off = MacChat(computers: [asleep], key: key)
-    await off.setRoute([.local], photos: [.local])
+    await off.setRoutes([.chat: [.local]])
     let said = await ask(off, "hello")
     XCTAssertEqual(said.feed.error, Unavailable.notConnected.description)
     XCTAssertEqual(key.asked.value.count, 1)
@@ -122,12 +122,12 @@ final class MacChatTests: XCTestCase {
 
   func testTheMacStandsInForTheKey() async throws {
     let c = MacChat(computers: [try mac()], key: KeyChat(broken: true))
-    await c.setRoute([.remote, .local], photos: [.remote, .local])
+    await c.setRoutes([.chat: [.remote, .local]])
     let r = await ask(c, "hello")
     XCTAssertTrue(r.feed.text.hasPrefix("From your Mac"))
     XCTAssertNil(r.feed.error)
     let none = MacChat(computers: [asleep], key: KeyChat(broken: true))
-    await none.setRoute([.remote, .local], photos: [.remote, .local])
+    await none.setRoutes([.chat: [.remote, .local]])
     let why = await ask(none, "hello")
     XCTAssertEqual(why.feed.error, "The key was turned off.")
   }
@@ -152,6 +152,18 @@ final class MacChatTests: XCTestCase {
     XCTAssertNotNil(timed.seconds)
     XCTAssertEqual(timed.cost, 0.03, accuracy: 0.001)
     XCTAssertNil(failed.seconds)
+  }
+
+  func testQuestionsThatNeedTheWeb() async throws {
+    for q in ["What's the weather like tomorrow?", "who won the game last night", "is the pharmacy open now", "What's the latest on the election", "look up Rosa Parks"] { XCTAssertEqual(Work.of(q, photo: false), .web, q) }
+    for q in ["How long do I boil an egg?", "what's a good opening line", "explain photosynthesis", "who was Rosa Parks", "what's a train of thought"] { XCTAssertEqual(Work.of(q, photo: false), .chat, q) }
+    XCTAssertEqual(Work.of("what's the weather like here", photo: true), .look)
+    XCTAssertEqual(Work.of("what's the weather", photo: false, web: false), .chat)
+    let c = MacChat(computers: [try mac()], key: KeyChat())
+    await c.setRoutes([.web: [.remote, .local]])
+    let web = await ask(c, "what's the weather"), plain = await ask(c, "boil an egg")
+    XCTAssertEqual(web.feed.text, "Key: what's the weather")
+    XCTAssertTrue(plain.feed.text.hasPrefix("From your Mac"))
   }
 
   func testNothingSetUpSaysSo() async throws {

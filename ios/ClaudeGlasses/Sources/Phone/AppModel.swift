@@ -445,8 +445,8 @@ final class AppModel {
   private func setChat(_ made: String, keyed: () -> ChatEngine?) {
     let macs = computers
     // Where questions go can change in the middle of a conversation.
-    let chat = order(for: .chat), look = order(for: .look)
-    defer { if let macChat { Task { await macChat.setRoute(chat, photos: look) } } }
+    let routes = Dictionary(uniqueKeysWithValues: [Work.chat, .web, .look].map { ($0, order(for: $0)) })
+    defer { if let macChat { Task { await macChat.setRoutes(routes) } } }
     let with = "\(made)|\(isDemo)|\(settings.chatWebSearch)|" + macs.map(\.identity).joined(separator: ",")
     guard with != chatMadeWith else { return }
     chatMadeWith = with
@@ -866,7 +866,7 @@ final class AppModel {
     waitingQuestion = nil
     // Their plan can still answer after the day's limit. Only the key can't.
     let over = overToday
-    if let over, !order(for: image == nil ? .chat : .look).contains(.local) { return tell(text, over) }
+    if let over, !order(for: Work.of(text, photo: image != nil, web: settings.chatWebSearch)).contains(.local) { return tell(text, over) }
     putAwayTurn()
     prompt = text
     photo = image

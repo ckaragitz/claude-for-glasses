@@ -401,7 +401,7 @@ about $75 a month.
 
 You don't need both. With both, **Settings → Local or Remote** shows where Chat, Look, Assistant and documents go.
 They start out Local, and the other place fills in when the first can't answer. **Time Local and Remote** there times
-Chat and Look from your iPhone and makes the quicker one the default. To put everything in one place, press the
+plain questions, web questions and photos from your iPhone, and makes the quicker place the default for each. To put everything in one place, press the
 **Defaults** button on the glasses until it says **Local** or **Remote**, or say "Claude, switch to Remote". The
 conversation carries over. Chat on your Mac can only answer and search the web: it can't open your files or run anything.
 

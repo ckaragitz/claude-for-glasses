@@ -17,14 +17,14 @@ public actor MacChat: ChatAnswering {
   private var lastAsk = Date.distantPast
   private var chat = UUID().uuidString
   private var planOnly = false
-  /// Where a question goes, first choice first, and one with a photo.
-  private var route: [Place] = [.local, .remote]
-  private var photoRoute: [Place] = [.local, .remote]
+  /// Where each kind of question goes, first choice first.
+  private var routes: [Work: [Place]] = [:]
+  private func route(_ w: Work) -> [Place] { routes[w] ?? [.local, .remote] }
   /// The computer that answered last goes first, so one that's asleep doesn't slow every question.
   private var lastGood = 0
   private static let asleep = Unavailable.notConnected.description
 
-  /// `key` answers when no computer does, unless `setRoute` says otherwise. `patience` is how long to wait for a first sign of an answer.
+  /// `key` answers when no computer does, unless `setRoutes` says otherwise. `patience` is how long to wait for a first sign of an answer.
   public init(computers: [CodeServerClient], key: (any ChatAnswering)?, web: Bool = true, idleReset: TimeInterval = 15 * 60, patience: Double = 15, probe: Double = 1.5) {
     self.computers = computers
     self.key = key
@@ -38,10 +38,7 @@ public actor MacChat: ChatAnswering {
   public func setPlanOnly(_ on: Bool) { planOnly = on }
 
   /// Switching places keeps the conversation.
-  public func setRoute(_ chat: [Place], photos: [Place]) {
-    route = chat
-    photoRoute = photos
-  }
+  public func setRoutes(_ to: [Work: [Place]]) { routes = to }
 
   public func reset() async {
     forget()
@@ -57,7 +54,7 @@ public actor MacChat: ChatAnswering {
   /// They've started talking, so Claude Code can start too. By the time they've finished, it's ready.
   public func prepare() async {
     if Date().timeIntervalSince(lastAsk) > idleReset { forget() }
-    guard computers.indices.contains(lastGood), route.first == .local else { return }
+    guard computers.indices.contains(lastGood), route(.chat).first == .local || route(.web).first == .local else { return }
     lastAsk = Date()
     let body: JSON = ["chat": .string(chat), "system": .string(glassesSystemPrompt), "web": .bool(web),
                       "history": .array(said.map { ["q": .string($0.q), "a": .string($0.a)] })]
@@ -91,7 +88,7 @@ public actor MacChat: ChatAnswering {
     emit(.phase(.thinking, photo == nil ? "Thinking" : "Looking"))
 
     var why: String?, capped = false
-    let places = photo == nil ? route : photoRoute
+    let places = route(Work.of(text, photo: photo != nil, web: web))
     for (n, place) in places.enumerated() {
       if Task.isCancelled { return }
       switch place {
@@ -161,7 +158,7 @@ public actor MacChat: ChatAnswering {
 
   public func describe(_ photo: Data, about: String) async throws -> (text: String, cost: Double) {
     var why: Error?
-    for place in photoRoute {
+    for place in route(.look) {
       do {
         switch place {
         case .local: return (try await describeOnComputer(photo, about: about), 0)

@@ -9,14 +9,23 @@ public enum Place: String, Codable, Sendable, CaseIterable {
 
 /// What can be done in either place. Claude Code always runs where it's set up, and their own agents only run in their Anthropic account.
 public enum Work: String, Codable, Sendable, CaseIterable {
-  case chat, look, assistant, files
+  case chat, web, look, assistant, files
   public var name: String {
     switch self {
     case .chat: "Chat"
+    case .web: "Chat that needs the web"
     case .look: "Look"
     case .assistant: "Assistant"
     case .files: "Slides, documents and research"
     }
+  }
+
+  /// What a question is. Searching takes most of the time, and the two places aren't equally quick at it.
+  /// It's only a guess at who's quicker: either place can search, whatever this says.
+  public static func of(_ question: String, photo: Bool, web: Bool = true) -> Work {
+    if photo { return .look }
+    let needs = #"\b(weather|forecast|(rain|snow)(ing)?|umbrella|how (hot|cold|warm) is it|news|headlines?|scores?|who won|who's winning|standings|stocks?|share price|price of|exchange rate|traffic|flights?|showtimes|open (now|today|tonight|tomorrow|late)|what time does .+ (open|close)|latest|right now|this weekend|search|google|look (it |that )?up|online)\b"#
+    return web && question.range(of: needs, options: [.regularExpression, .caseInsensitive]) != nil ? .web : .chat
   }
 }
 

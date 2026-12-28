@@ -168,7 +168,7 @@ extension SettingsView {
     return switch model.placeForAll {
     case .local: "Local. Your Mac does everything, on your plan"
     case .remote: "Remote. Your API key does everything"
-    case nil: "Your defaults: " + Work.allCases.map { "\($0 == .files ? "Documents" : $0.name) \(model.settings.places.place(for: $0).name)" }.joined(separator: ", ")
+    case nil: "Your defaults: " + Work.allCases.map { "\($0 == .files ? "Documents" : $0 == .web ? "Web questions" : $0.name) \(model.settings.places.place(for: $0).name)" }.joined(separator: ", ")
     }
   }
 
