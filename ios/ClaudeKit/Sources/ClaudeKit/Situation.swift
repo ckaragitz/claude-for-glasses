@@ -35,6 +35,8 @@ public struct Situation: Codable, Sendable, Equatable {
     if !about.isEmpty { lines.append("About them: \(about)") }
     if !away.isEmpty { lines.append("They're in \(away) right now." + (city.isEmpty ? "" : " Home is \(city).")) }
     else if !city.isEmpty { lines.append("They're usually in \(city).") }
+    // Without this it takes the time zone's name for their city.
+    else { lines.append("Where they are isn't known, and a time zone isn't a place. If the answer depends on it, don't guess: say they can tell you “Claude, I'm in…”, or add their city under About you in the app's Settings.") }
     return lines.joined(separator: "\n")
   }
 }

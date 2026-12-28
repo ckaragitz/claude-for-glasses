@@ -294,6 +294,8 @@ final class JarvisTests: XCTestCase {
     XCTAssertNil(c.searchTool["user_location"])
     c.city = "Boston"
     XCTAssertEqual(c.searchTool["user_location"]?["city"]?.string, "Boston")
+    XCTAssertFalse(s.contains("isn't known"))
+    XCTAssertTrue(Situation(name: "Alex").text(at: now, zone: cal.timeZone).contains("a time zone isn't a place"))
   }
 
   func testTheCalendarOnlyGoesWithQuestionsAboutIt() {
