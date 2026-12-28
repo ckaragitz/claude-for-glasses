@@ -43,6 +43,12 @@ extension Feed {
     return phase == .writing ? "Writing the answer" : phaseLabel
   }
 
+  /// Where it is in its plan. Between two items, that's the next one.
+  public var planAt: Int { plan.firstIndex { $0.state == .doing } ?? plan.firstIndex { $0.state != .done } ?? max(plan.count - 1, 0) }
+
+  /// How the last command went, until the next step starts: "3 tests passed".
+  public var outcome: String? { current == nil ? steps.last?.words.out : nil }
+
   /// What's done, oldest first, with steps of the same kind in one line: "Read 3 files".
   public var history: [DoneStep] {
     var out: [(DoneStep, StepIcon, Set<String>)] = []

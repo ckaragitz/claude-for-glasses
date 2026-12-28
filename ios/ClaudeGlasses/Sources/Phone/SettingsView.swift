@@ -223,7 +223,7 @@ struct SimulatedGlassesView: View {
       Section {
         Toggle("Use simulated glasses", isOn: $model.settings.simulatedGlasses)
         if model.settings.simulatedGlasses {
-          SimulatedGlassesPreview(controller: model.glasses).frame(height: 320).listRowInsets(EdgeInsets())
+          SimulatedGlassesPreview(controller: model.glasses).aspectRatio(1, contentMode: .fit).listRowInsets(EdgeInsets())
           Button("Say “what's the weather”") { model.glasses.simulateSpeech("Claude, what's the weather today") }
         }
       } footer: { SwiftUI.Text("Shows what the glasses would show, right here. Turn it off to use real ones.") }

@@ -746,13 +746,16 @@ enum GlassesScreens {
   /// Every session on one board: the ones open here, then the rest from the computer. What needs them comes first.
   static func board(_ s: GlassesSnapshot) -> [CodeRow] {
     let mine = s.codeRuns.map { r in
-      CodeRow(id: r.id, title: r.title, detail: label(r.feed), state: r.feed.needsYou ? .needs : r.feed.isBusy ? .working : .done)
+      CodeRow(id: r.id, title: r.title, detail: label(r.feed), state: r.feed.needsYou ? .needs : r.feed.isBusy ? .working : .done, cut: r.feed.error != nil || stopped(r.feed) || (r.feed.stopReason ?? "").hasPrefix("error"))
     }
     // Opened here, one that's waiting at the computer still counts as needing them.
     let there = s.code?.sessions ?? []
     let all = mine.map { m in there.first { $0.id == m.id && $0.state == .needs && m.state == .done } ?? m } + there.filter { t in !mine.contains { $0.id == t.id } }
     return CodeSession.State.allCases.flatMap { state in all.filter { row in row.state == state && s.code?.only.map { $0.contains(row.id) } != false } }
   }
+
+  /// They stopped it.
+  static func stopped(_ f: Feed) -> Bool { f.stopReason.map { ["stopped", "interrupted", "interrupt"].contains($0) } == true || f.phaseLabel == "Stopped" }
 
   /// How many other sessions need them, seen from one of them.
   static func needing(_ s: GlassesSnapshot, but id: String) -> Int {
@@ -771,8 +774,9 @@ enum GlassesScreens {
     return stride(from: 0, to: rows.count, by: 5).map { Array(rows[$0..<min($0 + 5, rows.count)]) }
   }
 
-  static func status(_ s: CodeSession.State) -> Icon {
-    switch s {
+  static func status(_ row: CodeRow) -> Icon {
+    switch row.state {
+    case .done where row.cut: Icon(name: .x, style: .outline)
     case .needs: Icon(name: .exclamationTriangle, style: .filled)
     case .working: Icon(name: .twoArrowsClockwise, style: .outline)
     case .done: Icon(name: .checkmarkCircle, style: .filled)
@@ -790,7 +794,7 @@ enum GlassesScreens {
       if offline {
         FlexBox(direction: .column, spacing: 4) {
           Text("\(s.code?.label ?? "Your computer") isn't answering", style: .heading)
-          Text("It may be asleep. Send code somewhere else for now?", style: .meta, color: .secondary)
+          Text(targets > 1 ? "It may be asleep. Send code somewhere else for now?" : "It may be asleep. I'll keep looking for it.", style: .meta, color: .secondary)
         }
       } else if pages.isEmpty {
         Text("What should we build?", style: .heading)
@@ -799,7 +803,7 @@ enum GlassesScreens {
       if pages.indices.contains(at) {
         for row in pages[at].prefix(offline ? 2 : 5) {
           FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
-            status(row.state)
+            status(row)
             FlexBox(direction: .column, spacing: 0) {
               Text(head(row.title, 38), style: .body)
               Text(head(row.detail, 46), style: .meta, color: .secondary)
@@ -846,7 +850,7 @@ enum GlassesScreens {
         .padding(12).background(.card).alignSelf(.stretch)
         .onTap { Task { @MainActor in act.useTarget(t.id) } }
       }
-      if s.handsFree { Text("Or say “Claude, switch to…”", style: .meta, color: .secondary) }
+      for c in note(s.hint ?? (s.handsFree ? "Or say “Claude, switch to…”" : nil)) { c }
       ButtonGroup(alignment: .start) {
         Button(label: "Back", style: .secondary) { Task { @MainActor in act.show(.code) } }.actionRole(.primary)
       }
@@ -987,7 +991,7 @@ enum GlassesScreens {
   @MainActor
   static func steps(_ s: GlassesSnapshot, _ r: RunSummary, _ act: GlassesActions) -> FlexBox {
     let feed = r.feed, watching = row(r, s)?.watchOnly == true, planned = !feed.plan.isEmpty, state = r.state(at: s.now)
-    let at = feed.plan.firstIndex { $0.state == .doing } ?? feed.plan.lastIndex { $0.state == .done } ?? 0
+    let at = feed.planAt
     let trailing = [planned ? "Step \(at + 1) of \(feed.plan.count)" : nil, clock(r, s)].compactMap { $0 }.joined(separator: " · ")
     // A few of a long list, with the one it's on in view.
     let room = s.largeText ? 3 : 5, from = max(0, min(at - 2, feed.plan.count - room))
@@ -1040,11 +1044,13 @@ enum GlassesScreens {
         let small = heading == nil || heading == feed.doing ? step.words.small ?? step.detail : feed.doing
         return (heading ?? feed.doing, [small.map { head($0, long == nil ? 44 : 26) }, long].compactMap { $0 }.joined(separator: " · "))
       }
-      let idle = feed.idleSince.map { s.now.timeIntervalSince($0) } ?? 0
-      if feed.phase == .writing { return (heading ?? "Writing the answer", heading == nil ? nil : "Writing") }
+      let idle = feed.idleSince.map { s.now.timeIntervalSince($0) } ?? 0, went = feed.outcome.map { head($0, 40) }
+      if feed.phase == .writing { return (heading ?? "Writing the answer", heading == nil ? nil : went.map { "\($0) · writing" } ?? "Writing") }
       let heard = feed.heard == nil ? nil : feed.contact.map { s.now.timeIntervalSince($0) }
       let alive = heard.map { "heard from \(theirs(s)) \($0 < 15 ? "just now" : inWords($0) + " ago")" }
       let title = idle >= 10 ? "Still thinking" : feed.phase == .thinking ? feed.phaseLabel : "Thinking"
+      // How the tests went says more than how long ago the computer was heard from.
+      if let went { return (heading ?? title, [went, heading == nil ? nil : title.lowercased(), idle >= 10 ? inWords(idle) : nil].compactMap { $0 }.joined(separator: " · ")) }
       return (heading ?? title, [heading == nil ? nil : title, idle >= 10 ? inWords(idle) : nil, idle >= 10 ? alive : nil].compactMap { $0 }.joined(separator: " · "))
     }()
     return FlexBox(direction: .row, spacing: 14, crossAlignment: .center) {
@@ -1131,7 +1137,7 @@ enum GlassesScreens {
   /// How it came out, in short, and what they could say next.
   @MainActor
   static func result(_ s: GlassesSnapshot, _ r: RunSummary, _ act: GlassesActions) -> FlexBox {
-    let feed = r.feed, row = row(r, s), can = can(r, s), stopped = feed.stopReason.map { ["stopped", "interrupted", "interrupt"].contains($0) } == true || feed.phaseLabel == "Stopped"
+    let feed = r.feed, row = row(r, s), can = can(r, s), stopped = stopped(feed)
     let waits = row?.state == .needs, ideas = can && feed.error == nil && !stopped ? feed.ideas : [], fit: CodeFit = s.largeText ? .large : .regular
     // With a suggestion under it there's less room.
     let room = budget(large: s.largeText), short = shortVersion(feed.answer, budget: ideas.isEmpty ? room : room * 3 / 4, fit: fit)

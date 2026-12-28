@@ -30,6 +30,8 @@ export interface SessionSummary {
   state: "needs" | "working" | "done" | "earlier";
   /** One line: what it needs, what it's doing, or what it last said. */
   note?: string;
+  /** It was stopped, or ended with an error. */
+  cut?: true;
   /**
    * terminal: open in a terminal right now, and linked. keyboard: an earlier one, on disk.
    * open: in a terminal that isn't linked, so it can be watched but not talked to.
@@ -269,7 +271,7 @@ export class Sessions {
       status: s.state === "needs" ? "waiting" : s.state === "working" ? "running" : "idle",
       state: old ? "earlier" : s.state === "failed" ? "done" : s.state,
       origin: s.background ? "background" : "open",
-      ...(note ? { note } : {}), ...(known?.branch ? { branch: known.branch } : {}),
+      ...(s.state === "failed" ? { cut: true as const } : {}), ...(note ? { note } : {}), ...(known?.branch ? { branch: known.branch } : {}),
     };
   }
 
@@ -455,7 +457,7 @@ export class Sessions {
     const state = l.status === "waiting" ? "needs" : l.status === "running" ? "working" : l.origin === "cloud" || l.origin === "keyboard" && !l.used ? "earlier" : "done";
     const note = noteFor(l, state);
     return { id: l.id, title: l.title, project: this.projectOf(l.cwd), cwd: l.cwd, lastModified: l.lastModified, status: l.status, state, origin: l.origin,
-      ...(note ? { note } : {}), ...(l.url ? { url: l.url } : {}) };
+      ...(state === "done" && cutShort(l) ? { cut: true as const } : {}), ...(note ? { note } : {}), ...(l.url ? { url: l.url } : {}) };
   }
 
   /** Starts a new Claude Code session in a project. */
@@ -696,7 +698,7 @@ export class Sessions {
         const files = this.made(l.cwd, started - 1000);
         if (files.length) l.emit({ type: "files", files });
         if (stopReason === "end_turn") this.notify(l, "finished", lastWords(l));
-        l.emit({ type: "phase", phase: "done", label: stopReason === "end_turn" ? "Done" : stopReason });
+        l.emit({ type: "phase", phase: "done", label: stopReason === "end_turn" ? "Done" : stopReason === "interrupted" ? "Stopped" : "Didn't finish" });
         l.emit({ type: "done", stopReason, elapsedMs: Date.now() - started });
       })
       .catch((err: unknown) => {
@@ -1347,8 +1349,16 @@ function noteFor(l: Live, state: SessionSummary["state"]): string | undefined {
     const e = l.events.filter((e) => e.type === "phase" || e.type === "step" && e.status === "start").at(-1);
     return e?.type === "step" ? e.now ?? e.label : e?.type === "phase" ? e.label : undefined;
   }
+  const cut = state === "done" && cutShort(l);
+  if (cut) return cut;
   const said = lastWords(l);
   return said === "Finished" ? undefined : plain(said);
+}
+
+/** Its last turn didn't get to its end. */
+function cutShort(l: Live) {
+  const e = l.events.filter((e) => e.type === "done").at(-1);
+  return e?.type !== "done" ? undefined : e.stopReason === "interrupted" ? "Stopped" : e.stopReason.startsWith("error") ? "Stopped with an error" : undefined;
 }
 
 /** The last thing Claude wrote, for a "finished" alert. */

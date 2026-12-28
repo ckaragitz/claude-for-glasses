@@ -166,6 +166,8 @@ struct CodeRow: Equatable, Sendable, Identifiable {
   var answerThere = false
   /// Open in the Claude app or a terminal on the computer, where it can't be stopped or told anything from here.
   var watchOnly = false
+  /// It was stopped, or ended with an error, so it doesn't get a tick.
+  var cut = false
 }
 
 struct TargetRow: Equatable, Sendable, Identifiable {

@@ -22,6 +22,15 @@ test("said right after Stop is not lost", async () => {
   await nap(400);
   assert.deepEqual(prompts, ["wrong thing", "do this instead"]);
 });
+test("a stopped one says so, on its screen and on the board", async () => {
+  const s = new Sessions({ turn: async (r) => { await new Promise<void>((d) => r.signal.addEventListener("abort", () => d())); return { stopReason: "interrupted" }; } }, cfg);
+  const a = await s.create("wrong thing", undefined, true), o = evs(s, a.id);
+  s.interrupt(a.id);
+  await nap(50);
+  assert.equal(o.filter((e) => e.type === "phase").at(-1).label, "Stopped");
+  const row = (await s.list()).find((x) => x.id === a.id)!;
+  assert.deepEqual([row.state, row.note, row.cut], ["done", "Stopped", true]);
+});
 const term = (s: any) => { const got: any[] = []; s.attach("t", "/tmp"); const hang = s.connect("t", (m: any) => got.push(m)); s.hook("t", { hook_event_name: "UserPromptSubmit", prompt: "go" }); return { got, hang }; };
 const long = "cd /srv/app && " + "echo step; ".repeat(20);
 const prev = (c: string) => JSON.stringify({ command: c }).slice(0, 200) + "…";

@@ -278,6 +278,9 @@ write("53-steps", "What it has done, and what it's doing", during(.run("long"), 
 let plan: [PlanItem] = [PlanItem("Find out why it stutters", .done), PlanItem("Fix the redraw", .done), PlanItem("Run the tests", now: "Running the tests", .doing), PlanItem("Say what changed")]
 let planned = job(looked + [(22, .plan(plan))] + step(35, nil, .terminal, "Running the tests", "Ran the tests", "Bash(npm test)", small: "npm test"))
 write("54-plan", "A bigger job shows its plan", during(.run("long"), planned, at: 83))
+let between: [PlanItem] = [PlanItem("Find out why it stutters", .done), PlanItem("Fix the redraw", .done), PlanItem("Run the tests", .done), PlanItem("Say what changed", now: "Writing down what changed")]
+write("54b-plan-between", "Between two parts of the plan", during(.run("long"), job(looked + step(35, 78, .terminal, "Running the tests", "Ran the tests", "Bash(npm test)", small: "npm test", out: "42 tests passed") + [(79, .plan(between))]), at: 83))
+write("54c-plan-thinking", "The tests are done, and it's thinking", during(.run("long"), job(looked + [(22, .plan(plan))] + step(35, 60, .terminal, "Running the tests", "Ran the tests", "Bash(npm test)", small: "npm test", out: "1 of 42 tests failed")), at: 83))
 write("55-desktop", "The same lines as on your Mac", during(.desktop("long"), job(testing), at: 83))
 var working1 = during(.home, job(testing), at: 83)
 working1.code?.sessions = []
@@ -298,6 +301,12 @@ write("63-ideas", "What next?", during(.ideas("long"), reported, at: 260))
 let halted: [(Double, HudEvent)] = [(90, .phase(.done, "Stopped")), (90, .done(stopReason: "interrupted", elapsedMs: 90_000))]
 write("64-stopped", "Stopped", during(.run("long"), job(testing + halted), at: 92))
 var there = calm; there.sessions = [CodeRow(id: "long", title: "Fix the stutter in the intro", detail: "Photo Book", state: .working, watchOnly: true)]
+var mixed = calm
+mixed.sessions = [CodeRow(id: "a", title: "Fix the stutter in the intro", detail: "Photo Book · Stopped", state: .done, cut: true), CodeRow(id: "b", title: "Add gift cards", detail: "Shop API · All tests pass", state: .done)]
+write("64b-board-stopped", "One that was stopped", snap(.code, code: mixed))
+var dozing = mixed; dozing.offline = true
+var unsent = snap(.code, code: dozing); unsent.hint = "“Fix the stutter in the intro” wasn't sent."
+write("64c-not-sent", "Your Mac isn't answering", unsent)
 write("65-watching", "Watching a session on your Mac", during(.run("long"), job(testing), at: 83, asked: nil, panel: there))
 there.sessions[0].state = .needs; there.sessions[0].watchOnly = false
 let asks: [(Double, HudEvent)] = [(30, .text("Two ways to fix it: wait for the clip to end, or draw only what changed. Waiting is simpler. Which one do you want?")), (30, .next(["Wait for the clip to end", "Draw only what changed"])), (31, .phase(.done, "Done")), (31, .done(stopReason: "end_turn", elapsedMs: 31_000))]

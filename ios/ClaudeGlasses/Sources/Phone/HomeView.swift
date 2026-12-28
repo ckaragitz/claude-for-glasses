@@ -53,6 +53,11 @@ struct HomeView: View {
         pickedPhoto = nil
       }
     }
+    .onChange(of: model.unsent) { _, text in
+      guard let text else { return }
+      if draft.isEmpty { draft = text }
+      model.unsent = nil
+    }
     .onChange(of: model.answerLanded) { announce(plainInline(model.chat.text)) }
     .onChange(of: model.chat.error) { _, e in if let e { announce(e) } }
     .onChange(of: model.approvalsRaised) {
@@ -408,6 +413,7 @@ struct HomeView: View {
     attached = nil
     typing = false
     keyboardUp = false
+    model.typed = photo == nil ? text : nil
     if let photo { model.submit(text.isEmpty ? "What's in this photo?" : text, intent: .ask, photo: photo) } else { model.submit(text, intent: .command) }
     // The answer may be on another tab.
     if model.screen != .home { mode = model.snapshot.mode }

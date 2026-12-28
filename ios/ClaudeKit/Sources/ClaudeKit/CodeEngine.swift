@@ -137,12 +137,15 @@ public struct CodeSession: Sendable, Equatable, Identifiable {
   public let state: State
   /// One line: what it needs, what it's doing, or what it last said.
   public let note: String?
+  /// It was stopped, or ended with an error.
+  public let cut: Bool
   /// Naming its project means this one. A Project's thread that has finished is picked up in the Claude app,
   /// so naming the project starts something new.
   public var inPlay: Bool { state != .earlier && !(origin == .project && state == .done) }
-  public init(id: String, title: String, project: String, lastModified: Date, origin: Origin, busy: Bool, state: State? = nil, note: String? = nil) {
+  public init(id: String, title: String, project: String, lastModified: Date, origin: Origin, busy: Bool, state: State? = nil, note: String? = nil, cut: Bool = false) {
     self.state = state ?? (busy ? .working : origin == .keyboard ? .earlier : .done)
     self.note = note
+    self.cut = cut
     self.id = id
     self.title = title
     self.project = project
@@ -704,7 +707,7 @@ func codeSession(_ j: JSON) -> CodeSession? {
     lastModified: Date(timeIntervalSince1970: ms / 1000),
     origin: CodeSession.Origin(rawValue: j["origin"]?.string ?? "") ?? .keyboard,
     busy: j["status"]?.string != "idle",
-    state: CodeSession.State(rawValue: j["state"]?.string ?? ""), note: j["note"]?.string)
+    state: CodeSession.State(rawValue: j["state"]?.string ?? ""), note: j["note"]?.string, cut: j["cut"]?.bool == true)
 }
 
 /// Maps one of the server's events to a HUD event.

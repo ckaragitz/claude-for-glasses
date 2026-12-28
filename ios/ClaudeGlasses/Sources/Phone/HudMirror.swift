@@ -437,7 +437,8 @@ struct HudMirror: View {
              trailing: pages.count > 1 ? "\(at + 1)/\(pages.count)" : snap.code.map { "\($0.offline ? "○" : "●") \($0.label)" })
       if snap.code?.offline == true {
         SwiftUI.Text("\(snap.code?.label ?? "Your computer") isn't answering").font(Theme.title(20))
-        SwiftUI.Text("It may be asleep. Send code somewhere else for now?").font(.footnote).foregroundStyle(Theme.secondary)
+        SwiftUI.Text((snap.code?.targets.count ?? 0) > 1 ? "It may be asleep. Send code somewhere else for now?" : "It may be asleep. I'll keep looking for it.")
+          .font(.footnote).foregroundStyle(Theme.secondary)
       } else if pages.isEmpty {
         PromptLine(text: "name the project and what to fix", cursor: true).foregroundStyle(Theme.secondary)
       }
@@ -445,7 +446,7 @@ struct HudMirror: View {
         ForEach(pages[at].prefix(snap.code?.offline == true ? 2 : 5)) { row in
           Button { act.openSession(row.id) } label: {
             HStack(spacing: 10) {
-              SwiftUI.Image(systemName: symbol(row.state)).foregroundStyle(row.state == .needs || row.state == .working ? tint : Theme.secondary).frame(width: 26)
+              SwiftUI.Image(systemName: symbol(row)).foregroundStyle(row.state == .needs || row.state == .working ? tint : Theme.secondary).frame(width: 26)
               VStack(alignment: .leading, spacing: 1) {
                 SwiftUI.Text(row.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                 SwiftUI.Text(row.detail).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
@@ -459,6 +460,7 @@ struct HudMirror: View {
         }
       }
       Spacer(minLength: 0)
+      if let hint = snap.hint { SwiftUI.Text(hint).font(.footnote).foregroundStyle(Theme.secondary) }
       HStack(spacing: 10) {
         if snap.code?.offline != true { hudButton("New task", "terminal", primary: true) { act.listen(.codeTask) } }
         if at < pages.count - 1 {
@@ -470,8 +472,9 @@ struct HudMirror: View {
     }
   }
 
-  private func symbol(_ s: CodeSession.State) -> String {
-    switch s {
+  private func symbol(_ row: CodeRow) -> String {
+    switch row.state {
+    case .done where row.cut: "xmark.circle"
     case .needs: "exclamationmark.triangle.fill"
     case .working: "arrow.triangle.2.circlepath"
     case .done: "checkmark.circle.fill"
@@ -570,14 +573,15 @@ struct HudMirror: View {
             if let error = feed.error { Label(error, systemImage: "exclamationmark.triangle.fill").font(.subheadline).foregroundStyle(.orange) }
           } else {
             if state == .lost { Label("I can't reach \(GlassesScreens.theirs(snap)). I'll keep trying.", systemImage: "wifi.exclamationmark").font(.subheadline).foregroundStyle(.orange) }
-            ForEach(Array(feed.plan.enumerated()), id: \.offset) { _, item in
-              Label(item.state == .doing ? item.now ?? item.text : item.text, systemImage: item.state == .done ? "checkmark.circle.fill" : item.state == .doing ? "arrow.right.circle" : "circle")
-                .font(item.state == .doing ? .subheadline.weight(.semibold) : .subheadline).foregroundStyle(item.state == .doing ? .white : Theme.secondary)
+            ForEach(Array(feed.plan.enumerated()), id: \.offset) { n, item in
+              let on = n == feed.planAt && item.state != .done
+              Label(on ? item.now ?? item.text : item.text, systemImage: item.state == .done ? "checkmark.circle.fill" : on ? "arrow.right.circle" : "circle")
+                .font(on ? .subheadline.weight(.semibold) : .subheadline).foregroundStyle(on ? .white : Theme.secondary)
             }
             ForEach(feed.steps.suffix(feed.plan.isEmpty ? 5 : 1)) {
               StepRow(step: $0).transition(.move(edge: .bottom).combined(with: .opacity))
             }
-            if feed.current == nil { SwiftUI.Text(feed.doing).font(.subheadline).foregroundStyle(Theme.secondary) }
+            if feed.current == nil { SwiftUI.Text(feed.phase == .writing ? "Writing the answer" : feed.phaseLabel).font(.subheadline).foregroundStyle(Theme.secondary) }
           }
           if let note = snap.hint ?? feed.note { SwiftUI.Text(note).font(.caption).foregroundStyle(Theme.secondary) }
           if over, can {
@@ -701,9 +705,12 @@ struct StepRow: View {
       }
       .frame(width: 16)
       .animation(.spring(duration: 0.35, bounce: 0.5), value: step.status)
-      SwiftUI.Text((step.status == .running ? step.words.now : step.words.past) ?? step.label).font(.subheadline)
-      if let d = step.words.small ?? (step.words == StepWords() ? step.detail : nil) {
-        SwiftUI.Text(d).font(.system(.caption, design: .monospaced)).foregroundStyle(Theme.accent.opacity(0.85)).lineLimit(1)
+      // A long command goes under the words, so it can't squeeze them.
+      VStack(alignment: .leading, spacing: 1) {
+        SwiftUI.Text((step.status == .running ? step.words.now : step.words.past) ?? step.label).font(.subheadline)
+        if let d = (step.status == .running ? nil : step.words.out) ?? step.words.small ?? (step.words == StepWords() ? step.detail : nil) {
+          SwiftUI.Text(d).font(.system(.caption, design: .monospaced)).foregroundStyle(Theme.accent.opacity(0.85)).lineLimit(1)
+        }
       }
     }
     .accessibilityElement(children: .combine)

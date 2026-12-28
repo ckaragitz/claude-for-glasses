@@ -316,6 +316,9 @@ final class AppModel {
   var alertTasks: [String: Task<Void, Never>] = [:]
   /// A task that couldn't be sent because the computer is asleep. It goes out after a switch.
   var waitingTask: String?
+  /// What was typed on the phone, until something else is asked, and the same words again when the task in them couldn't be sent.
+  @ObservationIgnored var typed: String?
+  var unsent: String?
   /// Replies from a notification to something that hasn't loaded yet.
   var pendingReplies: [String: (reply: Notifier.Reply, at: Date)] = [:]
   /// A Mac or VM asking to be connected (from its QR code).
@@ -775,7 +778,7 @@ final class AppModel {
   func show(_ s: GlassesScreen) {
     if screen == .listening { cancelListening() }
     // A task that was waiting for somewhere to run goes when they do something else.
-    if s != .code, s != .destinations { waitingTask = nil }
+    if s != .code, s != .destinations, waitingTask != nil { waitingTask = nil; giveBack() }
     hint = nil
     choosing = nil
     greeting = nil
@@ -784,6 +787,13 @@ final class AppModel {
     if assistant?.result != nil, s != .wrapUp { assistant = nil }
     screen = quiet && s == .home ? .quiet : s
     if s == .code { watchBoard() }
+  }
+
+  /// Puts what they typed back where they typed it.
+  func giveBack() {
+    guard let typed else { return }
+    self.typed = nil
+    unsent = typed
   }
 
   private var hasPages: Bool {
@@ -846,6 +856,7 @@ final class AppModel {
   /// `titled` when a longer one already has a short name.
   func submit(_ raw: String, intent: ListenIntent, photo phonePhoto: UIImage? = nil, titled: String? = nil) {
     let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if text != typed { typed = nil }
     switch intent {
     case .command:
       guard !text.isEmpty else { screen = before; return }

@@ -119,6 +119,34 @@ final class ProgressTests: XCTestCase {
     XCTAssertEqual(splitTitle("Fix the cover").title, "Fix the cover")
   }
 
+  func testBetweenTwoItemsOfThePlan() {
+    var f = Feed()
+    f.apply(.plan([PlanItem("Look", .done), PlanItem("Fix"), PlanItem("Test")]))
+    XCTAssertEqual(f.planAt, 1, "the next one, when none is going")
+    f.apply(.plan([PlanItem("Look", .done), PlanItem("Fix"), PlanItem("Test", .doing)]))
+    XCTAssertEqual(f.planAt, 2)
+    f.apply(.plan([PlanItem("Look", .done), PlanItem("Fix", .done)]))
+    XCTAssertEqual(f.planAt, 1)
+    XCTAssertEqual(Feed().planAt, 0)
+  }
+
+  func testHowTheLastCommandWent() {
+    var f = Feed()
+    XCTAssertNil(f.outcome)
+    f.apply(.step(id: "a", status: .start, icon: .terminal, label: "Running a command", detail: nil))
+    XCTAssertNil(f.outcome)
+    f.apply(.step(id: "a", status: .end, icon: .terminal, label: "Done", detail: nil))
+    f.apply(.words(id: "a", StepWords(out: "3 tests passed")))
+    XCTAssertEqual(f.outcome, "3 tests passed")
+    f.apply(.step(id: "b", status: .start, icon: .file, label: "Reading a file", detail: nil))
+    XCTAssertNil(f.outcome, "it's on to something else")
+  }
+
+  func testAStoppedSessionOnTheBoard() {
+    XCTAssertEqual(codeSession(.object(["id": .string("a"), "state": .string("done"), "status": .string("idle"), "cut": .bool(true)]))?.cut, true)
+    XCTAssertEqual(codeSession(.object(["id": .string("a"), "state": .string("done"), "status": .string("idle")]))?.cut, false)
+  }
+
   func testSendingALongMessage() {
     for (said, message) in ["Send it.": "", "okay, send it": "", "Fix the intro. And run the tests. Send it.": "Fix the intro. And run the tests.", "fix the intro and run the tests, okay send it": "fix the intro and run the tests",
                             "and run all of the tests send it": "and run all of the tests"] {

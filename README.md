@@ -237,7 +237,7 @@ under **Agents → Connect**. Tap it once, then call it by name.
 </table>
 
 <p align="center">
-  <img src="docs/media/done.gif" width="300" alt="Agent finished: Clawd celebrates"><br>
+  <img src="docs/media/done.gif" width="300" alt="Finished: Clawd celebrates"><br>
   <sub>When an agent finishes, Clawd does a victory hop right on your glasses.</sub>
 </p>
 

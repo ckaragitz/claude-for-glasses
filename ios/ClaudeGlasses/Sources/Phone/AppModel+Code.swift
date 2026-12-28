@@ -93,7 +93,7 @@ extension AppModel {
     guard codeReady, let active = settings.code.active else { return nil }
     return CodePanel(
       label: active.name,
-      sessions: codeSessions.map { CodeRow(id: $0.id, title: $0.title, detail: Self.detail(of: $0), state: $0.state, answerThere: $0.state == .needs && [.open, .background].contains($0.origin), watchOnly: $0.origin == .open) },
+      sessions: codeSessions.map { CodeRow(id: $0.id, title: $0.title, detail: Self.detail(of: $0), state: $0.state, answerThere: $0.state == .needs && [.open, .background].contains($0.origin), watchOnly: $0.origin == .open, cut: $0.cut) },
       only: choosing?.ids,
       targets: settings.code.targets.map { t in
         TargetRow(id: t.id, name: t.name, detail: detail(of: t), active: t.id == active.id, kind: Self.kind(of: t))
@@ -304,8 +304,11 @@ extension AppModel {
     if online[target.id] == false {
       sending = nil
       // Don't lose the request: it goes out as soon as they pick somewhere else.
-      show(settings.code.targets.count > 1 ? .destinations : .code)
+      let elsewhere = settings.code.targets.count > 1
+      show(elsewhere ? .destinations : .code)
+      hint = "“\(titled ?? titleFor(task))” " + (elsewhere ? "goes out when you pick one." : "wasn't sent.")
       waitingTask = task
+      if !elsewhere { giveBack() }
       return
     }
     let viaComputer = cloud && target.backend == .server
@@ -518,8 +521,9 @@ extension AppModel {
       if online[target] != on { online[target] = on }
       if on { refreshCodeSessions(); syncMemory(with: target) }
       if on, waitingTask != nil, let t = settings.code.targets.first(where: { $0.id == target }), t.id == settings.code.active?.id {
-        hint = "\(t.name) is back. Say the task again to send it."
+        hint = "\(t.name) is back. Now you can send the task."
         waitingTask = nil
+        giveBack()
       }
     case .memory: syncMemory(with: target)
     case .cleared(let id):
