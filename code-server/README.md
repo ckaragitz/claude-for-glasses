@@ -29,6 +29,8 @@ stays on the machine running Claude Code.
   Claude Code there with your `CLAUDE.md`, settings and tools.
 - **Pick up an older session** and carry on with all its context. Back at your desk, `claude --resume` shows everything.
 - **Answer chat.** While this computer is awake, chat questions go to `POST /v1/chat` here. It runs a separate, warm Claude Code that can only answer and search the web, saves nothing, and ignores any `ANTHROPIC_API_KEY` so it stays on your plan. Set `CHAT_MODEL` to change the model (`sonnet`). To keep chat on the API key, change Settings → Chat → Answer with.
+- **Plan first.** Before a new task runs, Claude Code reads the project and writes a short plan you say yes to. It can only read, only in
+  that project, and never files that hold keys, such as `.env`. It runs on your plan, like chat.
 - **Read your email**, if you turn that on. [More below](#your-email).
 - **Start a cloud session.** *"In the cloud, …"* hands the task to `claude --cloud`, so it keeps running after the laptop sleeps.
 
@@ -210,6 +212,7 @@ sudo -u claude bash -c 'cd ~/claude-for-glasses/code-server && npm run pair'
 | `PROJECT_NAMES` | `~/.claude-glasses-names.json` | What you call your folders, when it isn't their name: `{"~/code/api2": "Shop"}`. Read again each time. |
 | `GITHUB_TOKEN` | none | Lets it clone private repos. Sent as a header, never written to `.git/config`, and Claude Code doesn't get it. |
 | `CLAUDE_MODEL` | Claude Code's default | Model override. |
+| `PLAN_MODEL` | `sonnet` | The model that reads a project and writes the plan before a task runs. |
 | `CHAT_GMAIL` | off | `1` lets chat search and read your Gmail. See [Your email](#your-email). |
 | `MAX_EFFORT` | `high` | The most that jobs from the glasses may think: `low`, `medium`, `high`, `xhigh` or `max`. Your own Claude Code may be set higher, and still is on this computer. |
 | `APPROVAL_TIMEOUT_S` | `1800` | Seconds to wait for Allow / Deny before it's skipped. Half an hour, since they may have put the glasses down. Claude is told you didn't answer, not that you said no. |
@@ -228,6 +231,7 @@ All calls need `Authorization: Bearer <CODE_SERVER_TOKEN>`.
 | `POST /v1/sessions` `{prompt, project?, auto?, where?}` | Start a session. `where` is `cowork` for the Claude app, `cloud` for a cloud session, or `desk` (with a `title`) for work that isn't about a project. |
 | `GET /v1/sessions/:id/files/:name` | A file that a `desk` session made |
 | `POST /v1/chat`, `POST /v1/chat/warm` | One answer (SSE), and getting ready for one while you're still talking |
+| `POST /v1/plan` `{system, question, schema, project}` | A plan for a task (SSE), made by looking at that project. Claude Code only gets tools that read, only inside that folder, and not files that hold keys. |
 | `POST /v1/sessions/:id/messages` `{text, auto?}` | Follow up, or pick up an earlier session. 409 if it's open somewhere it can't be reached. |
 | `GET /v1/sessions/:id/stream?after=<seq>` | Live events (SSE), resumable by sequence number |
 | `POST /v1/sessions/:id/decisions` `{approvalId, allow}` | Answer an Allow / Deny |
