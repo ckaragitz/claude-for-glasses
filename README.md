@@ -599,6 +599,9 @@ iPhone app:   glasses ──Bluetooth──▶ iPhone ──HTTPS──▶ api.a
 Web app:      glasses ──HTTPS──▶ relay ──▶ api.anthropic.com
 ```
 
+**Setting it up for yourself?** Follow [the checklist](INSTALL.md), from the box to your Mac and Projects. Or clone this repo, open Claude
+Code in it and type `/setup-glasses`, and Claude walks you through.
+
 ### iPhone app
 
 [`ios/README.md`](ios/README.md#set-up) has the seven steps. In short: verify a Meta developer account, turn on Developer Mode in the Meta AI app, set your
