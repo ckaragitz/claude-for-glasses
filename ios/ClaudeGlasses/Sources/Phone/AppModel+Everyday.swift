@@ -273,6 +273,7 @@ extension AppModel {
   private func news() -> [String] {
     let since = library.awaySince ?? .distantPast
     var out = runs.filter(\.feed.needsYou).map { "**Needs you:** \($0.title)" }
+    out += plans.filter(\.needsYou).map { "**\($0.stage == .asking ? "Has a question" : "Plan to look at"):** \($0.title)" }
     out += alerts.filter { $0.attention.kind != .finished }.map { "**\($0.attention.headline):** \($0.attention.title)" }
     out += runs.filter { ($0.ended ?? .distantPast) > since && !$0.feed.needsYou }.map { "**\($0.feed.error == nil ? "Done" : "Stopped"):** \($0.title)" }
     out += rung.values.filter { $0.at > since }.sorted { $0.at < $1.at }.map { "**Went off:** \($0.title), \($0.at.formatted(date: .omitted, time: .shortened))" }
@@ -552,6 +553,7 @@ extension AppModel {
     quiet = false
     for b in settings.brands { try? removeBrand(b.id) }
     runs = []
+    for p in plans { putAwayPlan(p.id) }
     behind = []
     sending = nil
     alerts = []
@@ -583,6 +585,7 @@ extension AppModel {
       followAlerts()
       recoverDraft()
       reopenRuns()
+      reopenPlans()
       watchReminders()
     }
     if glassesStatus != .connected { glasses.reconnect() }

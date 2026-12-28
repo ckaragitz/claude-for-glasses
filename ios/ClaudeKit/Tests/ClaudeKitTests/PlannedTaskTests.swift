@@ -149,9 +149,11 @@ final class PlannedTaskTests: XCTestCase {
         case 12: t.park(until: "m", for: t.turn)
         default:
           let old = Bool.random(using: &dice)
-          if t.approve(turn: old ? t.turn - 1 : t.turn, Bool.random(using: &dice) ? mac : queue) {
+          let spot = Bool.random(using: &dice) ? mac : queue
+          if t.approve(turn: old ? t.turn - 1 : t.turn, spot) {
             XCTAssertFalse(old)
-            XCTAssertEqual(before.stage, .ready)
+            // One in the queue already has their yes, and only moves to a place where it needn't wait.
+            XCTAssertTrue(before.stage == .ready || before.stage == .queued && said && spot.kind != .queue, "\(before.stage)")
             said = true
           }
         }
@@ -242,6 +244,69 @@ final class PlannedTaskTests: XCTestCase {
     XCTAssertEqual(around(awake: true).spots(for: t).first?.kind, .cloud)
     t.place = .local
     XCTAssertEqual(around(awake: true, remote: true).spots(for: t).first?.kind, .computer)
+  }
+
+  func testAQueuedTaskCanStillGoToTheCloud() {
+    var t = ready()
+    let queue = Spot(.queue, target: "m", name: "My Mac", detail: ""), cloud = Spot(.cloud, name: "Cloud", detail: "")
+    XCTAssertTrue(t.approve(turn: t.turn, queue))
+    XCTAssertFalse(t.approve(turn: t.turn, queue), "it's in there already")
+    XCTAssertFalse(t.approve(turn: t.turn - 1, cloud))
+    XCTAssertTrue(t.approve(turn: t.turn, cloud))
+    XCTAssertEqual(t.stage, .starting)
+    XCTAssertNil(t.waitsFor)
+    XCTAssertFalse(t.release(), "so it can't start a second time when the Mac is back")
+  }
+
+  func testAPlainYesNeverPicksBetweenWaitingAndTheCloud() {
+    let t = PlannedTask("research bikes", kind: .job(.agent))
+    let off = around(awake: false).spots(for: t), on = around(awake: true).spots(for: t), only = around(awake: false, key: false).spots(for: t)
+    XCTAssertNil(off.pick(nil).spot)
+    XCTAssertEqual(off.pick(nil).hint, "My Mac is offline. Say “queue it” or “in the cloud”.")
+    XCTAssertEqual(off.pick(.queue).spot?.kind, .queue)
+    XCTAssertEqual(off.pick(.cloud).spot?.kind, .cloud)
+    XCTAssertNil(off.pick(.computer).spot)
+    XCTAssertEqual(on.pick(nil).spot?.kind, .computer)
+    XCTAssertEqual(on.pick(.queue).spot?.kind, .computer, "it's on, so there's nothing to wait for")
+    XCTAssertEqual(only.pick(nil).spot?.kind, .queue)
+    XCTAssertNil(only.pick(.cloud).spot)
+    XCTAssertNil([Spot]().pick(nil).spot)
+    var cloud = t
+    cloud.place = .remote
+    XCTAssertEqual(around(awake: false).spots(for: cloud).pick(nil).spot?.kind, .cloud, "they'd said where")
+  }
+
+  func testACodingAgentTheyChoseComesFirst() {
+    let coder = Around.Coder(id: "c", name: "Coding agent", repos: ["me/photo-book"])
+    let t = PlannedTask("fix the cover", kind: .code, project: "PhotoBook"), loose = PlannedTask("fix the cover", kind: .code)
+    XCTAssertEqual(around(awake: true, coders: [coder], remote: true).spots(for: t).map(\.id), ["cloud:c", "computer:m"])
+    XCTAssertEqual(around(awake: true, coders: [coder], remote: true).spots(for: loose).map(\.id), ["cloud:c", "computer:m"])
+    XCTAssertEqual(around(awake: true, coders: [coder]).spots(for: t).map(\.id), ["computer:m", "cloud:m"])
+  }
+
+  func testMovingItIsNotAYes() {
+    XCTAssertEqual(VoiceRouter.plan("switch it to the cloud", question: nil), .move(.remote))
+    XCTAssertEqual(VoiceRouter.plan("change to my Mac", question: nil), .move(.local))
+    XCTAssertEqual(VoiceRouter.plan("change it to a blue button", question: nil), .change("change it to a blue button"))
+  }
+
+  func testOrdinaryCommandsStillWorkWithAPlanUp() {
+    func does(_ said: String, _ options: [String]? = nil) -> Bool {
+      var c = VoiceContext()
+      c.codeReady = true
+      return VoiceRouter.plan(said, question: options).map { VoiceRouter.means(VoiceRouter.route(said, c), ratherThan: $0) } ?? true
+    }
+    for said in ["set a timer for ten minutes", "go home", "next", "remind me at five to call Sam", "smaller text", "help", "what's the weather in Leiden?"] { XCTAssertTrue(does(said), said) }
+    for said in ["add a search box too", "make it blue", "leave the calendar page alone", "also fix the footer", "use the front cover only", "go ahead", "queue it", "stop"] { XCTAssertFalse(does(said), said) }
+    for said in ["the front cover", "every cover please", "only the ones from last year"] { XCTAssertFalse(does(said, ["The front cover", "Every cover"]), said) }
+  }
+
+  func testAReadyPlanIsSaidShort() {
+    let plan = TaskPlan(title: "Fix the cover date", steps: ["Read the day in their own time zone", "Run the tests"], result: "Covers show the right day")
+    XCTAssertEqual(Spoken.plan("Photo Book", plan, .short), ["The plan for Photo Book is ready.", "Covers show the right day.", "Want me to start?"])
+    XCTAssertEqual(Spoken.plan("Photo Book", plan, .everything).count, 4)
+    // The microphone hears this too, so nothing in it may count as a yes to Claude.
+    for line in Spoken.plan("Photo Book", plan, .everything) { XCTAssertNil(VoiceRouter.addressed(line)) }
   }
 
   func testAProjectGoesWhereItIs() {

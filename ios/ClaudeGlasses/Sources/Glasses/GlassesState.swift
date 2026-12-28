@@ -121,6 +121,9 @@ enum ListenIntent: Equatable, Sendable {
     }
   }
 
+  /// The task it's about, when that isn't running yet.
+  var planned: String? { if case .plan(let id) = self { id } else { nil } }
+
   var mode: Mode {
     switch self {
     case .agentTask: .agents
@@ -300,7 +303,7 @@ struct GlassesSnapshot: Sendable {
   var mode: Mode {
     switch screen {
     case .home, .chat, .help, .reminder, .quiet: .chat
-    case .listening: draft != nil ? .code : listenIntent == .command && assistant != nil ? .assistant : listenIntent.mode
+    case .listening: draft != nil ? .code : listenIntent.planned.flatMap(run)?.mode ?? (listenIntent == .command && assistant != nil ? .assistant : listenIntent.mode)
     case .assistant, .wrapUp, .headsUp: .assistant
     case .agents: .agents
     case .starting: sending?.mode ?? .code

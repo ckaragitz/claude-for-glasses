@@ -175,16 +175,19 @@ extension GlassesScreens {
     return Button(label: label, style: alone ? .primary : .secondary) { Task { @MainActor in act.plan(t.id, .go(spot, turn: t.turn)) } }
   }
 
-  /// Where it runs when they say yes.
+  /// Where it runs when they say yes, and what's good to know about that.
+  static func whereItRuns(_ p: PlanPanel) -> (String, String) {
+    guard let first = p.spots.first else { return ("Nowhere to run this", "Connect your Mac or add an API key on your iPhone") }
+    return switch first.kind {
+    case .queue: ("\(first.name) is offline", p.only ?? (p.spots.count == 1 ? "It can wait until it's back" : "Queue it until it's back, or use the cloud now"))
+    case .computer: ("Runs on \(first.name)", first.detail)
+    case .cloud: ("Runs in the cloud", first.detail)
+    }
+  }
+
   @MainActor
   private static func place(_ p: PlanPanel) -> FlexBox {
-    let first = p.spots.first, other = p.spots.dropFirst().first
-    let lines: (String, String) = switch first?.kind {
-    case .queue: ("\(first!.name) is offline", p.only ?? (other == nil ? "It can wait until it's back" : "Queue it until it's back, or use the cloud now"))
-    case .computer: ("Runs on \(first!.name)", first!.detail)
-    case .cloud: ("Runs in the cloud", first!.detail)
-    case nil: ("Nowhere to run this", "Connect your Mac or add an API key on your iPhone")
-    }
+    let first = p.spots.first, lines = whereItRuns(p)
     return FlexBox(direction: .row, spacing: 14, crossAlignment: .center) {
       if first?.kind == .computer { mark(computer) } else if first?.kind == .cloud { mark(cloud) } else { Icon(name: .exclamationTriangle) }
       FlexBox(direction: .column, spacing: 0) {
@@ -234,8 +237,9 @@ extension GlassesScreens {
       for c in note(s.hint ?? "Keep the Claude app open on your iPhone, or open it once your Mac is on.") { c }
       ButtonGroup(alignment: .start) {
         back("Home", .home, act).actionRole(.primary)
+        if !parked, let cloud = p.spots.first(where: { $0.kind == .cloud }) { go(cloud, t, act, alone: false) }
         if !parked { change(t, act) }
-        Button(label: "Remove", style: .outline, iconName: .x) { Task { @MainActor in act.plan(t.id, .drop) } }
+        Button(label: "Remove", style: .outline) { Task { @MainActor in act.plan(t.id, .drop) } }
       }
     }
   }

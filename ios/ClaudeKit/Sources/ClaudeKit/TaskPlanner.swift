@@ -1,6 +1,6 @@
 import Foundation
 
-/// The words Claude gets for the questions and for the plan. `ios/Eval/plan.mjs` tries them out.
+/// The words Claude gets for the questions and for the plan.
 public enum PlanPrompts {
   public static let questions = """
     You help someone hand off a task by voice from their smart glasses. Before anyone starts, you ask them a couple of short questions, so that what gets done is what they had in mind. You only ask: the plan and the work come after this, from someone else.
@@ -78,7 +78,9 @@ public enum PlanPrompts {
   }
 
   static func toAsk(_ t: PlannedTask, known: String?) -> String {
-    [tag("known", known), tag("doing", doing(t)), tag("notes", t.notes), tag("task", t.words)].compactMap { $0 }.joined(separator: "\n\n")
+    // Finding something out is a job too, once it's handed to an agent.
+    let always = t.kind == .code ? "" : " So only_asking is false here."
+    return [tag("known", known), tag("doing", doing(t) + always), tag("notes", t.notes), tag("task", t.words)].compactMap { $0 }.joined(separator: "\n\n")
   }
 
   static func toPlan(_ t: PlannedTask, known: String?) -> String {

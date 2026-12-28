@@ -190,8 +190,9 @@ public struct PlannedTask: Codable, Sendable, Equatable, Identifiable {
   }
 
   /// Their yes to the plan of this `turn`. It's the only way anything starts. False when it was for another plan, or there's none up.
+  /// One that's in the queue already has their yes, and can still go somewhere that doesn't make them wait.
   public mutating func approve(turn seen: Int, _ spot: Spot) -> Bool {
-    guard stage == .ready, seen == turn else { return false }
+    guard stage == .ready || stage == .queued && spot.kind != .queue, seen == turn else { return false }
     problem = nil
     waitsFor = spot.kind == .queue ? spot.target : nil
     stage = spot.kind == .queue ? .queued : .starting
@@ -306,7 +307,7 @@ extension Around {
     let up = computers.first { $0.awake }
     var here: [Spot] = [], away: [Spot] = []
     if let up {
-      here.append(Spot(.computer, target: up.id, name: up.name, detail: task.session != nil ? "In the session that's open there" : "On your Claude plan"))
+      here.append(Spot(.computer, target: up.id, name: up.name, detail: task.session != nil && up.id == computers.first?.id ? "In the session that's open there" : "On your Claude plan"))
     } else if let mac = computers.first {
       here.append(Spot(.queue, target: mac.id, name: mac.name, detail: "Starts when \(mac.name) is back"))
     }
@@ -314,12 +315,13 @@ extension Around {
     case .job:
       if key { away.append(Spot(.cloud, name: "Cloud", detail: up == nil && !computers.isEmpty ? "Now, with your API key" : "With your API key")) }
     case .code:
+      if let coder = coder(for: task), up == nil || remoteFirst {
+        away.append(Spot(.cloud, target: coder.id, name: coder.name, detail: up == nil && !computers.isEmpty ? "Now, with your API key" : "With your API key"))
+      }
       // Claude Code's own cloud is started from the computer. It takes the project from GitHub, and stays on the plan.
-      if let up { away.append(Spot(.cloud, target: up.id, name: "Cloud", detail: "Keeps going when \(up.name) sleeps")) }
-      else if let coder = coder(for: task) { away.append(Spot(.cloud, target: coder.id, name: coder.name, detail: "Now, with your API key")) }
+      else if let up { away.append(Spot(.cloud, target: up.id, name: "Cloud", detail: "Keeps going when \(up.name) sleeps")) }
       // Nothing of theirs is needed, so any agent will do.
       else if key, task.project == nil, !computers.isEmpty { away.append(Spot(.cloud, name: "Cloud", detail: "Now, but it can't see your files")) }
-      if up != nil, let coder = coder(for: task), here.isEmpty { away.append(Spot(.cloud, target: coder.id, name: coder.name, detail: "With your API key")) }
     }
     let cloudFirst = task.place.map { $0 == .remote } ?? remoteFirst
     return cloudFirst ? away + here : here + away
@@ -328,7 +330,7 @@ extension Around {
   /// The coding agent that has this project.
   private func coder(for task: PlannedTask) -> Coder? {
     guard key else { return nil }
-    guard let project = task.project else { return computers.isEmpty ? coders.first : coders.first { namedProject(task.words, from: $0.repos) != nil } }
+    guard let project = task.project else { return computers.isEmpty || remoteFirst ? coders.first : coders.first { namedProject(task.words, from: $0.repos) != nil } }
     return coders.first { c in c.repos.contains { VoiceRouter.spoken(shortName($0)).joined() == VoiceRouter.spoken(shortName(project)).joined() } }
   }
 
@@ -336,6 +338,27 @@ extension Around {
   public func onlyThere(_ task: PlannedTask) -> String? {
     guard task.kind == .code, computers.first(where: \.awake) == nil, let mac = computers.first, spots(for: task).count == 1 else { return nil }
     return "Only \(mac.name) has \(task.project ?? "those files"), so this waits for it."
+  }
+}
+
+extension [Spot] {
+  /// The place they mean by "go ahead", "on my Mac", "in the cloud" or "queue it". Without one there's something to tell them.
+  public func pick(_ kind: Spot.Kind?) -> (spot: Spot?, hint: String?) {
+    guard let first else { return (nil, "There's nowhere to run this. Connect your Mac or add an API key on your iPhone.") }
+    let queue = self.first { $0.kind == .queue }, cloud = self.first { $0.kind == .cloud }
+    switch kind {
+    case nil:
+      // A plain yes can't tell waiting from the cloud, so that's theirs to say.
+      if let queue, cloud != nil, first == queue { return (nil, "\(queue.name) is offline. Say “queue it” or “in the cloud”.") }
+      return (first, nil)
+    case .computer:
+      if let here = self.first(where: { $0.kind == .computer }) { return (here, nil) }
+      if let queue { return (nil, "\(queue.name) is offline. Say “queue it” and it starts when it's back.") }
+      return (nil, "There's no computer connected. Say “in the cloud”.")
+    case .cloud: return cloud.map { ($0, nil) } ?? (nil, "This can only run on \(first.name).")
+    // It's awake, so there's nothing to wait for.
+    case .queue: return (queue ?? self.first { $0.kind == .computer } ?? first, nil)
+    }
   }
 }
 
@@ -349,6 +372,8 @@ public enum PlanCommand: Sendable, Equatable {
   /// Leaves the question, or all of them, to Claude.
   case skip(all: Bool)
   case change(String)
+  /// Somewhere else, but not a yes yet: "switch it to the cloud".
+  case move(Place)
   /// Listens for what should be different.
   case askWhat
   /// Not now. It's kept.
@@ -381,6 +406,8 @@ extension VoiceRouter {
     let queue = "queue( it| this)?( up)?|put it in the queue|add it to the queue|(wait|hold it|do it|start( it)?|run it) (for|until|till|when|once) (my |the )?(mac|macbook|laptop|computer|it)( is|'s)?( back| on| awake| up| online| ready)*|when (my |the )?(mac|macbook|laptop|computer|it)( is|'s)? (back|on|awake|up|online|ready)"
     let use = "(use|try|take|pick|choose)"
     let lead = "(\(yes)[, ]*)*(and |but |just )?(\(go)[, ]*)?(it |this |that )?"
+    if has("(\(yes) )*(but )?(switch|move|change)( it| this| that)? (over )?to (the |my )?(cloud|cloth|remote)\(please)") { return .move(.remote) }
+    if has("(\(yes) )*(but )?(switch|move|change)( it| this| that)? (over )?to (the |my )?(mac|macbook|laptop|computer|local)\(please)") { return .move(.local) }
     if has("\(lead)(\(queue))\(please)") { return .go(.queue) }
     if has("\(lead)((not (on|with) (my |the )?(mac|laptop|computer),? )?(\(cloud))|\(use) (the )?(cloud|cloth|remote))( instead)?\(please)") || has("(cloud|cloth|the cloud)( instead)?\(please)") { return .go(.cloud) }
     if has("\(lead)((not in the cloud,? )?(\(mac))|\(use) (my |the )?(mac|macbook|laptop|computer))( instead)?\(please)") || has("(my |the )?(mac|laptop|computer)( instead)?\(please)") { return .go(.computer) }
@@ -389,6 +416,19 @@ extension VoiceRouter {
     // Something that has nothing to do with it.
     if isNewQuestion(t) { return nil }
     return .change(text)
+  }
+
+  /// Anything can be a change to a plan, or an answer. But "set a timer" and "go home" mean the same as always.
+  public static func means(_ route: VoiceCommand, ratherThan c: PlanCommand) -> Bool {
+    switch c {
+    case .change, .answer: break
+    default: return false
+    }
+    return switch route {
+    case .help, .showLast, .readAloud, .voice, .textSize, .remind, .cancelReminder, .reminderDone, .reminderAgain, .quiet, .newChat, .missed, .undo, .brief, .look,
+         .switchTo, .switchPlace, .assistant, .home, .next, .back, .showAgents, .showCode, .nextSession, .openSession, .tellSession, .stopSession: true
+    default: false
+    }
   }
 
   /// "Do it on my Mac", as part of a task: where they want it, if they said.

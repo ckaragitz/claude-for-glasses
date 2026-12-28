@@ -52,12 +52,6 @@ extension AppModel {
     return CodeServerClient(url: t.serverURL, token: token)
   }
 
-  /// A computer of the wearer's own that's awake: the active one if it is, else any other.
-  private var computer: CodeTarget? {
-    let own = settings.code.targets.filter { $0.backend == .server && online[$0.id] != false }
-    return own.first { $0.id == settings.code.active?.id } ?? own.first
-  }
-
   /// Whether one of the wearer's computers could open Cowork sessions.
   var hasComputer: Bool { settings.code.targets.contains { $0.backend == .server } }
 
@@ -141,6 +135,7 @@ extension AppModel {
     if !settings.code.targets.contains(where: { $0.backend == .agent }) { KeyStore.delete(.github) }
     alerts.removeAll { $0.targetId == id }
     online[id] = nil
+    stopWaiting(for: id)
     codeSessions = []
     refreshCodeSessions()
     if !codeReady, screen == .code || screen == .destinations { screen = .home }
@@ -177,10 +172,7 @@ extension AppModel {
     settings.code.activeId = id
     codeSessions = []
     Self.haptic(.success)
-    let task = waitingTask
-    waitingTask = nil
     show(.code)
-    if let task { startCode(task) }
   }
 
   func refreshCodeSessions() {
@@ -220,6 +212,7 @@ extension AppModel {
       sending = new
       return show(.starting)
     }
+    if task(id) != nil { return show(.plan(id)) }
     // They were asked which one, so what they said goes there.
     if let c = choosing {
       choosing = nil
@@ -247,6 +240,11 @@ extension AppModel {
 
   /// Says something to one session, by name.
   func tellSession(_ id: String, _ text: String, titled: String? = nil) {
+    // It isn't running yet, so this is about its plan.
+    if task(id) != nil {
+      show(.plan(id))
+      return follow(.change(text), id)
+    }
     if let r = runs.first(where: { $0.id == id }) {
       if handing { r.handed = true; handing = false }
       return submit(text, intent: .followUp(runId: id), titled: titled)
@@ -255,6 +253,7 @@ extension AppModel {
   }
 
   func stopSession(_ id: String) {
+    if task(id) != nil { show(.plan(id)); return drop(id) }
     if runs.contains(where: { $0.id == id }) { stop(runId: id); return show(.run(id)) }
     guard let s = codeSessions.first(where: { $0.id == id }), let engine = codeEngine, let target = settings.code.active?.id else { return }
     guard s.busy else { show(.code); hint = "“\(titleFor(s.title))” isn't working on anything."; return }
@@ -284,7 +283,7 @@ extension AppModel {
     Task { @MainActor in
       if let list = try? await engine.sessions() { codeSessions = list }
       let open = project.map { p in openTerminal(for: "in the \(p) project, \(task)", in: codeSessions, projects: [p] + names) } ?? openTerminal(for: task, in: codeSessions, projects: names)
-      if let open { pickUp(open, with: task, titled: titled) } else { startCode(task, project: project, titled: titled) }
+      startCode(task, project: project, session: open, titled: titled)
     }
   }
 
@@ -293,7 +292,10 @@ extension AppModel {
     // A longer one goes word for word.
     let task = r.task.isEmpty || titled != nil || said.split(separator: " ").count > Self.long ? said : r.task
     switch r.place {
-    case .session(let n) where listed.indices.contains(n - 1) && listed[n - 1].origin != .open: tellSession(listed[n - 1].id, task, titled: titled)
+    // One that's working hears it right away. For one that's finished it's a new task.
+    case .session(let n) where listed.indices.contains(n - 1) && listed[n - 1].origin != .open:
+      let s = listed[n - 1]
+      if s.state == .done || s.state == .earlier { startCode(task, project: s.project.isEmpty ? nil : s.project, session: s, titled: titled) } else { tellSession(s.id, task, titled: titled) }
     // One that's open on the computer can only be watched, and its screen says so.
     case .session(let n) where listed.indices.contains(n - 1), .show(let n) where listed.indices.contains(n - 1): openSession(listed[n - 1].id)
     case .project(let name):
@@ -303,39 +305,36 @@ extension AppModel {
     }
   }
 
-  func startCode(_ task: String, cloud: Bool = false, project: String? = nil, titled: String? = nil) {
-    // "In the cloud": a Claude Code cloud session through the wearer's computer, or the coding agent.
-    let target = cloud ? computer ?? settings.code.targets.first { $0.backend == .agent } : settings.code.active
-    let new = starting.first { $0.title == titled ?? Self.brief(task) }
-    guard let target, let engine = engine(for: target) else {
-      settle(new)
+  /// A task for Claude Code. It's planned first, unless they're only asking something, like what's left to do.
+  func startCode(_ task: String, cloud: Bool = false, project: String? = nil, session: CodeSession? = nil, titled: String? = nil) {
+    guard codeReady || !cloud && !settings.code.targets.isEmpty else {
+      settle(starting.first { $0.title == titled ?? Self.brief(task) })
       return failed(task, "Set up Code mode in the app first.", again: nil)
     }
-    if target.backend == .agent, let over = overToday { settle(new); return tell(task, over) }
-    if online[target.id] == false {
-      settle(new)
-      // Don't lose the request: it goes out as soon as they pick somewhere else.
-      let elsewhere = settings.code.targets.count > 1
-      show(elsewhere ? .destinations : .code)
-      hint = "“\(titled ?? titleFor(task))” " + (elsewhere ? "goes out when you pick one." : "wasn't sent.")
-      waitingTask = task
-      if !elsewhere { giveBack() }
-      return
+    if isDemo || !cloud && VoiceRouter.onlyAsks(task) && codeReady && online[settings.code.active?.id ?? ""] != false {
+      return startNow(task, project: project, session: session, titled: titled)
     }
-    let viaComputer = cloud && target.backend == .server
-    open(task, on: target.id, sending: Sending(title: titled ?? Self.brief(task), project: project)) {
-      viaComputer ? try await engine.start(task, at: .cloud) : try await engine.start(task, project: project, title: titled)
-    }
+    let known = project ?? session.flatMap { $0.project.isEmpty ? nil : $0.project }
+    plan(task, as: .code, project: known, session: session?.id, place: cloud ? .remote : nil, titled: titled)
+  }
+
+  /// Right away, where code runs now.
+  func startNow(_ task: String, project: String? = nil, session: CodeSession? = nil, titled: String? = nil, quietly: Bool = false) {
+    if let session { return pickUp(session, with: task, titled: titled, quietly: quietly) }
+    guard let target = settings.code.active, let engine = codeEngine else { return }
+    if target.backend == .agent, let over = overToday { settle(starting.first { $0.title == titled ?? Self.brief(task) }); return tell(task, over) }
+    open(task, on: target.id, sending: Sending(title: titled ?? Self.brief(task), project: project), quietly: quietly) { try await engine.start(task, project: project, title: titled) }
   }
 
   /// Sends a message into one of your existing Claude Code sessions, like the terminal you left open.
-  func pickUp(_ session: CodeSession, with text: String, titled: String? = nil) {
+  func pickUp(_ session: CodeSession, with text: String, titled: String? = nil, quietly: Bool = false) {
     guard let engine = codeEngine, let target = settings.code.active?.id else { return }
-    open(text, on: target, sending: Sending(title: titled ?? Self.brief(text), project: session.project.isEmpty ? nil : session.project)) { try await engine.resume(session, with: text) }
+    open(text, on: target, sending: Sending(title: titled ?? Self.brief(text), project: session.project.isEmpty ? nil : session.project), quietly: quietly) { try await engine.resume(session, with: text) }
   }
 
   /// Brings up a session. `sent` is what it was just told; without that, it's only being looked at.
-  private func open(_ task: String, on target: String, sending sent: Sending? = nil, _ start: @escaping @Sendable () async throws -> any AgentRunning) {
+  /// `plan` is the task they said yes to, which goes back to its plan if this doesn't work. `quietly` leaves the display alone.
+  func open(_ task: String, on target: String, sending sent: Sending? = nil, plan: String? = nil, quietly: Bool = false, _ start: @escaping @Sendable () async throws -> any AgentRunning) {
     let on: GlassesScreen = sent == nil ? .code : .starting
     var mark = sent
     if let sent, let already = starting.first(where: { $0.title == sent.title }) {
@@ -346,9 +345,11 @@ extension AppModel {
       if sending?.since == already.since { sending = mark } else if let mark, let i = behind.firstIndex(where: { $0.since == mark.since }) { behind[i] = mark }
     } else {
       mark?.handed = sent?.handed == true || handing
-      screen = on
-      hint = nil
-      if let mark { sending = mark }
+      if quietly { behind += mark.map { [$0] } ?? [] } else {
+        screen = on
+        hint = nil
+        if let mark { sending = mark }
+      }
     }
     if sent != nil { handing = false }
     let mine = epoch, handed = mark?.handed == true
@@ -365,6 +366,7 @@ extension AppModel {
         m.asked = sent?.title
         m.sent = mark?.since
         if sent == nil { m.feed.phaseLabel = "Opening it" }
+        if let plan { putAwayPlan(plan) }
         runs.insert(m, at: 0)
         let was = settle(mark)
         if was.stop { await run.interrupt() }
@@ -375,6 +377,7 @@ extension AppModel {
       } catch {
         guard epoch == mine else { return }
         let inView = settle(mark).inView
+        if let plan { return didntStart(plan, error, inView: inView) }
         couldnt(task, "Couldn't start Claude Code: \((error as? ClaudeAPIError)?.description ?? String(describing: error))", askedFrom: mark == nil || inView ? on : nil) { [weak self] in self?.open(task, on: target, sending: sent.map { Sending(title: $0.title, project: $0.project, handed: handed) }, start) }
       }
     }
@@ -433,6 +436,7 @@ extension AppModel {
     let every: Double? = switch screen {
     case .run(let id), .desktop(let id): runs.first { $0.id == id }.flatMap { $0.detailed && $0.feed.isBusy && !$0.feed.needsYou ? 10 : nil }
     case .starting: 10
+    case .plan(let id): task(id)?.isThinking == true ? 10 : nil
     case .home, .agents: runs.contains { $0.detailed && $0.feed.isBusy && !$0.feed.needsYou } ? 60 : nil
     default: nil
     }
@@ -541,12 +545,7 @@ extension AppModel {
     switch a {
     case .online(let on):
       if online[target] != on { online[target] = on }
-      if on { refreshCodeSessions(); syncMemory(with: target) }
-      if on, waitingTask != nil, let t = settings.code.targets.first(where: { $0.id == target }), t.id == settings.code.active?.id {
-        hint = "\(t.name) is back. Now you can send the task."
-        waitingTask = nil
-        giveBack()
-      }
+      if on { refreshCodeSessions(); syncMemory(with: target); woke(target) }
     case .memory: syncMemory(with: target)
     case .cleared(let id):
       refreshCodeSessions()
@@ -638,6 +637,12 @@ extension AppModel {
       case "assistant": self.show(self.assisting == nil ? .home : .assistant)
       case "answer": self.showLast()
       case "memory": self.memoryOpen = true
+      case "plan":
+        guard let t = self.task(id) else { return self.show(.agents) }
+        self.show(.plan(id))
+        // Only for what the notification was about.
+        self.planWhenAsked = Int(request).map { (id: id, turn: $0) }
+        if case .say(let text) = reply, String(t.turn) == request { self.submit(text, intent: .plan(id)) }
       case "alert":
         if let item = self.alerts.first(where: { $0.id == id }) { self.reply(reply, to: item) } else { await self.hold(reply, for: id) }
       case "run":

@@ -121,6 +121,7 @@ extension AppModel {
     // To Claude Code, people say longer things. So it waits until they send it.
     draft = Self.takesLong(intent, runs) ? Draft(intent: intent) : nil
     requestWhenAsked = requestInView
+    planWhenAsked = if case .plan(let id) = before { task(id).map { (id: id, turn: $0.turn) } } else { nil }
     partial = ""
     hint = nil
     if intent != .look { photo = nil }
@@ -448,6 +449,9 @@ extension AppModel {
   func command(_ text: String) {
     let run = runInView.flatMap { id in runs.first { $0.id == id } }
     if let c = choosing, let id = VoiceRouter.choose(text, from: spokenSessions.filter { c.ids.contains($0.id) }) { return openSession(id) }
+    // With a plan or its question up, what they say is about that. Except "set a timer", and things like that.
+    if case .plan(let id) = screen, let t = task(id), let c = VoiceRouter.plan(text, question: t.question?.asked.options),
+       !VoiceRouter.means(VoiceRouter.route(text, voiceContext), ratherThan: c) { return follow(c, id) }
     switch VoiceRouter.route(text, voiceContext) {
     case .approve(let yes):
       guard let asked = requestWhenAsked else { return }

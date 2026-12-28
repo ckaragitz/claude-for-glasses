@@ -235,6 +235,8 @@ final class AppModel {
   var pagedRequest: String?
   /// The request on the display when they started talking. A yes only counts for that one.
   var requestWhenAsked: String?
+  /// The same for a task that's being planned: a yes only counts for the plan they saw.
+  @ObservationIgnored var planWhenAsked: (id: String, turn: Int)?
   var listenIntent: ListenIntent = .ask
   /// When what's on the display came up.
   var screenSince = ContinuousClock.now
@@ -334,6 +336,17 @@ final class AppModel {
   /// A short explanation on the glasses, like why something needs a tap.
   var hint: String? { didSet { scheduleRender() } }
 
+  /// Tasks that aren't running yet: Claude and they are still working them out, or they wait for a computer.
+  var plans: [PlannedTask] = [] {
+    didSet {
+      guard plans != oldValue else { return }
+      library.planned = plans
+      library.save()
+      scheduleRender()
+    }
+  }
+  var minds: [String: Mind] = [:]
+
   // Assistant
   var assistant: AssistantPanel? { didSet { scheduleRender() } }
   var assisting: (any Assisting)?
@@ -357,11 +370,6 @@ final class AppModel {
   /// Which computers are answering. Missing means not known yet.
   var online: [String: Bool] = [:] { didSet { scheduleRender() } }
   var alertTasks: [String: Task<Void, Never>] = [:]
-  /// A task that couldn't be sent because the computer is asleep. It goes out after a switch.
-  var waitingTask: String?
-  /// What was typed on the phone, until something else is asked, and the same words again when the task in them couldn't be sent.
-  @ObservationIgnored var typed: String?
-  var unsent: String?
   /// Replies from a notification to something that hasn't loaded yet.
   var pendingReplies: [String: (reply: Notifier.Reply, at: Date)] = [:]
   /// A Mac or VM asking to be connected (from its QR code).
@@ -410,6 +418,7 @@ final class AppModel {
     followAlerts()
     recoverDraft()
     reopenRuns()
+    reopenPlans()
     watchReminders()
     watchCalendar()
     speaker.onProblem = { [weak self] in self?.hint = "I can't talk right now. \($0)" }
@@ -501,9 +510,6 @@ final class AppModel {
     case .remote: switchPlace(computers.isEmpty ? .local : nil)
     }
   }
-
-  /// After the day's limit, their plan can still do the work. Only the key can't.
-  var workEngine: any AgentStarting { overToday == nil ? agentEngine : (agentEngine as? MacAgents)?.planOnly ?? agentEngine }
 
   func rebuildEngines() {
     voice = KeyStore.load(.elevenLabs).map { ElevenLabs(key: $0) }
@@ -598,7 +604,8 @@ final class AppModel {
     else {
       awake.stopLater(after: glassesStatus == .closed ? .seconds(4 * 3600) : .seconds(600)) { [weak self] in
         guard let self else { return false }
-        return !self.starting.isEmpty || self.runs.contains { $0.ours && !$0.feed.done && $0.feed.error == nil }
+        // A task in the queue starts once their computer is back, and only while this is awake.
+        return !self.starting.isEmpty || self.plans.contains { !$0.needsYou } || self.runs.contains { $0.ours && !$0.feed.done && $0.feed.error == nil }
       }
     }
   }
@@ -636,8 +643,8 @@ final class AppModel {
     case .capture where !settings.lookEnabled: tell(nil, Self.lookIsOff)
     case .capture: look()
     // On a request, left and right belong to the buttons. A swipe toward Deny must never bring up Allow.
-    case .left where hasPages && requestInView == nil, .up where hasPages: turnPage(-1)
-    case .right where hasPages && requestInView == nil, .down where hasPages: turnPage(1)
+    case .left where hasPages && !choosingNow, .up where hasPages: turnPage(-1)
+    case .right where hasPages && !choosingNow, .down where hasPages: turnPage(1)
     case .select where screen == .quiet: wake()
     // There's nothing behind the home screen, so this is how they leave for another app.
     case .back where screen == .home: glasses.close()
@@ -654,7 +661,7 @@ final class AppModel {
     case .full(nil): show(.chat)
     case .quiet: wake()
     case .headsUp: endHeadsUp()
-    case .approval, .question, .alert: later()
+    case .approval, .question, .plan, .alert: later()
     case .assistant where assistant?.confirmingWrap == true: assistant?.confirmingWrap = false
     case .wrapUp where assisting != nil: if assistant?.writing != true { assistant?.problem = nil; screen = .assistant }
     case .chat, .run, .agents, .code: show(assistant?.result == nil && assistant != nil ? .assistant : .home)
@@ -721,13 +728,18 @@ final class AppModel {
       idea: { [weak self] run, idea in self?.doIdea(run, idea) },
       keepWaiting: { [weak self] in self?.keepWaiting($0) },
       reach: { [weak self] in self?.reach($0) },
-      stopSending: { [weak self] in self?.stopSending() })
+      stopSending: { [weak self] in self?.stopSending() },
+      plan: { [weak self] id, press in
+        self?.glasses.log.notice("Pressed a button on a plan")
+        self?.press(id, press)
+      })
   }
 
   var snapshot: GlassesSnapshot {
     var s = GlassesSnapshot(
       screen: screen, listenIntent: listenIntent, partialTranscript: partial, prompt: prompt, photo: photoOnGlasses,
-      chat: chat, page: page, runs: starting.map(RunSummary.starting) + runs.map(summary(of:)),
+      chat: chat, page: page,
+      runs: starting.map(RunSummary.starting) + plans.filter { $0.stage != .starting }.map { RunSummary.planned(panel(for: $0)) } + runs.map(summary(of:)),
       visionEnabled: settings.lookEnabled, demo: isDemo, tick: tick, code: codePanel)
     s.draft = draft
     s.sending = sending
@@ -791,6 +803,7 @@ final class AppModel {
     case .assistant: assistant?.thinking == true && assistant?.checkingIn == false
     case .wrapUp: assistant?.writing ?? false
     case .run(let id): runs.first { $0.id == id }?.feed.isBusy ?? false
+    case .plan(let id): task(id)?.isThinking ?? false
     default: false
     }
   }
@@ -831,8 +844,6 @@ final class AppModel {
     if screen == .listening { cancelListening() }
     // Moving on ends what's being said, but not going from an answer to the rest of it.
     if Self.answer(on: s) == nil || Self.answer(on: s) != Self.answer(on: screen) { hush() }
-    // A task that was waiting for somewhere to run goes when they do something else.
-    if s != .code, s != .destinations, waitingTask != nil { waitingTask = nil; giveBack() }
     hint = nil
     choosing = nil
     greeting = nil
@@ -852,19 +863,16 @@ final class AppModel {
     }
   }
 
-  /// Puts what they typed back where they typed it.
-  func giveBack() {
-    guard let typed else { return }
-    self.typed = nil
-    unsent = typed
-  }
-
   private var hasPages: Bool {
     switch screen {
     case .run, .full: return true
+    case .plan(let id): return task(id)?.stage == .ready
     default: return [.chat, .wrapUp, .alert, .code, .agents].contains(screen) || requestInView != nil
     }
   }
+
+  /// Left and right go between the buttons of something they have to decide on.
+  private var choosingNow: Bool { if case .plan = screen { true } else { requestInView != nil } }
 
   /// The approval on the display right now, by its own id. While listening, it's the one underneath.
   var requestInView: String? {
@@ -887,6 +895,7 @@ final class AppModel {
     case .full(let id): GlassesScreens.report(id.map { id in runs.first { $0.id == id }?.feed.answer ?? "" } ?? chat.text, large: settings.largeText).count
     case .run(let id): runs.first { $0.id == id }.map { $0.detailed ? 1 : GlassesScreens.report($0.feed.text, large: settings.largeText).count } ?? 1
     case .approval(let id): runs.first { $0.id == id }?.feed.approval.map { approvalPages($0.code, lang: codeLang(tool: $0.tool)).count } ?? 1
+    case .plan(let id): task(id).flatMap { $0.stage == .ready ? GlassesScreens.planPages(panel(for: $0), large: settings.largeText).count : nil } ?? 1
     case .alert: alerts.first.flatMap { $0.attention.kind == .approval ? approvalPages($0.attention.text, lang: codeLang(tool: $0.attention.tool)).count : nil } ?? 1
     default: 1
     }
@@ -897,8 +906,8 @@ final class AppModel {
     let to = min(max(page + delta, 0), max(pageCount(of: screen), 1) - 1)
     guard to != page else { return }
     page = to
-    // Allow only appears on the last page. Give them a moment to see it.
-    if requestInView != nil { cardSince = .now }
+    // Allow and Go ahead only appear on the last page. Give them a moment to see it.
+    if choosingNow { cardSince = .now }
   }
 
   /// A long answer goes on behind its short version, and back again.
@@ -920,7 +929,6 @@ final class AppModel {
   /// `titled` when a longer one already has a short name.
   func submit(_ raw: String, intent: ListenIntent, photo phonePhoto: UIImage? = nil, titled: String? = nil) {
     let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-    if text != typed { typed = nil }
     if case .followUp = intent {} else { handing = false }
     switch intent {
     case .command:
@@ -933,6 +941,10 @@ final class AppModel {
       let image = phonePhoto ?? (intent == .look ? photo : nil)
       guard !text.isEmpty || image != nil else { screen = before; return }
       ask(text.isEmpty ? "What am I looking at?" : text, photo: image)
+    case .plan(let id):
+      guard !text.isEmpty, let t = task(id) else { screen = task(id) == nil ? .home : .plan(id); return }
+      let options = t.question?.asked.options
+      follow(VoiceRouter.plan(text, question: options) ?? (options == nil ? .change(text) : .answer(text)), id)
     case .agentTask:
       guard !text.isEmpty else { screen = .agents; return }
       startAgent(text)
@@ -1239,13 +1251,13 @@ final class AppModel {
     return (stop, front && screen == .starting)
   }
 
+  /// A job for an agent. Their own agents get exactly what was said, and anything else is planned first.
   func startAgent(_ task: String, with agent: ConnectedAgent? = nil) {
-    if agent == nil, canHandOver, VoiceRouter.belongsToCode(task, projects: codeProjects.map(\.name)) {
+    if agent == nil, codeReady, settings.code.active?.backend == .server, VoiceRouter.belongsToCode(task, projects: codeProjects.map(\.name)) {
       handing = true
       return say(task, cloud: false)
     }
-    // Their own computer does everything but their own agents, which live in their Anthropic account.
-    if agent == nil, !workers(for: .files).isEmpty { return make(.agent, task) }
+    if agent == nil, !isDemo { return plan(task, as: .job(.agent)) }
     if let over = overToday { return tell(task, over) }
     let engine = agentEngine, mine = epoch
     let title = titleFor(task), mark = Sending(title: agent.map { "\($0.name): \(title)" } ?? title, mode: .agents, remote: true)
@@ -1254,9 +1266,7 @@ final class AppModel {
     hint = nil
     finishing { [self] in
       do {
-        // The built-in agent gets who they are and what they've saved that bears on it. Their own agents get exactly what was said.
-        let told = agent != nil ? task : task + aboutThem(for: task)
-        let run = try await engine.start(told, with: agent)
+        let run = try await engine.start(task, with: agent)
         guard epoch == mine else { _ = await run.dismiss(); return }
         let model = RunModel(run: run, title: agent.map { "\($0.name): \(titleFor(task))" }, place: .agent)
         runs.insert(model, at: 0)
@@ -1280,6 +1290,7 @@ final class AppModel {
     // A card that's being read stays put, so nobody allows one thing and gets another.
     if requestInView != nil || [.alert, .reminder, .headsUp, .check, .starting].contains(screen) { return false }
     if case .question(let id) = screen, runs.contains(where: { $0.id == id && $0.feed.question != nil }) { return false }
+    if case .plan(let id) = screen, task(id)?.needsYou == true { return false }
     if screen == .listening || chat.isBusy && screen == .chat { return false }
     return assistant == nil || assistant?.result != nil && screen != .wrapUp
   }

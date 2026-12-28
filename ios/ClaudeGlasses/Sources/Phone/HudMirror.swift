@@ -52,6 +52,7 @@ struct HudMirror: View {
   private var asking: Bool {
     switch snap.screen {
     case .approval, .question, .alert, .reminder, .headsUp: true
+    case .plan(let id): snap.run(id)?.planned?.task.needsYou == true
     default: false
     }
   }
@@ -92,6 +93,7 @@ struct HudMirror: View {
         hudButton("Stop", "stop.fill") { act.stopSending() }
       }
     case .approval(let id): if let r = snap.run(id) { approval(r) } else { agents }
+    case .plan(let id): if let r = snap.run(id), let p = r.planned { planned(r, p) } else { agents }
     }
   }
 
@@ -152,7 +154,7 @@ struct HudMirror: View {
       HStack(spacing: 10) {
         SwiftUI.Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Theme.accent)
         VStack(alignment: .leading, spacing: 1) {
-          SwiftUI.Text(run.map { GlassesScreens.label($0.feed) } ?? snap.alert?.headline ?? "").font(.subheadline.weight(.semibold))
+          SwiftUI.Text(run.map(GlassesScreens.label) ?? snap.alert?.headline ?? "").font(.subheadline.weight(.semibold))
           SwiftUI.Text(run?.title ?? snap.alert?.title ?? "").font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
         }
         Spacer()
@@ -218,6 +220,9 @@ struct HudMirror: View {
         }
         VStack(alignment: .leading, spacing: 8) {
           if case .answer(let id, _) = snap.listenIntent, let q = snap.run(id)?.feed.question {
+            SwiftUI.Text(q.text).font(.footnote).foregroundStyle(Theme.secondary)
+            if !q.options.isEmpty { SwiftUI.Text(q.options.joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.secondary) }
+          } else if let q = snap.listenIntent.planned.flatMap(snap.run)?.planned?.task.question?.asked {
             SwiftUI.Text(q.text).font(.footnote).foregroundStyle(Theme.secondary)
             if !q.options.isEmpty { SwiftUI.Text(q.options.joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.secondary) }
           } else if snap.listenIntent != .command { SwiftUI.Text(snap.listenIntent.prompt).font(.footnote).foregroundStyle(Theme.secondary) }
@@ -481,10 +486,37 @@ struct HudMirror: View {
   private func symbol(_ row: CodeRow) -> String {
     switch row.state {
     case .done where row.cut: "xmark.circle"
+    case _ where row.queued: "clock"
     case .needs: "exclamationmark.triangle.fill"
     case .working: "arrow.triangle.2.circlepath"
     case .done: "checkmark.circle.fill"
     case .earlier: "clock"
+    }
+  }
+
+  // MARK: A task's plan
+
+  private func planned(_ r: RunSummary, _ p: PlanPanel) -> some View {
+    let t = p.task, plan: (PlanPress) -> Void = { act.plan(t.id, $0) }
+    return VStack(alignment: .leading, spacing: 12) {
+      header(p.label, active: t.isThinking, trailing: t.project)
+      ScrollView(showsIndicators: false) {
+        VStack(alignment: .leading, spacing: 10) { PlanBody(panel: p, press: plan) }.frame(maxWidth: .infinity, alignment: .leading)
+      }
+      .scrollBounceBehavior(.basedOnSize)
+      if let hint = snap.hint { SwiftUI.Text(hint).font(.footnote).foregroundStyle(Theme.secondary) }
+      HStack(spacing: 10) {
+        if t.question != nil {
+          hudButton("Say it", "waveform", primary: true) { act.listen(.plan(t.id)) }
+          hudButton("Skip", "arrow.right") { act.plan(t.id, .answer("", to: t.question?.asked.text ?? "")) }
+        } else if t.stage == .ready {
+          if t.plan == nil { hudButton("Try again", "arrow.clockwise", primary: true) { act.plan(t.id, .retry) } }
+          ForEach(p.spots.prefix(2)) { s in
+            hudButton(PlanBody.label(s), PlanBody.symbol(s), primary: t.plan != nil && s == p.spots.first) { act.plan(t.id, .go(s, turn: t.turn)) }
+          }
+          hudButton("Change", "pencil") { act.listen(.plan(t.id)) }
+        } else { hudButton(p.waits ? "Remove" : "Cancel", "xmark") { act.plan(t.id, .drop) } }
+      }
     }
   }
 
