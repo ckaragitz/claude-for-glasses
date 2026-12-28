@@ -299,7 +299,8 @@ extension AppModel {
     if assistant?.result != nil { assistant = nil }
     offer = nil
     offered = nil
-    screen = assisting == nil ? .home : .assistant
+    let mark = Sending(title: title, mode: kind == .agent ? .agents : .assistant, remote: kind != .cowork && workers(for: .files).isEmpty)
+    if live == nil { sending = mark; screen = .starting; hint = nil } else { screen = .assistant }
     finishing { [self] in
       let notes: String?
       // Only the notes leave a session, never what people said.
@@ -331,13 +332,21 @@ extension AppModel {
         let m = RunModel(run: run, mode: kind == .agent ? .agents : .assistant, title: title, place: place)
         card.model = m
         if let note { m.feed.apply(.note(note)) }
+        m.asked = title
+        m.sent = mark.since
         runs.insert(m, at: 0)
         if kind != .agent { draftId = m.id }
-        if live == nil, screen == .home { screen = .run(m.id) }
+        if sending?.since == mark.since {
+          let stop = sending?.stop == true
+          sending = nil
+          if stop { await run.interrupt() }
+        }
+        if live == nil, screen == .starting { screen = .run(m.id) }
         follow(m)
       } catch {
         guard epoch == mine else { return }
-        couldnt(request, Self.why(error, "Couldn't start on that"), askedFrom: .home) { [weak self] in
+        if sending?.since == mark.since { sending = nil }
+        couldnt(request, Self.why(error, "Couldn't start on that"), askedFrom: live == nil ? .starting : .home) { [weak self] in
           self?.make(kind, request, from: source)
         }
       }

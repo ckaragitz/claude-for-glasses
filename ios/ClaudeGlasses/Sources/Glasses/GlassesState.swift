@@ -74,6 +74,9 @@ struct Sending: Equatable, Sendable {
   var title: String
   var project: String?
   var since = Date()
+  var mode = Mode.code
+  /// An agent does it, on Claude's servers.
+  var remote = false
   /// They pressed Stop before there was anything to stop.
   var stop = false
 }
@@ -132,6 +135,9 @@ struct RunSummary: Equatable, Sendable, Identifiable {
   /// Which mode started it: an agent, code, or a document made with Assistant.
   var mode: Mode = .agents
   var isCode: Bool { mode == .code }
+  /// Claude does it on their computer and says what it's doing as it goes, wherever it was asked for.
+  var onComputer = false
+  var detailed: Bool { isCode || onComputer }
   /// What they said to it last, in a few words. Nil for one that was only opened.
   var asked: String? = nil
   /// When that was, by the clock here.
@@ -267,7 +273,8 @@ struct GlassesSnapshot: Sendable {
     case .listening: draft != nil ? .code : listenIntent == .command && assistant != nil ? .assistant : listenIntent.mode
     case .assistant, .wrapUp, .headsUp: .assistant
     case .agents: .agents
-    case .code, .destinations, .alert, .check, .starting: .code
+    case .starting: sending?.mode ?? .code
+    case .code, .destinations, .alert, .check: .code
     case .full(nil): .chat
     case .run, .approval, .question, .desktop, .ideas, .full: screen.runId.flatMap(run)?.mode ?? .agents
     }

@@ -647,7 +647,7 @@ struct RunCard: View {
       }
       if !run.feed.text.isEmpty {
         // What Claude Code said between two steps isn't the answer.
-        StreamingText(text: run.isCode ? run.feed.answer : run.feed.text, writing: run.feed.phase == .writing && !run.feed.done, size: 15)
+        StreamingText(text: run.detailed ? run.feed.answer : run.feed.text, writing: run.feed.phase == .writing && !run.feed.done, size: 15)
       }
       if let note = run.feed.note { SwiftUI.Text(note).font(.caption).foregroundStyle(Theme.secondary) }
       ForEach(run.files) { f in

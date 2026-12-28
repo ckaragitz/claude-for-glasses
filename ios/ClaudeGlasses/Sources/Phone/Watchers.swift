@@ -105,11 +105,14 @@ final class StayAwake {
   }
 
   /// Folded or out of range: they may be back any minute, and by then it couldn't start again.
-  func stopLater(after wait: Duration) {
+  /// While a job of theirs is `going` it stays on for longer, or nothing could tell them that it's done or needs an OK.
+  func stopLater(after wait: Duration, while going: @escaping @MainActor () -> Bool) {
     guard wanted else { return }
     ending?.cancel()
     ending = Task { [weak self] in
       try? await Task.sleep(for: wait)
+      let latest = ContinuousClock.now + .seconds(4 * 3600)
+      while !Task.isCancelled, going(), ContinuousClock.now < latest { try? await Task.sleep(for: .seconds(30)) }
       if !Task.isCancelled { self?.stop() }
     }
   }

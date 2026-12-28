@@ -1,6 +1,6 @@
 // Runs one Claude Code turn and reports it as glasses events.
 import { randomUUID } from "node:crypto";
-import { query, type CanUseTool, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { query, type CanUseTool, type EffortLevel, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { Aside, ending, ideasFrom, Plan, questionsIn, starting, type Question, type Wire } from "./events.ts";
 
 /** Resolves to undefined when nobody answered. */
@@ -71,7 +71,7 @@ Their name for the folder you're in (${cwd}) is "${name}". When they say that na
 
 /** The real thing: Claude Code through the Claude Agent SDK, signed in with your Claude plan. */
 export class ClaudeCodeRunner implements Runner {
-  constructor(private opts: { model?: string } = {}) {}
+  constructor(private opts: { model?: string; maxEffort?: EffortLevel } = {}) {}
 
   async turn(req: TurnRequest): Promise<{ stopReason: string }> {
     const abortController = new AbortController();
@@ -111,6 +111,8 @@ export class ClaudeCodeRunner implements Runner {
         settingSources: ["user", "project", "local"],
         systemPrompt: { type: "preset", preset: "claude_code", append: GLASSES_APPEND + (req.desk ? DESK_APPEND : "") + (req.called ? calledThis(req.called, req.cwd) : "") + (req.about ? aboutThem(req.about) : "") },
         ...(this.opts.model ? { model: this.opts.model } : {}),
+        // Someone's own Claude Code may be set to think for minutes before each step. That's long to wait for on a display.
+        ...(this.opts.maxEffort ? { settings: { maxEffortLevel: this.opts.maxEffort } } : {}),
       },
     });
 
