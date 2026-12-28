@@ -229,9 +229,10 @@ Watch each step tick by. When it wants to do something that matters, you get an
 **Allow / Deny** card, or you can turn on **auto mode** and let it run. If it has a
 question, you pick an answer or just say it.
 
-Give it several jobs and they run side by side. **Agents** lists them all, on the
-glasses and the iPhone: what's running, what's done and when, and what's **new**. Open
-one to see what came out. Files are saved on your iPhone.
+Give it several jobs and they run side by side. **Agents** lists each one from the
+moment you send it, on the glasses and the iPhone: what's running, what's done and when,
+and what's **new**. Open one to see how it's doing, or what came out. Files are saved on
+your iPhone. Or ask: *"Claude, how are my jobs doing?"*
 
 **Built your own agents?** Anything you deploy to your Anthropic account shows up
 under **Agents → Connect**. Tap it once, then call it by name.

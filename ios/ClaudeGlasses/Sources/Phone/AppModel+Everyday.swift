@@ -546,6 +546,8 @@ extension AppModel {
     quiet = false
     for b in settings.brands { try? removeBrand(b.id) }
     runs = []
+    behind = []
+    sending = nil
     alerts = []
     memoryOffers = []
     newConversation()

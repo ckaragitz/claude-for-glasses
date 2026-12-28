@@ -419,7 +419,7 @@ struct HudMirror: View {
   }
 
   private func runRow(_ r: RunSummary) -> some View {
-    Button { act.show(GlassesScreens.screen(for: r)) } label: {
+    Button { GlassesScreens.open(r, act) } label: {
       HStack(spacing: 10) {
         ModeMark(mode: r.mode, active: r.feed.isBusy, size: 26, mood: r.feed.mood)
         VStack(alignment: .leading, spacing: 2) {

@@ -300,7 +300,7 @@ extension AppModel {
     offer = nil
     offered = nil
     let mark = Sending(title: title, mode: kind == .agent ? .agents : .assistant, remote: kind != .cowork && workers(for: .files).isEmpty)
-    if live == nil { sending = mark; screen = .starting; hint = nil } else { screen = .assistant }
+    if live == nil { sending = mark; screen = .starting; hint = nil } else { behind.append(mark); screen = .assistant }
     finishing { [self] in
       let notes: String?
       // Only the notes leave a session, never what people said.
@@ -336,17 +336,14 @@ extension AppModel {
         m.sent = mark.since
         runs.insert(m, at: 0)
         if kind != .agent { draftId = m.id }
-        if sending?.since == mark.since {
-          let stop = sending?.stop == true
-          sending = nil
-          if stop { await run.interrupt() }
-        }
-        if live == nil, screen == .starting { screen = .run(m.id) }
+        let was = settle(mark)
+        if was.stop { await run.interrupt() }
+        if was.inView { screen = .run(m.id) }
         follow(m)
       } catch {
         guard epoch == mine else { return }
-        if sending?.since == mark.since { sending = nil }
-        couldnt(request, Self.why(error, "Couldn't start on that"), askedFrom: live == nil ? .starting : .home) { [weak self] in
+        let inView = settle(mark).inView
+        couldnt(request, Self.why(error, "Couldn't start on that"), askedFrom: live != nil ? .home : inView ? .starting : nil) { [weak self] in
           self?.make(kind, request, from: source)
         }
       }

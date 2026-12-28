@@ -214,6 +214,12 @@ extension AppModel {
 
   /// Opens a session from the board, to read what it said and talk to it.
   func openSession(_ id: String) {
+    // It was only just sent, so what there is to see is that it's on its way.
+    if let new = starting.first(where: { $0.id == id }) {
+      behind.removeAll { $0.id == id }
+      sending = new
+      return show(.starting)
+    }
     // They were asked which one, so what they said goes there.
     if let c = choosing {
       choosing = nil
@@ -272,7 +278,7 @@ extension AppModel {
     guard !cloud, canHandOver, let engine = codeEngine else { return startCode(task, cloud: cloud, titled: titled) }
     let names = codeProjects.map(\.name), project = given ?? VoiceRouter.project(in: task, names)
     if project == nil, choosing, !names.isEmpty { return ask(task, forCode: true, titled: titled) }
-    sending = Sending(title: titled ?? Self.brief(task), project: project)
+    sending = Sending(title: titled ?? Self.brief(task), project: project, handed: handing)
     screen = .starting
     hint = nil
     Task { @MainActor in
@@ -300,13 +306,14 @@ extension AppModel {
   func startCode(_ task: String, cloud: Bool = false, project: String? = nil, titled: String? = nil) {
     // "In the cloud": a Claude Code cloud session through the wearer's computer, or the coding agent.
     let target = cloud ? computer ?? settings.code.targets.first { $0.backend == .agent } : settings.code.active
+    let new = starting.first { $0.title == titled ?? Self.brief(task) }
     guard let target, let engine = engine(for: target) else {
-      sending = nil
+      settle(new)
       return failed(task, "Set up Code mode in the app first.", again: nil)
     }
-    if target.backend == .agent, let over = overToday { sending = nil; return tell(task, over) }
+    if target.backend == .agent, let over = overToday { settle(new); return tell(task, over) }
     if online[target.id] == false {
-      sending = nil
+      settle(new)
       // Don't lose the request: it goes out as soon as they pick somewhere else.
       let elsewhere = settings.code.targets.count > 1
       show(elsewhere ? .destinations : .code)
@@ -331,13 +338,20 @@ extension AppModel {
   private func open(_ task: String, on target: String, sending sent: Sending? = nil, _ start: @escaping @Sendable () async throws -> any AgentRunning) {
     let on: GlassesScreen = sent == nil ? .code : .starting
     var mark = sent
-    if let sent, let already = sending, already.title == sent.title {
+    if let sent, let already = starting.first(where: { $0.title == sent.title }) {
       // They pressed Stop, or went on to something else, while it was looking for the right place.
-      if already.stop { sending = nil; hint = "Stopped before it began."; return }
+      if already.stop { settle(already); hint = "Stopped before it began."; return }
       mark?.since = already.since
-    } else { screen = on; hint = nil }
-    if let mark { sending = mark }
-    let mine = epoch
+      mark?.handed = already.handed || handing
+      if sending?.since == already.since { sending = mark } else if let mark, let i = behind.firstIndex(where: { $0.since == mark.since }) { behind[i] = mark }
+    } else {
+      mark?.handed = sent?.handed == true || handing
+      screen = on
+      hint = nil
+      if let mark { sending = mark }
+    }
+    if sent != nil { handing = false }
+    let mine = epoch, handed = mark?.handed == true
     finishing { [self] in
       do {
         let run = try await start()
@@ -345,27 +359,23 @@ extension AppModel {
         // Talking to a session that's already on screen continues it.
         let old = runs.firstIndex(where: { $0.id == run.id }).map { runs.remove(at: $0) }
         let m = RunModel(run: run, mode: .code, place: .target(target))
-        m.handed = old?.handed == true || sent != nil && handing
-        if sent != nil { handing = false }
+        m.handed = old?.handed == true || handed
         m.feed.contact = Date()
         m.ours = sent != nil
         m.asked = sent?.title
         m.sent = mark?.since
         if sent == nil { m.feed.phaseLabel = "Opening it" }
         runs.insert(m, at: 0)
-        if let mark, sending?.since == mark.since {
-          let stop = sending?.stop == true
-          sending = nil
-          if stop { await run.interrupt() }
-        }
+        let was = settle(mark)
+        if was.stop { await run.interrupt() }
         alerts.removeAll { $0.attention.sessionId == run.id }
-        if screen == on { screen = .run(m.id) }
+        if mark == nil ? screen == on : was.inView { screen = .run(m.id) }
         follow(m)
         refreshCodeSessions()
       } catch {
         guard epoch == mine else { return }
-        if sending?.since == mark?.since { sending = nil }
-        couldnt(task, "Couldn't start Claude Code: \((error as? ClaudeAPIError)?.description ?? String(describing: error))", askedFrom: on) { [weak self] in self?.open(task, on: target, sending: sent.map { Sending(title: $0.title, project: $0.project) }, start) }
+        let inView = settle(mark).inView
+        couldnt(task, "Couldn't start Claude Code: \((error as? ClaudeAPIError)?.description ?? String(describing: error))", askedFrom: mark == nil || inView ? on : nil) { [weak self] in self?.open(task, on: target, sending: sent.map { Sending(title: $0.title, project: $0.project, handed: handed) }, start) }
       }
     }
   }
@@ -455,6 +465,11 @@ extension AppModel {
       try? await Task.sleep(for: .seconds(6))
       if hint == "Trying again…" { hint = "Still no answer. I'll keep trying." }
     }
+  }
+
+  /// The same, from the list on the iPhone.
+  func stopStarting(_ s: Sending) {
+    if sending?.since == s.since { sending?.stop = true } else if let i = behind.firstIndex(where: { $0.since == s.since }) { behind[i].stop = true }
   }
 
   /// Stop, before there was anything to stop.

@@ -233,7 +233,17 @@ final class AppModel {
   /// The longer message for Claude Code they're saying, or checking before it goes.
   var draft: Draft? { didSet { if draft != oldValue { scheduleRender() } } }
   /// What was just sent, until its session is there.
-  var sending: Sending? { didSet { scheduleRender() } }
+  var sending: Sending? {
+    didSet {
+      // Something else went out before that one had begun. It's still on its way.
+      if let old = oldValue, let sending, old.since != sending.since { behind.append(old) }
+      scheduleRender()
+    }
+  }
+  /// Others that are still on their way.
+  var behind: [Sending] = [] { didSet { scheduleRender() } }
+  /// Everything that was sent and hasn't begun, the last one first. It's on the lists from the first moment.
+  var starting: [Sending] { (sending.map { [$0] } ?? []) + behind.reversed() }
   /// Keeps the clocks on the glasses going.
   @ObservationIgnored var clock: Task<Void, Never>?
   @ObservationIgnored var clockEvery: Double?
@@ -566,7 +576,8 @@ final class AppModel {
     // They left for another app. "Hey Meta, open the Claude app" only gets through while this one is awake.
     else {
       awake.stopLater(after: glassesStatus == .closed ? .seconds(4 * 3600) : .seconds(600)) { [weak self] in
-        self?.runs.contains { $0.ours && !$0.feed.done && $0.feed.error == nil } == true
+        guard let self else { return false }
+        return !self.starting.isEmpty || self.runs.contains { $0.ours && !$0.feed.done && $0.feed.error == nil }
       }
     }
   }
@@ -695,7 +706,7 @@ final class AppModel {
   var snapshot: GlassesSnapshot {
     var s = GlassesSnapshot(
       screen: screen, listenIntent: listenIntent, partialTranscript: partial, prompt: prompt, photo: photoOnGlasses,
-      chat: chat, page: page, runs: runs.map(summary(of:)),
+      chat: chat, page: page, runs: starting.map(RunSummary.starting) + runs.map(summary(of:)),
       visionEnabled: settings.lookEnabled, demo: isDemo, tick: tick, code: codePanel)
     s.draft = draft
     s.sending = sending
@@ -959,7 +970,8 @@ final class AppModel {
   }
 
   /// A job that didn't start. If they've moved on since, it doesn't take the display back.
-  func couldnt(_ said: String, _ message: String, askedFrom: GlassesScreen, again retry: (() -> Void)?) {
+  /// `askedFrom` is nil when they've sent something else since.
+  func couldnt(_ said: String, _ message: String, askedFrom: GlassesScreen?, again retry: (() -> Void)?) {
     guard screen != askedFrom else { return failed(said, message, again: retry) }
     hint = "“\(titleFor(said))” didn't start. \(message)"
     notifier.post(kind: "app", id: "failed", category: "done", title: "That didn't start", subtitle: titleFor(said), body: message)
@@ -1171,6 +1183,16 @@ final class AppModel {
 
   // MARK: Agents
 
+  /// It has begun, or it won't. Says whether they pressed Stop meanwhile, and whether they're still looking at it.
+  @discardableResult
+  func settle(_ mark: Sending?) -> (stop: Bool, inView: Bool) {
+    guard let mark else { return (false, false) }
+    let stop = starting.first { $0.since == mark.since }?.stop == true, front = sending?.since == mark.since
+    if front { sending = nil }
+    behind.removeAll { $0.since == mark.since }
+    return (stop, front && screen == .starting)
+  }
+
   func startAgent(_ task: String, with agent: ConnectedAgent? = nil) {
     if agent == nil, canHandOver, VoiceRouter.belongsToCode(task, projects: codeProjects.map(\.name)) {
       handing = true
@@ -1180,7 +1202,10 @@ final class AppModel {
     if agent == nil, !workers(for: .files).isEmpty { return make(.agent, task) }
     if let over = overToday { return tell(task, over) }
     let engine = agentEngine, mine = epoch
-    screen = .agents
+    let title = titleFor(task), mark = Sending(title: agent.map { "\($0.name): \(title)" } ?? title, mode: .agents, remote: true)
+    sending = mark
+    screen = .starting
+    hint = nil
     finishing { [self] in
       do {
         // The built-in agent gets who they are and what they've saved that bears on it. Their own agents get exactly what was said.
@@ -1189,12 +1214,14 @@ final class AppModel {
         guard epoch == mine else { _ = await run.dismiss(); return }
         let model = RunModel(run: run, title: agent.map { "\($0.name): \(titleFor(task))" }, place: .agent)
         runs.insert(model, at: 0)
+        let was = settle(mark)
+        if was.stop { await run.interrupt() }
         // Only if they're still waiting for it.
-        if screen == .agents { screen = .run(model.id) }
+        if was.inView { screen = .run(model.id) }
         follow(model)
       } catch {
         guard epoch == mine else { return }
-        couldnt(task, Self.why(error, "Couldn't start the agent"), askedFrom: .agents) { [weak self] in
+        couldnt(task, Self.why(error, "Couldn't start the agent"), askedFrom: settle(mark).inView ? .starting : nil) { [weak self] in
           self?.startAgent(task, with: agent)
         }
       }

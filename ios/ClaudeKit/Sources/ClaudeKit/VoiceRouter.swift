@@ -276,7 +276,9 @@ public enum VoiceRouter {
     if ["home", "go home", "go back home", "close"].contains(t) { return .home }
     if ["next", "more", "next page", "keep going"].contains(t) { return .next }
     if ["back", "previous", "go back", "previous page"].contains(t) { return .back }
-    if ["agents", "show agents", "show my agents"].contains(t) { return .showAgents }
+    if ["agents", "show agents", "show my agents", "my agents", "check on my agents", "how are my agents", "how are my agents doing", "what are my agents doing", "what are the agents doing", "what are my agents working on",
+        "jobs", "my jobs", "show jobs", "show my jobs", "show me my jobs", "check my jobs", "how are my jobs", "how are my jobs doing", "how's my job", "how's my job doing", "how's my job going", "is my job done", "are my jobs done",
+        "agent status", "job status", "what's my job doing", "what's the status of my job", "what's the status of my jobs", "what's the status of my agents"].contains(t) { return .showAgents }
     if ctx.codeReady, ["code", "code mode", "show code", "open code"].contains(t) { return .showCode }
 
     // Reminders and timers
