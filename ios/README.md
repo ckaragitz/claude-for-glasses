@@ -67,8 +67,8 @@ API directly with your own key. No server is needed.
    credit there first), then **Connect glasses**, then your voice. Without a key you get the demo.
 7. Say *"Claude, what can I say?"* Leave the app open in the background. Swiping it closed turns Claude off.
 
-According to Meta's docs, the action and capture buttons, the swipes and "Hey Meta, open Claude" also need approval in the Meta Wearables Developer Center.
-"Claude, …" and the buttons on the display shouldn't.
+According to Meta's docs, the action and capture buttons and "Hey Meta, open Claude" also need approval in the Meta Wearables Developer Center.
+"Claude, …" and the buttons on the display don't.
 
 ### Sharing it, and Meta's review
 
@@ -119,7 +119,7 @@ over Meta AI, use "Hey Meta, open Claude" and keep using Claude from there.
 On the glasses:
 - A 2-second intro plays when the glasses connect or when you open Claude by voice. A short "agent finished" moment plays when an agent completes. Both are stepped through as still frames (`Resources/Clips/`, 12 a second), made from the real brand assets, because the display's video player only accepts web addresses. You can turn them off in Settings → Glasses.
 - One thing moves at a time, and words never do. While it listens there's a drawn wave, calm until you speak. While it works, the mode's mark moves: the starburst breathes, Clawd hops, the rings turn, the terminal's cursor blinks. Assistant holds still while it's only listening.
-- Everything is a two-second loop of 24 still frames, made to have no jump at the seam (`Clips/make-marks.mjs`). They go out up to 12 times a second. When the link to the glasses is slower, the app sends fewer and the motion keeps its speed.
+- Everything is a two-second loop of 24 still frames, made to have no jump at the seam (`Clips/make-marks.mjs`). Only the simulated glasses play them. Each frame replaces the whole screen, which makes the buttons blink on real glasses, so those stay still and get at most two updates a second.
 - Code is drawn as a picture (`CodePicture.swift`), because the display's text has no monospaced font: colored, broken before `&&` and `|`, with edits as a diff. The layout and colors are in ClaudeKit (`CodeBlock.swift`), and the iPhone uses the same ones.
 - If a frame can't be sent, the app goes straight back to the normal screen.
 
@@ -151,8 +151,12 @@ screens can be reviewed as images without a device. Meta's real renderer will
 differ in fonts and spacing. Check on the glasses, or with the simulated-glasses
 preview in the app.
 
-**Not yet verified on a device:** the app target (the SwiftUI UI and the DAT
-calls in `GlassesController.swift`) builds in Xcode 27.3 against DAT 1.2.0, but
-hasn't run on an iPhone or the glasses yet. ClaudeKit, the glasses
-screens and the app's logic (`AppModel*.swift`) compile on Linux with Swift 6. The SwiftUI views have been type-checked there too, against stand-ins
-for Apple's frameworks and Meta's real 1.2.0 interfaces.
+**On real hardware:** the app runs on an iPhone 16 Pro Max (iOS 27.3.1) with Meta Ray-Ban Display glasses, built in Xcode 27.3
+against DAT 1.2.0. Connecting, leaving, pinching buttons and asking a question by voice have been tried there. Swipes, Look, Assistant,
+agents, Code, the action and capture buttons and "Hey Meta, open Claude" haven't yet.
+
+ClaudeKit, the glasses screens and the app's logic (`AppModel*.swift`) compile on Linux with Swift 6. The SwiftUI views have been
+type-checked there too, against stand-ins for Apple's frameworks and Meta's real 1.2.0 interfaces.
+
+The toolkit's speech runs for about a minute at a time and then goes silent while its state stays `started`
+([Meta's issue 360](https://github.com/facebook/meta-wearables-dat-ios/issues/360)). `GlassesController` starts it again every 45 seconds, and when Talk is pressed.

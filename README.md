@@ -333,7 +333,7 @@ glasses, and an iPhone notification with **Allow**, **Deny** or **Reply** built 
 
 <img src="docs/media/iphone.png" alt="Four iPhone screens: a greeting with the next meeting, listening, an answer mirrored from the glasses, and two agents at work">
 
-<sub>A drawing of the design. The app itself hasn't run on an iPhone yet.</sub>
+<sub>A drawing of the design.</sub>
 
 - Four tabs, standard controls and one accent color. What you say goes in the field at
   the bottom, in reach of your thumb.
@@ -480,9 +480,9 @@ another place to run code means writing one adapter.
 | Action button | Talk, or finish talking |
 | Capture button | Take a photo and ask about it. With Assistant on, add it to the board. |
 | "Hey Meta, open Claude" | Open Claude and start listening |
-| Swipe or D-pad | Move between buttons, or turn the pages of a long answer |
+| Swipe or D-pad | Move between buttons. **More** turns the page of a long answer. |
 | Pinch **Allow** / **Deny** | Answer Claude |
-| Back | Go back, or cancel listening |
+| Back | Go back, or cancel listening. On the home screen it closes Claude, until you open it again from the iPhone app. |
 
 ---
 
