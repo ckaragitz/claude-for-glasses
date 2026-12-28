@@ -244,6 +244,7 @@ extension AppModel {
     if codeReady {
       c.sessions = spokenSessions
       c.projects = codeProjects
+      c.runProject = run.flatMap { r in codeSessions.first { $0.id == r.id }?.project }
     }
     return c
   }

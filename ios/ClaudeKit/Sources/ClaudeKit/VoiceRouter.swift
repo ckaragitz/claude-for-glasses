@@ -132,6 +132,8 @@ public struct VoiceContext: Sendable {
   public var sessions: [SpokenSession] = []
   /// The folders Claude Code can work in on their computer.
   public var projects: [String] = []
+  /// The project of the session on the display.
+  public var runProject: String?
   public init() {}
 }
 
@@ -155,7 +157,7 @@ public enum VoiceRouter {
 
   /// The name on its own, as the recognizer may write it. Only for a whole utterance: "cloud" also starts real sentences.
   public static func soundsLikeName(_ text: String) -> Bool {
-    plain(text).range(of: #"^((hey|hi|hello|ok|okay|yo|a|uh|um|so) )?(claud(e|es|ia|s)?|cloud(s|ed|y)?|clawed|clawd|claw(s)?|clod|clot|cla?us|clause|clyde|klaud(e|s)?|klaus|laud|quad)( (claude|cloud))?$"#, options: .regularExpression) != nil
+    plain(text).range(of: #"^((hey|hi|hello|ok|okay|yo|a|uh|um|so) )?(claud(e|es|ia|s)?|cloud(s|ed|y)?|clawed|clawd|claw(s)?|clod|clot|cloth|cla?us|clause|clyde|klaud(e|s)?|klaus|laud|quad)( (claude|cloud))?$"#, options: .regularExpression) != nil
   }
 
   /// They've started something and are thinking about the rest, so give them longer.
@@ -206,7 +208,9 @@ public enum VoiceRouter {
     if ["stop", "stop it", "cancel", "never mind", "nevermind", "forget it", "forget about it", "never mind that", "stop talking", "stop that", "stop working", "stop doing that", "no stop", "never mind stop", "cancel that", "hold on", "pause", "that's enough"].contains(t) {
       return t == "pause" && (!ctx.runUp || ctx.runDone) ? .quiet : .stop
     }
-    if ctx.codeReady, !ctx.assistantOn, let c = aboutSession(t, text, ctx) { return c }
+    // "Ask Claude Code to…" comes off first, so what's left can name a session or a project.
+    let forCode = ctx.codeReady ? askedOfCode(text) : nil
+    if ctx.codeReady, !ctx.assistantOn, let c = aboutSession(forCode.map(normalize) ?? t, forCode ?? text, ctx) { return c }
     // "Stop stop stop", "wait, stop", "stop everything": never a message to the job they want stopped.
     if t.range(of: #"^((no|wait|whoa|ah|oh|hang on|hold on|i said|you know what) )*(stop|cancel|abort|never mind|nevermind)( (stop|it|that|this|now|right now|everything|running|working|claude|what you're doing|the (agent|task|job|whole thing)))*$"#, options: .regularExpression) != nil
         || ctx.options == nil && t.range(of: #"^hang on$|^wait( wait)*$"#, options: .regularExpression) != nil { return .stop }
@@ -353,11 +357,16 @@ public enum VoiceRouter {
     }
     if ctx.codeReady {
       let c = normalize(spoken)
-      if let r = after(c, ["code", "in code", "tell claude code to", "ask claude code to", "have claude code", "claude code", "in the terminal", "in my terminal"]), !r.isEmpty {
+      if let r = askedOfCode(spoken) { return .code(r, cloud: cloud) }
+      if let r = after(c, ["code", "in code", "claude code", "in the terminal", "in my terminal"]), !r.isEmpty {
         return .code(original(strip(r, ["to "]), in: spoken), cloud: cloud)
       }
       if cloud || ctx.onCode && !ctx.runUp { return .code(spoken, cloud: cloud) }
       if !ctx.runUp, needsComputer(spoken, projects: ctx.projects) { return .code(spoken, cloud: false) }
+      // Another project than the one on the display.
+      if ctx.runUp, !ctx.approvalUp, !ctx.approvalChanged, let named = project(in: spoken, ctx.projects), VoiceRouter.spoken(named) != ctx.runProject.map(VoiceRouter.spoken) {
+        return .code(spoken, cloud: false)
+      }
       // "In the shop project, fix the checkout bug", with no session there yet.
       let task = c.firstMatch(of: /^(?:in|for|on) (?:the|my) .+? project,? (?:(?:can|could|would|will) you )?(?:please )?(.+)$/).map { String($0.1) }
       if !ctx.runUp, looksLikeCode(task ?? c) { return .code(spoken, cloud: false) }
@@ -432,6 +441,11 @@ public enum VoiceRouter {
     return nil
   }
 
+  private static func askedOfCode(_ text: String) -> String? {
+    guard let r = text.range(of: #"^((can|could|would) you )?(please )?(ask|tell|have|get|let) (claude|cloud|claud|clawed|clod|cloth) code (to )?(?=\w)"#, options: [.regularExpression, .caseInsensitive]) else { return nil }
+    return String(text[r.upperBound...])
+  }
+
   /// "For the shop-api integration, can you add webhooks", "can you add tests in the checkout session".
   private static func forSession(_ text: String, _ all: [SpokenSession]) -> (name: String, task: String)? {
     let said = text.replacingOccurrences(of: "’", with: "'")
@@ -446,7 +460,11 @@ public enum VoiceRouter {
       return (String(said[a]), String(said[b]))
     }
     for p in first { if let (name, task) = parts(p), means(name, all, leading: true) { return (name, task) } }
-    if let (task, name) = parts(last), means(name, all, leading: false) { return (name, task) }
+    if let (task, name) = parts(last), means(name, all, leading: false) {
+      // "Tell me what's in the shop project" is about the project, so it isn't cut short.
+      let whole = plain(task).range(of: #"(^| )(what's|what|who's|who|where's|is|are|was|were|be|there|anything|everything|something|files|folders|left|new|next|happening|changed|wrong)$"#, options: .regularExpression) != nil
+      return (name, whole ? text : task)
+    }
     return nil
   }
 

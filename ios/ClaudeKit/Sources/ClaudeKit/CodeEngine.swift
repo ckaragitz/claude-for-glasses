@@ -219,7 +219,8 @@ public func openTerminal(for task: String, in sessions: [CodeSession], projects:
   guard t.range(of: #"\b(new|fresh|separate) (session|task|terminal)\b"#, options: .regularExpression) == nil else { return nil }
   // With several open in one project: one that's free, then the one used last.
   let open = sessions.filter { $0.origin == .terminal }.sorted { ($0.state == .done ? 1 : 0, $0.lastModified) > ($1.state == .done ? 1 : 0, $1.lastModified) }
-  let known = Array(Set(sessions.map(\.project) + projects))
+  var known = projects
+  for s in sessions where !known.contains(s.project) { known.append(s.project) }
   if let named = VoiceRouter.project(in: task, known) ?? namedProject(task, from: known) { return open.first { $0.project == named } }
   return open.count == 1 ? open[0] : nil
 }

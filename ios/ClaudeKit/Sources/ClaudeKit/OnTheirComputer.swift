@@ -10,7 +10,7 @@ extension VoiceRouter {
   /// The words in a name the way people say them: "PhotoBook" and "photo-book" are both "photo book".
   static func spoken(_ name: String) -> [String] {
     plain(name.replacingOccurrences(of: "([a-z0-9])([A-Z])", with: "$1 $2", options: .regularExpression).replacingOccurrences(of: "-", with: " "))
-      .split(separator: " ").map { ["cloud", "clod", "claud"].contains($0) ? "claude" : String($0) }
+      .split(separator: " ").map { ["cloud", "cloth", "clod", "clot", "claud", "clawed", "clawd", "claus", "clause", "clyde"].contains($0) ? "claude" : String($0) }
   }
 
   /// "Glass" for "glasses": the recognizer drops endings.
@@ -32,7 +32,8 @@ extension VoiceRouter {
     }
     guard let best = scored.map({ $0.1 }).max() else { return nil }
     let top = scored.filter { $0.1 == best }
-    return top.count == 1 ? top[0].0 : nil
+    // Two by the same name: the wearer's own names come first.
+    return Set(top.map { spoken($0.0) }).count == 1 ? top[0].0 : nil
   }
 
   /// The project a request names: "what's in the photo book folder", or "in photo book, fix the cover".

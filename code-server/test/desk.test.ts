@@ -84,6 +84,8 @@ test("a folder goes by the name the wearer gave it", async () => {
   mkdirSync(join(root, "BeachHouse"), { recursive: true });
   const near = new Sessions({} as never, { roots: [root], reposDir: join(root, "none"), names: () => ({ [named]: "Beach House" }) } as never);
   assert.equal(await near.resolveProject(undefined, "in the beach house project, tidy up"), named, "a name they gave wins over a folder like it");
+  assert.equal(await near.resolveProject(undefined, "tell me what's in the beach house folder"), named);
+  assert.equal(await near.resolveProject(undefined, "in the beech house project, tidy up").catch((e: Error) => e.message), "There's no beech house project in your code folder");
   const node = "/opt/homebrew/Cellar/node/25.6.1_1/bin/node";
   assert.equal(steady(node, (() => node) as never), "/opt/homebrew/bin/node");
   assert.equal(steady(node, (() => "/opt/homebrew/Cellar/node/26.0.0/bin/node") as never), node);

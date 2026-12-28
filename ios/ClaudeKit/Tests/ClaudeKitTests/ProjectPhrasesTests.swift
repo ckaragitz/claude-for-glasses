@@ -44,15 +44,36 @@ final class ProjectPhrasesTests: XCTestCase {
     XCTAssertEqual(VoiceRouter.route("in the photo book project, fix the cover", ctx(closed)), .code("in the photo book project, fix the cover", cloud: false))
   }
 
+  func testAskingAboutAProjectIsntCutShort() {
+    let open = [SpokenSession(id: "b", title: "Dim the lights", project: "Beach House")]
+    var c = ctx(open); c.projects = ["PhotoGlassesClaude", "Beach House"]
+    let q = "tell me what's in the Beach House project"
+    XCTAssertEqual(VoiceRouter.route(q, c), .tellSession("b", q))
+    XCTAssertEqual(VoiceRouter.route("ask Claude Code to " + q, c), .tellSession("b", q))
+    XCTAssertEqual(VoiceRouter.route("add a night mode in the Beach House project", c), .tellSession("b", "add a night mode"))
+    XCTAssertEqual(VoiceRouter.route("Ask cloud code why the build fails", c), .code("why the build fails", cloud: false))
+    XCTAssertEqual(VoiceRouter.route("ask Claude Code to list what's in the Photo Glasses cloth folder", c), .code("list what's in the Photo Glasses cloth folder", cloud: false))
+  }
+
+  func testAnotherProjectWhileASessionIsUp() {
+    var c = ctx([]); c.projects = ["PhotoGlassesClaude", "shop-api"]; c.runUp = true; c.runProject = "shop-api"
+    let other = "what's in the photo glasses claude folder?", same = "add a test to the checkout in the shop api project"
+    XCTAssertEqual(VoiceRouter.route(other, c), .code(other, cloud: false))
+    XCTAssertEqual(VoiceRouter.route(same, c), .followUp(same))
+    c.approvalUp = true
+    XCTAssertEqual(VoiceRouter.route(other, c), .ask(other))
+  }
+
   func testTheNearestProject() {
     let all = ["PhotoGlassesClaude", "claude-for-glasses", "shop-api", "shop-site"]
-    XCTAssertEqual(VoiceRouter.nearest("photo glass cloud", all), "PhotoGlassesClaude")
+    for s in ["photo glass cloud", "Photo Glasses cloth"] { XCTAssertEqual(VoiceRouter.nearest(s, all), "PhotoGlassesClaude", s) }
+    XCTAssertEqual(VoiceRouter.nearest("photo glasses cloth", ["Photo Glasses Claude"] + all), "Photo Glasses Claude", "a name they gave comes first")
     XCTAssertEqual(VoiceRouter.nearest("claude for glasses", all), "claude-for-glasses")
     for s in ["shop", "garden", "", "the app"] { XCTAssertNil(VoiceRouter.nearest(s, all), s) }
   }
 
   func testATerminalInAnotherProjectIsLeftAlone() {
-    let open = [CodeSession(id: "a", title: "Fix the lights", project: "Beach House", state: .done, lastModified: 1, origin: .terminal)]
+    let open = [CodeSession(id: "a", title: "Fix the lights", project: "Beach House", lastModified: Date(), origin: .terminal, busy: false, state: .done)]
     let all = ["PhotoGlassesClaude", "Beach House"]
     XCTAssertNil(openTerminal(for: "tell me what's in the photo glass cloud folder", in: open, projects: all))
     XCTAssertEqual(openTerminal(for: "in the beach house project, dim the lights", in: open, projects: all)?.id, "a")

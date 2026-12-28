@@ -445,7 +445,7 @@ test("project names are heard the way people say them", async () => {
   assert.equal((await s.resolveProject("Photo Book", "hi")).slice(root.length + 1), "PhotoBook");
   await assert.rejects(where("in the garden project, fix the bug"), /no garden project/, "better than starting in the wrong folder");
   mkdirSync(join(root, "PhotoGlassesClaude"));
-  for (const said of ["tell me what's in the photo glasses claude folder", "tell me what's in the photo glass cloud app folder", "In the PhotoGlassesClaude project, tell me what's in this folder",
+  for (const said of ["tell me what's in the photo glasses claude folder", "tell me what's in the photo glass cloud app folder", "list what's in the Photo Glasses cloth folder.", "In the PhotoGlassesClaude project, tell me what's in this folder",
     "in photo glasses cloud, what's left to do?", "list what's in the photo glass claude app folder"]) assert.equal(await where(said), "PhotoGlassesClaude", said);
   assert.equal(await where("what's in the garden folder?"), "", "Claude can look for it from the top");
 });

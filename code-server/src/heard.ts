@@ -9,7 +9,7 @@ const KINDS = new Set(["the", "my", "a", "of", "in", "called", "named", "project
 /** The words in a name the way people say them: PhotoBook and photo-book are both "photo book". */
 export function spoken(s: string): string[] {
   return s.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().replace(/['’]/g, "").split(/[^a-z0-9]+/).filter(Boolean)
-    .map((w) => (["cloud", "clod", "claud"].includes(w) ? "claude" : w));
+    .map((w) => (["cloud", "cloth", "clod", "clot", "claud", "clawed", "clawd", "claus", "clause", "clyde"].includes(w) ? "claude" : w));
 }
 
 /** "Glass" for "glasses": speech recognition drops endings. */
@@ -29,7 +29,8 @@ export function nearest<P extends Named>(phrase: string, projects: P[]): P | und
   });
   const best = Math.max(...scored.map((s) => s.score));
   const top = scored.filter((s) => s.score === best);
-  return top.length === 1 ? top[0]!.p : undefined;
+  // Two by the same name: the wearer's own names come first.
+  return new Set(top.map((s) => spoken(s.p.name).join(" "))).size === 1 ? top[0]!.p : undefined;
 }
 
 /** The project a request names: "what's in the photo book folder", or "in photo book, fix the cover". */
