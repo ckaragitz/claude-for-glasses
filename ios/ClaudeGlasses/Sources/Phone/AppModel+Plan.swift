@@ -111,7 +111,8 @@ extension AppModel {
     minds[id]?.work?.cancel()
     guard let t = task(id), t.isThinking else { minds[id] = nil; return }
     let work = Task { @MainActor [weak self] in
-      if t.stage == .thinking { await self?.workOutQuestions(t) } else { await self?.writePlan(t) }
+      guard let self else { return }
+      if t.stage == .thinking { await workOutQuestions(t) } else { await writePlan(t) }
     }
     minds[id] = Mind(work: work)
     finishing { await work.value }
