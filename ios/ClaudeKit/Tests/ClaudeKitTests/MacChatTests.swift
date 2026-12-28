@@ -166,6 +166,29 @@ final class MacChatTests: XCTestCase {
     XCTAssertTrue(plain.feed.text.hasPrefix("From your Mac"))
   }
 
+  func testEmailStaysWithTheirComputer() async throws {
+    for q in ["Do I have any new emails?", "check my inbox", "emails from Sam", "who emailed me today"] { XCTAssertTrue(Work.isMail(q), q) }
+    for q in ["how do I write an email to my boss", "what's an email server", "boil an egg"] { XCTAssertFalse(Work.isMail(q), q) }
+    // It's asked there first, even when the key is quicker.
+    let key = KeyChat()
+    let c = MacChat(computers: [try mac()], key: key)
+    await c.setRoutes([.chat: [.remote, .local]])
+    let mail = await ask(c, "any new emails")
+    XCTAssertTrue(mail.feed.text.hasPrefix("From your Mac: any new emails"))
+    // The key's engine searches the web, so it only hears that there was an answer.
+    _ = await ask(c, "boil an egg")
+    let told = try XCTUnwrap(key.asked.value.last?.1)
+    XCTAssertTrue(told.contains("Wearer: any new emails") && told.contains("answered from their email"))
+    XCTAssertFalse(told.contains("From your Mac"))
+    // Their computer still gets it, marked.
+    let next = await ask(c, "any other new emails")
+    XCTAssertTrue(next.feed.text.contains("Heard 2 before"))
+    // Everything in the other place is their choice.
+    await c.setRoutes([.chat: [.remote]])
+    let remote = await ask(c, "any new emails")
+    XCTAssertEqual(remote.feed.text, "Key: any new emails")
+  }
+
   func testNothingSetUpSaysSo() async throws {
     var feed = Feed()
     for await e in NotSetUp().ask("hello", photo: nil, context: nil) { feed.apply(e) }
