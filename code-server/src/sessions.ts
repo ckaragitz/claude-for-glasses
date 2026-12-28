@@ -354,7 +354,7 @@ export class Sessions {
     const roster = this.cfg.roster!, shown = new Map<string, Doing["state"]>();
     let thinking = false, since = 0, plan = "";
     const end = (id: string, state: Doing["state"], d?: Doing) => {
-      l.emit(ending(id, state === "failed", d?.tool, d?.out), d?.ended);
+      l.emit(ending(id, state === "failed", d?.tool, d?.out, d?.input), d?.ended);
       shown.set(id, state);
     };
     while (roster.doing && this.live.get(l.id) === l && l.seat === s && l.status === "running") {
@@ -988,7 +988,7 @@ export class Sessions {
         }
         if (tool.startsWith("mcp__glasses__")) break;
         if (Plan.keeps(tool)) t.plan.result(stepId, h.tool_response);
-        else l.emit(ending(stepId, event === "PostToolUseFailure", tool, h.tool_response ?? h.error));
+        else l.emit(ending(stepId, event === "PostToolUseFailure", tool, h.tool_response ?? h.error, input));
         if (t.stopping) {
           t.stopping = false;
           return { continue: false, stopReason: "Stopped from your glasses" };

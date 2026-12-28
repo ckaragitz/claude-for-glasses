@@ -869,7 +869,7 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
 
   public func answer(_ questionId: String, with text: String) async {
     do {
-      try await client.send("POST", "/v1/sessions/\(id)/answers", body: ["questionId": .string(questionId), "answer": .string(text)])
+      _ = try await client.send("POST", "/v1/sessions/\(id)/answers", body: ["questionId": .string(questionId), "answer": .string(text)])
     } catch {
       emit(.note("Couldn't send your answer: \(error)"))
     }
@@ -877,7 +877,7 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
 
   public func interrupt() async {
     do {
-      try await client.send("POST", "/v1/sessions/\(id)/interrupt")
+      _ = try await client.send("POST", "/v1/sessions/\(id)/interrupt")
     } catch {
       // When the computer did answer, it said why not.
       emit(.note((error as? CodeModeError)?.status == nil ? "Couldn't reach your computer to stop it. It may still be working." : "\(error)"))
@@ -886,7 +886,7 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
 
   public func send(_ text: String) async {
     do {
-      try await client.send("POST", "/v1/sessions/\(id)/messages", body: ["text": .string(text), "auto": .bool(autoApprove)])
+      _ = try await client.send("POST", "/v1/sessions/\(id)/messages", body: ["text": .string(text), "auto": .bool(autoApprove)])
       follow()
     } catch {
       // It mustn't go on saying "Sending". Without an answer it may have arrived all the same.

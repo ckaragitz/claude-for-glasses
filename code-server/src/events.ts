@@ -141,16 +141,26 @@ export function starting(id: string, tool: string, input: Input): Wire[] {
   ];
 }
 
-/** A step that's over. `said` is what the tool gave back. */
-export function ending(id: string, failed: boolean, tool?: string, said?: unknown): Wire {
-  const out = tool === "Bash" ? lastLine(said) : undefined;
+/** A step that's over. `said` is what the tool gave back, `input` what it was given. */
+export function ending(id: string, failed: boolean, tool?: string, said?: unknown, input?: Input): Wire {
+  const out = tool === "Bash" ? outcome(said, str(input?.command)) : undefined;
   return { type: "step", id, status: failed ? "error" : "end", icon: "check", label: failed ? "Step failed" : "Done", ...(out ? { out } : {}) };
 }
 
-/** The end of what a command printed, which is where it says how it went. */
-function lastLine(said: unknown): string | undefined {
+/** A line that says how it went: "1 failed, 3 passed", "Found 3 errors", "BUILD SUCCEEDED". */
+const TELLS = /\b[1-9]\d* (?:\w+ ){0,2}(?:pass(?:ed|ing)?|fail(?:ed|ing|ures?)?|errors?|warnings?|problems?)\b|\bExecuted \d+ tests\b|\b(?:build|tests?) (?:succeeded|successful|failed|passed)\b|\[(?:SUCCESS|FAILED)\]/i;
+/** Commands that only show something. The last line of that says nothing about how it went. */
+const LOOKS = /^(?:cd [^;&|]+(?:&&|;)\s*)?(?:ls|cat|head|tail|find|grep|rg|sed|awk|tree|wc|echo|pwd|git (?:diff|show|log|status))\b/;
+
+/** How a command went, from what it printed: the counts of its tests, a line that says so, or else its last line. */
+function outcome(said: unknown, command = ""): string | undefined {
   const text = textIn(said).replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "").replace(/<[^>]+>/g, "");
-  return clip(text.split("\n").map((l) => l.trim()).filter((l) => /[\p{L}\p{N}]/u.test(l)).at(-1), 80);
+  const lines = text.split("\n").map((l) => l.trim()).filter((l) => /[\p{L}\p{N}]/u.test(l));
+  // Node's own test runner gives each count a line of its own, before the details.
+  const [pass, fail] = ["pass", "fail"].map((w) => lines.flatMap((l) => new RegExp(`^\\W*${w} (\\d+)$`).exec(l)?.[1] ?? []).at(-1));
+  if (pass && fail) return +fail ? `${fail} of ${count(+pass + +fail, "test")} failed` : `${count(+pass, "test")} passed`;
+  const told = lines.filter((l) => l.length <= 160 && TELLS.test(l)).at(-1) ?? (LOOKS.test(command.trim()) ? undefined : lines.at(-1));
+  return clip(told?.replace(/^[\s=*#>✔✖✓✗ℹ◇↳•·-]+|[\s=*]+$/gu, ""), 80);
 }
 
 /** The text in a tool's result, however it's wrapped. */
@@ -188,13 +198,21 @@ const ODD: Record<string, [string, string]> = {
   make: ["making", "made"], read: ["reading", "read"], write: ["writing", "wrote"], see: ["seeing", "saw"], send: ["sending", "sent"], take: ["taking", "took"], stop: ["stopping", "stopped"],
   scan: ["scanning", "scanned"], grep: ["searching", "searched"], put: ["putting", "put"], tail: ["reading", "read"], drop: ["dropping", "dropped"],
 };
-function turned(does: string, to: 0 | 1): string {
-  const [first = "", ...rest] = does.trim().split(" ");
-  const w = first.toLowerCase();
-  const said = ODD[w]?.[to] ?? (!REGULAR.includes(w) ? undefined
+function verb(word = "", to: 0 | 1): string | undefined {
+  const w = word.toLowerCase();
+  return ODD[w]?.[to] ?? (!REGULAR.includes(w) ? undefined
     : to === 0 ? (w.endsWith("e") ? w.slice(0, -1) : w === "commit" ? "committ" : w) + "ing"
     : w.endsWith("e") ? w + "d" : /[^aeiou]y$/.test(w) ? w.slice(0, -1) + "ied" : w === "commit" ? "committed" : w + "ed");
-  return said ? [said[0]!.toUpperCase() + said.slice(1), ...rest].join(" ") : does.trim();
+}
+function turned(does: string, to: 0 | 1): string {
+  const words = does.trim().split(" "), first = verb(words[0], to);
+  if (!first) return does.trim();
+  words[0] = first[0]!.toUpperCase() + first.slice(1);
+  // "Commit and push" has a second order in it, which turns too. In "Run the tests and show the files", the first one says enough.
+  const next = (i: number) => (words[i + 1] === "then" ? i + 2 : i + 1);
+  const and = words.findIndex((w, i) => i > 0 && /^(and|then)$/.test(w) && verb(words[next(i)], to));
+  if (and === 1) words[next(1)] = verb(words[next(1)], to)!;
+  return (and > 1 ? words.slice(0, and) : words).join(" ").replace(/,$/, "");
 }
 export const doing = (does: string) => turned(does, 0);
 export const did = (does: string) => turned(does, 1);
@@ -204,8 +222,8 @@ export class Plan {
   private all: (PlanItem & { id?: string })[] = [];
   private made = new Map<string, PlanItem & { id?: string }>();
 
-  /** Whether a tool only keeps the list, which isn't a step of the work. */
-  static keeps(tool: string) { return /^(TodoWrite|Task(Create|Update|List|Get))$/.test(tool); }
+  /** Whether a tool only keeps the list or looks for other tools, which isn't a step of the work. */
+  static keeps(tool: string) { return /^(TodoWrite|Task(Create|Update|List|Get)|ToolSearch)$/.test(tool); }
 
   get items(): PlanItem[] { return this.all.map(({ text, now, state }) => ({ text, ...(now ? { now } : {}), state })); }
 

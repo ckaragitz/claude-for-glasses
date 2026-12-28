@@ -105,6 +105,8 @@ export class ClaudeCodeRunner implements Runner {
         ...(req.desk ? { allowedTools: ["WebSearch", "WebFetch"] } : {}),
         includePartialMessages: true,
         promptSuggestions: true,
+        // Without this, newer models get no tools to keep a list of what's to do, and there's no plan to show.
+        env: { ...process.env, CLAUDE_CODE_ENABLE_TODO_TOOLS: "1" },
         // Load the project's CLAUDE.md and settings, the same as `claude` in that folder.
         settingSources: ["user", "project", "local"],
         systemPrompt: { type: "preset", preset: "claude_code", append: GLASSES_APPEND + (req.desk ? DESK_APPEND : "") + (req.called ? calledThis(req.called, req.cwd) : "") + (req.about ? aboutThem(req.about) : "") },
@@ -153,8 +155,8 @@ export class TurnMapper {
   private currentMessage = "";
   private wrote = false;
   private plan = new Plan();
-  /** Which tool each open step is. */
-  private open = new Map<string, string>();
+  /** Which tool each open step is, and what it was given. */
+  private open = new Map<string, { tool: string; input: Record<string, unknown> }>();
   private ideas: string[] = [];
   private words = new Aside((text) => this.emit({ type: "text", text }), (ideas) => { this.ideas = ideas; this.emit({ type: "next", ideas }); });
   /** It started something that goes on after its turn. */
@@ -221,7 +223,7 @@ export class TurnMapper {
               if (items) this.emit({ type: "plan", items });
               continue;
             }
-            this.open.set(b.id, b.name);
+            this.open.set(b.id, { tool: b.name, input });
             for (const e of starting(b.id, b.name, input)) this.emit(e);
           }
         }
@@ -234,9 +236,10 @@ export class TurnMapper {
         for (const b of content as Array<{ type: string; tool_use_id?: string; is_error?: boolean; content?: unknown }>) {
           if (b.type !== "tool_result" || !b.tool_use_id) continue;
           this.plan.result(b.tool_use_id, b.content);
-          const tool = this.open.get(b.tool_use_id);
-          if (!this.open.delete(b.tool_use_id)) continue;
-          this.emit(ending(b.tool_use_id, !!b.is_error, tool, b.content));
+          const step = this.open.get(b.tool_use_id);
+          if (!step) continue;
+          this.open.delete(b.tool_use_id);
+          this.emit(ending(b.tool_use_id, !!b.is_error, step.tool, b.content, step.input));
         }
         return;
       }

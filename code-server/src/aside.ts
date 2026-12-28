@@ -8,7 +8,7 @@ import type { Chatting } from "./chat.ts";
 async function quickly(chats: Chatting, system: string, question: string, properties: Record<string, unknown>, ms: number): Promise<Record<string, unknown> | undefined> {
   let text = "";
   const schema = { type: "object", properties, required: Object.keys(properties), additionalProperties: false };
-  await chats.ask({ chat: randomUUID(), history: [], question, system, web: false, once: true, quick: true, schema }, (e) => { if (e.type === "text") text += e.text; }, AbortSignal.timeout(ms));
+  await chats.ask({ chat: randomUUID(), history: [], question, system, web: false, once: true, schema }, (e) => { if (e.type === "text") text += e.text; }, AbortSignal.timeout(ms));
   try { return JSON.parse(text) as Record<string, unknown>; } catch { return undefined; }
 }
 

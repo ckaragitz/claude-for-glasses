@@ -9,7 +9,7 @@ process.env.MOCK_SPEED = "0.02";
 process.env.CODE_SERVER_TOKEN = "test-token-1234567890";
 const { makeServer } = await import("../src/server.ts");
 const { TurnMapper } = await import("../src/runner.ts");
-const { describeTool } = await import("../src/events.ts");
+const { describeTool, ending } = await import("../src/events.ts");
 
 let server: Server;
 let base = "";
@@ -218,7 +218,21 @@ test("steps say what's going on in plain words", () => {
   assert.deepEqual(d("Bash", { command: "x", description: "Verify the copy commits" }).slice(0, 2), ["Verifying the copy commits", "Verified the copy commits"]);
   assert.deepEqual(d("Bash", { command: "x", description: "Commit the fix" }).slice(0, 2), ["Committing the fix", "Committed the fix"]);
   assert.deepEqual(d("Bash", { command: "x", description: "Whoami for the box" }).slice(0, 2), ["Whoami for the box", "Whoami for the box"], "not a word it knows");
+  assert.deepEqual(d("Bash", { command: "x", description: "Commit and push the fix" }).slice(0, 2), ["Committing and pushing the fix", "Committed and pushed the fix"]);
+  assert.deepEqual(d("Bash", { command: "x", description: "Run the full test suite and show the final files" }).slice(0, 2), ["Running the full test suite", "Ran the full test suite"]);
+  assert.deepEqual(d("Bash", { command: "x", description: "Compare cats and dogs" })[0], "Comparing cats and dogs");
   assert.equal(d("mcp__github__list_issues", {})[3], "github - list issues");
+});
+
+test("a command that's over says how it went", () => {
+  const out = (command: string, said: string) => (ending("1", false, "Bash", said, { command }) as { out?: string }).out;
+  assert.equal(out("npm test", "✔ adds (1ms)\n✖ averages (2ms)\nℹ tests 3\nℹ pass 2\nℹ fail 1\n\n✖ failing tests:\n  diff: 'simple'"), "1 of 3 tests failed");
+  assert.equal(out("npm test", "ℹ pass 3\nℹ fail 0\nℹ duration_ms 41"), "3 tests passed");
+  assert.equal(out("npx vitest run", " Test Files  1 failed (1)\n      Tests  1 failed | 41 passed (42)\n   Duration  1.2s"), "Tests  1 failed | 41 passed (42)");
+  assert.equal(out("make", "cc main.c\nFound 3 errors in main.c\nmake: stopped"), "Found 3 errors in main.c");
+  assert.equal(out("git commit -m x", "[main 1a2b3c] x\n 1 file changed"), "1 file changed");
+  assert.equal(out("ls src", "a.js\nb.js"), undefined, "a list says nothing about how it went");
+  assert.equal(out("cd app && cat notes.txt", "hello"), undefined);
 });
 
 test("a long task comes back as a short list, and a session keeps the title it was given", async () => {
@@ -238,7 +252,7 @@ test("a long task comes back as a short list, and a session keeps the title it w
 
 test("side questions keep only what fits, and give up in time", async () => {
   const { ideas, outline } = await import("../src/aside.ts");
-  const says = (answer: string): Chatting => ({ close() {}, warm() {}, async ask(a, emit) { assert.ok(a.once && a.quick); emit({ type: "text", text: answer }); } });
+  const says = (answer: string): Chatting => ({ close() {}, warm() {}, async ask(a, emit) { assert.ok(a.once); emit({ type: "text", text: answer }); } });
   assert.deepEqual(await outline(says(`{"title":"Date fix","steps":["Fix it"," ","Test it"],"project":"shop"}`), "x", ["shop", "Shop"]), { title: "Date fix", steps: ["Fix it", "Test it"], project: "shop" });
   assert.deepEqual(await outline(says(`{"title":"Date fix","steps":["Fix it"],"project":"made up"}`), "x", ["shop"]), { title: "Date fix", steps: ["Fix it"] });
   assert.equal(await outline(says("Sorry"), "x", []), undefined);
