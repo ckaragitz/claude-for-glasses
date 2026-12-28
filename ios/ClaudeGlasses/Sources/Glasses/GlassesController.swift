@@ -60,7 +60,10 @@ final class GlassesController {
   private let bag = ListenerTokenBag()
   private var tasks: [Task<Void, Never>] = []
   private var retry: Task<Void, Never>?
+  private var deadline: Task<Void, Never>?
   private var tries = 0
+  /// When this session was asked for.
+  private var began = ContinuousClock.now
   /// This session got as far as the display.
   private var shown = false
   /// The wearer left, so nothing here may take the display back on its own.
@@ -151,7 +154,7 @@ final class GlassesController {
     guard mock != nil else { return }
     mock = nil
     MockDeviceKit.shared.disable()
-    teardown()
+    drop()
     status = .waitingForGlasses
     reopen()
   }
@@ -171,18 +174,29 @@ final class GlassesController {
 
   /// Back on the home screen: gives the display back, and leaves it that way.
   func close() {
-    guard let s = session else { return }
+    guard session != nil else { return }
     closed = true
     retry?.cancel()
-    teardown()
-    s.stop()
+    drop()
     status = .closed
   }
 
-  /// Opens Claude on the glasses again, because the wearer asked for it.
+  /// Opens Claude on the glasses, because the wearer asked for it. An attempt that's stuck gives way to a new one.
   func reopen() {
     closed = false
+    // One that's only just begun gets its chance, so tapping twice doesn't hold it up.
+    if let s = session, !displayReady || s.state != .started, ContinuousClock.now - began > .seconds(4) {
+      log.notice("Starting over. Session: \(String(describing: s.state), privacy: .public)")
+      drop()
+    }
     reconnect()
+  }
+
+  /// Lets go of this session. The glasses only take a new one once it has really stopped.
+  private func drop() {
+    let s = session
+    teardown()
+    s?.stop()
   }
 
   /// Tries again right now, like when the app comes to the front. Leaves it closed if the wearer closed it.
@@ -206,6 +220,24 @@ final class GlassesController {
       try? await Task.sleep(for: .seconds(wait))
       guard let self, !Task.isCancelled, self.session == nil, self.status != .needsRegistration else { return }
       self.connect()
+    }
+  }
+
+  /// An attempt can hang without an error. Then it starts over, and waits a little longer each time.
+  private func watch(_ s: DeviceSession) {
+    deadline?.cancel()
+    let wait = min(60, 20 + 10 * tries)
+    deadline = Task { [weak self] in
+      while true {
+        try? await Task.sleep(for: .seconds(wait))
+        guard let self, !Task.isCancelled, self.session === s, !self.shown, !self.needsUpdate else { return }
+        // The glasses paused it, so they decide when it goes on.
+        if s.state == .paused { continue }
+        self.log.notice("Gave up after \(wait) s. Session: \(String(describing: s.state), privacy: .public)")
+        self.drop()
+        self.status = .waitingForGlasses
+        return self.reconnectLater()
+      }
     }
   }
 
@@ -241,20 +273,21 @@ final class GlassesController {
     }
     status = .connecting
     shown = false
+    began = .now
     do {
       let s = try w.createSession(deviceSelector: selector)
       session = s
       tasks.append(Task { [weak self] in
         for await state in s.stateStream() {
-          guard let self else { return }
+          // An old session ending late mustn't touch the new one.
+          guard let self, self.session === s else { return }
+          self.log.notice("Session: \(String(describing: state), privacy: .public)")
           switch state {
           // The glasses can pause a session and carry on with it, so what's already attached stays.
           case .started:
             if self.display == nil { self.attachCapabilities(s) }
             else if self.displayReady { self.status = .connected; self.onDisplayReady?() }
           case .stopped:
-            // An old session ending late mustn't take the new one with it.
-            guard self.session === s else { return }
             let left = self.shown && !self.needsUpdate
             self.teardown()
             if !self.needsUpdate { self.status = .waitingForGlasses }
@@ -266,17 +299,23 @@ final class GlassesController {
       tasks.append(Task { [weak self] in
         for await error in s.errorStream() {
           guard let self else { return }
+          self.log.notice("Session error: \(String(describing: error), privacy: .public)")
           if case .datAppOnTheGlassesUpdateRequired = error {
             self.needsUpdate = true
             self.status = .failed("Update your glasses. Tap to open the Meta AI app")
-          } else if !self.closed {
+          } else if !self.closed, self.session == nil || self.session === s {
             self.status = .failed(error.localizedDescription)
           }
         }
       })
       try s.start()
+      watch(s)
     } catch {
-      session = nil
+      log.notice("Could not connect: \(String(describing: error), privacy: .public)")
+      // One that never started still counts as open until it's stopped.
+      drop()
+      // The one before is still stopping, which only takes a moment.
+      if case DeviceSessionError.sessionAlreadyExists = error, tries < 3 { return reconnectLater() }
       status = tries > 0 ? .waitingForGlasses : .failed("Could not connect: \(error.localizedDescription)")
       reconnectLater()
     }
@@ -288,7 +327,8 @@ final class GlassesController {
       display = d
       d.statePublisher.listen { [weak self] state in
         Task { @MainActor in
-          guard let self else { return }
+          guard let self, self.session === s else { return }
+          self.log.notice("Display: \(String(describing: state), privacy: .public)")
           self.displayReady = state == .started
           if self.displayReady {
             self.shown = true
@@ -296,7 +336,7 @@ final class GlassesController {
             self.tries = 0
             self.needsUpdate = false
             self.onDisplayReady?()
-          } else if state == .stopped, self.session === s { s.stop() }  // start over with a new one
+          } else if state == .stopped { s.stop() }  // start over with a new one
         }
       }.store(in: bag)
       d.start()
@@ -360,6 +400,7 @@ final class GlassesController {
   }
 
   private func teardown() {
+    deadline?.cancel()
     voice?.stop()
     voice = nil
     speech?.stop()
