@@ -77,9 +77,11 @@ final class GlassesController {
   // Rendering is coalesced: the latest view wins, one at a time, at `pace`.
   private var pendingView: FlexBox?
   private var sending = false
-  /// Twelve frames a second when the link keeps up. On a slower one it eases off, so frames never pile up.
+  /// Every frame replaces the whole screen, and on real glasses the buttons blink each time. So those get two a second
+  /// at most, which also leaves the link to the microphone. Simulated ones get twelve.
   private(set) var pace = GlassesController.smooth
   static let smooth: Duration = .milliseconds(80)
+  private var quickest: Duration { mock == nil ? .milliseconds(500) : Self.smooth }
   /// What should be on the display, to draw it again after a full-screen moment.
   private var lastView: FlexBox?
   /// The glasses need an update before they can connect. Kept until they do.
@@ -361,18 +363,7 @@ final class GlassesController {
       })
     }
 
-    if let sp = try? s.addSpeech() {
-      speech = sp
-      sp.transcriptionPublisher.listen { [weak self] r in
-        Task { @MainActor in self?.onTranscript?(r.text, r.isFinal) }
-      }.store(in: bag)
-      sp.statePublisher.listen { [weak self] state in
-        Task { @MainActor in
-          self?.log.notice("Speech: \(String(describing: state), privacy: .public)")
-          if state == .stopped { self?.onSpeechStopped?() }
-        }
-      }.store(in: bag)
-    }
+    attachSpeech(s)
 
     if let w = wearables, let v = try? VoiceInvocationsStream(wearables: w) {
       voice = v
@@ -384,6 +375,36 @@ final class GlassesController {
         Task { @MainActor in self?.onVoiceLaunch?() }
       }.store(in: bag)
       try? v.start(deviceIdentifier: s.deviceId)
+    }
+  }
+
+  private func attachSpeech(_ s: DeviceSession) {
+    do {
+      guard let sp = try s.addSpeech() else { return log.notice("No speech. Session: \(String(describing: s.state), privacy: .public)") }
+      speech = sp
+      sp.transcriptionPublisher.listen { [weak self] r in
+        Task { @MainActor in
+          guard let self else { return }
+          self.results += 1
+          // Silence comes through as results without words. They'd wipe the words before them.
+          guard !r.text.isEmpty else { return }
+          self.heardAt = .now
+          self.onTranscript?(r.text, r.isFinal)
+        }
+      }.store(in: bag)
+      sp.statePublisher.listen { [weak self] state in
+        Task { @MainActor in
+          guard let self else { return }
+          self.log.notice("Speech: \(String(describing: state), privacy: .public)")
+          if state == .started { self.renewSpeechInTime() }
+          if state == .stopped { self.renewal?.cancel(); self.onSpeechStopped?() }
+        }
+      }.store(in: bag)
+      sp.errorPublisher.listen { [weak self] error in
+        Task { @MainActor in self?.log.notice("Speech error: \(String(describing: error), privacy: .public)") }
+      }.store(in: bag)
+    } catch {
+      log.notice("No speech: \(String(describing: error), privacy: .public)")
     }
   }
 
@@ -409,6 +430,7 @@ final class GlassesController {
     deadline?.cancel()
     voice?.stop()
     voice = nil
+    renewal?.cancel()
     speech?.stop()
     speech = nil
     inputs = nil
@@ -448,8 +470,8 @@ final class GlassesController {
         try? await self.display?.send(next)
         // The wait includes the time it took, so a slow link doesn't get slower.
         let took = ContinuousClock.now - began
-        // At most two thirds of the time goes to sending, which leaves room for the microphone.
-        self.pace = min(max(Self.smooth, (self.pace + took * 1.5) / 2), .milliseconds(400))
+        // At most two thirds of the time goes to sending. On a slower link it eases off, so frames never pile up.
+        self.pace = min(max(self.quickest, (self.pace + took * 1.5) / 2), .milliseconds(800))
         if took < self.pace { try? await Task.sleep(for: self.pace - took) }
       }
       if let self, self.drawing == mine { self.sending = false }
@@ -487,11 +509,47 @@ final class GlassesController {
 
   // MARK: Speech
 
+  // The glasses listen for about a minute at a time. After that no words come, while the toolkit still says it's
+  // listening (github.com/facebook/meta-wearables-dat-ios/issues/360). So it's started again before that.
+  private var renewal: Task<Void, Never>?
+  private var listeningSince = ContinuousClock.now
+  private var heardAt = ContinuousClock.now
+  /// Results since it started, to tell from the log whether any came.
+  private var results = 0
+
   func startListening() {
-    guard let speech else { return log.notice("Speech isn't available") }
-    guard speech.state == .stopped else { return }
+    if speech == nil, displayReady, let session { attachSpeech(session) }
+    guard let speech, speech.state == .stopped else { return }
     speech.start()
   }
+
+  /// A full minute to talk, for when they've just pressed Talk.
+  func listenAfresh() {
+    if ContinuousClock.now - listeningSince > .seconds(10) { restartSpeech() }
+  }
+
+  private func renewSpeechInTime() {
+    listeningSince = .now
+    results = 0
+    renewal?.cancel()
+    renewal = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(45))
+      // Between two sentences if there's a gap, so no words are lost.
+      while let self, !Task.isCancelled {
+        let now = ContinuousClock.now
+        if now - self.heardAt > .seconds(1.5) || now - self.listeningSince > .seconds(56) { return self.restartSpeech() }
+        try? await Task.sleep(for: .milliseconds(300))
+      }
+    }
+  }
+
+  /// Only stops it. onSpeechStopped starts it again if the microphone is still wanted.
+  private func restartSpeech() {
+    guard let speech, speech.state == .started else { return }
+    log.notice("Listening again. Results so far: \(self.results)")
+    speech.stop()
+  }
+
   func stopListening() {
     guard let speech, speech.state != .stopped else { return }
     speech.stop()

@@ -581,17 +581,17 @@ final class AppModel {
     }
   }
 
-  /// Runs the glasses' animation clock, only while something is happening. It follows the time, so a slow
-  /// link skips frames and the motion keeps its speed.
+  /// Runs the animation clock of the simulated glasses, only while something is happening. It follows the time,
+  /// so a slow moment skips frames and the motion keeps its speed.
   func updateTicker() {
-    // Reduce Motion on the iPhone keeps the glasses still too.
-    if somethingMoving, ticker == nil, !UIAccessibility.isReduceMotionEnabled {
+    // Real glasses stay still: each frame makes their buttons blink. Reduce Motion on the iPhone does the same.
+    if somethingMoving, ticker == nil, settings.simulatedGlasses, !UIAccessibility.isReduceMotionEnabled {
       ticker = Task { @MainActor [weak self] in
         let began = ContinuousClock.now
         while !Task.isCancelled {
           guard let pace = self?.glasses.pace else { break }
           try? await Task.sleep(for: pace)
-          guard let self, self.somethingMoving else { break }
+          guard let self, self.somethingMoving, self.settings.simulatedGlasses else { break }
           self.tick = Int((ContinuousClock.now - began) / GlassesController.smooth)
           self.scheduleRender()
         }

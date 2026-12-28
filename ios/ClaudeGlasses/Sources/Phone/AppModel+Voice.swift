@@ -90,8 +90,8 @@ extension AppModel {
     return microphoneAllowed
   }
 
-  /// Start listening on the glasses for a spoken request.
-  func listen(_ intent: ListenIntent) {
+  /// Start listening on the glasses for a spoken request. `already` when they're in the middle of saying it.
+  func listen(_ intent: ListenIntent, already: Bool = false) {
     glasses.log.notice("Talk. Connected: \(!self.deaf), microphone allowed: \(self.microphoneAllowed), on: \(self.glasses.isListening), quiet: \(self.quiet)")
     if quiet { quiet = false; screen = .home }
     // Nothing would hear them, so say so instead of looking like it's listening.
@@ -121,6 +121,7 @@ extension AppModel {
     // So a session they started a minute ago has a name by the time they've said it.
     if codeReady { refreshCodeSessions() }
     updateMicrophone()
+    if !already { glasses.listenAfresh() }
     armListenDeadline(seconds: 12)
   }
 
@@ -163,7 +164,7 @@ extension AppModel {
       if isFinal, !partial.isEmpty { finishListening(partial) } else { armListenDeadline(seconds: Self.patience(partial)) }
     } else if let said = VoiceRouter.addressed(text) {
       // Show the words as they arrive, from the moment Claude is called.
-      listen(.command)
+      listen(.command, already: true)
       calledByName = !isFinal
       unfinished = ""
       partial = said
