@@ -406,6 +406,9 @@ enum GlassesScreens {
     FlexBox(direction: .column, spacing: 8, padding: EdgeInsets(all: 24)) {
       Text("Quiet", style: .body, color: .secondary)
       Text("Press the action button to talk.", style: .meta, color: .secondary)
+      ButtonGroup(alignment: .start) {
+        Button(label: "Wake up", style: .outline) { Task { @MainActor in act.back() } }
+      }
     }
   }
 

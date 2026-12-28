@@ -253,7 +253,9 @@ final class GlassesController {
       return
     }
 
-    if let i = try? s.addInputs(configuration: InputsConfiguration(consumeBack: true)) {
+    // Only the two physical buttons. Asking for the touchpad and Neural Band too takes their swipes and
+    // pinches away from the display, and then nothing moves between its buttons or presses them.
+    if let i = try? s.addInputs(configuration: InputsConfiguration(sources: [.actionButton, .captureButton], consumeBack: true)) {
       inputs = i
       tasks.append(Task { [weak self] in
         for await event in i.events {
