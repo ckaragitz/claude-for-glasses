@@ -538,9 +538,11 @@ enum GlassesScreens {
     let counter = pages.count > 1 ? "\(page + 1)/\(pages.count)" : (s.demo ? "DEMO" : nil)
     let step = feed.steps.last { $0.status == .running } ?? feed.steps.last
     let sources = feed.sources.prefix(3).map(\.domain).joined(separator: " · ")
+    // The microphone stays on after an answer, but only for its name. In place of "Done", so the page still fits.
+    let followUp = s.handsFree && feed.done && feed.error == nil && feed.phaseLabel == "Done"
 
     return FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
-      header(feed.phaseLabel, trailing: counter, image: mark(for: .chat, feed.isBusy ? s.tick : 0))
+      header(followUp ? "Say “Claude, …” to ask more" : feed.phaseLabel, trailing: counter, image: mark(for: .chat, feed.isBusy ? s.tick : 0))
       if let prompt = s.prompt, page == 0 {
         Text("“\(tail(prompt, 70))”", style: .meta, color: .secondary)
       }
