@@ -1167,7 +1167,7 @@ final class AppModel {
   /// or a meeting it waits as a line on the screen instead.
   var canInterrupt: Bool {
     // A card that's being read stays put, so nobody allows one thing and gets another.
-    if requestInView != nil || [.alert, .reminder, .headsUp, .check].contains(screen) { return false }
+    if requestInView != nil || [.alert, .reminder, .headsUp, .check, .starting].contains(screen) { return false }
     if case .question(let id) = screen, runs.contains(where: { $0.id == id && $0.feed.question != nil }) { return false }
     if screen == .listening || chat.isBusy && screen == .chat { return false }
     return assistant == nil || assistant?.result != nil && screen != .wrapUp

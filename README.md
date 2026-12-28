@@ -294,6 +294,24 @@ If two could match, it shows just those and asks which. Say it or tap it, and yo
 </tr>
 </table>
 
+### ⏱️ Long jobs, long requests, long answers
+
+<table>
+<tr>
+<td width="25%"><img src="docs/simulation/native/53-steps.glass.png" alt="Read 3 files, edited display.cpp, running the tests for 48 seconds"></td>
+<td width="25%"><img src="docs/simulation/native/55-desktop.glass.png" alt="The same job as lines from Claude Code on the Mac"></td>
+<td width="25%"><img src="docs/simulation/native/51-check.glass.png" alt="A long request as a short list, before it's sent"></td>
+<td width="25%"><img src="docs/simulation/native/61-result-long.glass.png" alt="The result in two sentences, with a next prompt and Do it"></td>
+</tr>
+</table>
+
+- **You see what it's doing**, step by step, and for how long. **Desktop view** shows the same lines as Claude Code on your Mac. If there's
+  nothing new for a minute, it says so. If your Mac goes to sleep, it says that instead, and keeps trying.
+- **Take your time.** Press **New task** or **Say it** and talk. Pausing doesn't send it: *"send it"* does. A longer request comes back
+  as a short list to check first, and Claude Code gets your exact words too.
+- **The result comes first**, in a sentence or two, with **Full answer** behind it, and what Claude suggests to do next. **Do it** sends exactly that.
+- Leave the screen whenever you like. A job you started from the glasses comes back when it's done. One you only looked at stays where it is.
+
 The board lists every Claude Code session on your Mac, however you started it. What you can do depends on how:
 
 | Started with | See it, and what it last said | Told when it needs you | Talk to it | Allow and Deny |
@@ -591,7 +609,7 @@ and connect your Mac or add an Anthropic API key (without either, it says it isn
 
 | Checked for real | Not yet |
 | --- | --- |
-| The engine: chat, agents, Assistant, voice routing, memory, reminders, heads-ups, spending limits, saving files to Drive (138 tests against stand-ins for Claude and Google) | The iPhone app in Xcode, and anything on the glasses. Its code has been type-checked against stand-ins for Apple's frameworks. |
+| The engine: chat, agents, Assistant, voice routing, memory, reminders, heads-ups, spending limits, saving files to Drive (147 tests against stand-ins for Claude and Google) | The iPhone app in Xcode, and anything on the glasses. Its code has been type-checked against stand-ins for Apple's frameworks. |
 | Every glasses screen, rendered from the app's own code | Calls to the live Claude API and Google Drive |
 | The design kit: sample decks, a document and a flyer, built and looked at. The Office files pass a format check. | A deck made start to finish by a live agent, and the files in Microsoft Office itself |
 | The Mac link with real Claude Code: an open terminal, approvals, questions, alerts, the list of open sessions | Messages to background Claude Code sessions, Claude Code cloud sessions, Cowork in the Claude app, and getting what Claude remembers from the Claude app |
