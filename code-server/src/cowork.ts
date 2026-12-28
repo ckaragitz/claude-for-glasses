@@ -122,9 +122,11 @@ export function steady(node: string, real = realpathSync): string {
 export function link(file = CONFIG) {
   const config = read(file); // a file we can't read throws here, before anything is written
   const entry = { command: steady(process.execPath), args: ["--import", join(here, "../node_modules/tsx/dist/loader.mjs"), join(here, "glasses-connector.ts")] };
+  const had = Boolean(config.mcpServers?.[NAME]);
   config.mcpServers = { ...config.mcpServers, [NAME]: entry };
   mkdirSync(dirname(file), { recursive: true });
-  if (existsSync(file)) copyFileSync(file, `${file}.before-glasses`);
+  // Only the first time, so the copy stays the one from before.
+  if (existsSync(file) && !had) copyFileSync(file, `${file}.before-glasses`);
   writeFileSync(`${file}.new`, JSON.stringify(config, null, 2) + "\n", { mode: 0o600 });
   renameSync(`${file}.new`, file);
 }

@@ -338,6 +338,7 @@ test("adding the connector keeps the Claude app's other settings", () => {
   link(file);
   writeFileSync(file, JSON.stringify({ theme: "dark", mcpServers: { notes: { command: "x" } } }));
   link(file);
+  assert.equal(JSON.parse(readFileSync(`${file}.before-glasses`, "utf8")).mcpServers?.glasses, undefined, "the copy stays the one from before");
   const c = JSON.parse(readFileSync(file, "utf8"));
   assert.deepEqual([c.theme, Object.keys(c.mcpServers)], ["dark", ["notes", "glasses"]]);
   assert.ok(isLinked(file));

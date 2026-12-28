@@ -60,7 +60,7 @@ extension AppModel {
 
   /// Where a job went, to find it again after the app closes.
   func place(of run: any AgentRunning) -> RunRecord.Place {
-    guard let on = computer(of: run), let t = settings.code.targets.first(where: { client(for: $0)?.identity == on }) else { return .agent }
+    guard let on = ClaudeKit.computer(of: run), let t = settings.code.targets.first(where: { client(for: $0)?.identity == on }) else { return .agent }
     return .target(t.id)
   }
 

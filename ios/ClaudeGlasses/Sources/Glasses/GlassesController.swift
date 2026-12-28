@@ -493,7 +493,7 @@ final class GlassesController {
         self.pace = min(max(self.quickest, (self.pace + took * 1.5) / 2), .milliseconds(800))
         if took < self.pace, !self.hurry {
           let left = self.pace - took
-          let rest = Task { try? await Task.sleep(for: left) }
+          let rest = Task { _ = try? await Task.sleep(for: left) }
           self.rest = rest
           _ = await rest.value
         }
