@@ -3,7 +3,7 @@
 // from the glasses, which this server runs and streams.
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -47,6 +47,10 @@ export interface Config {
   roots: string[];
   /** Where `owner/repo` projects get cloned. */
   reposDir: string;
+  /** Where work that isn't about a project gets a folder of its own. */
+  workDir?: string;
+  /** Folders the wearer calls something else, by path. */
+  names?: () => Record<string, string>;
   githubToken?: string;
   approvalTimeoutMs: number;
   /** Seconds since the wearer last touched this computer. Null: unknown, treated as away. */
@@ -191,7 +195,8 @@ export class Sessions {
   private lookout?: NodeJS.Timeout;
   /** The last thing each session said, kept until it works again. */
   private words = new Map<string, Promise<string>>();
-  constructor(private runner: Runner, private cfg: Config) {}
+  private workDir: string;
+  constructor(private runner: Runner, private cfg: Config) { this.workDir = cfg.workDir ?? join(homedir(), "glasses-work"); }
 
   /** Projects you can name from the glasses: folders in your roots, and cloned repos. */
   projects(): { name: string; cwd: string }[] {
@@ -200,11 +205,20 @@ export class Sessions {
       if (!existsSync(root)) continue;
       for (const name of readdirSync(root)) {
         const cwd = join(root, name);
-        try { if (statSync(cwd).isDirectory() && !name.startsWith(".")) out.push({ name: name.split("--").at(-1)!, cwd }); } catch { /* skip */ }
+        try { if (statSync(cwd).isDirectory() && !name.startsWith(".")) out.push({ name: this.called(cwd) ?? name.split("--").at(-1)!, cwd }); } catch { /* skip */ }
       }
     }
+    for (const [cwd, name] of Object.entries(this.cfg.names?.() ?? {})) if (existsSync(cwd) && !out.some((p) => p.cwd === cwd)) out.push({ name, cwd });
     return out;
   }
+
+  /** What the wearer calls this folder, or the one it's in, if they've given it a name. */
+  private called(cwd: string): string | undefined {
+    return Object.entries(this.cfg.names?.() ?? {}).filter(([at]) => cwd === at || cwd.startsWith(at + "/")).sort(([a], [b]) => b.length - a.length)[0]?.[1];
+  }
+
+  /** The project a session is in. */
+  private projectOf(cwd: string) { return this.called(cwd) ?? folder(cwd); }
 
   async list(): Promise<SessionSummary[]> {
     const [existing] = await Promise.all([this.cfg.listExisting?.() ?? this.keyboardSessions(), this.look()]);
@@ -232,7 +246,7 @@ export class Sessions {
     const said = s.state === "done" && !old ? await this.lastSaid(s) : "";
     const note = s.state === "needs" ? needs(s) : s.state === "failed" ? "Stopped with an error" : said ? plain(said) : undefined;
     return {
-      id: s.sessionId, title: named(s) ?? known?.title ?? s.name ?? "Claude Code session", project: folder(s.cwd), cwd: s.cwd, lastModified,
+      id: s.sessionId, title: named(s) ?? known?.title ?? s.name ?? "Claude Code session", project: this.projectOf(s.cwd), cwd: s.cwd, lastModified,
       status: s.state === "needs" ? "waiting" : s.state === "working" ? "running" : "idle",
       state: old ? "earlier" : s.state === "failed" ? "done" : s.state,
       origin: s.background ? "background" : "open",
@@ -292,7 +306,7 @@ export class Sessions {
     const now = this.seats.get(s.sessionId);
     if (!now || now.state !== s.state) return;
     const title = named(s) ?? known?.title ?? s.name ?? "Claude Code session";
-    this.tap({ id: `${s.sessionId}:${kind}:${Date.now()}`, kind, sessionId: s.sessionId, title, project: folder(s.cwd), text: plain(text), at: Date.now() },
+    this.tap({ id: `${s.sessionId}:${kind}:${Date.now()}`, kind, sessionId: s.sessionId, title, project: this.projectOf(s.cwd), text: plain(text), at: Date.now() },
       false, () => this.seats.get(s.sessionId)?.state === s.state);
   }
 
@@ -352,7 +366,7 @@ export class Sessions {
     return infos.filter((i) => !ownChat(i.cwd ?? "")).map((i) => ({
       id: i.sessionId,
       title: i.customTitle ?? clean(i.summary || i.firstPrompt || "Claude Code session"),
-      project: i.cwd ? folder(i.cwd) : "",
+      project: i.cwd ? this.projectOf(i.cwd) : "",
       cwd: i.cwd ?? "",
       lastModified: i.lastModified,
       status: "idle" as const,
@@ -365,7 +379,7 @@ export class Sessions {
   private summary(l: Live): SessionSummary {
     const state = l.status === "waiting" ? "needs" : l.status === "running" ? "working" : l.origin === "cloud" || l.origin === "keyboard" && !l.used ? "earlier" : "done";
     const note = noteFor(l, state);
-    return { id: l.id, title: l.title, project: folder(l.cwd), cwd: l.cwd, lastModified: l.lastModified, status: l.status, state, origin: l.origin,
+    return { id: l.id, title: l.title, project: this.projectOf(l.cwd), cwd: l.cwd, lastModified: l.lastModified, status: l.status, state, origin: l.origin,
       ...(note ? { note } : {}), ...(l.url ? { url: l.url } : {}) };
   }
 
@@ -374,8 +388,36 @@ export class Sessions {
     return this.begin(prompt, await this.resolveProject(project, prompt), auto);
   }
 
-  private begin(prompt: string, cwd: string, auto: boolean): SessionSummary {
-    const l = new Live(randomUUID(), titleFor(prompt), cwd, "glasses", false);
+  /** Starts something that isn't about a project, in a new folder of its own. What it makes there goes to the phone. */
+  createAtDesk(prompt: string, title: string, auto: boolean): SessionSummary {
+    const name = title.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 50).replace(/^-+|-+$/g, "") || "job";
+    let cwd = join(this.workDir, name);
+    for (let n = 2; existsSync(cwd); n++) cwd = join(this.workDir, `${name}-${n}`);
+    mkdirSync(cwd, { recursive: true });
+    return this.begin(prompt, cwd, auto, title);
+  }
+
+  private atDesk(cwd: string) { return cwd.startsWith(this.workDir + "/"); }
+
+  /** What a job at the desk has finished, newest last. Only plain files at the top of its folder. */
+  private made(cwd: string, since = 0): { id: string; name: string }[] {
+    if (!this.atDesk(cwd) || !existsSync(cwd)) return [];
+    return readdirSync(cwd).filter((n) => !n.startsWith(".") && MADE.test(n)).flatMap((name) => {
+      const s = lstatSync(join(cwd, name));
+      return s.isFile() && s.size > 0 && s.size <= MOST && s.mtimeMs >= since ? [{ id: `${Math.round(s.mtimeMs)}-${name}`, name, at: s.mtimeMs }] : [];
+    }).sort((a, b) => a.at - b.at).slice(-10).map(({ id, name }) => ({ id, name }));
+  }
+
+  /** Where one of those is, to send it to the phone. */
+  async file(id: string, name: string): Promise<string> {
+    await this.open(id);
+    const l = this.live.get(id);
+    if (!l || !this.made(l.cwd).some((f) => f.name === name)) throw new HttpError(404, "No such file");
+    return join(l.cwd, name);
+  }
+
+  private begin(prompt: string, cwd: string, auto: boolean, title = titleFor(prompt)): SessionSummary {
+    const l = new Live(randomUUID(), title, cwd, "glasses", false);
     this.live.set(l.id, l);
     l.emit({ type: "session", id: l.id, title: l.title });
     this.turn(l, prompt, auto);
@@ -400,6 +442,7 @@ export class Sessions {
     const app = this.cfg.cowork;
     if (!app) throw new HttpError(400, "Cowork needs the Claude app on a Mac");
     if (await app.locked()) throw new HttpError(409, "Your Mac is locked");
+    if (!(await app.allowed())) throw new HttpError(409, "Your Mac doesn't let the glasses send to Cowork yet");
     const l = new Live(randomUUID(), titleFor(message), homedir(), "cowork", true);
     this.live.set(l.id, l);
     l.emit({ type: "session", id: l.id, title: l.title });
@@ -563,12 +606,15 @@ export class Sessions {
         cwd: l.cwd,
         sessionId: l.id,
         ...(resume ? { resume } : {}),
+        ...(this.atDesk(l.cwd) ? { desk: true } : {}),
         signal: controller.signal,
         emit: (e) => l.emit(e),
         decide: (req) => this.ask(l, req, auto, controller.signal),
         ask: (q) => this.question(l, randomUUID(), q, controller.signal),
       })
       .then(({ stopReason }) => {
+        const files = this.made(l.cwd, started - 1000);
+        if (files.length) l.emit({ type: "files", files });
         if (stopReason === "end_turn") this.notify(l, "finished", lastWords(l));
         l.emit({ type: "phase", phase: "done", label: stopReason === "end_turn" ? "Done" : stopReason });
         l.emit({ type: "done", stopReason, elapsedMs: Date.now() - started });
@@ -994,7 +1040,7 @@ export class Sessions {
   private notify(l: Live, kind: Attention["kind"], text: string, requestId?: string, tool?: string) {
     const a: Attention = {
       id: requestId ? `${l.id}:${requestId}` : `${l.id}:${kind}:${Date.now()}`,
-      kind, sessionId: l.id, title: l.title, project: folder(l.cwd), text: kind === "approval" ? text : plain(text), at: Date.now(),
+      kind, sessionId: l.id, title: l.title, project: this.projectOf(l.cwd), text: kind === "approval" ? text : plain(text), at: Date.now(),
       ...(requestId ? { requestId } : {}), ...(tool ? { tool } : {}),
     };
     this.tap(a, !l.terminal || l.terminal.fromGlasses, () => !requestId || l.pending.has(requestId) || l.questions.has(requestId));
@@ -1181,7 +1227,11 @@ export class Sessions {
 
 export type AttentionEvent = ({ type: "attention" } & Attention) | { type: "cleared"; id: string };
 
-/** The project a session is in. Claude Code gives some sessions their own copy of it, a few folders down. */
+/** What someone would want on their phone, not what it took to make it. */
+const MADE = /\.(pptx|docx|xlsx|pdf|png|jpe?g|svg|csv|md|txt|html|key|ics)$/i;
+const MOST = 30_000_000;
+
+/** The folder a session is about. Claude Code gives some sessions their own copy of it, a few folders down. */
 const folder = (cwd: string) => basename(cwd.split("/.claude/worktrees/")[0]!);
 
 /** Chat from the glasses, which answers there. On the board it would look like a session to talk to. */

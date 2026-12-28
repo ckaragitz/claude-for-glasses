@@ -25,6 +25,8 @@ export interface Cowork {
   send(running: boolean): Promise<Sent>;
   /** A locked Mac can open Cowork but not send. */
   locked(): Promise<boolean>;
+  /** Whether macOS lets this helper press Return in the Claude app. */
+  allowed(): Promise<boolean>;
   /** Whether the Claude app has the connector that lets Cowork answer. */
   linked(): boolean;
 }
@@ -64,6 +66,11 @@ export class ClaudeDesktop implements Cowork {
   async locked() {
     const io = await this.exec("/usr/sbin/ioreg", ["-n", "Root", "-d", "1"]).catch(() => "");
     return /"CGSSessionScreenIsLocked"\s*=\s*Yes/.test(io);
+  }
+
+  async allowed() {
+    // The first time, macOS asks on the Mac whether this helper may control System Events.
+    try { return (await this.exec("/usr/bin/osascript", ["-e", 'tell application "System Events" to return UI elements enabled'])).trim() === "true"; } catch { return false; }
   }
 
   async open(message: string, footer = "") {

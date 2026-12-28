@@ -176,3 +176,37 @@ test("it can only answer and search, on the plan and not a key", async () => {
   assert.ok(!("CLAUDE_CODE_USE_BEDROCK" in planEnv({ CLAUDE_CODE_USE_BEDROCK: "1" })));
   assert.ok(!("ANTHROPIC_API_KEY" in env) && !("ANTHROPIC_AUTH_TOKEN" in env));
 });
+
+test("getting ready early saves the start, and what was said before still gets told", async () => {
+  const f = fake();
+  const chats = new Chats({ start: f.start });
+  const url = await serve(chats);
+  const history = [{ q: "first", a: "one" }];
+  const warm = () => fetch(`${url}/warm`, { method: "POST", headers, body: JSON.stringify({ chat: "c1", system: "Be brief.", web: true, history }) });
+  assert.equal((await warm()).status, 200);
+  await warm();
+  assert.equal(f.started.length, 1, "asking twice starts one");
+  const r = await post(url, ask({ history }));
+  assert.equal(text(r.events), "Answer 1");
+  assert.equal(f.started.length, 1, "the one that was waiting answers");
+  assert.match(JSON.stringify(f.started[0]!.said[0]), /Wearer: first/);
+  // From then on it knows, so it isn't told again.
+  await post(url, ask({ question: "and hard boiled", history: [...history, { q: "how long do I boil an egg", a: "Answer 1" }] }));
+  assert.equal(f.started.length, 1);
+  assert.doesNotMatch(JSON.stringify(f.started[0]!.said[1]), /Wearer: first/);
+  chats.close();
+});
+
+test("an answer in a set shape comes as JSON, in one piece", async () => {
+  const schema = { type: "object", properties: { title: { type: "string" } } };
+  const f = fake(() => [
+    { type: "system", subtype: "init" },
+    { type: "assistant", parent_tool_use_id: null, message: { id: "a", content: [{ type: "text", text: "Here it is." }] } },
+    { type: "result", subtype: "success", is_error: false, stop_reason: "end_turn", structured_output: { title: "Launch" } },
+  ]);
+  const r = await post(await serve(new Chats({ start: f.start })), ask({ once: true, schema, careful: true, photos: ["AAAA", "BBBB"] }));
+  assert.deepEqual(JSON.parse(text(r.events)), { title: "Launch" });
+  assert.deepEqual([f.started[0]!.options.outputFormat, f.started[0]!.options.effort], [{ type: "json_schema", schema }, "medium"]);
+  assert.equal(f.started[0]!.said[0].filter((p: any) => p.type === "image").length, 2);
+  assert.equal((await post(await serve(), ask({ photos: ["not base64!"] }))).status, 400);
+});

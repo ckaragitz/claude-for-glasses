@@ -14,6 +14,8 @@ export type Wire =
   | { type: "resolved"; id: string; label: string }
   | { type: "question"; id: string; question: string; options: string[] }
   | { type: "note"; text: string }
+  /** Finished files, to fetch from /v1/sessions/:id/files/:name. */
+  | { type: "files"; files: { id: string; name: string }[] }
   | { type: "error"; message: string; retryable: boolean }
   | { type: "done"; stopReason: string; elapsedMs: number }
   | { type: "session"; id: string; title: string };

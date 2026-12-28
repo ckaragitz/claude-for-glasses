@@ -3,7 +3,8 @@
 // always-on VM (so new sessions never need your laptop awake).
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { homedir } from "node:os";
+import { createReadStream, readFileSync, statSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { Chats, MockChats, type Ask, type Chatting } from "./chat.ts";
 import { ClaudeCodeRunner } from "./runner.ts";
@@ -31,6 +32,20 @@ delete env.GITHUB_TOKEN;
 const expand = (p: string) => p.replace(/^~(?=$|\/)/, homedir());
 const roots = (env.CODE_ROOTS ?? (mock ? "" : "~/code")).split(",").map((s) => s.trim()).filter(Boolean).map(expand);
 
+/** Folders the wearer calls something else: {"~/code/api2": "Shop"}. Read again when the file changes. */
+const NAMES = expand(env.PROJECT_NAMES ?? "~/.claude-glasses-names.json");
+let named: { at: number; names: Record<string, string> } = { at: 0, names: {} };
+export function names(file = NAMES): Record<string, string> {
+  try {
+    const at = statSync(file).mtimeMs;
+    if (at !== named.at) {
+      const said = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+      named = { at, names: Object.fromEntries(Object.entries(said).flatMap(([p, n]) => (typeof n === "string" && n.trim() ? [[expand(p).replace(/\/+$/, ""), n.trim()]] : []))) };
+    }
+  } catch { named = { at: 0, names: {} }; }
+  return named.names;
+}
+
 const demoSessions: SessionSummary[] = [
   { id: "demo-keyboard-1", title: "Add motion to the glasses app", project: "claude-for-glasses", cwd: "/tmp", lastModified: Date.now() - 6 * 60_000, status: "idle", state: "earlier", origin: "keyboard", branch: "animations" },
   { id: "demo-keyboard-2", title: "Speed up the photo upload", project: "family-photos", cwd: "/tmp", lastModified: Date.now() - 3 * 3600_000, status: "idle", state: "earlier", origin: "keyboard" },
@@ -40,13 +55,14 @@ export function makeSessions(extra: Partial<Config> = {}) {
   return new Sessions(mock ? new MockRunner(Number(env.MOCK_SPEED ?? 1)) : new ClaudeCodeRunner(env.CLAUDE_MODEL ? { model: env.CLAUDE_MODEL } : {}), {
     roots: mock && roots.length === 0 ? ["/tmp"] : roots,
     reposDir: expand(env.REPOS_DIR ?? join(homedir(), "glasses-repos")),
+    workDir: expand(env.WORK_DIR ?? join(mock ? tmpdir() : homedir(), "glasses-work")),
     ...(githubToken ? { githubToken } : {}),
     approvalTimeoutMs: Number(env.APPROVAL_TIMEOUT_S ?? 180) * 1000,
     awayAfterS: Number(env.AWAY_AFTER_S ?? 45),
     ...(mock ? {
       listExisting: async () => demoSessions,
-      cowork: { locked: async () => false, linked: () => false, open: async () => ({ running: true }), send: async () => "sent" as const },
-    } : { idleSeconds, roster: new ClaudeRoster(env.CLAUDE_BIN), cloud: new ClaudeCloud(env.CLAUDE_BIN), ...(process.platform === "darwin" ? { cowork: new ClaudeDesktop() } : {}) }),
+      cowork: { locked: async () => false, allowed: async () => true, linked: () => false, open: async () => ({ running: true }), send: async () => "sent" as const },
+    } : { names, idleSeconds, roster: new ClaudeRoster(env.CLAUDE_BIN), cloud: new ClaudeCloud(env.CLAUDE_BIN), ...(process.platform === "darwin" ? { cowork: new ClaudeDesktop() } : {}) }),
     ...extra,
   });
 }
@@ -138,9 +154,14 @@ function askFrom(b: Record<string, unknown>): Ask {
   if (!question || !system || !chat) throw new HttpError(400, "Missing question, system or chat");
   const photo = str(b.photo), context = str(b.context);
   if (photo && !/^[A-Za-z0-9+/]+=*$/.test(photo)) throw new HttpError(400, "The photo should be base64");
-  const history = (Array.isArray(b.history) ? b.history : []).map((t) => ({ q: String(t?.q ?? ""), a: String(t?.a ?? "") }));
-  return { chat, question, system, history, web: b.web === true, once: b.once === true, ...(photo ? { photo } : {}), ...(context ? { context } : {}) };
+  const photos = Array.isArray(b.photos) ? b.photos.map(String) : [];
+  if (photos.some((p) => !/^[A-Za-z0-9+/]+=*$/.test(p))) throw new HttpError(400, "The photo should be base64");
+  const schema = b.schema && typeof b.schema === "object" && !Array.isArray(b.schema) ? b.schema as Record<string, unknown> : undefined;
+  return { chat, question, system, history: said(b), web: b.web === true, once: b.once === true, ...(photo ? { photo } : {}), ...(context ? { context } : {}),
+    ...(photos.length ? { photos } : {}), ...(schema ? { schema } : {}), ...(b.careful === true ? { careful: true } : {}) };
 }
+
+const said = (b: Record<string, unknown>) => (Array.isArray(b.history) ? b.history : []).map((t) => ({ q: String(t?.q ?? ""), a: String(t?.a ?? "") }));
 
 export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? new MockChats() : new Chats(env.CHAT_MODEL ? { model: env.CHAT_MODEL } : {})) {
   // A phone that lost the reply asks again with the same id, and gets the session it already started.
@@ -171,6 +192,12 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
         stop = sessions.watch(write);
         return;
       }
+      if (parts[1] === "chat" && parts[2] === "warm" && req.method === "POST") {
+        const b = await body(req, 8_000_000), system = str(b.system), chat = str(b.chat);
+        if (!system || !chat) throw new HttpError(400, "Missing system or chat");
+        chats.warm({ chat, system, history: said(b), web: b.web === true });
+        return send(res, 200, { ok: true });
+      }
       if (parts[1] === "chat" && req.method === "POST") {
         const ask = askFrom(await body(req, 8_000_000));
         const gone = new AbortController();
@@ -192,6 +219,7 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
         return send(res, 201, await once(str(b.request), () =>
           b.where === "cloud" ? sessions.createInCloud(prompt, str(b.project))
             : b.where === "cowork" ? sessions.createInCowork(prompt)
+            : b.where === "desk" ? Promise.resolve(sessions.createAtDesk(prompt, str(b.title) ?? "Job", b.auto === true))
             : sessions.create(prompt, str(b.project), b.auto === true)));
       }
       if (!id) throw new HttpError(405, "Method not allowed");
@@ -218,6 +246,12 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
         return send(res, 200, { ok: true });
       }
       if (action === "interrupt" && req.method === "POST") { await sessions.stop(id); return send(res, 200, { ok: true }); }
+      if (action === "files" && parts[4] && req.method === "GET") {
+        const path = await sessions.file(id, decodeURIComponent(parts[4]));
+        res.writeHead(200, { "content-type": "application/octet-stream", "cache-control": "no-store" });
+        createReadStream(path).on("error", () => res.destroy()).pipe(res);
+        return;
+      }
       if (action === "stream" && req.method === "GET") {
         await sessions.open(id);
         const after = Number(url.searchParams.get("after") ?? 0) || 0;

@@ -14,6 +14,8 @@ export interface TurnRequest {
   sessionId: string;
   emit: (e: Wire) => void;
   decide: Decide;
+  /** Not about a project: it has a folder of its own, where it can write without asking. */
+  desk?: boolean;
   /** Puts a question on the glasses. Resolves to the answer. */
   ask: (q: Question) => Promise<string>;
   signal: AbortSignal;
@@ -31,6 +33,15 @@ The user started this from their Meta Ray-Ban Display glasses and is away from t
 - They will read your final message on a tiny heads-up display: lead with the outcome in 1-3 short sentences.
   Light Markdown only (**bold** for the key fact, short "-" bullets). Put long output in files and name them.
 - Never push to the default branch. Use a new branch, and open a pull request when that fits the task.
+`;
+
+/** Added for work that isn't about a project. */
+export const DESK_APPEND = `
+This isn't about a code project. You're in a folder of its own, made for this job.
+- Put finished files at the top of this folder, named after the topic. They're sent to the user's phone. Keep
+  a file's name when you change it. Put drafts, scripts and anything else in a folder called "work".
+- If a package or tool is missing, install it inside "work", never on the whole computer.
+- The user approves each command from their glasses, so use few of them.
 `;
 
 /** The real thing: Claude Code through the Claude Agent SDK, signed in with your Claude plan. */
@@ -65,11 +76,12 @@ export class ClaudeCodeRunner implements Runner {
         ...(req.resume ? { resume: req.resume } : { sessionId: req.sessionId }),
         abortController,
         canUseTool,
-        permissionMode: "default",
+        permissionMode: req.desk ? "acceptEdits" : "default",
+        ...(req.desk ? { allowedTools: ["WebSearch", "WebFetch"] } : {}),
         includePartialMessages: true,
         // Load the project's CLAUDE.md and settings, the same as `claude` in that folder.
         settingSources: ["user", "project", "local"],
-        systemPrompt: { type: "preset", preset: "claude_code", append: GLASSES_APPEND },
+        systemPrompt: { type: "preset", preset: "claude_code", append: GLASSES_APPEND + (req.desk ? DESK_APPEND : "") },
         ...(this.opts.model ? { model: this.opts.model } : {}),
       },
     });

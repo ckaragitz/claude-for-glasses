@@ -1,0 +1,78 @@
+// Work that isn't about a project: a folder of its own, and what it makes goes to the phone.
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AddressInfo } from "node:net";
+
+process.env.CODE_SERVER_MOCK = "1";
+process.env.CODE_SERVER_TOKEN = "test-token-1234567890";
+const { makeServer, names } = await import("../src/server.ts");
+const { Sessions } = await import("../src/sessions.ts");
+
+const root = mkdtempSync(join(tmpdir(), "desk-"));
+const turns: any[] = [];
+const runner = {
+  async turn(req: any) {
+    turns.push(req);
+    writeFileSync(join(req.cwd, "Why glasses.pptx"), `deck ${turns.length}`);
+    mkdirSync(join(req.cwd, "work"), { recursive: true });
+    writeFileSync(join(req.cwd, "work", "draft.pptx"), "not yet");
+    writeFileSync(join(req.cwd, "build.py"), "how it was made");
+    if (turns.length === 1) {
+      writeFileSync(join(req.cwd, "old.pdf"), "from before");
+      utimesSync(join(req.cwd, "old.pdf"), 1000, 1000);
+      symlinkSync("/etc/hosts", join(req.cwd, "hosts.txt"));
+    }
+    req.emit({ type: "text", text: "Your deck is ready." });
+    return { stopReason: "end_turn" };
+  },
+};
+const named = join(root, "api2");
+mkdirSync(named);
+const sessions = new Sessions(runner, {
+  roots: [], reposDir: join(root, "repos"), workDir: join(root, "work"), approvalTimeoutMs: 1000,
+  names: () => ({ [named]: "Beach House" }), listExisting: async () => [],
+});
+const server = makeServer(sessions);
+await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+after(() => { server.closeAllConnections(); server.close(); });
+const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+const headers = { authorization: "Bearer test-token-1234567890", "content-type": "application/json" };
+const start = async (body: object) => (await (await fetch(`${base}/v1/sessions`, { method: "POST", headers, body: JSON.stringify(body) })).json()) as any;
+const seen = (id: string) => new Promise<any[]>((resolve) => {
+  const events: any[] = [];
+  const stop = sessions.subscribe(id, 0, (e) => { events.push(e); if (e.type === "done") setTimeout(() => { stop(); resolve(events); }); });
+});
+const get = (id: string, name: string, h: Record<string, string> = headers) => fetch(`${base}/v1/sessions/${id}/files/${encodeURIComponent(name)}`, { headers: h });
+
+test("a job gets a new folder, and only its finished files are offered", async () => {
+  const s = await start({ prompt: "Make a deck", title: "Why glasses? A deck", where: "desk" });
+  assert.equal(s.title, "Why glasses? A deck");
+  assert.equal(s.cwd, join(root, "work", "why-glasses-a-deck"));
+  assert.equal(turns[0].desk, true);
+  const files = (await seen(s.id)).filter((e) => e.type === "files").at(-1).files;
+  assert.deepEqual(files.map((f: any) => f.name), ["Why glasses.pptx"]);
+  const r = await get(s.id, "Why glasses.pptx");
+  assert.equal(await r.text(), "deck 1");
+  // The same words again are another job.
+  assert.equal((await start({ prompt: "Make a deck", title: "Why glasses? A deck", where: "desk" })).cwd, join(root, "work", "why-glasses-a-deck-2"));
+});
+
+test("nothing else on the computer can be fetched", async () => {
+  const s = await start({ prompt: "Make a deck", title: "Safe", where: "desk" });
+  await seen(s.id);
+  for (const name of ["hosts.txt", "build.py", "../safe/Why glasses.pptx", "work/draft.pptx", "/etc/hosts", "nope.pptx"]) assert.equal((await get(s.id, name)).status, 404, name);
+  assert.equal((await get(s.id, "Why glasses.pptx", {})).status, 401);
+});
+
+test("a folder goes by the name the wearer gave it", async () => {
+  const s = await sessions.create("In the beach house project, tidy up", undefined, false);
+  assert.deepEqual([s.cwd, s.project], [named, "Beach House"]);
+  assert.equal(turns.at(-1).desk, undefined);
+  const file = join(root, "names.json");
+  assert.deepEqual(names(file), {});
+  writeFileSync(file, JSON.stringify({ "/a/b/": " Shop ", "/c": 4 }));
+  assert.deepEqual(names(file), { "/a/b": "Shop" });
+});

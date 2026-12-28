@@ -23,6 +23,12 @@ export interface Ask {
   web: boolean;
   /** A question on its own, which shouldn't take the conversation's place. */
   once: boolean;
+  /** More pictures, each a JPEG as base64. */
+  photos?: string[];
+  /** The answer as JSON in this shape, all in one piece. */
+  schema?: Record<string, unknown>;
+  /** Worth thinking about for longer. */
+  careful?: boolean;
 }
 
 /** `failed` means there's no answer from here, so the phone may ask somewhere else. */
@@ -30,8 +36,12 @@ export type ChatWire = Wire | { type: "failed"; message: string };
 
 export interface Chatting {
   ask(a: Ask, emit: (e: ChatWire) => void, signal: AbortSignal): Promise<void>;
+  /** They're about to ask something, so get Claude Code ready. */
+  warm(a: Conversation): void;
   close(): void;
 }
+
+export type Conversation = Pick<Ask, "chat" | "history" | "system" | "web">;
 
 /** Your plan pays, so a key or another provider set up in the environment must not be used instead. */
 const PAID = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"];
@@ -39,12 +49,13 @@ export function planEnv(from: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEn
   return { ...Object.fromEntries(Object.entries(from).filter(([k]) => !PAID.includes(k))), CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
 }
 
-export function chatOptions(a: Pick<Ask, "system" | "web">, model: string, cwd: string): Options {
+export function chatOptions(a: Pick<Ask, "system" | "web" | "schema" | "careful">, model: string, cwd: string): Options {
   const tools = a.web ? ["WebSearch"] : [];
   return {
     cwd, model, tools, allowedTools: tools,
     systemPrompt: a.system,
-    effort: "low",
+    effort: a.careful ? "medium" : "low",
+    ...(a.schema ? { outputFormat: { type: "json_schema" as const, schema: a.schema } } : {}),
     // Anything that isn't on the list above is refused.
     permissionMode: "dontAsk",
     settingSources: [],
@@ -62,10 +73,10 @@ export function content(a: Ask, replay: boolean) {
     parts.push({ type: "text", text: `<earlier>\nThis conversation so far:\n\n${a.history.map((t) => `Wearer: ${t.q}\nYou: ${t.a}`).join("\n\n")}\n</earlier>` });
   }
   if (a.context) parts.push({ type: "text", text: `<context>\n${a.context}\n</context>` });
-  if (a.photo) parts.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: a.photo } });
+  for (const data of [...(a.photo ? [a.photo] : []), ...(a.photos ?? [])]) parts.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data } });
   parts.push({ type: "text", text: a.question });
   // Claude Code opens files named with @ and runs /commands in the last thing said. That must never be the question.
-  parts.push({ type: "text", text: "(Answer the wearer's question above.)" });
+  parts.push({ type: "text", text: a.schema ? "(Do what's asked above.)" : "(Answer the wearer's question above.)" });
   return parts;
 }
 
@@ -78,6 +89,8 @@ class Live {
   heard: string[] = [];
   idle?: NodeJS.Timeout;
   busy = false;
+  /** It has been asked something, so it knows what was said before that. */
+  asked = false;
   closed = false;
   private waiting: SDKUserMessage[] = [];
   private wake?: () => void;
@@ -121,43 +134,67 @@ const WARM = 3;
 /** Where Claude Code says it got a key that's billed by use. A plan sign-in isn't a key. */
 const KEYED = ["/login managed key", "ANTHROPIC_API_KEY", "apiKeyHelper"];
 
+const keyOf = (a: Pick<Ask, "web" | "system">) => JSON.stringify([a.web, a.system]);
+
 /** Something the wearer can be told in these words. */
 class Reason extends Error {}
 
 export class Chats implements Chatting {
   /** By conversation, least recently used first. */
-  private warm = new Map<string, Live>();
+  private kept = new Map<string, Live>();
 
   constructor(private opts: { model?: string; idleMs?: number; start?: Start } = {}) {}
 
   close() {
-    for (const l of this.warm.values()) l.close();
-    this.warm.clear();
+    for (const l of this.kept.values()) l.close();
+    this.kept.clear();
   }
 
   private drop(chat: string, live: Live) {
     live.close();
-    if (this.warm.get(chat) === live) this.warm.delete(chat);
+    if (this.kept.get(chat) === live) this.kept.delete(chat);
+  }
+
+  /** The one that's waiting for this conversation, if it has heard exactly what the phone has. */
+  private waiting(a: Conversation): Live | undefined {
+    const old = this.kept.get(a.chat);
+    const same = old?.heard.length === a.history.length && a.history.every((t, i) => t.q.trim() === old!.heard[i]);
+    if (old && !old.busy && !old.closed && old.key === keyOf(a) && same) return old;
+    // Otherwise start over and tell it.
+    if (old) this.drop(a.chat, old);
+    return undefined;
+  }
+
+  private keep(chat: string, live: Live) {
+    this.kept.delete(chat);
+    this.kept.set(chat, live);
+    for (const [c, l] of this.kept) { if (this.kept.size > WARM && !l.busy && l !== live) this.drop(c, l); }
+  }
+
+  private rest(chat: string, live: Live) {
+    clearTimeout(live.idle);
+    (live.idle = setTimeout(() => this.drop(chat, live), this.opts.idleMs ?? 15 * 60_000)).unref();
+  }
+
+  warm(a: Conversation) {
+    if (this.kept.get(a.chat)?.busy) return;
+    const live = this.waiting(a) ?? this.start(a, keyOf(a));
+    this.keep(a.chat, live);
+    this.rest(a.chat, live);
   }
 
   async ask(a: Ask, emit: (e: ChatWire) => void, signal: AbortSignal): Promise<void> {
     const started = Date.now();
     const done = (stopReason: string) => emit({ type: "done", stopReason, elapsedMs: Date.now() - started });
     emit({ type: "phase", phase: "thinking", label: a.photo ? "Looking" : "Thinking" });
-    const key = JSON.stringify([a.web, a.system]);
-    let old = a.once ? undefined : this.warm.get(a.chat);
-    // Only carry on when it has heard exactly what the phone has. Otherwise start over and tell it.
-    const same = old?.heard.length === a.history.length && a.history.every((t, i) => t.q.trim() === old!.heard[i]);
-    if (old && (old.busy || old.closed || old.key !== key || !same)) { this.drop(a.chat, old); old = undefined; }
+    const old = a.once ? undefined : this.waiting(a);
 
     // One that was left waiting may have died since. If it hasn't said anything yet, a new one can answer.
     for (const reused of old ? [old, undefined] : [undefined]) {
-      const live = reused ?? this.start(a, key);
-      if (!a.once) {
-        this.warm.delete(a.chat);
-        this.warm.set(a.chat, live);
-        for (const [chat, l] of this.warm) { if (this.warm.size > WARM && !l.busy && l !== live) this.drop(chat, l); }
-      }
+      const live = reused ?? this.start(a, keyOf(a));
+      if (!a.once) this.keep(a.chat, live);
+      const fresh = !live.asked;
+      live.asked = true;
       clearTimeout(live.idle);
       live.busy = true;
       const stop = () => live.close();
@@ -165,7 +202,7 @@ export class Chats implements Chatting {
       signal.addEventListener("abort", stop, { once: true });
       const said = { text: false };
       try {
-        const stopReason = await this.answer(live, a, !reused, said, emit);
+        const stopReason = await this.answer(live, a, fresh, said, emit);
         if (stopReason === "refusal") this.drop(a.chat, live);
         else live.heard.push(a.question.trim());
         return done(stopReason);
@@ -179,12 +216,12 @@ export class Chats implements Chatting {
         signal.removeEventListener("abort", stop);
         live.busy = false;
         if (a.once) live.close();
-        else if (!live.closed) (live.idle = setTimeout(() => this.drop(a.chat, live), this.opts.idleMs ?? 15 * 60_000)).unref();
+        else if (!live.closed) this.rest(a.chat, live);
       }
     }
   }
 
-  private start(a: Ask, key: string): Live {
+  private start(a: Conversation, key: string): Live {
     const cwd = join(tmpdir(), CHAT_FOLDER);
     mkdirSync(cwd, { recursive: true, mode: 0o700 });
     const live = new Live(this.opts.start ?? ((prompt, options) => query({ prompt, options })), key, chatOptions(a, this.opts.model ?? "sonnet", cwd));
@@ -194,7 +231,13 @@ export class Chats implements Chatting {
 
   /** Passes one answer along. Resolves to why it stopped, or throws when there's no whole answer. */
   private async answer(live: Live, a: Ask, fresh: boolean, said: { text: boolean }, emit: (e: ChatWire) => void): Promise<string> {
-    const map = new TurnMapper((e) => { if (e.type === "text") said.text = true; emit(e); });
+    // What's said on the way to an answer in a set shape isn't part of it.
+    let plain = "";
+    const map = new TurnMapper((e) => {
+      if (e.type === "text" && a.schema) { plain += e.text; return; }
+      if (e.type === "text") said.text = true;
+      emit(e);
+    });
     const refused = () => {
       emit({ type: "text", text: said.text ? "\n\nI can't help with that one." : "I can't help with that one." });
       return "refusal";
@@ -214,6 +257,10 @@ export class Chats implements Chatting {
       }
       if (m.type === "result") {
         if (m.subtype === "success" && m.stop_reason === "refusal") return refused();
+        if (a.schema && m.subtype === "success" && !m.is_error) {
+          const text = m.structured_output ? JSON.stringify(m.structured_output) : plain.trim();
+          if (text) { said.text = true; emit({ type: "text", text }); }
+        }
         if (m.subtype !== "success" || m.is_error || !said.text) throw new Reason(reason(""));
         return "end_turn";
       }
@@ -235,12 +282,27 @@ function reason(error: string): string {
   }
 }
 
+/** The smallest thing in this shape that has the words in it. */
+function sample(schema: Record<string, any>, said: string): unknown {
+  switch (schema.type) {
+    case "object": return Object.fromEntries(Object.entries(schema.properties ?? {}).map(([k, v]) => [k, sample(v as Record<string, any>, said)]));
+    case "array": return schema.items?.type === "string" ? [`From your Mac: ${said.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 400)}`] : [];
+    case "boolean": return false;
+    default: return "From your Mac";
+  }
+}
+
 /** A scripted chat for demos and tests. It says what it was given, so tests can see it. */
 export class MockChats implements Chatting {
   close() {}
+  warm() {}
   async ask(a: Ask, emit: (e: ChatWire) => void): Promise<void> {
     if (/no answer/.test(a.question)) return emit({ type: "failed", message: reason("rate_limit") });
     emit({ type: "phase", phase: "writing", label: "Writing" });
+    if (a.schema) {
+      emit({ type: "text", text: JSON.stringify(sample(a.schema, a.question)) });
+      return emit({ type: "done", stopReason: "end_turn", elapsedMs: 5 });
+    }
     const text = `From your Mac: ${a.question}. Heard ${a.history.length} before${a.photo ? ", with a photo" : ""}${a.context ? `, knowing ${a.context}` : ""}.`;
     for (const w of text.split(/(?<= )/)) emit({ type: "text", text: w });
     if (/cut off/.test(a.question)) return;
