@@ -342,6 +342,10 @@ let printers = during(.run("long"), job(tested + [(230, .text(answer))] + ending
   return s
 }
 write("76-jobs", "Everything you handed over", handedOver(.agents))
+var justSent = handedOver(.agents); justSent.runs.insert(.starting(Sending(title: "Find a frame for the cover photo", since: justSent.now, mode: .agents)), at: 0)
+write("76b-jobs-starting", "The moment it's sent", justSent)
+var sentHome = justSent; sentHome.screen = .home
+write("76c-home-starting", "Home, right after sending", sentHome)
 write("77-jobs-more", "The rest of them", handedOver(.agents, page: 1))
 write("78-job-file", "A finished job, and its file", handedOver(.run("deck")))
 write("79-home-new", "Home, when something new came out", handedOver(.home, running: false))

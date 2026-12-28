@@ -70,7 +70,9 @@ struct Draft: Equatable, Sendable {
 }
 
 /// Something that was just sent, until its session answers.
-struct Sending: Equatable, Sendable {
+struct Sending: Equatable, Sendable, Identifiable {
+  /// What it's called until it has a session, which brings a name of its own.
+  var id: String { "sending-\(since.timeIntervalSinceReferenceDate)" }
   var title: String
   var project: String?
   var since = Date()
@@ -79,6 +81,8 @@ struct Sending: Equatable, Sendable {
   var remote = false
   /// They pressed Stop before there was anything to stop.
   var stop = false
+  /// Given to an agent, though Claude Code will do it.
+  var handed = false
 }
 
 /// Something the app can do for them, one tap or a "yes" away.
@@ -153,8 +157,15 @@ struct RunSummary: Equatable, Sendable, Identifiable {
   var ended: Date? = nil
   /// Names of what it made, once that's on the iPhone.
   var files: [String] = []
+  /// Only just sent, and nobody has taken it on yet. It's on the list all the same.
+  var starting: Sending? = nil
 
   func state(at now: Date) -> JobState { feed.state(at: now, patient: patient, unreachable: unreachable) }
+
+  static func starting(_ s: Sending) -> RunSummary {
+    RunSummary(id: s.id, title: s.project.map { "\($0): \(s.title)" } ?? s.title, feed: Feed(phase: .thinking, phaseLabel: s.stop ? "Stopping" : "Starting"),
+               mode: s.mode, asked: s.title, sent: s.since, handed: s.handed, starting: s)
+  }
 }
 
 /// Code mode on the glasses: shown only once it's set up on the phone.

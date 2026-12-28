@@ -131,6 +131,10 @@ enum GlassesScreens {
     r.feed.approval != nil ? .approval(r.id) : r.feed.question != nil ? .question(r.id) : .run(r.id)
   }
 
+  /// One that's only just sent has no screen of its own yet, so the app finds the right one.
+  @MainActor
+  static func open(_ r: RunSummary, _ act: GlassesActions) { if r.starting != nil { act.openSession(r.id) } else { act.show(screen(for: r)) } }
+
   static func tail(_ s: String, _ n: Int) -> String {
     let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
     guard t.count > n else { return t }
@@ -182,6 +186,7 @@ enum GlassesScreens {
   /// Where a job is, for a list: "Editing a file · 4:10", or "Done at 3:30 PM · 1 file".
   static func inShort(_ r: RunSummary, _ s: GlassesSnapshot) -> String {
     if r.feed.needsYou { return label(r.feed) }
+    if let new = r.starting { return new.stop ? "Stopping" : new.remote ? "Starting on Claude's servers" : "Starting on \(theirs(s))" }
     if r.feed.isBusy {
       if r.state(at: s.now) == .lost { return "Can't reach \(theirs(s))" }
       return [head(r.detailed ? r.feed.doing : r.feed.phaseLabel, 30), r.detailed ? clock(r, s) : nil].compactMap { $0 }.joined(separator: " · ")
@@ -311,7 +316,7 @@ enum GlassesScreens {
           }.flexShrink(1)
         }
         .padding(14).background(.card).alignSelf(.stretch)
-        .onTap { Task { @MainActor in act.show(screen(for: r)) } }
+        .onTap { Task { @MainActor in open(r, act) } }
       }
       tile(.assistant, s.assistant == nil ? "Assistant" : "Assistant is on", s.assistant == nil ? "Think out loud, or bring me to a meeting" : "Back to your board", s.tick) {
         if s.assistant == nil { act.startAssistant() } else { act.show(.assistant) }
@@ -769,7 +774,7 @@ enum GlassesScreens {
       if r.fresh { Text("New", style: .meta) }
     }
     .padding(8).background(.card).alignSelf(.stretch)
-    .onTap { Task { @MainActor in act.show(screen(for: r)) } }
+    .onTap { Task { @MainActor in open(r, act) } }
   }
 
   // MARK: Code

@@ -141,6 +141,9 @@ struct HomeView: View {
   /// Everything they handed over, the same list as on the glasses.
   private var jobs: [RunModel] { model.runs.filter { $0.mode != .code || $0.handed } }
 
+  /// The ones that were only just sent.
+  private var started: [Sending] { model.starting.filter { $0.mode != .code || $0.handed } }
+
   /// How many things on this tab need an answer, or are new.
   private func waiting(_ m: Mode) -> Int {
     model.runs.filter { $0.mode == m && $0.feed.needsYou }.count + (m == .code ? model.alerts.filter { $0.attention.kind != .finished }.count : 0)
@@ -450,14 +453,15 @@ struct HomeView: View {
           NavigationLink("Add an API key") { KeySetupView() }.font(.footnote.weight(.semibold)).tint(Theme.accent)
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(14).card()
-      } else if jobs.isEmpty {
+      } else if jobs.isEmpty, started.isEmpty {
         SwiftUI.Text("Agents work in the cloud on your Anthropic account and keep going while you do other things. Connect the ones you've built and call them by name.")
           .font(.footnote).foregroundStyle(Theme.secondary)
       }
       let going = jobs.filter { $0.feed.needsYou || $0.feed.isBusy }
       let over = jobs.filter { !$0.feed.needsYou && !$0.feed.isBusy }
-      if !going.isEmpty {
+      if !going.isEmpty || !started.isEmpty {
         group("RUNNING")
+        ForEach(started) { StartingRow(job: $0).transition(.opacity) }
         ForEach(going) { RunCard(run: $0).transition(.opacity) }
       }
       if !over.isEmpty {
@@ -527,6 +531,7 @@ struct HomeView: View {
           SwiftUI.Text(tally).font(Theme.title(20)).contentTransition(.numericText())
         }
         sessions("NEEDS YOU", rows, .needs)
+        ForEach(model.starting.filter { $0.mode == .code }) { StartingRow(job: $0).transition(.opacity) }
         runs(.code)
         sessions("WORKING", rows, .working)
         sessions("DONE", rows, .done)
@@ -628,6 +633,27 @@ struct HomeView: View {
         .card()
       }
     }
+  }
+}
+
+/// A job that was just sent, before anyone has answered. It turns into its card as soon as they do.
+struct StartingRow: View {
+  @Environment(AppModel.self) private var model
+  var job: Sending
+
+  var body: some View {
+    let row = RunSummary.starting(job)
+    HStack(spacing: 10) {
+      ModeMark(mode: job.mode, active: true, size: 26)
+      VStack(alignment: .leading, spacing: 2) {
+        SwiftUI.Text(row.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+        SwiftUI.Text(GlassesScreens.inShort(row, model.snapshot)).font(.caption).foregroundStyle(Theme.secondary)
+      }
+      Spacer()
+      Button("Stop") { model.stopStarting(job) }.font(.footnote.weight(.semibold)).tint(Theme.accent).disabled(job.stop)
+    }
+    .padding(14)
+    .card()
   }
 }
 

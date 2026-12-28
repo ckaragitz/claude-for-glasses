@@ -20,6 +20,7 @@ final class ManySessionsTests: XCTestCase {
   func testWhatNeedsMe() {
     for s in ["What needs me?", "what's waiting on me", "next one", "Next session."] { XCTAssertEqual(route(s), .nextSession, s) }
     for s in ["my sessions", "Status", "what's running?", "How are my sessions doing?"] { XCTAssertEqual(route(s), .showCode, s) }
+    for s in ["my agents", "How are my agents doing?", "How's my job going?", "is my job done", "Show my jobs", "What's the status of my jobs?"] { XCTAssertEqual(route(s), .showAgents, s) }
     XCTAssertEqual(route("next"), .next, "still turns the page")
     var c = ctx; c.codeReady = false
     XCTAssertEqual(route("status", c), .ask("status"))
