@@ -1,7 +1,7 @@
 // Runs one Claude Code turn and reports it as glasses events.
 import { randomUUID } from "node:crypto";
 import { query, type CanUseTool, type SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { describeTool, questionsIn, type Question, type Wire } from "./events.ts";
+import { Aside, ending, ideasFrom, Plan, questionsIn, starting, type Question, type Wire } from "./events.ts";
 
 /** Resolves to undefined when nobody answered. */
 export type Decide = (req: { id: string; tool: string; input: Record<string, unknown> }) => Promise<boolean | undefined>;
@@ -36,8 +36,13 @@ The user started this from their Meta Ray-Ban Display glasses and is away from t
   question and two or three short options: they can answer it from the glasses.
 - They spoke this, and speech recognition gets names wrong ("cloth" for "Claude"). Go with the closest match, and say so.
 - If it's a question, look only as far as it takes to answer it: often one command is enough.
-- They will read your final message on a tiny heads-up display: lead with the outcome in 1-3 short sentences.
+- They follow along on a tiny heads-up display. If the job has three or more parts, keep a to-do list as you go: it's shown there.
+- They read your final message there too. At first they only see its first paragraph: the outcome or the answer, in one or two
+  short sentences that make sense alone. Anything more goes after a blank line, with a short heading over each part if it's long.
   Light Markdown only (**bold** for the key fact, short "-" bullets). Put long output in files and name them.
+- End your final message with a line like [[next: Run the tests again | Commit this | Show me the diff]]: one to three things they
+  may want to tell you next, likeliest first, in their words, each under nine words. Every one is sent to you as it stands when they
+  pick it, so it has to be clear by itself. If you ask them something, these are the answers. The app turns the line into buttons.
 - Never push to the default branch. Use a new branch, and open a pull request when that fits the task.
 `;
 
@@ -99,6 +104,7 @@ export class ClaudeCodeRunner implements Runner {
         permissionMode: req.desk ? "acceptEdits" : "default",
         ...(req.desk ? { allowedTools: ["WebSearch", "WebFetch"] } : {}),
         includePartialMessages: true,
+        promptSuggestions: true,
         // Load the project's CLAUDE.md and settings, the same as `claude` in that folder.
         settingSources: ["user", "project", "local"],
         systemPrompt: { type: "preset", preset: "claude_code", append: GLASSES_APPEND + (req.desk ? DESK_APPEND : "") + (req.called ? calledThis(req.called, req.cwd) : "") + (req.about ? aboutThem(req.about) : "") },
@@ -109,9 +115,17 @@ export class ClaudeCodeRunner implements Runner {
     const map = new TurnMapper(req.emit);
     let stopReason = "end_turn";
     try {
-      for await (const m of q) {
+      for (;;) {
+        const { value: m, done } = await q.next();
+        if (done) break;
         const r = map.handle(m);
         if (r) stopReason = r;
+        // What it guesses they'll say next comes after the result. It's not worth waiting for, unless
+        // something it left running may still have more to say.
+        if (m.type === "result" && !map.leftRunning) {
+          void guess(q, map, abortController);
+          break;
+        }
       }
     } catch (err) {
       if (req.signal.aborted) return { stopReason: "interrupted" };
@@ -121,11 +135,30 @@ export class ClaudeCodeRunner implements Runner {
   }
 }
 
+/** Claude Code's own suggestion for the next prompt, the one it shows in gray at the keyboard. */
+async function guess(q: AsyncIterator<SDKMessage>, map: TurnMapper, controller: AbortController) {
+  const late = setTimeout(() => controller.abort(), 20_000);
+  try {
+    for (;;) {
+      const { value, done } = await q.next();
+      if (done) return;
+      map.handle(value);
+    }
+  } catch { /* there's just no suggestion */ } finally { clearTimeout(late); }
+}
+
 /** Turns Claude Code's SDK messages into glasses events. */
 export class TurnMapper {
   private streamed = new Set<string>();
   private currentMessage = "";
   private wrote = false;
+  private plan = new Plan();
+  /** Which tool each open step is. */
+  private open = new Map<string, string>();
+  private ideas: string[] = [];
+  private words = new Aside((text) => this.emit({ type: "text", text }), (ideas) => { this.ideas = ideas; this.emit({ type: "next", ideas }); });
+  /** It started something that goes on after its turn. */
+  leftRunning = false;
   constructor(private emit: (e: Wire) => void) {}
 
   private paragraph() {
@@ -137,9 +170,22 @@ export class TurnMapper {
   /** Returns a stop reason when the turn ends. */
   handle(m: SDKMessage): string | undefined {
     switch (m.type) {
-      case "system":
-        if ((m as { subtype?: string }).subtype === "init") this.emit({ type: "phase", phase: "thinking", label: "Starting Claude Code" });
+      case "system": {
+        const subtype = (m as { subtype?: string }).subtype;
+        if (subtype === "init") this.emit({ type: "phase", phase: "thinking", label: "Starting Claude Code" });
+        if (subtype === "thinking_tokens") this.emit({ type: "alive", thinking: true });
         return;
+      }
+      case "tool_progress":
+        this.emit({ type: "alive" });
+        return;
+      case "prompt_suggestion": {
+        // After Claude's own, so nothing they're about to pick changes places.
+        const guess = ideasFrom([(m as { suggestion?: unknown }).suggestion ?? ""]);
+        const known = (i: string) => i.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+        if (guess[0] && !this.ideas.some((i) => known(i) === known(guess[0]!))) this.emit({ type: "next", ideas: [...this.ideas.slice(0, 2), guess[0]] });
+        return;
+      }
       case "stream_event": {
         const ev = m.event as { type: string; message?: { id?: string }; content_block?: { type?: string }; delta?: { type?: string; text?: string } };
         if (m.parent_tool_use_id) return; // helpers' own chatter stays off the glasses
@@ -150,23 +196,33 @@ export class TurnMapper {
         if (ev.type === "content_block_start" && ev.content_block?.type === "text") this.paragraph();
         if (ev.type === "content_block_delta" && ev.delta?.type === "text_delta" && ev.delta.text) {
           this.streamed.add(this.currentMessage);
-          this.emit({ type: "text", text: ev.delta.text });
+          this.words.add(ev.delta.text);
         }
+        if (ev.type === "content_block_stop") this.words.end();
         return;
       }
       case "assistant": {
+        for (const b of m.message.content as Array<{ type: string; name?: string; input?: { run_in_background?: unknown } }>) {
+          if (b.type === "tool_use" && (b.input?.run_in_background === true || /^(Agent|Task|Workflow|Monitor)$/.test(b.name ?? ""))) this.leftRunning = true;
+        }
         if (m.parent_tool_use_id) return;
         const streamed = this.streamed.has(m.message.id);
         for (const b of m.message.content as Array<{ type: string; text?: string; id?: string; name?: string; input?: unknown }>) {
           if (b.type === "text" && b.text && !streamed) {
             this.paragraph();
-            this.emit({ type: "text", text: b.text });
+            this.words.add(b.text);
           }
+          if (b.type === "text") this.words.end();
           if (b.type === "tool_use" && b.id && b.name) {
-            const d = describeTool(b.name, (b.input ?? {}) as Record<string, unknown>);
-            const searching = b.name === "WebSearch" || b.name === "WebFetch";
-            this.emit({ type: "phase", phase: searching ? "searching" : "working", label: d.label });
-            this.emit({ type: "step", id: b.id, status: "start", icon: d.icon, label: d.label, ...(d.detail ? { detail: d.detail } : {}) });
+            const input = (b.input ?? {}) as Record<string, unknown>;
+            this.ideas = [];
+            if (Plan.keeps(b.name)) {
+              const items = this.plan.use(b.id, b.name, input);
+              if (items) this.emit({ type: "plan", items });
+              continue;
+            }
+            this.open.set(b.id, b.name);
+            for (const e of starting(b.id, b.name, input)) this.emit(e);
           }
         }
         return;
@@ -175,15 +231,17 @@ export class TurnMapper {
         if (m.parent_tool_use_id) return;
         const content = m.message.content;
         if (!Array.isArray(content)) return;
-        for (const b of content as Array<{ type: string; tool_use_id?: string; is_error?: boolean }>) {
-          if (b.type === "tool_result" && b.tool_use_id) {
-            const failed = !!b.is_error;
-            this.emit({ type: "step", id: b.tool_use_id, status: failed ? "error" : "end", icon: "check", label: failed ? "Step failed" : "Done" });
-          }
+        for (const b of content as Array<{ type: string; tool_use_id?: string; is_error?: boolean; content?: unknown }>) {
+          if (b.type !== "tool_result" || !b.tool_use_id) continue;
+          this.plan.result(b.tool_use_id, b.content);
+          const tool = this.open.get(b.tool_use_id);
+          if (!this.open.delete(b.tool_use_id)) continue;
+          this.emit(ending(b.tool_use_id, !!b.is_error, tool, b.content));
         }
         return;
       }
       case "result": {
+        this.words.end();
         if (m.subtype === "success" && m.is_error) {
           this.emit({ type: "error", message: m.result || "Claude Code hit an error.", retryable: true });
           return "error";

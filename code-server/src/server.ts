@@ -9,6 +9,7 @@ import { basename, join } from "node:path";
 import { Chats, MockChats, type Ask, type Chatting } from "./chat.ts";
 import { ClaudeCodeRunner } from "./runner.ts";
 import { MockRunner } from "./mock.ts";
+import { ideas, outline } from "./aside.ts";
 import { ClaudeCloud } from "./cloud.ts";
 import { ClaudeDesktop } from "./cowork.ts";
 import { isMain } from "./main.ts";
@@ -90,11 +91,11 @@ async function body(req: IncomingMessage, limit = 64_000): Promise<Record<string
   return v as Record<string, unknown>;
 }
 
-/** Starts a server-sent event stream and returns how to write to it. */
-function events(req: IncomingMessage, res: ServerResponse, onClose: () => void, until: IncomingMessage | ServerResponse = req) {
+/** Starts a server-sent event stream and returns how to write to it. With `alive`, whoever listens can tell that this computer is still there. */
+function events(req: IncomingMessage, res: ServerResponse, onClose: () => void, until: IncomingMessage | ServerResponse = req, alive = false) {
   res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
   res.write(": connected\n\n");
-  const beat = setInterval(() => res.write(": keep-alive\n\n"), 15_000);
+  const beat = setInterval(() => res.write(alive ? `data: ${JSON.stringify({ type: "alive", at: Date.now() })}\n\n` : ": keep-alive\n\n"), alive ? 10_000 : 15_000);
   // With a body, the request is over once it has been read, so those last until the answer is.
   until.on("close", () => { clearInterval(beat); onClose(); });
   return (e: unknown) => { res.write(`data: ${JSON.stringify(e)}\n\n`); };
@@ -223,6 +224,13 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
         res.end();
         return;
       }
+      if (parts[1] === "outline" && req.method === "POST") {
+        const said = str((await body(req)).text);
+        if (!said) throw new HttpError(400, "Say what to do");
+        const o = await outline(chats, said, sessions.projects().map((p) => p.name));
+        if (!o) throw new HttpError(504, "Couldn't sum that up");
+        return send(res, 200, o);
+      }
       if (parts[1] === "memory") {
         // What's waiting for a yes on the phone, and whether this computer has a copy.
         if (!parts[2] && req.method === "GET") return send(res, 200, { shared: memory.shared, waiting: memory.waiting });
@@ -254,7 +262,7 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
           b.where === "cloud" ? sessions.createInCloud(prompt, str(b.project))
             : b.where === "cowork" ? sessions.createInCowork(prompt)
             : b.where === "desk" ? Promise.resolve(sessions.createAtDesk(prompt, str(b.title) ?? "Job", b.auto === true))
-            : sessions.create(prompt, str(b.project), b.auto === true, str(b.about)?.slice(0, 8000))));
+            : sessions.create(prompt, str(b.project), b.auto === true, str(b.about)?.slice(0, 8000), str(b.title)?.slice(0, 80))));
       }
       if (!id) throw new HttpError(405, "Method not allowed");
 
@@ -279,6 +287,10 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
         sessions.answer(id, questionId, answer);
         return send(res, 200, { ok: true });
       }
+      if (action === "ideas" && req.method === "GET") {
+        const last = await sessions.leftOff(id);
+        return send(res, 200, { ideas: last ? await ideas(chats, last) : [] });
+      }
       if (action === "interrupt" && req.method === "POST") { await sessions.stop(id); return send(res, 200, { ok: true }); }
       if (action === "files" && parts[4] && req.method === "GET") {
         const path = await sessions.file(id, decodeURIComponent(parts[4]));
@@ -293,7 +305,7 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
         const early: unknown[] = [];
         // Subscribing first means an unknown session is still a plain 404.
         const stop = sessions.subscribe(id, after, (e) => (write ? write(e) : early.push(e)));
-        write = events(req, res, stop);
+        write = events(req, res, stop, req, true);
         early.forEach(write);
         return;
       }
