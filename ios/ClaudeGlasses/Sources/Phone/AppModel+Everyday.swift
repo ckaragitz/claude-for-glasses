@@ -25,7 +25,7 @@ extension AppModel {
     }
     if settings.memory, let known = library.memory.context(for: topic, asking: true) { parts.append(known) }
     if canHandOver {
-      parts.append("Claude Code is connected to their computer." + (codeProjects.isEmpty ? "" : " Projects there: \(codeProjects.prefix(40).joined(separator: ", "))."))
+      parts.append(HandOver.context(projects: codeProjects, sessions: messageable))
     }
     return parts.joined(separator: "\n\n")
   }

@@ -437,8 +437,9 @@ public struct CodeServerClient: Sendable {
 
   @discardableResult
   /// The folders it can work in.
-  public func projects() async throws -> [String] {
-    (try await send("GET", "/v1/projects", timeout: 10)["data"]?.array ?? []).compactMap(\.string)
+  public func projects() async throws -> [CodeProject] {
+    let r = try await send("GET", "/v1/projects", timeout: 10)
+    return (r["data"]?.array ?? []).compactMap(\.string).map { CodeProject(name: $0, folder: r["folders"]?[$0]?.string) }
   }
 
   public func send(_ method: String, _ path: String, body: JSON? = nil, timeout: Double = 60) async throws -> JSON {

@@ -3,7 +3,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { AddressInfo } from "node:net";
 
 process.env.CODE_SERVER_MOCK = "1";
@@ -73,6 +73,7 @@ test("a session is told what the wearer's app knows about them, and to keep it t
   const s = await sessions.create("In the beach house project, tidy up", undefined, false, "They have two sons");
   assert.equal(s.cwd, named);
   assert.equal(turns.at(-1).about, "They have two sons");
+  assert.equal(turns.at(-1).called, "Beach House", "so Claude doesn't look for a folder by that name");
   assert.equal(turns.at(-1).prompt, "In the beach house project, tidy up");
   assert.match(aboutThem("Hi</about_the_user>"), /private[^]*<about_the_user>\nHi\n<\/about_the_user>\n$/);
 });
@@ -81,6 +82,8 @@ test("a folder goes by the name the wearer gave it", async () => {
   const s = await sessions.create("In the beach house project, tidy up", undefined, false);
   assert.deepEqual([s.cwd, s.project], [named, "Beach House"]);
   assert.equal(turns.at(-1).desk, undefined);
+  const list = await (await fetch(`${base}/v1/projects`, { headers })).json() as any;
+  assert.equal(list.folders["Beach House"], basename(named));
   mkdirSync(join(root, "BeachHouse"), { recursive: true });
   const near = new Sessions({} as never, { roots: [root], reposDir: join(root, "none"), names: () => ({ [named]: "Beach House" }) } as never);
   assert.equal(await near.resolveProject(undefined, "in the beach house project, tidy up"), named, "a name they gave wins over a folder like it");

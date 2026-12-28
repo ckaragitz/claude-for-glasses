@@ -603,7 +603,7 @@ export class Sessions {
     l.used = true;
     l.status = "running";
     const started = Date.now();
-    const resume = l.started ? l.id : undefined;
+    const resume = l.started ? l.id : undefined, called = this.called(l.cwd);
     l.started = true;
     this.runner
       .turn({
@@ -613,6 +613,7 @@ export class Sessions {
         ...(resume ? { resume } : {}),
         ...(this.atDesk(l.cwd) ? { desk: true } : {}),
         ...(l.about ? { about: l.about } : {}),
+        ...(called ? { called } : {}),
         signal: controller.signal,
         emit: (e) => l.emit(e),
         decide: (req) => this.ask(l, req, auto, controller.signal),

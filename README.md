@@ -303,7 +303,8 @@ To link every new terminal, [make `claude` mean `claude-glasses`](code-server/RE
 
 **Projects, both kinds.** *"Claude, in the shop project, fix the checkout bug"* goes to whatever's working there, or starts a new
 session in that folder on your Mac. Part of the name is enough, and so is nearly the right name. *"What's in my photo book
-folder?"* goes there too: anything about your folders and files does, since Chat and agents can't see your Mac. For a Project in the Claude app, leave `claude-glasses projects`
+folder?"* goes there too: anything about your folders and files does, since Chat and agents can't see your Mac.
+When it isn't clear which project or session you mean, Claude looks at their names and picks one, or asks you. For a Project in the Claude app, leave `claude-glasses projects`
 running in its folder and choose **Work locally** in the Project. Its threads are on your board, and their questions and approvals
 come to your glasses. Starting a new thread is still done in the Claude app, because Claude doesn't let other apps do that yet.
 [How it works](code-server/README.md#projects-in-the-claude-app).

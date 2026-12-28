@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { timingSafeEqual } from "node:crypto";
 import { createReadStream, readFileSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { Chats, MockChats, type Ask, type Chatting } from "./chat.ts";
 import { ClaudeCodeRunner } from "./runner.ts";
 import { MockRunner } from "./mock.ts";
@@ -185,7 +185,12 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
       if (!authorized(req)) return send(res, 401, { error: "Pair the app with this server's token" });
       if (parts[0] !== "v1") throw new HttpError(404, "Not found");
 
-      if (parts[1] === "projects" && req.method === "GET") return send(res, 200, { data: sessions.projects().map((p) => p.name) });
+      if (parts[1] === "projects" && req.method === "GET") {
+        const all = sessions.projects();
+        // One they named themselves also says what its folder is called.
+        const folders = Object.fromEntries(all.filter((p) => !p.cwd.endsWith(p.name)).map((p) => [p.name, basename(p.cwd)]));
+        return send(res, 200, { data: all.map((p) => p.name), folders });
+      }
       if (parts[1] === "events" && req.method === "GET") {
         let stop = () => {};
         const write = events(req, res, () => stop());

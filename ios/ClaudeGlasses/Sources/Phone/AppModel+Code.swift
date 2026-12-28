@@ -257,19 +257,38 @@ extension AppModel {
 
   // MARK: Running
 
-  /// Something said out loud goes to the terminal they left open, if there is one. Otherwise it's a new session.
-  func say(_ task: String, cloud: Bool) {
-    guard !cloud, settings.code.active?.backend == .server, let engine = codeEngine, online[settings.code.active?.id ?? ""] != false else {
-      return startCode(task, cloud: cloud)
-    }
+  /// The open sessions something can be said to, the ones used last first.
+  var messageable: [CodeSession] {
+    Array(codeSessions.filter { $0.inPlay && ![.open, .background, .cloud, .cowork].contains($0.origin) }.sorted { $0.lastModified > $1.lastModified }.prefix(12))
+  }
+
+  /// Something said out loud goes to the terminal that's open in the project they named, or starts a new session there.
+  /// When they didn't name one, Chat works out where it belongs, unless it's `choosing` no more.
+  func say(_ task: String, cloud: Bool, project given: String? = nil, choosing: Bool = true) {
+    guard !cloud, canHandOver, let engine = codeEngine else { return startCode(task, cloud: cloud) }
+    let names = codeProjects.map(\.name), project = given ?? VoiceRouter.project(in: task, names)
+    if project == nil, choosing, !names.isEmpty { return ask(task, forCode: true) }
     screen = .code
     Task { @MainActor in
       if let list = try? await engine.sessions() { codeSessions = list }
-      if let s = openTerminal(for: task, in: codeSessions, projects: codeProjects) { pickUp(s, with: task) } else { startCode(task) }
+      let open = project.map { p in openTerminal(for: "in the \(p) project, \(task)", in: codeSessions, projects: [p] + names) } ?? openTerminal(for: task, in: codeSessions, projects: names)
+      if let open { pickUp(open, with: task) } else { startCode(task, project: project) }
     }
   }
 
-  func startCode(_ task: String, cloud: Bool = false) {
+  /// Chat found where it goes.
+  func passOn(_ r: HandOver.Request, said: String, listed: [CodeSession]) {
+    let task = r.task.isEmpty ? said : r.task
+    switch r.place {
+    case .session(let n) where listed.indices.contains(n - 1): tellSession(listed[n - 1].id, task)
+    case .project(let name):
+      let names = codeProjects.map(\.name)
+      say(task, cloud: false, project: names.first { $0.caseInsensitiveCompare(name) == .orderedSame } ?? VoiceRouter.nearest(name, names), choosing: false)
+    case .session, .anywhere: startCode(task)
+    }
+  }
+
+  func startCode(_ task: String, cloud: Bool = false, project: String? = nil) {
     // "In the cloud": a Claude Code cloud session through the wearer's computer, or the coding agent.
     let target = cloud ? computer ?? settings.code.targets.first { $0.backend == .agent } : settings.code.active
     guard let target, let engine = engine(for: target) else {
@@ -283,7 +302,7 @@ extension AppModel {
       return
     }
     let viaComputer = cloud && target.backend == .server
-    open(task, on: target.id) { viaComputer ? try await engine.start(task, at: .cloud) : try await engine.start(task, project: nil) }
+    open(task, on: target.id) { viaComputer ? try await engine.start(task, at: .cloud) : try await engine.start(task, project: project) }
   }
 
   /// Sends a message into one of your existing Claude Code sessions, like the terminal you left open.

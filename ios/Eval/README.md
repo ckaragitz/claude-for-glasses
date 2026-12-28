@@ -39,6 +39,11 @@ Two short made-up meetings, heard a few lines at a time, three runs each, scored
 Haiku is ten times cheaper, but it mixed up who promised what to whom. Reminders and heads-ups are built on that.
 A change to the instructions then cut its "you could say" suggestions from most updates to about one in three, with the same score.
 
+## Where a request goes
+
+`node ios/Eval/places.mjs` checks that Chat passes work on your computer to the right project or session, asks when two fit, and
+answers the rest itself. `--plain` leaves your computer out, to compare the time.
+
 ## Read these with care
 
 - Costs are worked out from token counts and list prices. They aren't a bill.

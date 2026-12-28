@@ -19,7 +19,7 @@ extension VoiceRouter {
   }
 
   /// The project a phrase means, if most of the words fit one of them best.
-  static func nearest(_ phrase: String, _ projects: [String]) -> String? {
+  public static func nearest(_ phrase: String, _ projects: [String]) -> String? {
     let said = spoken(phrase).filter { !kinds.contains($0) }
     guard !said.isEmpty else { return nil }
     let scored = projects.compactMap { p -> (String, Double)? in
@@ -37,7 +37,7 @@ extension VoiceRouter {
   }
 
   /// The project a request names: "what's in the photo book folder", or "in photo book, fix the cover".
-  static func project(in request: String, _ projects: [String]) -> String? {
+  public static func project(in request: String, _ projects: [String]) -> String? {
     let t = spoken(request).joined(separator: " ")
     for m in t.matches(of: /\b(?:in|for|on|of|about|inside|into|at|open) (?:the |my )?((?:[a-z0-9']+ ){1,6}?)(?:project|folder|repo|repository|directory|codebase|app)\b/) {
       if let hit = nearest(String(m.1), projects) { return hit }
@@ -61,25 +61,69 @@ extension VoiceRouter {
   }
 }
 
-/// Chat passes a request on to Claude Code by answering with one word and nothing else.
-public struct HandOver: Sendable {
-  public static let word = "[[code]]"
-  public enum Step: Sendable, Equatable { case wait, code, show(String) }
-  private var held = ""
-  private var settled = false
-  public init() {}
+/// A folder Claude Code can work in on their computer, by the name the wearer uses.
+public struct CodeProject: Sendable, Equatable {
+  public let name: String
+  /// What the folder itself is called, when that's something else.
+  public let folder: String?
+  public init(name: String, folder: String? = nil) { self.name = name; self.folder = folder }
+}
 
-  /// The next piece of an answer. The start is held back until it's clear which it is.
-  public mutating func take(_ piece: String) -> Step {
-    if settled { return .show(piece) }
-    held += piece
-    let start = held.trimmingCharacters(in: .whitespacesAndNewlines)
-    if start.hasPrefix(Self.word) { return .code }
-    if Self.word.hasPrefix(start) { return .wait }
-    settled = true
-    return .show(held)
+/// How Chat passes a request on to Claude Code. It sees the wearer's projects and sessions by name, so it can tell which one
+/// is meant, or ask when two fit. Its answer is then "[[code: Shop API]] fix the checkout" instead of something to read.
+public struct HandOver: Sendable {
+  public enum Place: Sendable, Equatable {
+    case project(String)
+    /// By its number in the list.
+    case session(Int)
+    /// No project of theirs, like their downloads.
+    case anywhere
+  }
+  public struct Request: Sendable, Equatable {
+    public let place: Place
+    public let task: String
   }
 
-  /// What was still held back when the answer ended.
-  public var rest: String { settled ? "" : held }
+  /// What Chat is told about their computer.
+  public static func context(projects: [CodeProject], sessions: [CodeSession]) -> String {
+    var lines = ["Claude Code is connected to their computer."]
+    if !projects.isEmpty {
+      lines.append("Their projects there: " + projects.prefix(150).map { p in p.name + (p.folder.map { " (folder \($0))" } ?? "") }.joined(separator: "; "))
+    }
+    if !sessions.isEmpty {
+      lines.append("Open sessions that can take a message:\n" + sessions.enumerated().map { i, s in
+        "\(i + 1). \(s.project.isEmpty ? "" : "\(s.project): ")\(s.title) (\(s.state == .needs ? "waiting for the wearer" : s.state == .working ? "working" : "finished, ready for more"))"
+      }.joined(separator: "\n"))
+    }
+    return lines.joined(separator: "\n")
+  }
+
+  /// Added when they asked for Claude Code by name, or for work on code.
+  public static let mustPass = "This one is for Claude Code, so don't answer it yourself: pass it on, or ask which project."
+
+  private static let marks = ["[[code", "[[session"]
+  private var held = ""
+  private var showing = false
+  public init() {}
+
+  /// The next piece of an answer, and what to show of it. The start is held back until it's clear what it is.
+  public mutating func take(_ piece: String) -> String? {
+    if showing { return piece }
+    held += piece
+    let start = held.trimmingCharacters(in: .whitespacesAndNewlines)
+    if Self.marks.contains(where: { $0.hasPrefix(start) || start.hasPrefix($0) }) { return nil }
+    showing = true
+    return held
+  }
+
+  /// Where it goes, once the answer is complete. Nil when it's an answer to read.
+  public var request: Request? {
+    guard !showing, let m = held.trimmingCharacters(in: .whitespacesAndNewlines).wholeMatch(of: /(?s)\[\[(code|session)\s*(?::\s*([^\]]*?))?\s*\]\](.*)/) else { return nil }
+    let name = m.2.map(String.init) ?? "", task = m.3.trimmingCharacters(in: .whitespacesAndNewlines)
+    if m.1 == "session" { return Int(name.filter(\.isNumber)).map { Request(place: .session($0), task: task) } }
+    return Request(place: name.isEmpty ? .anywhere : .project(name), task: task)
+  }
+
+  /// What was held back and turned out to be an answer after all.
+  public var rest: String { showing || request != nil ? "" : held }
 }

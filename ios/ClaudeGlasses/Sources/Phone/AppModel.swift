@@ -102,8 +102,8 @@ final class RunModel: Identifiable {
   let mode: Mode
   var isCode: Bool { mode == .code }
   let started: Date
-  /// When it was put on screen, which is later than `started` for one that was picked up again.
-  let opened = Date()
+  /// When the work that's going on now began, as seen from here.
+  @ObservationIgnored var working: Date?
   /// Where it runs, to find it again after the app closes. Nil until that's known.
   var place: RunRecord.Place?
   /// It was still going when the app closed, so its ending is news.
@@ -291,8 +291,8 @@ final class AppModel {
   var codeSessions: [CodeSession] = [] { didSet { scheduleRender() } }
   /// They asked for Claude by voice, so it listens as soon as it's on the glasses.
   private var opening: ContinuousClock.Instant?
-  /// The folders Claude Code can work in on their computer, by name.
-  var codeProjects: [String] = []
+  /// The folders Claude Code can work in on their computer.
+  var codeProjects: [CodeProject] = []
   var boardWatch: Task<Void, Never>?
   /// More than one session could be meant: the few to pick from, and what to say to the one they pick.
   var choosing: (ids: [String], task: String?)? { didSet { scheduleRender() } }
@@ -895,17 +895,20 @@ final class AppModel {
   }
 
   /// `quietly` is for one that was waiting for a signal: they've moved on, so it doesn't take the display.
-  func ask(_ text: String, photo image: UIImage? = nil, quietly: Bool = false) {
+  /// `forCode` is for work on their computer that didn't say where: Chat finds the project or session, or asks.
+  func ask(_ text: String, photo image: UIImage? = nil, quietly: Bool = false, forCode: Bool = false) {
     waitingQuestion = nil
     // Their plan can still answer after the day's limit. Only the key can't.
     let over = overToday
-    if let over, !order(for: Work.of(text, photo: image != nil, web: settings.chatWebSearch)).contains(.local) { return tell(text, over) }
+    if let over, !order(for: Work.of(text, photo: image != nil, web: settings.chatWebSearch)).contains(.local) {
+      return forCode ? say(text, cloud: false, choosing: false) : tell(text, over)
+    }
     putAwayTurn()
     prompt = text
     photo = image
     page = 0
-    again = { [weak self] in self?.ask(text, photo: image) }
-    chat = Feed(phase: .thinking, phaseLabel: image == nil ? "Thinking" : "Looking")
+    again = { [weak self] in self?.ask(text, photo: image, forCode: forCode) }
+    chat = Feed(phase: .thinking, phaseLabel: forCode ? "Finding the project" : image == nil ? "Thinking" : "Looking")
     if !quietly { screen = .chat }
     let jpeg = image.flatMap { Self.jpeg($0) }
     let engine = chatEngine
@@ -913,26 +916,28 @@ final class AppModel {
     // What Claude remembers about this goes along with the question.
     let known = context(for: text)
     let asked = ContinuousClock.now
-    let mayPass = image == nil && canHandOver
+    // The list as Chat sees it now. It answers with a number.
+    let listed = messageable, mayPass = image == nil && canHandOver
     let task = Task { @MainActor [weak self] in
       let sofar = await live?.context()
       await (engine as? MacChat)?.setPlanOnly(over != nil)
-      let context = [known, sofar].compactMap { $0 }.joined(separator: "\n\n")
+      let context = [known, sofar, forCode && mayPass ? HandOver.mustPass : nil].compactMap { $0 }.joined(separator: "\n\n")
       var passing = mayPass ? HandOver() : nil
       for await event in engine.ask(text, photo: jpeg, context: context.isEmpty ? nil : context) {
         guard let self, !Task.isCancelled else { return }
         var e = event
-        if case .text(let piece) = event, let step = passing?.take(piece) {
-          switch step {
-          case .wait: continue
-          case .show(let all): e = .text(all)
-          case .code:
-            self.glasses.log.notice("Chat passed it on to Claude Code")
-            self.chat = Feed()
-            return self.say(text, cloud: false)
-          }
+        if case .text(let piece) = event, passing != nil {
+          guard let show = passing?.take(piece) else { continue }
+          e = .text(show)
         }
-        if case .done = event, let rest = passing?.rest, !rest.isEmpty { self.chat.apply(.text(rest)) }
+        if case .done = event {
+          if let r = passing?.request {
+            self.glasses.log.notice("Chat passed it on after \(GlassesController.seconds(since: asked), format: .fixed(precision: 1)) s")
+            self.chat = Feed()
+            return self.passOn(r, said: text, listed: listed)
+          }
+          if let rest = passing?.rest, !rest.isEmpty { self.chat.apply(.text(rest)) }
+        }
         let wasEmpty = self.chat.text.isEmpty
         self.chat.apply(e)
         if case .text = e, wasEmpty {
@@ -948,6 +953,8 @@ final class AppModel {
         }
       }
       guard let self, !Task.isCancelled else { return }
+      // Without Chat to say where, it goes the way it's worded.
+      if forCode, self.chat.error != nil, self.chat.text.isEmpty { return self.say(text, cloud: false, choosing: false) }
       if self.chat.error == Unavailable.notConnected.description, self.hasKey, self.settings.places.all == .local { self.chat.error? += " Say “Claude, switch to Remote” to use your API key." }
       // Without a signal, the question waits for one instead of being asked twice.
       if self.chat.error != nil, self.chat.retryable, !self.signal.online {
@@ -1101,6 +1108,11 @@ final class AppModel {
           continue
         }
         let waited = model.feed.needsYou
+        switch e {
+        case .text, .thinking, .step: model.working = model.working ?? Date()
+        case .phase(let p, _) where p != .done: model.working = model.working ?? Date()
+        default: break
+        }
         model.feed.apply(e)
         // It answered itself, or ran out of time. Its notification can't do anything any more.
         if waited, !model.feed.needsYou { self.notifier.clear(kind: "run", id: model.id) }
@@ -1119,9 +1131,11 @@ final class AppModel {
         case .done(let reason, _):
           model.ended = Date()
           if self.screen == .approval(model.id) || self.screen == .question(model.id) { self.screen = .run(model.id) }
-          // Opening an older session replays its past, which isn't news.
+          // Opening an older session, or the computer starting again, replays the past all at once. That isn't news.
+          let took = model.working.map { Date().timeIntervalSince($0) } ?? 0
+          model.working = nil
           await self.record(model)
-          if reason == "end_turn", model.resumed || Date().timeIntervalSince(model.opened) > 1 {
+          if reason == "end_turn", model.resumed || took > 1 {
             model.resumed = false
             Self.haptic(.success)
             self.notifier.post(kind: "run", id: model.id, category: "done", title: "Done", subtitle: model.title, body: model.feed.text)

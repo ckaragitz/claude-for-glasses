@@ -18,6 +18,8 @@ export interface TurnRequest {
   desk?: boolean;
   /** What the glasses app knows about the wearer that may help. */
   about?: string;
+  /** Their own name for this folder, when it isn't called that. */
+  called?: string;
   /** Puts a question on the glasses. Resolves to the answer. */
   ask: (q: Question) => Promise<string>;
   signal: AbortSignal;
@@ -33,6 +35,7 @@ The user started this from their Meta Ray-Ban Display glasses and is away from t
 - Work on your own. If you cannot continue without a decision, use AskUserQuestion with one short
   question and two or three short options: they can answer it from the glasses.
 - They spoke this, and speech recognition gets names wrong ("cloth" for "Claude"). Go with the closest match, and say so.
+- If it's a question, look only as far as it takes to answer it: often one command is enough.
 - They will read your final message on a tiny heads-up display: lead with the outcome in 1-3 short sentences.
   Light Markdown only (**bold** for the key fact, short "-" bullets). Put long output in files and name them.
 - Never push to the default branch. Use a new branch, and open a pull request when that fits the task.
@@ -54,6 +57,11 @@ a commit, a pull request, a web search or anything else you send, unless they as
 <about_the_user>
 ${about.replace(/<\/?about_the_user>/g, "")}
 </about_the_user>
+`;
+
+/** Otherwise Claude goes looking for a folder by that name, and may find another one. */
+export const calledThis = (name: string, cwd: string) => `
+Their name for the folder you're in (${cwd}) is "${name}". When they say that name, however it's spelled, they mean this folder.
 `;
 
 /** The real thing: Claude Code through the Claude Agent SDK, signed in with your Claude plan. */
@@ -93,7 +101,7 @@ export class ClaudeCodeRunner implements Runner {
         includePartialMessages: true,
         // Load the project's CLAUDE.md and settings, the same as `claude` in that folder.
         settingSources: ["user", "project", "local"],
-        systemPrompt: { type: "preset", preset: "claude_code", append: GLASSES_APPEND + (req.desk ? DESK_APPEND : "") + (req.about ? aboutThem(req.about) : "") },
+        systemPrompt: { type: "preset", preset: "claude_code", append: GLASSES_APPEND + (req.desk ? DESK_APPEND : "") + (req.called ? calledThis(req.called, req.cwd) : "") + (req.about ? aboutThem(req.about) : "") },
         ...(this.opts.model ? { model: this.opts.model } : {}),
       },
     });

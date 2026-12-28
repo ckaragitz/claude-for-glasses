@@ -81,16 +81,33 @@ final class ProjectPhrasesTests: XCTestCase {
   }
 
   func testChatPassesItOn() {
-    var h = HandOver()
-    XCTAssertEqual(h.take("[["), .wait)
-    XCTAssertEqual(h.take("code]]"), .code)
-    var a = HandOver()
-    XCTAssertEqual(a.take(""), .wait)
-    XCTAssertEqual(a.take("[1] is"), .show("[1] is"))
-    XCTAssertEqual(a.take(" next"), .show(" next"))
-    XCTAssertEqual(a.rest, "")
-    var b = HandOver()
-    XCTAssertEqual(b.take("["), .wait)
-    XCTAssertEqual(b.rest, "[")
+    func read(_ pieces: [String]) -> (shown: String, HandOver) {
+      var h = HandOver(), shown = ""
+      for p in pieces { shown += h.take(p) ?? "" }
+      return (shown, h)
+    }
+    let (shown, h) = read(["", "[[", "code: Beach", " House]] dim the", " lights at ten"])
+    XCTAssertEqual(shown, "")
+    XCTAssertEqual(h.request, .init(place: .project("Beach House"), task: "dim the lights at ten"))
+    XCTAssertEqual(h.rest, "")
+    XCTAssertEqual(read(["[[session: 2]] add a test"]).1.request, .init(place: .session(2), task: "add a test"))
+    XCTAssertEqual(read(["\n[[code]]\nlist my\ndownloads"]).1.request, .init(place: .anywhere, task: "list my\ndownloads"))
+    for answer in ["[1] is the first", "It's sunny.", "[", "[[session: which]] hm"] {
+      let (shown, h) = read(answer.map(String.init))
+      XCTAssertNil(h.request, answer)
+      XCTAssertEqual(shown + h.rest, answer)
+    }
+  }
+
+  func testWhatChatIsToldAboutTheComputer() {
+    let s = [CodeSession(id: "a", title: "Fix the lights", project: "Beach House", lastModified: Date(), origin: .glasses, busy: true),
+             CodeSession(id: "b", title: "New cover", project: "PhotoBook", lastModified: Date(), origin: .terminal, busy: false)]
+    XCTAssertEqual(HandOver.context(projects: [CodeProject(name: "Beach House", folder: "BoardThing"), CodeProject(name: "PhotoBook")], sessions: s), """
+      Claude Code is connected to their computer.
+      Their projects there: Beach House (folder BoardThing); PhotoBook
+      Open sessions that can take a message:
+      1. Beach House: Fix the lights (working)
+      2. PhotoBook: New cover (finished, ready for more)
+      """)
   }
 }

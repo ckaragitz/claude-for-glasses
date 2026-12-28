@@ -243,7 +243,7 @@ extension AppModel {
     c.targets = settings.code.targets.map(\.name)
     if codeReady {
       c.sessions = spokenSessions
-      c.projects = codeProjects
+      c.projects = codeProjects.map(\.name)
       c.runProject = run.flatMap { r in codeSessions.first { $0.id == r.id }?.project }
     }
     return c
