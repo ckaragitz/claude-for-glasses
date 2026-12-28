@@ -1,5 +1,6 @@
 import ClaudeKit
 import Foundation
+import OSLog
 
 // Talking to Claude: "Claude, …" hands-free, the action button, or a tap.
 extension AppModel {
@@ -91,6 +92,7 @@ extension AppModel {
 
   /// Start listening on the glasses for a spoken request.
   func listen(_ intent: ListenIntent) {
+    glasses.log.notice("Talk. Connected: \(!self.deaf), microphone allowed: \(self.microphoneAllowed), on: \(self.glasses.isListening), quiet: \(self.quiet)")
     if quiet { quiet = false; screen = .home }
     // Nothing would hear them, so say so instead of looking like it's listening.
     guard !deaf else {
@@ -132,6 +134,7 @@ extension AppModel {
         self.settledAt = Date()
         self.finishListening(self.partial)
       } else {
+        self.glasses.log.notice("Heard nothing. Microphone on: \(self.glasses.isListening)")
         self.cancelListening()
         self.screen = self.before
       }
@@ -139,6 +142,7 @@ extension AppModel {
   }
 
   func heard(_ text: String, isFinal: Bool) {
+    if isFinal { glasses.log.notice("Heard speech. Listening: \(self.screen == .listening), for Claude: \(VoiceRouter.addressed(text) != nil)") }
     if let at = settledAt {
       if isFinal || Date().timeIntervalSince(at) > 4 { settledAt = nil }
       if Date().timeIntervalSince(at) <= 4 { return }

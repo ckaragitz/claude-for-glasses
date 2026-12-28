@@ -68,7 +68,8 @@ final class GlassesController {
   private var shown = false
   /// The wearer left, so nothing here may take the display back on its own.
   private var closed = false
-  private let log = Logger(subsystem: "ClaudeGlasses", category: "glasses")
+  /// What happened, never what was said.
+  let log = Logger(subsystem: "ClaudeGlasses", category: "glasses")
 
   /// Finds the glasses on its own, a moment after it's made. One made while connecting is still empty, and connecting fails.
   private var selector: AutoDeviceSelector?
@@ -366,8 +367,10 @@ final class GlassesController {
         Task { @MainActor in self?.onTranscript?(r.text, r.isFinal) }
       }.store(in: bag)
       sp.statePublisher.listen { [weak self] state in
-        guard state == .stopped else { return }
-        Task { @MainActor in self?.onSpeechStopped?() }
+        Task { @MainActor in
+          self?.log.notice("Speech: \(String(describing: state), privacy: .public)")
+          if state == .stopped { self?.onSpeechStopped?() }
+        }
       }.store(in: bag)
     }
 
@@ -485,7 +488,8 @@ final class GlassesController {
   // MARK: Speech
 
   func startListening() {
-    guard let speech, speech.state == .stopped else { return }
+    guard let speech else { return log.notice("Speech isn't available") }
+    guard speech.state == .stopped else { return }
     speech.start()
   }
   func stopListening() {
