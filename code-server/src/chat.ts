@@ -29,6 +29,8 @@ export interface Ask {
   schema?: Record<string, unknown>;
   /** Worth thinking about for longer. */
   careful?: boolean;
+  /** Small enough for the fastest model. */
+  quick?: boolean;
 }
 
 /** `failed` means there's no answer from here, so the phone may ask somewhere else. */
@@ -221,10 +223,10 @@ export class Chats implements Chatting {
     }
   }
 
-  private start(a: Conversation, key: string): Live {
+  private start(a: Conversation & Pick<Ask, "quick">, key: string): Live {
     const cwd = join(tmpdir(), CHAT_FOLDER);
     mkdirSync(cwd, { recursive: true, mode: 0o700 });
-    const live = new Live(this.opts.start ?? ((prompt, options) => query({ prompt, options })), key, chatOptions(a, this.opts.model ?? "sonnet", cwd));
+    const live = new Live(this.opts.start ?? ((prompt, options) => query({ prompt, options })), key, chatOptions(a, a.quick ? "haiku" : this.opts.model ?? "sonnet", cwd));
     live.heard = a.history.map((t) => t.q.trim());
     return live;
   }

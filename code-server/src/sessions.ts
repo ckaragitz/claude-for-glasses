@@ -9,7 +9,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { listSessions } from "@anthropic-ai/claude-agent-sdk";
 import type { Runner } from "./runner.ts";
-import { approvalAction, describeTool, exactTarget, parsePreview, questionsIn, titleFor, type Attention, type Question, type Wire } from "./events.ts";
+import { approvalAction, describeTool, ending, exactTarget, parsePreview, Plan, questionsIn, starting, takeIdeas, titleFor, type Attention, type Question, type Wire } from "./events.ts";
 import type { Cloud } from "./cloud.ts";
 import { needs, type Doing, type Roster, type Seat } from "./roster.ts";
 import { CHAT_FOLDER } from "./chat.ts";
@@ -106,7 +106,7 @@ function relays(preview: string, input: Record<string, unknown>) {
   return true;
 }
 
-type Seq = Wire & { seq: number };
+type Seq = Wire & { seq: number; at: number };
 
 /** What the server sends to the channel inside a terminal session. */
 export type Inbox =
@@ -137,6 +137,8 @@ class Terminal {
   verdicts = new Map<string, (allow?: boolean) => void>();
   /** Said while a Project's thread was working. It hears it when it's about to stop. */
   next: string[] = [];
+  /** Its list of what's to do, if it keeps one. */
+  plan = new Plan();
 }
 
 /** A Cowork session that can answer through the connector in the Claude app. */
@@ -165,6 +167,8 @@ class Live {
   /** Starts from the clock, so numbers keep going up when this server restarts. */
   private seq = Date.now() * 1000;
   controller?: AbortController;
+  /** The last turn's. It may still be listening for a suggestion. */
+  last?: AbortController;
   terminal?: Terminal;
   cowork?: Link;
   /** It has worked for the wearer since this server started. */
@@ -178,11 +182,20 @@ class Live {
   lastModified = Date.now();
   constructor(public id: string, public title: string, public cwd: string, public origin: SessionSummary["origin"], public started: boolean) {}
 
-  emit(e: Wire) {
-    const s = { ...e, seq: ++this.seq } as Seq;
+  private pulsed = 0;
+
+  emit(e: Wire, at = Date.now()) {
+    if (e.type === "alive") {
+      // Only says that it's still at it, so it isn't kept, and a few a minute will do.
+      if (at - this.pulsed < 5000) return;
+      this.pulsed = at;
+      for (const l of this.listeners) l({ ...e, seq: this.seq, at });
+      return;
+    }
+    const s = { ...e, seq: ++this.seq, at } as Seq;
     this.events.push(s);
     if (this.events.length > 2000) this.events.splice(0, this.events.length - 2000);
-    this.lastModified = Date.now();
+    this.lastModified = at;
     for (const l of this.listeners) l(s);
   }
 }
@@ -250,7 +263,7 @@ export class Sessions {
     // Background sessions stay on Claude Code's list for good. After a day they're history.
     const old = s.background && (s.state === "done" || s.state === "failed") && Date.now() - lastModified > 24 * 3600_000;
     const said = s.state === "done" && !old ? await this.lastSaid(s) : "";
-    const note = s.state === "needs" ? needs(s) : s.state === "failed" ? "Stopped with an error" : said ? plain(said) : undefined;
+    const note = s.state === "needs" ? needs(s) : s.state === "failed" ? "Stopped with an error" : said ? plain(takeIdeas(said).text) : undefined;
     return {
       id: s.sessionId, title: named(s) ?? known?.title ?? s.name ?? "Claude Code session", project: this.projectOf(s.cwd), cwd: s.cwd, lastModified,
       status: s.state === "needs" ? "waiting" : s.state === "working" ? "running" : "idle",
@@ -289,7 +302,7 @@ export class Sessions {
       if (l) { l.seat = s; void this.report(l, s); }
       if (s.state === "needs") void this.nudge(s, "waiting", needs(s));
       // What had already finished when we first looked is old news.
-      else if (this.looked && was?.state === "working" && s.background) void this.lastSaid(s).then((text) => this.nudge(s, "finished", s.state === "failed" ? "Stopped with an error" : text || "Finished"));
+      else if (this.looked && was?.state === "working" && s.background) void this.lastSaid(s).then((text) => this.nudge(s, "finished", s.state === "failed" ? "Stopped with an error" : takeIdeas(text).text || "Finished"));
       if (l && s.state !== "working" && s.state !== "needs") this.passOn(l, s);
     }
     this.looked = true;
@@ -316,53 +329,60 @@ export class Sessions {
       false, () => this.seats.get(s.sessionId)?.state === s.state);
   }
 
-  /** Shows where a session is that only Claude Code can see into. */
-  private async report(l: Live, s: Seat) {
+  /** Shows where a session is that only Claude Code can see into. `when` is when it got there, if it wasn't just now. */
+  private async report(l: Live, s: Seat, when?: number) {
     if (s.state === "working") {
       l.status = "running";
       l.emit({ type: "phase", phase: "working", label: s.background ? "Working in the background" : "Working at your computer" });
       void this.peek(l, s);
       return;
     }
-    const said = await this.lastSaid(s);
+    const { text: said, ideas } = takeIdeas(await this.lastSaid(s));
     if (l.seat !== s) return;
     l.emit({ type: "phase", phase: "writing", label: "Latest" });
     const ask = s.state === "needs" ? `**${needs(s)}.** Answer it at your computer.` : s.state === "failed" ? "**It stopped with an error.**" : "";
     const text = [ask, said].filter(Boolean).join("\n\n") || "Nothing to show yet.";
     l.emit({ type: "text", text });
     l.status = s.state === "needs" ? "waiting" : "idle";
+    if (ideas.length && s.state === "done") l.emit({ type: "next", ideas });
     l.emit({ type: "phase", phase: "done", label: s.state === "needs" ? needs(s) : "Done" });
-    l.emit({ type: "done", stopReason: "end_turn", elapsedMs: 0 });
+    l.emit({ type: "done", stopReason: s.state === "failed" ? "error" : "end_turn", elapsedMs: 0 }, when);
   }
 
   /** Shows what it's doing, for as long as someone is looking. */
   private async peek(l: Live, s: Seat) {
     const roster = this.cfg.roster!, shown = new Map<string, Doing["state"]>();
-    let thinking = false;
-    const end = (id: string, state: Doing["state"]) => {
-      l.emit({ type: "step", id, status: state === "failed" ? "error" : "end", icon: "check", label: state === "failed" ? "Step failed" : "Done" });
+    let thinking = false, since = 0, plan = "";
+    const end = (id: string, state: Doing["state"], d?: Doing) => {
+      l.emit(ending(id, state === "failed", d?.tool, d?.out), d?.ended);
       shown.set(id, state);
     };
     while (roster.doing && this.live.get(l.id) === l && l.seat === s && l.status === "running") {
       // Nobody has it on their display right now.
       const now = l.listeners.size ? await roster.doing(s.sessionId, s.cwd).catch(() => undefined) : undefined;
       if (l.seat !== s) return;
-      for (const d of now ?? []) {
+      if (now?.since && now.since !== since) l.emit({ type: "began" }, since = now.since);
+      for (const d of now?.steps ?? []) {
         if (shown.get(d.id) === d.state) continue;
-        const { label, detail, icon } = describeTool(d.tool, d.input);
+        if (d.said !== undefined) {
+          l.emit({ type: "said", text: takeIdeas(d.said).text }, d.at);
+          shown.set(d.id, d.state);
+          continue;
+        }
         if (!shown.has(d.id)) {
-          l.emit({ type: "phase", phase: "working", label });
-          l.emit({ type: "step", id: d.id, status: "start", icon, label, ...(detail ? { detail } : {}) });
+          for (const e of starting(d.id, d.tool, d.input)) l.emit(e, d.at);
           shown.set(d.id, "going");
           thinking = false;
         }
-        if (d.state !== "going") end(d.id, d.state);
+        if (d.state !== "going") end(d.id, d.state, d);
       }
       if (now) {
+        const items = JSON.stringify(now.plan);
+        if (now.plan.length && items !== plan) { plan = items; l.emit({ type: "plan", items: now.plan }); }
         // One that ended just before it was told something new isn't on the list any more.
-        for (const [id, state] of shown) if (state === "going" && !now.some((d) => d.id === id)) end(id, "done");
+        for (const [id, state] of shown) if (state === "going" && !now.steps.some((d) => d.id === id)) end(id, "done");
         // Between two steps it's thinking about the next one.
-        if (!thinking && shown.size && !now.some((d) => d.state === "going")) {
+        if (!thinking && shown.size && !now.steps.some((d) => d.state === "going")) {
           thinking = true;
           l.emit({ type: "phase", phase: "thinking", label: "Thinking" });
         }
@@ -380,6 +400,7 @@ export class Sessions {
   private async sendTo(l: Live, s: Seat, text: string) {
     await this.cfg.roster!.send(s, text).catch(() => { throw new HttpError(502, "Claude Code didn't take that message. Try it at your computer."); });
     l.status = "running";
+    l.emit({ type: "began" });
     l.emit({ type: "phase", phase: "thinking", label: "Picking up where it left off" });
     // So the next look tells working from done, however quick it was.
     this.words.delete(s.sessionId);
@@ -397,12 +418,22 @@ export class Sessions {
     const l = new Live(id, found.title, found.cwd, found.origin, true);
     this.live.set(id, l);
     l.emit({ type: "session", id, title: l.title });
-    if (seat) { l.seat = seat; return this.report(l, seat); }
-    const said = await this.cfg.roster?.lastWords(id, found.cwd).catch(() => "");
+    if (seat) { l.seat = seat; return this.report(l, seat, found.lastModified); }
+    const { text, ideas } = takeIdeas(await this.cfg.roster?.lastWords(id, found.cwd).catch(() => "") ?? "");
     if (l.events.length > 1) return; // they've already said something
-    l.emit({ type: "text", text: said || "Say what's next, and Claude picks up where it left off." });
+    l.emit({ type: "text", text: text || "Say what's next, and Claude picks up where it left off." });
+    if (ideas.length) l.emit({ type: "next", ideas });
     l.emit({ type: "phase", phase: "done", label: "Done" });
-    l.emit({ type: "done", stopReason: "end_turn", elapsedMs: 0 });
+    l.emit({ type: "done", stopReason: "end_turn", elapsedMs: 0 }, found.lastModified);
+  }
+
+  /** The last thing Claude said in a session that's done and can be told what's next. Otherwise nothing. */
+  async leftOff(id: string): Promise<string> {
+    await this.open(id);
+    const l = this.live.get(id);
+    if (!l || l.status !== "idle" || l.seat && !l.seat.background || ["cloud", "cowork", "project"].includes(l.origin)) return "";
+    const said = lastWords(l);
+    return said === "Finished" ? "" : said;
   }
 
   private async keyboardSessions(): Promise<SessionSummary[]> {
@@ -428,8 +459,8 @@ export class Sessions {
   }
 
   /** Starts a new Claude Code session in a project. */
-  async create(prompt: string, project: string | undefined, auto: boolean, about?: string): Promise<SessionSummary> {
-    return this.begin(prompt, await this.resolveProject(project, prompt), auto, undefined, about);
+  async create(prompt: string, project: string | undefined, auto: boolean, about?: string, title?: string): Promise<SessionSummary> {
+    return this.begin(prompt, await this.resolveProject(project, prompt), auto, title, about);
   }
 
   /** Starts something that isn't about a project, in a new folder of its own. What it makes there goes to the phone. */
@@ -639,12 +670,14 @@ export class Sessions {
 
   private turn(l: Live, prompt: string, auto: boolean) {
     const controller = new AbortController();
-    l.controller = controller;
+    l.last?.abort();
+    l.controller = l.last = controller;
     l.used = true;
     l.status = "running";
     const started = Date.now();
     const resume = l.started ? l.id : undefined, called = this.called(l.cwd);
     l.started = true;
+    l.emit({ type: "began" });
     this.runner
       .turn({
         prompt,
@@ -679,15 +712,15 @@ export class Sessions {
   }
 
   private ask(l: Live, req: { id: string; tool: string; input: Record<string, unknown> }, auto: boolean, signal: AbortSignal): Promise<boolean | undefined> {
-    const d = describeTool(req.tool, req.input);
+    const { label, detail } = describeTool(req.tool, req.input);
     if (auto) {
-      l.emit({ type: "note", text: `Auto mode allowed: ${d.detail ?? d.label}` });
+      l.emit({ type: "note", text: `Auto mode allowed: ${detail ?? label}` });
       return Promise.resolve(true);
     }
     const code = exactTarget(req.tool, req.input);
     this.show(l, req.id, {
       type: "approval", id: req.id, tool: req.tool, action: approvalAction(req.tool),
-      summary: d.detail ? `${d.label}: ${d.detail}` : d.label, ...(code ? { code } : {}),
+      summary: detail ? `${label}: ${detail}` : label, ...(code ? { code } : {}),
     });
     this.notify(l, "approval", code ?? approvalAction(req.tool), req.id, req.tool);
     return new Promise((resolve) => {
@@ -811,6 +844,7 @@ export class Sessions {
     if (idle) {
       l.status = "running";
       t.turnStarted = Date.now();
+      l.emit({ type: "began" });
       l.emit({ type: "phase", phase: "thinking", label: "Working in your terminal" });
       const ms = this.cfg.linkTimeoutMs ?? 30_000;
       clearTimeout(t.unanswered);
@@ -911,7 +945,10 @@ export class Sessions {
           this.settleTerminal(l, t, there);
         }
         if (["Terminal session", "Project thread"].includes(l.title) && prompt.trim()) l.title = titleFor(prompt);
-        if (l.status === "idle") t.turnStarted = Date.now();
+        if (l.status === "idle") {
+          t.turnStarted = Date.now();
+          l.emit({ type: "began" });
+        }
         l.status = "running";
         this.clear(l.id);
         l.emit({ type: "phase", phase: "thinking", label: "Thinking" });
@@ -923,12 +960,14 @@ export class Sessions {
           return { continue: false, stopReason: "Stopped from your glasses" };
         }
         if (tool.startsWith("mcp__glasses__")) break;
+        if (Plan.keeps(tool)) {
+          const items = t.plan.use(stepId, tool, input);
+          if (items) l.emit({ type: "plan", items });
+          break;
+        }
         t.steps.set(stepId, { tool, input });
-        const d = describeTool(tool, input);
         if (!l.cards.size) l.status = "running";
-        const searching = tool === "WebSearch" || tool === "WebFetch";
-        l.emit({ type: "phase", phase: searching ? "searching" : "working", label: d.label });
-        l.emit({ type: "step", id: stepId, status: "start", icon: d.icon, label: d.label, ...(d.detail ? { detail: d.detail } : {}) });
+        for (const e of starting(stepId, tool, input)) l.emit(e);
         if (tool === "AskUserQuestion" && l.origin !== "project") {
           const q = questionsIn(input)[0]?.question ?? "Claude has a question";
           l.emit({ type: "note", text: `Waiting at your computer: ${q}` });
@@ -948,8 +987,8 @@ export class Sessions {
           if (l.origin === "project") for (const settle of [...l.questions.values()]) settle("");
         }
         if (tool.startsWith("mcp__glasses__")) break;
-        const failed = event === "PostToolUseFailure";
-        l.emit({ type: "step", id: stepId, status: failed ? "error" : "end", icon: "check", label: failed ? "Step failed" : "Done" });
+        if (Plan.keeps(tool)) t.plan.result(stepId, h.tool_response);
+        else l.emit(ending(stepId, event === "PostToolUseFailure", tool, h.tool_response ?? h.error));
         if (t.stopping) {
           t.stopping = false;
           return { continue: false, stopReason: "Stopped from your glasses" };
@@ -958,11 +997,12 @@ export class Sessions {
       }
       case "Stop": {
         this.settleTerminal(l, t, there);
-        const text = typeof h.last_assistant_message === "string" ? h.last_assistant_message : "";
+        const { text, ideas } = takeIdeas(typeof h.last_assistant_message === "string" ? h.last_assistant_message : "");
         if (text) {
           l.emit({ type: "phase", phase: "writing", label: "Writing" });
           l.emit({ type: "text", text });
         }
+        if (ideas.length) l.emit({ type: "next", ideas });
         l.status = "idle";
         l.emit({ type: "phase", phase: "done", label: "Done" });
         l.emit({ type: "done", stopReason: "end_turn", elapsedMs: Date.now() - t.turnStarted });
@@ -1012,7 +1052,7 @@ export class Sessions {
       this.settleTerminal(l, t, "Answered in the Claude app");
       if (typeof h.last_assistant_message === "string" && h.last_assistant_message) {
         l.emit({ type: "phase", phase: "writing", label: "Writing" });
-        l.emit({ type: "text", text: `${h.last_assistant_message}\n\n` });
+        l.emit({ type: "text", text: `${takeIdeas(h.last_assistant_message).text}\n\n` });
       }
       l.emit({ type: "phase", phase: "thinking", label: "On to what you said" });
       return { decision: "block", reason: `The user says, from their smart glasses: ${said}` };
@@ -1191,6 +1231,7 @@ export class Sessions {
     if (this.live.get(id)?.terminal) return; // still open in the terminal: nothing to drop
     this.clear(id);
     this.interrupt(id);
+    this.live.get(id)?.last?.abort();
     clearTimeout(this.live.get(id)?.cowork?.quiet);
     this.live.delete(id);
   }
@@ -1304,7 +1345,7 @@ function noteFor(l: Live, state: SessionSummary["state"]): string | undefined {
   if (state === "needs") return card?.type === "approval" ? `${card.action}?` : card?.type === "question" ? plain(card.question) : undefined;
   if (state === "working") {
     const e = l.events.filter((e) => e.type === "phase" || e.type === "step" && e.status === "start").at(-1);
-    return e?.type === "phase" || e?.type === "step" ? e.label : undefined;
+    return e?.type === "step" ? e.now ?? e.label : e?.type === "phase" ? e.label : undefined;
   }
   const said = lastWords(l);
   return said === "Finished" ? undefined : plain(said);

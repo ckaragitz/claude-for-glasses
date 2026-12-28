@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
+import { Plan, type PlanItem } from "./events.ts";
 
 const run = promisify(execFile);
 
@@ -30,6 +31,22 @@ export interface Doing {
   tool: string;
   input: Record<string, unknown>;
   state: "going" | "done" | "failed";
+  /** Something it said between two steps, instead of a step. */
+  said?: string;
+  at?: number;
+  ended?: number;
+  /** What the tool gave back. */
+  out?: unknown;
+}
+
+/** What a session is doing. */
+export interface Now {
+  /** Its latest commands, edits and words, oldest first. */
+  steps: Doing[];
+  /** What it says it will do, when it keeps a list. */
+  plan: PlanItem[];
+  /** When it was told the last thing. */
+  since?: number;
 }
 
 export interface Roster {
@@ -37,8 +54,8 @@ export interface Roster {
   list(): Promise<Seat[] | undefined>;
   /** The last thing Claude said in a session. */
   lastWords(sessionId: string, cwd: string): Promise<string>;
-  /** What it's doing right now: its latest commands, edits and so on, oldest first. */
-  doing?(sessionId: string, cwd: string): Promise<Doing[]>;
+  /** What it's doing right now. */
+  doing?(sessionId: string, cwd: string): Promise<Now>;
   /** Carries on a background session that isn't working. */
   send(seat: Seat, text: string): Promise<void>;
   /** Stops a background session. */
@@ -87,22 +104,34 @@ async function tail(file: string, most = 256_000): Promise<string> {
 }
 
 /** The last few things Claude did since the last thing it was told, from the end of a session's record. */
-export function latest(lines: string, most = 8): Doing[] {
-  let all: Doing[] = [];
+export function latest(lines: string, most = 14): Now {
+  let steps: Doing[] = [], plan = new Plan(), since: number | undefined;
   for (const line of lines.split("\n")) {
     let m: any;
     try { m = JSON.parse(line); } catch { continue; } // the first one may be cut, and the last one half written
-    if (m?.isSidechain || !Array.isArray(m?.message?.content)) {
-      if (m?.type === "user" && typeof m.message?.content === "string" && !m.isSidechain && !m.isMeta) all = [];
-      continue;
+    if (!m || m.isSidechain || m.isMeta) continue;
+    const said = m.message?.content, at = Date.parse(m.timestamp) || undefined;
+    if (m.type === "user" && (typeof said === "string" || Array.isArray(said) && said.some((b) => b?.type === "text") && !said.some((b) => b?.type === "tool_result"))) {
+      steps = [];
+      plan = new Plan();
+      since = at;
     }
-    for (const b of m.message.content) {
-      if (m.type === "assistant" && b?.type === "tool_use" && str(b.id) && str(b.name)) all.push({ id: b.id, tool: b.name, input: b.input ?? {}, state: "going" });
-      const of = m.type === "user" && b?.type === "tool_result" ? all.find((d) => d.id === b.tool_use_id) : undefined;
-      if (of) of.state = b.is_error ? "failed" : "done";
+    if (!Array.isArray(said)) continue;
+    for (const [i, b] of said.entries()) {
+      if (m.type === "assistant" && b?.type === "text" && str(b.text)?.trim()) {
+        steps.push({ id: `${m.uuid ?? m.message.id}-${i}`, tool: "", input: {}, state: "done", said: b.text.trim(), ...(at ? { at } : {}) });
+      }
+      if (m.type === "assistant" && b?.type === "tool_use" && str(b.id) && str(b.name)) {
+        if (Plan.keeps(b.name)) plan.use(b.id, b.name, b.input ?? {});
+        else steps.push({ id: b.id, tool: b.name, input: b.input ?? {}, state: "going", ...(at ? { at } : {}) });
+      }
+      if (m.type !== "user" || b?.type !== "tool_result") continue;
+      plan.result(b.tool_use_id, m.toolUseResult?.task ? m.toolUseResult : b.content);
+      const of = steps.find((d) => d.id === b.tool_use_id);
+      if (of) Object.assign(of, { state: b.is_error ? "failed" : "done", out: b.content, ...(at ? { ended: at } : {}) });
     }
   }
-  return all.slice(-most);
+  return { steps: steps.slice(-most), plan: plan.items, ...(since ? { since } : {}) };
 }
 
 export class ClaudeRoster implements Roster {
@@ -128,7 +157,7 @@ export class ClaudeRoster implements Roster {
     return "";
   }
 
-  async doing(sessionId: string, cwd: string): Promise<Doing[]> {
+  async doing(sessionId: string, cwd: string): Promise<Now> {
     // Claude Code writes a session down as it goes, in a folder named after the project's path.
     const file = join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${sessionId}.jsonl`);
     return latest(await tail(file).catch(() => ""));
