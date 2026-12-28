@@ -99,7 +99,7 @@ test("one that's open on the computer shows what it's doing, only while someone 
   await pause();
   assert.deepEqual(got.filter((e) => e.type === "step").map((e) => [e.id, e.status]), [["t1", "start"], ["t1", "end"], ["t2", "start"]], "each once");
   assert.equal(got.find((e) => e.id === "t1").detail, "npm test");
-  assert.deepEqual(got.filter((e) => e.type === "phase").map((e) => e.label).slice(-3), ["Running a command", "Thinking", "Reading a file"]);
+  assert.deepEqual(got.filter((e) => e.type === "phase").map((e) => e.label).slice(-2), ["Running a command", "Reading a file"], "the next step had already started");
   m.now = [];
   await pause();
   assert.deepEqual(got.slice(-2).map((e) => [e.type, e.status ?? e.label]), [["step", "end"], ["phase", "Thinking"]], "told something new before the step's end was seen");
