@@ -2,6 +2,7 @@ import AuthenticationServices
 import ClaudeKit
 import CryptoKit
 import SwiftUI
+import UIKit
 
 // Settings → My Claude: the key, the Mac and Google Drive, each on its own screen.
 
@@ -57,7 +58,7 @@ struct KeySetupView: View {
           Button("Remove key", role: .destructive) { confirming = true }
             .confirmationDialog("Remove the key from this iPhone?", isPresented: $confirming, titleVisibility: .visible) {
               Button("Remove key", role: .destructive) { model.removeKey(); problem = nil }
-            } message: { SwiftUI.Text("Claude goes back to demo mode. Agents and files in your Anthropic account stay there. To delete those too, use Erase everything in Settings.") }
+            } message: { SwiftUI.Text("Your Mac answers from then on, if it's connected. Agents and files in your Anthropic account stay there. To delete those too, use Erase everything in Settings.") }
         } else {
           SecureField("sk-ant-…", text: $draft).textInputAutocapitalization(.never).autocorrectionDisabled()
           KeyHelp(key: $draft)
@@ -90,11 +91,16 @@ struct AboutYouView: View {
     Form {
       Section {
         TextField("Your name", text: $me.name).textContentType(.givenName)
-        TextField("What you do, and anything Claude should know", text: $me.about, axis: .vertical).lineLimit(2...5)
+        TextField("What you do, your family, and anything Claude should know", text: $me.about, axis: .vertical).lineLimit(2...12)
         TextField("City", text: $me.city).textContentType(.addressCity)
       } footer: {
         if !me.away.isEmpty { Button("You're in \(me.away) for now. Tap when you're home") { me.away = "" }.font(.footnote) }
         SwiftUI.Text("Kept on this iPhone and sent to Claude with your questions. Your city also helps web searches. The app never looks up where you are.")
+      }
+      Section {
+        NavigationLink { MemoryView() } label: { Label("Bring in what Claude knows", systemImage: "point.3.connected.trianglepath.dotted") }
+      } footer: {
+        SwiftUI.Text("Your family, people, projects and what you like, one by one in Memory. You can change each of them there.")
       }
       Section {
         AskingToggle(title: "Use my calendar", icon: "calendar", isOn: model.settings.calendar,

@@ -1,16 +1,6 @@
 import Foundation
 
-/// Who answers chat.
-public enum ChatRoute: String, Sendable, Codable, CaseIterable {
-  /// Claude's API, with the wearer's key.
-  case key
-  /// Their own computer when it's awake, and the key when it isn't.
-  case auto
-  /// Only their own computer.
-  case mac
-}
-
-/// Chat answered by the Claude Code on the wearer's own computer, on their Claude plan (`code-server/`).
+/// Chat answered by the Claude Code on the wearer's own computer, on their Claude plan (`code-server/`), or with their key.
 /// The conversation is kept here and goes with each question, so it carries on whoever answers next.
 public actor MacChat: ChatAnswering {
   private let computers: [CodeServerClient]
@@ -27,11 +17,14 @@ public actor MacChat: ChatAnswering {
   private var lastAsk = Date.distantPast
   private var chat = UUID().uuidString
   private var planOnly = false
+  /// Where each kind of question goes, first choice first.
+  private var routes: [Work: [Place]] = [:]
+  private func route(_ w: Work) -> [Place] { routes[w] ?? [.local, .remote] }
   /// The computer that answered last goes first, so one that's asleep doesn't slow every question.
   private var lastGood = 0
-  private static let asleep = "Your computer isn't answering. It may be asleep."
+  private static let asleep = Unavailable.notConnected.description
 
-  /// `key` answers when no computer does. `patience` is how long to wait for a first sign of an answer.
+  /// `key` answers when no computer does, unless `setRoutes` says otherwise. `patience` is how long to wait for a first sign of an answer.
   public init(computers: [CodeServerClient], key: (any ChatAnswering)?, web: Bool = true, idleReset: TimeInterval = 15 * 60, patience: Double = 15, probe: Double = 1.5) {
     self.computers = computers
     self.key = key
@@ -44,6 +37,9 @@ public actor MacChat: ChatAnswering {
   /// When the day's spending limit is reached, the plan can still answer but the key can't.
   public func setPlanOnly(_ on: Bool) { planOnly = on }
 
+  /// Switching places keeps the conversation.
+  public func setRoutes(_ to: [Work: [Place]]) { routes = to }
+
   public func reset() async {
     forget()
     await key?.reset()
@@ -53,6 +49,16 @@ public actor MacChat: ChatAnswering {
     said = []
     keyKnows = 0
     chat = UUID().uuidString
+  }
+
+  /// They've started talking, so Claude Code can start too. By the time they've finished, it's ready.
+  public func prepare() async {
+    if Date().timeIntervalSince(lastAsk) > idleReset { forget() }
+    guard computers.indices.contains(lastGood), route(.chat).first == .local || route(.web).first == .local else { return }
+    lastAsk = Date()
+    let body: JSON = ["chat": .string(chat), "system": .string(glassesSystemPrompt), "web": .bool(web),
+                      "history": .array(said.map { ["q": .string($0.q), "a": .string($0.a)] })]
+    _ = try? await computers[lastGood].send("POST", "/v1/chat/warm", body: body, timeout: 5)
   }
 
   public nonisolated func ask(_ text: String, photo: Data?, context: String?) -> AsyncStream<HudEvent> {
@@ -81,10 +87,33 @@ public actor MacChat: ChatAnswering {
     let mine = chat
     emit(.phase(.thinking, photo == nil ? "Thinking" : "Looking"))
 
+    var why: String?, capped = false
+    let places = route(Work.of(text, photo: photo != nil, web: web))
+    for (n, place) in places.enumerated() {
+      if Task.isCancelled { return }
+      switch place {
+      case .local:
+        guard let reason = await askComputers(text, photo: photo, context: context, chat: mine, started: started, emit: emit) else { return }
+        why = why ?? reason
+      case .remote:
+        guard let key else { continue }
+        if planOnly { capped = true; continue }
+        let next = places.dropFirst(n + 1).contains(.local) && !computers.isEmpty
+        guard let reason = await askKey(key, text, photo: photo, context: context, chat: mine, elseTry: next, emit: emit) else { return }
+        why = why ?? reason
+      }
+    }
+    if Task.isCancelled { return }
+    if capped { why = "\(why.map { "\($0) You've also" } ?? "You've") reached the most you set for a day, so your key won't be used." }
+    emit(.error(why ?? Self.asleep, retryable: true))
+  }
+
+  /// Nil when it was answered, or there's nothing more to do. Otherwise why no computer could, with nothing shown yet.
+  private func askComputers(_ text: String, photo: Data?, context: String?, chat mine: String, started: Date, emit: @escaping @Sendable (HudEvent) -> Void) async -> String? {
     var why: String?
     let up = probes()
     for i in order where await up[i].value {
-      if Task.isCancelled { return }
+      if Task.isCancelled { return nil }
       let mac = computers[i]
       let body = question(text, photo: photo, context: context, system: glassesSystemPrompt, history: said, chat: chat, once: false)
       switch await stream(mac, body, photo: photo, emit: emit) {
@@ -95,18 +124,19 @@ public actor MacChat: ChatAnswering {
         emit(.note("Answered on your Claude plan"))
         emit(.phase(.done, "Done"))
         emit(.done(stopReason: stop, elapsedMs: Int(Date().timeIntervalSince(started) * 1000)))
-        return
+        return nil
       case .unanswered(let reason): why = why ?? reason
-      case .cutOff: return emit(.error("The connection to your computer dropped. Try again.", retryable: true))
-      case .cancelled: return
+      case .cutOff:
+        emit(.error("The connection to your computer dropped. Try again.", retryable: true))
+        return nil
+      case .cancelled: return nil
       }
     }
-    if Task.isCancelled { return }
-    guard let key, !planOnly else {
-      let why = why ?? Self.asleep
-      return emit(.error(planOnly ? "\(why) You've also reached the most you set for a day, so your key won't be used." : why, retryable: true))
-    }
+    return why ?? Self.asleep
+  }
 
+  /// The same with their key. `elseTry` when a computer can still answer, so a failure isn't shown.
+  private func askKey(_ key: any ChatAnswering, _ text: String, photo: Data?, context: String?, chat mine: String, elseTry: Bool, emit: @escaping @Sendable (HudEvent) -> Void) async -> String? {
     // The key's engine forgets after a pause too, counted from the last thing it was asked.
     if Date().timeIntervalSince(keyAsked) >= idleReset - 5 { keyKnows = 0 }
     let missed = said.dropFirst(keyKnows).map { "Wearer: \($0.q)\nYou: \($0.a)" }
@@ -115,6 +145,7 @@ public actor MacChat: ChatAnswering {
     keyAsked = Date()
     var answer = ""
     for await e in key.ask(text, photo: photo, context: all.isEmpty ? nil : all) {
+      if elseTry, answer.isEmpty, case .error(let why, _) = e { return why }
       emit(e)
       if case .text(let t) = e { answer += t }
       if case .done(let stop, _) = e, stop != "refusal", mine == chat {
@@ -122,25 +153,48 @@ public actor MacChat: ChatAnswering {
         keyKnows = said.count
       }
     }
+    return nil
   }
 
   public func describe(_ photo: Data, about: String) async throws -> (text: String, cost: Double) {
+    var why: Error?
+    for place in route(.look) {
+      do {
+        switch place {
+        case .local: return (try await describeOnComputer(photo, about: about), 0)
+        case .remote:
+          guard let key, !planOnly else { continue }
+          return try await key.describe(photo, about: about)
+        }
+      } catch is Declined {
+        throw CodeModeError("Claude can't help with that one.")
+      } catch {
+        try Task.checkCancellation()
+        why = why ?? error
+      }
+    }
+    throw why ?? CodeModeError(Self.asleep)
+  }
+
+  /// Claude said no, so nobody else is asked.
+  private struct Declined: Error {}
+
+  private func describeOnComputer(_ photo: Data, about: String) async throws -> String {
     var why: String?
     let up = probes()
     for i in order where await up[i].value {
       let body = question("Remember \(about.isEmpty ? "this" : about).", photo: photo, context: nil, system: describePrompt, history: [], chat: UUID().uuidString, once: true)
       switch await stream(computers[i], body, photo: photo, emit: { _ in }) {
-      case .answered(_, stop: "refusal"): throw CodeModeError("Claude can't help with that one.")
+      case .answered(_, stop: "refusal"): throw Declined()
       case .answered(let a, _):
         lastGood = i
-        return (a.trimmingCharacters(in: .whitespacesAndNewlines), 0)
+        return a.trimmingCharacters(in: .whitespacesAndNewlines)
       case .unanswered(let reason): why = why ?? reason
       case .cutOff, .cancelled: break
       }
     }
     try Task.checkCancellation()
-    guard let key, !planOnly else { throw CodeModeError(why ?? Self.asleep) }
-    return try await key.describe(photo, about: about)
+    throw CodeModeError(why ?? Self.asleep)
   }
 
   private func question(_ text: String, photo: Data?, context: String?, system: String, history: [(q: String, a: String)], chat: String, once: Bool) -> JSON {

@@ -78,7 +78,19 @@ struct HudMirror: View {
         hudButton("Talk", "waveform", primary: true) { act.listen(.command) }
       }
     case .question(let id): if let r = snap.run(id) { question(r) } else { agents }
-    case .run(let id): if let r = snap.run(id) { run(r) } else { agents }
+    case .run(let id), .desktop(let id), .full(.some(let id)), .ideas(let id):
+      if let r = snap.run(id) { if r.detailed { job(r) } else { run(r) } } else { agents }
+    // There's room for all of it here.
+    case .full(nil): chat
+    case .check: check
+    case .starting:
+      VStack(alignment: .leading, spacing: 14) {
+        header("Got it", active: true, trailing: snap.sending?.project)
+        SwiftUI.Text(snap.sending?.title ?? "").font(Theme.title(22)).lineLimit(3)
+        SwiftUI.Text(snap.sending?.remote == true ? "Starting on Claude's servers." : "Starting \(snap.sending?.mode == .code ? "Claude Code " : "")on \(GlassesScreens.theirs(snap)).").font(.footnote).foregroundStyle(Theme.secondary)
+        Spacer(minLength: 0)
+        hudButton("Stop", "stop.fill") { act.stopSending() }
+      }
     case .approval(let id): if let r = snap.run(id) { approval(r) } else { agents }
     }
   }
@@ -101,7 +113,7 @@ struct HudMirror: View {
         StarburstView(active: snap.handsFree, size: 40)
         VStack(alignment: .leading, spacing: 3) {
           SwiftUI.Text(snap.greeting ?? (snap.handsFree ? "“Claude, …”" : "Hi, I'm Claude")).font(Theme.title(24))
-          SwiftUI.Text(snap.hint ?? snap.greetingLine ?? (snap.demo ? "Demo mode" : snap.handsFree ? "Just say it" : "Press the action button to talk"))
+          SwiftUI.Text(snap.hint ?? snap.greetingLine ?? (snap.demo ? "Demo mode" : snap.notSetUp ? "Not set up yet" : snap.handsFree ? "Just say it" : "Press the action button to talk"))
             .font(.footnote).foregroundStyle(Theme.secondary)
         }
       }
@@ -109,12 +121,13 @@ struct HudMirror: View {
       Spacer(minLength: 0)
       HStack(spacing: 10) {
         tile(.assistant, "Assistant") { if snap.assistant == nil { act.startAssistant() } else { act.show(.assistant) } }
-        tile(.agents, "Agents") { act.show(.agents) }
+        tile(.agents, "Agents") { act.show(.agents) }.disabled(snap.agentsOff && snap.agentRuns.isEmpty).opacity(snap.agentsOff && snap.agentRuns.isEmpty ? 0.4 : 1)
         if snap.code != nil { tile(.code, "Code") { act.show(.code) } }
       }
       HStack(spacing: 10) {
         hudButton("Talk", "waveform", primary: true) { act.listen(.command) }
         if snap.visionEnabled { hudButton("Look", "eye.fill") { act.look() } }
+        if let place = snap.place { hudButton(place, "arrow.triangle.2.circlepath") { act.nextPlace() } }
       }
     }
   }
@@ -149,7 +162,53 @@ struct HudMirror: View {
     .buttonStyle(.plain)
   }
 
-  private var listening: some View {
+  @ViewBuilder private var listening: some View {
+    if let d = snap.draft { dictating(d) } else { oneThing }
+  }
+
+  /// Something longer for Claude Code. Pausing doesn't send it.
+  private func dictating(_ d: Draft) -> some View {
+    let said = [d.words, snap.partialTranscript].filter { !$0.isEmpty }.joined(separator: " ")
+    return VStack(alignment: .leading, spacing: 12) {
+      header("Listening · take your time", active: true)
+      ScrollView(showsIndicators: false) {
+        SwiftUI.Text(said.isEmpty ? d.intent.prompt : said).font(said.count > 90 ? .body : Theme.title(22)).frame(maxWidth: .infinity, alignment: .leading)
+      }
+      .defaultScrollAnchor(.bottom)
+      Waveform(level: max(voiceEnergy, snap.partialTranscript.isEmpty ? 0.3 : 0.45), tint: tint).frame(height: 30)
+      SwiftUI.Text("Pausing won't send it. Say “send it”, or tap Send.").font(.footnote).foregroundStyle(Theme.secondary)
+      HStack(spacing: 10) {
+        if !said.isEmpty {
+          hudButton("Send", "checkmark", primary: true) { act.draft(.send) }
+          hudButton("Start over", "arrow.counterclockwise") { act.draft(.startOver) }
+        }
+        hudButton("Cancel", "xmark") { act.draft(.cancel) }
+      }
+    }
+  }
+
+  @ViewBuilder private var check: some View {
+    if let d = snap.draft {
+      VStack(alignment: .leading, spacing: 12) {
+        header("Before I send it", active: d.reading, trailing: d.project)
+        if let title = d.title { SwiftUI.Text(title).font(Theme.title(22)) }
+        ScrollView(showsIndicators: false) {
+          VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(d.steps.enumerated()), id: \.offset) { n, step in SwiftUI.Text("\(n + 1). \(step)").font(.callout) }
+            SwiftUI.Text("“\(d.words)”").font(d.title == nil ? .callout : .footnote).foregroundStyle(d.title == nil ? .white : Theme.secondary)
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        HStack(spacing: 10) {
+          hudButton("Send", "checkmark", primary: true) { act.draft(.send) }
+          hudButton("Add more", "waveform") { act.draft(.more) }
+          hudButton("Cancel", "xmark") { act.draft(.cancel) }
+        }
+      }
+    }
+  }
+
+  private var oneThing: some View {
     VStack(alignment: .leading, spacing: 14) {
       header("Listening", active: true, trailing: snap.mode == .code ? snap.code?.label : nil)
       HStack(alignment: .top, spacing: 14) {
@@ -340,30 +399,36 @@ struct HudMirror: View {
   }
 
   private var agents: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      header("Agents", active: snap.agentRuns.contains { $0.feed.isBusy })
+    let pages = GlassesScreens.jobPages(snap), at = min(snap.page, max(pages.count - 1, 0))
+    return VStack(alignment: .leading, spacing: 12) {
+      header("Agents", active: snap.agentRuns.contains { $0.feed.isBusy },
+             trailing: GlassesScreens.tally(snap.agentRuns).map { $0 + (pages.count > 1 ? " · \(at + 1)/\(pages.count)" : "") })
       if snap.agentRuns.isEmpty {
         HStack(spacing: 14) {
           ClawdView(mood: .sleepy, size: 48)
           SwiftUI.Text("Hand off a job and keep going.").foregroundStyle(Theme.secondary)
         }
       }
-      ForEach(GlassesScreens.sorted(snap.agentRuns).prefix(3)) { runRow($0) }
+      if pages.indices.contains(at) { ForEach(pages[at]) { runRow($0) } }
       Spacer(minLength: 0)
-      hudButton("New task", "wand.and.stars", primary: true) { act.listen(.agentTask) }
+      HStack(spacing: 10) {
+        hudButton("New task", "wand.and.stars", primary: true) { act.listen(.agentTask) }
+        if at < pages.count - 1 { hudButton("More", "arrow.right") { act.page(1) } }
+      }
     }
   }
 
   private func runRow(_ r: RunSummary) -> some View {
-    Button { act.show(GlassesScreens.screen(for: r)) } label: {
+    Button { GlassesScreens.open(r, act) } label: {
       HStack(spacing: 10) {
         ModeMark(mode: r.mode, active: r.feed.isBusy, size: 26, mood: r.feed.mood)
         VStack(alignment: .leading, spacing: 2) {
           SwiftUI.Text(r.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-          SwiftUI.Text(GlassesScreens.label(r.feed))
-            .font(.caption).foregroundStyle(r.feed.needsYou ? Theme.accent : Theme.secondary)
+          SwiftUI.Text(GlassesScreens.inShort(r, snap))
+            .font(.caption).foregroundStyle(r.feed.needsYou ? Theme.accent : Theme.secondary).lineLimit(1)
         }
         Spacer()
+        if r.fresh { SwiftUI.Text("New").font(.caption.weight(.semibold)).foregroundStyle(Theme.accent) }
       }
       .padding(10)
       .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
@@ -378,7 +443,8 @@ struct HudMirror: View {
              trailing: pages.count > 1 ? "\(at + 1)/\(pages.count)" : snap.code.map { "\($0.offline ? "○" : "●") \($0.label)" })
       if snap.code?.offline == true {
         SwiftUI.Text("\(snap.code?.label ?? "Your computer") isn't answering").font(Theme.title(20))
-        SwiftUI.Text("It may be asleep. Send code somewhere else for now?").font(.footnote).foregroundStyle(Theme.secondary)
+        SwiftUI.Text((snap.code?.targets.count ?? 0) > 1 ? "It may be asleep. Send code somewhere else for now?" : "It may be asleep. I'll keep looking for it.")
+          .font(.footnote).foregroundStyle(Theme.secondary)
       } else if pages.isEmpty {
         PromptLine(text: "name the project and what to fix", cursor: true).foregroundStyle(Theme.secondary)
       }
@@ -386,7 +452,7 @@ struct HudMirror: View {
         ForEach(pages[at].prefix(snap.code?.offline == true ? 2 : 5)) { row in
           Button { act.openSession(row.id) } label: {
             HStack(spacing: 10) {
-              SwiftUI.Image(systemName: symbol(row.state)).foregroundStyle(row.state == .needs || row.state == .working ? tint : Theme.secondary).frame(width: 26)
+              SwiftUI.Image(systemName: symbol(row)).foregroundStyle(row.state == .needs || row.state == .working ? tint : Theme.secondary).frame(width: 26)
               VStack(alignment: .leading, spacing: 1) {
                 SwiftUI.Text(row.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                 SwiftUI.Text(row.detail).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
@@ -400,6 +466,7 @@ struct HudMirror: View {
         }
       }
       Spacer(minLength: 0)
+      if let hint = snap.hint { SwiftUI.Text(hint).font(.footnote).foregroundStyle(Theme.secondary) }
       HStack(spacing: 10) {
         if snap.code?.offline != true { hudButton("New task", "terminal", primary: true) { act.listen(.codeTask) } }
         if at < pages.count - 1 {
@@ -411,8 +478,9 @@ struct HudMirror: View {
     }
   }
 
-  private func symbol(_ s: CodeSession.State) -> String {
-    switch s {
+  private func symbol(_ row: CodeRow) -> String {
+    switch row.state {
+    case .done where row.cut: "xmark.circle"
     case .needs: "exclamationmark.triangle.fill"
     case .working: "arrow.triangle.2.circlepath"
     case .done: "checkmark.circle.fill"
@@ -490,6 +558,59 @@ struct HudMirror: View {
     } else { run(r) }
   }
 
+  /// A job of Claude Code, with everything the glasses show on several screens.
+  private func job(_ r: RunSummary) -> some View {
+    let feed = r.feed, state = r.state(at: snap.now), can = GlassesScreens.can(r, snap), over = state == .done
+    return VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 8) {
+        ModeMark(mode: .code, active: feed.isBusy, size: 24, mood: feed.mood)
+        SwiftUI.Text(GlassesScreens.name(r)).font(.subheadline.weight(.medium)).foregroundStyle(tint).lineLimit(1)
+        Spacer()
+        TimelineView(.periodic(from: .now, by: 1)) { now in
+          SwiftUI.Text(feed.lasted(until: now.date).map(stopwatch) ?? "").font(.caption.monospacedDigit()).foregroundStyle(Theme.secondary)
+        }
+        .padding(.trailing, 26)
+      }
+      PromptLine(text: GlassesScreens.asked(r))
+      ScrollView(showsIndicators: false) {
+        VStack(alignment: .leading, spacing: 8) {
+          if over {
+            if !feed.answer.isEmpty { MarkdownText(text: feed.answer, size: 15) }
+            if let error = feed.error { Label(error, systemImage: "exclamationmark.triangle.fill").font(.subheadline).foregroundStyle(.orange) }
+          } else {
+            if state == .lost { Label("I can't reach \(GlassesScreens.theirs(snap)). I'll keep trying.", systemImage: "wifi.exclamationmark").font(.subheadline).foregroundStyle(.orange) }
+            ForEach(Array(feed.plan.enumerated()), id: \.offset) { n, item in
+              let on = n == feed.planAt && item.state != .done
+              Label(on ? item.now ?? item.text : item.text, systemImage: item.state == .done ? "checkmark.circle.fill" : on ? "arrow.right.circle" : "circle")
+                .font(on ? .subheadline.weight(.semibold) : .subheadline).foregroundStyle(on ? .white : Theme.secondary)
+            }
+            ForEach(feed.steps.suffix(feed.plan.isEmpty ? 5 : 1)) {
+              StepRow(step: $0).transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            if feed.current == nil { SwiftUI.Text(feed.phase == .writing ? "Writing the answer" : feed.phaseLabel).font(.subheadline).foregroundStyle(Theme.secondary) }
+          }
+          if let note = snap.hint ?? feed.note { SwiftUI.Text(note).font(.caption).foregroundStyle(Theme.secondary) }
+          if over, can {
+            ForEach(feed.ideas.prefix(3), id: \.self) { idea in
+              Button { act.idea(r.id, idea) } label: {
+                SwiftUI.Text(idea).font(.subheadline.weight(.semibold)).padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                  .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+              }
+              .buttonStyle(.plain)
+            }
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .animation(.spring(duration: 0.4), value: feed.steps.count)
+      }
+      HStack(spacing: 10) {
+        if state == .lost { hudButton("Try again", "arrow.triangle.2.circlepath", primary: true) { act.reach(r.id) } }
+        if over, can { hudButton("Say it", "waveform", primary: true) { act.listen(.followUp(runId: r.id)) } }
+        if feed.isBusy, GlassesScreens.row(r, snap)?.watchOnly != true { hudButton("Stop", "stop.fill") { act.stopRun(r.id) } }
+      }
+    }
+  }
+
   private func run(_ r: RunSummary) -> some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 8) {
@@ -497,7 +618,7 @@ struct HudMirror: View {
         SwiftUI.Text(r.feed.phaseLabel).font(.subheadline.weight(.medium)).foregroundStyle(tint)
         Spacer()
       }
-      if r.isCode { PromptLine(text: r.title) } else { SwiftUI.Text(r.title).font(Theme.title(20)).lineLimit(2) }
+      SwiftUI.Text(r.title).font(Theme.title(20)).lineLimit(2)
       ScrollView(showsIndicators: false) {
         VStack(alignment: .leading, spacing: 8) {
           if !r.feed.text.isEmpty { MarkdownText(text: r.feed.text, size: 15) }
@@ -590,9 +711,12 @@ struct StepRow: View {
       }
       .frame(width: 16)
       .animation(.spring(duration: 0.35, bounce: 0.5), value: step.status)
-      SwiftUI.Text(step.label).font(.subheadline)
-      if let d = step.detail {
-        SwiftUI.Text(d).font(.system(.caption, design: .monospaced)).foregroundStyle(Theme.accent.opacity(0.85)).lineLimit(1)
+      // A long command goes under the words, so it can't squeeze them.
+      VStack(alignment: .leading, spacing: 1) {
+        SwiftUI.Text((step.status == .running ? step.words.now : step.words.past) ?? step.label).font(.subheadline)
+        if let d = (step.status == .running ? nil : step.words.out) ?? step.words.small ?? (step.words == StepWords() ? step.detail : nil) {
+          SwiftUI.Text(d).font(.system(.caption, design: .monospaced)).foregroundStyle(Theme.accent.opacity(0.85)).lineLimit(1)
+        }
       }
     }
     .accessibilityElement(children: .combine)

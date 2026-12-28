@@ -9,9 +9,11 @@ process.env.CODE_SERVER_MOCK = "1";
 process.env.MOCK_SPEED = "0.02";
 process.env.CODE_SERVER_TOKEN = "test-token-1234567890";
 const { makeSessions } = await import("../src/server.ts");
-const { ClaudeRoster, parseRoster } = await import("../src/roster.ts");
+const { ClaudeRoster, latest, parseRoster } = await import("../src/roster.ts");
 const { plainRun } = await import("../src/launch.ts");
 type Seat = import("../src/roster.ts").Seat;
+type Doing = import("../src/roster.ts").Doing;
+type PlanItem = import("../src/events.ts").PlanItem;
 
 const pause = (ms = 60) => new Promise((r) => setTimeout(r, ms));
 const seat = (sessionId: string, state: Seat["state"], more: Partial<Seat> = {}): Seat =>
@@ -21,9 +23,10 @@ function machine(first: Seat[]) {
   const m = {
     seats: first as Seat[] | undefined, sent: [] as string[], stopped: [] as string[], idle: 600,
     list: async () => m.seats, lastWords: async (id: string) => `**Done** with ${id}`,
+    now: [] as Doing[], plan: [] as PlanItem[], since: undefined as number | undefined, looks: 0, doing: async () => { m.looks++; return { steps: m.now, plan: m.plan, since: m.since }; },
     send: async (_: Seat, text: string) => { m.sent.push(text); }, stop: async (s: Seat) => { m.stopped.push(s.id!); },
   };
-  const sessions = makeSessions({ roster: m, rosterPollMs: 10, awayPollMs: 10, idleSeconds: async () => m.idle, listExisting: async () => [
+  const sessions = makeSessions({ roster: m, rosterPollMs: 10, peekMs: 10, awayPollMs: 10, idleSeconds: async () => m.idle, listExisting: async () => [
     { id: "bbbb-2", title: "Fix the checkout", project: "tmp", cwd: "/tmp", lastModified: Date.now(), status: "idle", state: "earlier", origin: "keyboard" },
     { id: "old-1", title: "Last week", project: "tmp", cwd: "/tmp", lastModified: 5, status: "idle", state: "earlier", origin: "keyboard" },
   ] });
@@ -63,11 +66,102 @@ test("the board puts what needs you first, with names, and one line each", async
   assert.deepEqual([list[0]!.title, list[0]!.note, list[1]!.title, list[2]!.note], ["auth rewrite", "Wants a yes or no", "Fix the checkout", "Done with aaaa-1"]);
 });
 
+test("chat from the glasses isn't a session on the board, and doesn't alert", async () => {
+  const chat = (state: Seat["state"]) => seat("chat-1", state, { background: false, cwd: join(tmpdir(), "claude-glasses-chat"), name: "current weather" });
+  const { m, sessions } = machine([chat("working"), seat("aaaa-1", "working")]);
+  const got: any[] = [];
+  const stop = sessions.watch((e) => got.push(e));
+  await pause();
+  m.seats = [chat("needs"), seat("aaaa-1", "working")];
+  await pause(100);
+  stop();
+  assert.equal(got.length, 0);
+  assert.equal((await sessions.list()).some((s) => s.id === "chat-1"), false);
+  assert.equal((await sessions.list())[0]!.id, "aaaa-1");
+});
+
 test("the board stands when Claude Code can't answer", async () => {
   const { m, sessions } = machine([seat("aaaa-1", "working")]);
   await sessions.list();
   m.seats = undefined;
   assert.equal((await sessions.list())[0]!.id, "aaaa-1");
+});
+
+test("one that's open on the computer shows what it's doing, only while someone looks", async () => {
+  const { m, sessions } = machine([seat("aaaa-1", "working", { background: false })]);
+  await sessions.list();
+  await sessions.open("aaaa-1");
+  await pause();
+  assert.equal(m.looks, 0);
+  m.now = [{ id: "t1", tool: "Bash", input: { command: "npm test" }, state: "going" }];
+  const got: any[] = [], stop = sessions.subscribe("aaaa-1", 0, (e) => got.push(e));
+  await pause();
+  m.now = [{ ...m.now[0]!, state: "done" }, { id: "t2", tool: "Read", input: { file_path: "/tmp/a.md" }, state: "going" }];
+  await pause();
+  assert.deepEqual(got.filter((e) => e.type === "step").map((e) => [e.id, e.status]), [["t1", "start"], ["t1", "end"], ["t2", "start"]], "each once");
+  assert.equal(got.find((e) => e.id === "t1").detail, "npm test");
+  assert.deepEqual(got.filter((e) => e.type === "phase").map((e) => e.label).slice(-2), ["Running a command", "Reading a file"], "the next step had already started");
+  m.now = [];
+  await pause();
+  assert.deepEqual(got.slice(-2).map((e) => [e.type, e.status ?? e.label]), [["step", "end"], ["phase", "Thinking"]], "told something new before the step's end was seen");
+  await assert.rejects(sessions.stop("aaaa-1"), /Claude app or a terminal/);
+  stop();
+  const looks = m.looks;
+  await pause();
+  assert.ok(m.looks <= looks + 1);
+  m.seats = [seat("aaaa-1", "done", { background: false })];
+  await sessions.list();
+});
+
+test("a watched session shows its plan, its words between steps, and since when", async () => {
+  const { m, sessions } = machine([seat("aaaa-1", "working", { background: false })]);
+  Object.assign(m, { since: 5000, plan: [{ text: "Fix it", state: "doing" }], now: [
+    { id: "w1", tool: "", input: {}, state: "done", said: "Let me look.", at: 6000 },
+    { id: "t1", tool: "Bash", input: { command: "npm test", description: "Run the tests" }, state: "done", at: 7000, ended: 9000, out: "ok\n42 passed" }] });
+  await sessions.list();
+  const got = await follow(sessions, "aaaa-1");
+  await pause();
+  const kinds = (t: string) => got.filter((e) => e.type === t);
+  assert.deepEqual(kinds("began").map((e) => e.at), [5000]);
+  assert.deepEqual(kinds("said").map((e) => [e.text, e.at]), [["Let me look.", 6000]], "once");
+  assert.deepEqual(kinds("plan").map((e) => e.items), [[{ text: "Fix it", state: "doing" }]], "once");
+  assert.deepEqual(kinds("step").map((e) => [e.now ?? e.out, e.at]), [["Running the tests", 7000], ["42 passed", 9000]]);
+  m.seats = [seat("aaaa-1", "done", { background: false })];
+  await sessions.list();
+});
+
+test("what Claude suggests at the end of a session isn't part of what it said", async () => {
+  const { m, sessions } = machine([seat("aaaa-1", "done")]);
+  m.lastWords = async () => "Fixed it.\n\n[[next: Run the tests | Commit this]]";
+  assert.equal((await sessions.list())[0]!.note, "Fixed it.");
+  const got = await follow(sessions, "aaaa-1");
+  assert.equal(got.find((e) => e.type === "text").text, "Fixed it.");
+  assert.deepEqual(got.find((e) => e.type === "next").ideas, ["Run the tests", "Commit this"]);
+  assert.equal(await sessions.leftOff("aaaa-1"), "Fixed it.");
+  m.seats = [seat("cccc-3", "done", { background: false })];
+  await sessions.list();
+  assert.equal(await sessions.leftOff("cccc-3"), "", "it can't be told anything");
+});
+
+test("what a session is doing is read from the end of its record", () => {
+  const line = (type: string, content: unknown, more = {}) => JSON.stringify({ type, message: { content }, ...more });
+  const use = (id: string, name = "Bash") => ({ type: "tool_use", id, name, input: { command: id } });
+  const end = (id: string, bad = false) => ({ type: "tool_result", tool_use_id: id, ...(bad ? { is_error: true } : {}) });
+  const said = [`cut off": 1}`, line("user", "the task before"), line("assistant", [use("old")]), line("user", "do this now"), line("assistant", [use("a"), use("b")]), line("user", [end("a")]),
+    line("assistant", [use("inner")], { isSidechain: true }), line("user", [end("b", true)]), line("assistant", [{ type: "text", text: "Hm" }, use("c")]), `{"type":"assis`].join("\n");
+  assert.deepEqual(latest(said).steps.map((d) => [d.said ?? d.id, d.state]), [["a", "done"], ["b", "failed"], ["Hm", "done"], ["c", "going"]]);
+  assert.deepEqual(latest(""), { steps: [], plan: [] });
+
+  // With its times, its plan, and a prompt that came with a picture.
+  const at = (s: number) => ({ timestamp: new Date(s * 1000).toISOString(), uuid: `u${s}` });
+  const now = latest([line("user", [{ type: "image" }, { type: "text", text: "look at this" }], at(100)),
+    line("assistant", [{ type: "tool_use", id: "p1", name: "TaskCreate", input: { subject: "Fix the date", activeForm: "Fixing the date" } }], at(101)),
+    line("user", [{ type: "tool_result", tool_use_id: "p1", content: "Task #4 created successfully: Fix the date" }], { ...at(102), toolUseResult: { task: { id: "4" } } }),
+    line("assistant", [{ type: "tool_use", id: "p2", name: "TaskUpdate", input: { taskId: "4", status: "in_progress" } }], at(103)),
+    line("assistant", [use("a")], at(104)), line("user", [{ ...end("a"), content: "x\n42 tests passed\n" }], at(110))].join("\n"));
+  assert.equal(now.since, 100_000);
+  assert.deepEqual(now.plan, [{ text: "Fix the date", now: "Fixing the date", state: "doing" }]);
+  assert.deepEqual(now.steps.map((d) => [d.id, d.at, d.ended, d.out]), [["a", 104_000, 110_000, "x\n42 tests passed\n"]]);
 });
 
 test("alerts come from sessions nobody linked, once each, and clear themselves", async () => {
@@ -106,7 +200,7 @@ test("a message never starts a second copy of a session that's open", async () =
   await assert.rejects(sessions.message("aaaa-1", "hello", true), /claude-glasses/);
   await follow(sessions, "aaaa-1");
   await assert.rejects(sessions.message("aaaa-1", "hello", true), /claude-glasses/);
-  await assert.rejects(sessions.stop("aaaa-1"), /stop it there/);
+  await assert.rejects(sessions.stop("aaaa-1"), /Stop it there/);
   // One from earlier that's since been opened at the desk counts too.
   await follow(sessions, "old-1");
   m.seats = [seat("old-1", "working", { background: false })];

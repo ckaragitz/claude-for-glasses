@@ -175,74 +175,74 @@ struct NoteView: View {
   }
 }
 
-/// Everything Claude remembers, as a map and a list. Tap anything to see it or forget it.
+/// Everything Claude remembers, as a map and a list, and ways to bring more in. Tap anything to change or forget it.
 struct MemoryView: View {
   @Environment(AppModel.self) private var model
   @State private var picked: String?
   @State private var confirming = false
+  @State private var draft = ""
 
   private var graph: MemoryGraph { model.library.memory }
 
   var body: some View {
-    if graph.nodes.isEmpty {
-      ContentUnavailableView("Nothing remembered yet", systemImage: "point.3.connected.trianglepath.dotted",
-                             description: SwiftUI.Text("Say “Claude, remember that…”, or wrap up an Assistant session."))
-        .background(Theme.background)
-        .navigationTitle("Memory").navigationBarTitleDisplayMode(.inline)
-    } else { list }
-  }
-
-  private var list: some View {
     List {
+      if !model.memoryOffers.isEmpty { Section { MemoryOffersCard().listRowInsets(EdgeInsets()).listRowBackground(Color.clear) } }
       Section {
-        MemoryMap(graph: graph, picked: $picked).frame(height: 300).listRowInsets(EdgeInsets()).listRowBackground(Color.black.opacity(0.3))
+        HStack {
+          TextField("Something to remember", text: $draft, axis: .vertical).lineLimit(1...4)
+          Button("Add", action: add).buttonStyle(.borderless).disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
       } footer: {
-        SwiftUI.Text("Kept only on this iPhone. What relates to a question goes to Claude along with it. Say “Claude, remember that…” or “Claude, forget…” any time.")
+        SwiftUI.Text("Or say “Claude, remember that…” or “Claude, forget…” any time.")
       }
-      ForEach(MemoryNode.Kind.allCases, id: \.self) { kind in
-        let nodes = graph.nodes.filter { $0.kind == kind }
-        if !nodes.isEmpty {
-          Section(MemoryMap.title(kind)) {
-            ForEach(nodes) { n in
-              Button { picked = n.id } label: { VStack(alignment: .leading, spacing: 2) {
-                SwiftUI.Text(n.name).font(.subheadline.weight(.semibold)).strikethrough(n.done != nil)
-                SwiftUI.Text([n.note, n.due.map { "Due \($0)" }].compactMap { $0 }.joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.secondary)
-              }
-              .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }
-              .buttonStyle(.plain)
-              .swipeActions { Button("Forget", role: .destructive) { model.forget(n.id) } }
-              .swipeActions(edge: .leading) { if n.kind == .todo { Button(n.done == nil ? "Done" : "Reopen") { model.setDone(n.id, n.done == nil) }.tint(Theme.green) } }
-            }
-          }
+      if graph.nodes.isEmpty { BringInMemory() } else { things; BringInMemory() }
+      if model.hasComputer { ShareMemoryRow() }
+      if !graph.nodes.isEmpty {
+        Section {
+          ShareLink(item: MemoryCopy(text: MemoryText.write(graph)), preview: SharePreview("Claude memory")) { Label("Save a copy", systemImage: "square.and.arrow.up") }
+          Button("Forget everything and delete all notes", role: .destructive) { confirming = true }
+        } footer: {
+          SwiftUI.Text("Memory is left out of iPhone backups, so a copy is the only way to get it back on a new iPhone. The copy isn't encrypted.")
         }
       }
-      Section { Button("Forget everything and delete all notes", role: .destructive) { confirming = true } }
     }
     .scrollContentBackground(.hidden).background(Theme.background)
     .navigationTitle("Memory").navigationBarTitleDisplayMode(.inline)
     .confirmationDialog("Delete every note and memory from this iPhone?", isPresented: $confirming, titleVisibility: .visible) {
       Button("Delete all", role: .destructive) { model.forgetEverything() }
     }
-    .sheet(isPresented: Binding(get: { picked != nil }, set: { if !$0 { picked = nil } })) { detail.presentationDetents([.medium, .large]) }
+    .sheet(isPresented: Binding(get: { picked != nil }, set: { if !$0 { picked = nil } })) {
+      if let node = graph.nodes.first(where: { $0.id == picked }) { MemoryDetail(node: node).presentationDetents([.medium, .large]) }
+    }
   }
 
-  @ViewBuilder private var detail: some View {
-    if let node = graph.nodes.first(where: { $0.id == picked }) {
-      NavigationStack {
-        Form {
-          Section {
-            SwiftUI.Text(node.note.isEmpty ? node.name : node.note)
-            if let o = node.owner { LabeledContent("Who", value: o == "me" ? "You" : o) }
-            if let d = node.due { LabeledContent("When", value: d) }
-            if node.kind == .todo { Button(node.done == nil ? "Mark done" : "Open it again") { model.setDone(node.id, node.done == nil) } }
+  private func add() {
+    let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !text.isEmpty, model.bringIn([.init(kind: .fact, name: "", note: text)]) != nil { draft = "" }
+  }
+
+  @ViewBuilder private var things: some View {
+    Section {
+      MemoryMap(graph: graph, picked: $picked).frame(height: 300).listRowInsets(EdgeInsets()).listRowBackground(Color.black.opacity(0.3))
+    } footer: {
+      SwiftUI.Text((model.settings.shareMemory ? "Kept on this iPhone, with a copy on your computer." : "Kept only on this iPhone.") + " What relates to a question goes to Claude along with it.")
+    }
+    ForEach(MemoryNode.Kind.allCases, id: \.self) { kind in
+      let nodes = graph.nodes.filter { $0.kind == kind }
+      if !nodes.isEmpty {
+        Section(MemoryMap.title(kind)) {
+          ForEach(nodes) { n in
+            Button { picked = n.id } label: { VStack(alignment: .leading, spacing: 2) {
+              SwiftUI.Text(n.isSentence ? n.note : n.name).font(.subheadline.weight(.semibold)).strikethrough(n.done != nil)
+              let more = [n.isSentence || n.note.isEmpty ? nil : n.note, n.due.map { "Due \($0)" }].compactMap { $0 }.joined(separator: " · ")
+              if !more.isEmpty { SwiftUI.Text(more).font(.footnote).foregroundStyle(Theme.secondary) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }
+            .buttonStyle(.plain)
+            .swipeActions { Button("Forget", role: .destructive) { model.forget(n.id) } }
+            .swipeActions(edge: .leading) { if n.kind == .todo { Button(n.done == nil ? "Done" : "Reopen") { model.setDone(n.id, n.done == nil) }.tint(Theme.green) } }
           }
-          let ties = graph.linked(to: node.id)
-          if !ties.isEmpty { Section("Connected to") { ForEach(ties, id: \.node.id) { l in LabeledContent(l.label, value: l.node.name) } } }
-          Section { Button("Forget this", role: .destructive) { picked = nil; model.forget(node.id) } }
         }
-        .scrollContentBackground(.hidden).background(Theme.background)
-        .navigationTitle(node.name).navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { picked = nil } } }
       }
     }
   }

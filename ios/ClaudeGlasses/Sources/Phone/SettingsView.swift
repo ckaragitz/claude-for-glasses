@@ -6,24 +6,17 @@ struct SettingsView: View {
   @Environment(\.dismiss) private var dismiss
   @State private var voiceRefused = false
 
-  private var chatRouteNote: String {
-    switch model.settings.chatRoute {
-    case .key: "Chat uses your API key. Your own computer can answer on your Claude plan instead."
-    case .auto: "Your computer answers when it's awake, on your Claude plan. When it's asleep, your API key does."
-    case .mac: "Only your computer answers, on your Claude plan. When it's asleep, chat can't answer. Assistant and agents still use your API key."
-    }
-  }
-
   var body: some View {
     @Bindable var model = model
     NavigationStack {
       Form {
         Section {
-          NavigationLink { KeySetupView() } label: { iconRow("key.fill", Theme.accent, "Claude API key", model.hasKey ? "Saved on this iPhone" : "Needed to leave demo mode") }
+          NavigationLink { KeySetupView() } label: { iconRow("key.fill", Theme.accent, "Claude API key", model.hasKey ? "Saved on this iPhone" : model.computers.isEmpty ? "Or connect your Mac to use your plan" : "Optional. Your Mac does the work on your plan") }
           NavigationLink { AboutYouView() } label: {
             iconRow("person.crop.circle", Theme.accent, "About you", model.settings.situation.name.isEmpty ? "Name, city and calendar, so answers fit" : aboutStatus)
           }
           NavigationLink { MacSetupView() } label: { iconRow("laptopcomputer", Theme.ice, "My Mac", macStatus) }
+          NavigationLink { PlacesView() } label: { iconRow("arrow.triangle.2.circlepath", Theme.accent, "Local or Remote", placesStatus) }
           NavigationLink { DriveSetupView() } label: {
             iconRow("externaldrive.fill", Theme.green, "Google Drive", model.driveConnected ? "Finished files are saved there" : "Optional. Finished files stay on this iPhone")
           }
@@ -34,7 +27,7 @@ struct SettingsView: View {
             setupRow(.agents, "My agents", model.settings.agents.isEmpty ? "Connect the ones you've built" : model.settings.agents.map(\.name).joined(separator: ", "))
           }
           NavigationLink { MemoryView() } label: {
-            setupRow(.assistant, "Memory", model.library.memory.nodes.isEmpty ? "Nothing yet" : "\(model.library.memory.nodes.count) things, on this iPhone")
+            setupRow(.assistant, "Memory", !model.memoryOffers.isEmpty ? "\(model.memoryOffers.count) new from your computer" : model.library.memory.nodes.isEmpty ? "Bring in what Claude knows about you" : "\(model.library.memory.nodes.count) things, on this iPhone" + (model.settings.shareMemory ? " and your computer" : ""))
           }
           Toggle(isOn: $model.settings.memory) { Label("Remember people and projects", systemImage: "point.3.connected.trianglepath.dotted") }
           NavigationLink { CodeSetupView() } label: { setupRow(.code, "Code", codeStatus) }
@@ -72,26 +65,15 @@ struct SettingsView: View {
           if model.glassesStatus == .needsRegistration {
             Button("Connect glasses") { Task { await model.glasses.register() } }
           }
-          if model.glassesStatus != .connected, model.glassesStatus != .needsRegistration { Button("Try to connect again") { model.glasses.reconnect() } }
+          if model.glassesStatus != .connected, model.glassesStatus != .needsRegistration { Button(model.glassesStatus == .closed ? "Open on the glasses" : "Try to connect again") { model.glasses.reopen() } }
           Toggle("Bigger text in answers", isOn: $model.settings.largeText)
           Toggle("Intro and celebration animations", isOn: $model.settings.glassesAnimations)
+          Toggle("Keep working when the iPhone is locked", isOn: $model.settings.stayAwake)
           NavigationLink("Try it without glasses") { SimulatedGlassesView() }
         } header: {
           SwiftUI.Text("Glasses")
-        }
-
-        if model.hasComputer {
-          Section {
-            Picker(selection: $model.settings.chatRoute) {
-              SwiftUI.Text("Automatic").tag(ChatRoute.auto)
-              SwiftUI.Text("API key").tag(ChatRoute.key)
-              SwiftUI.Text("My computer").tag(ChatRoute.mac)
-            } label: { Label("Answer with", systemImage: "laptopcomputer") }
-          } header: {
-            SwiftUI.Text("Chat")
-          } footer: {
-            SwiftUI.Text(chatRouteNote)
-          }
+        } footer: {
+          SwiftUI.Text("iOS pauses this app when the iPhone is locked, and then buttons on the glasses don't respond. Keeping it working uses more battery.")
         }
 
         Section {
@@ -133,11 +115,11 @@ struct SettingsView: View {
 
         Section("What leaves this phone") {
           PrivacyRow(icon: "lock.shield", title: "Your questions and Look photos",
-                     detail: "Go straight from this iPhone to Anthropic with your key. Anthropic doesn't train on API data by default. If you connect your own computer, chat goes through it while it's awake, on your Claude account, and that account's privacy settings apply. You can change that under Chat.")
+                     detail: "Go straight from this iPhone to Anthropic with your key. Anthropic doesn't train on API data by default. If you connect your own computer, chat goes through it while it's awake, on your Claude account, and that account's privacy settings apply. You can change that under Local or Remote.")
           PrivacyRow(icon: "waveform", title: "Your voice",
                      detail: "Turned into text by Meta's speech feature on the glasses side. This app only gets the text. What you say to Claude goes to Claude, and so does what Assistant hears while it's on. Everything else is thrown away on this phone.")
           PrivacyRow(icon: "note.text", title: "Notes and memory",
-                     detail: "Saved only on this iPhone, encrypted, and left out of backups. What relates to a question goes to Claude with it. Asking for slides or a document from a note sends that note.")
+                     detail: "Saved on this iPhone, encrypted, and left out of backups. What relates to a question or an agent's job goes to Claude with it. If you turn on Use on my computer in Memory, your computer keeps a copy that Claude there can look things up in. Asking for slides or a document from a note sends that note.")
           PrivacyRow(icon: "person.crop.circle", title: "About you and your calendar",
                      detail: "Your name, city and what you do go to Claude with your questions. If you turn the calendar on, the next week goes with questions about your schedule, and Assistant gets the name of the meeting you're in. The app only reads it. What you type in About you is part of your iPhone backup.")
           PrivacyRow(icon: "laptopcomputer", title: "Your own computer",
@@ -179,6 +161,15 @@ extension SettingsView {
     let names = model.settings.code.targets.map(\.name)
     if names.isEmpty { return "Optional. For building software" }
     return model.codeReady ? "On \(model.codeLabel)" + (names.count > 1 ? " · \(names.count) set up" : "") : "Needs setup"
+  }
+
+  var placesStatus: String {
+    if !model.isSetUp { return "Your Mac on your Claude plan, or an API key" }
+    return switch model.placeForAll {
+    case .local: "Local. Your Mac does everything, on your plan"
+    case .remote: "Remote. Your API key does everything"
+    case nil: "Your defaults: " + Work.allCases.map { "\($0 == .files ? "Documents" : $0 == .web ? "Web questions" : $0.name) \(model.settings.places.place(for: $0).name)" }.joined(separator: ", ")
+    }
   }
 
   var macStatus: String {
@@ -232,7 +223,7 @@ struct SimulatedGlassesView: View {
       Section {
         Toggle("Use simulated glasses", isOn: $model.settings.simulatedGlasses)
         if model.settings.simulatedGlasses {
-          SimulatedGlassesPreview(controller: model.glasses).frame(height: 320).listRowInsets(EdgeInsets())
+          SimulatedGlassesPreview(controller: model.glasses).aspectRatio(1, contentMode: .fit).listRowInsets(EdgeInsets())
           Button("Say “what's the weather”") { model.glasses.simulateSpeech("Claude, what's the weather today") }
         }
       } footer: { SwiftUI.Text("Shows what the glasses would show, right here. Turn it off to use real ones.") }

@@ -1,7 +1,7 @@
 // Renders the full-screen glasses moments (intro, agent done) from the real brand SVGs,
 // frame by frame, then encodes them with ffmpeg: a 600x600 MP4 here (for the README),
 // and 12 stills a second in Resources/Clips, which the app steps through on the glasses. Black is see-through on the display.
-//   node ios/ClaudeGlasses/Clips/make-clips.mjs      (needs ffmpeg and `npm install` in glasses-app/)
+//   node ios/ClaudeGlasses/Clips/make-clips.mjs [intro|done]      (needs ffmpeg and `npm install` in glasses-app/)
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -80,7 +80,7 @@ const scenes = {
     seconds: 1.8,
     frame: `(t) => {
       document.getElementById('word').textContent = '';
-      document.getElementById('sub').textContent = 'Agent finished';
+      document.getElementById('sub').textContent = 'Finished';
       place('glow', 300, 260, 0.5 + 0.9 * ease(t / 0.5), 0, 0.9 * (1 - clamp((t - 0.6) / 1.2)));
       // Two happy hops, squashing a little as he lands.
       const hop = Math.abs(Math.sin(clamp(t / 1.1) * Math.PI * 2));
@@ -98,7 +98,7 @@ const scenes = {
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
 const page = await browser.newPage({ viewport: { width: 600, height: 600 } });
 fs.mkdirSync(stills, { recursive: true });
-for (const [name, scene] of Object.entries(scenes)) {
+for (const [name, scene] of Object.entries(scenes).filter(([n]) => !process.argv[2] || n === process.argv[2])) {
   await page.setContent(PAGE);
   await page.evaluate(HELPERS);
   const tmp = fs.mkdtempSync(join(os.tmpdir(), `clip-${name}-`));

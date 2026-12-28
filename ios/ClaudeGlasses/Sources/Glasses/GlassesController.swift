@@ -5,6 +5,7 @@ import MWDATDisplay
 import MWDATInputs
 import MWDATMockDevice
 import MWDATSpeech
+import OSLog
 import UIKit
 
 /// Owns the connection to the glasses through Meta's Wearables Device Access Toolkit.
@@ -21,6 +22,8 @@ final class GlassesController {
     case waitingForGlasses
     case connecting
     case connected
+    /// The wearer left Claude on the glasses. It stays that way until they open it again.
+    case closed
     case failed(String)
 
     var label: String {
@@ -31,6 +34,7 @@ final class GlassesController {
       case .waitingForGlasses: "Waiting for glasses"
       case .connecting: "Connecting"
       case .connected: "Connected"
+      case .closed: "Closed on your glasses. Tap to open"
       case .failed(let m): m
       }
     }
@@ -51,12 +55,27 @@ final class GlassesController {
   private var display: Display?
   private var speech: Speech?
   private var inputs: Inputs?
+  /// "Hey Meta, open the Claude app". It needs no session, so it also works after Claude was closed on the glasses,
+  /// where voice is the only way to open an app like this one.
   private var voice: VoiceInvocationsStream?
+  private let voiceBag = ListenerTokenBag()
+  private var voiceFrom: DeviceIdentifier?
+  private var voiceRetry: Task<Void, Never>?
+  private var voiceTries = 0
   private var displayReady = false
   private let bag = ListenerTokenBag()
   private var tasks: [Task<Void, Never>] = []
   private var retry: Task<Void, Never>?
+  private var deadline: Task<Void, Never>?
   private var tries = 0
+  /// When this session was asked for.
+  private var began = ContinuousClock.now
+  /// This session got as far as the display.
+  private var shown = false
+  /// The wearer left, so nothing here may take the display back on its own.
+  private var closed = false
+  /// What happened, never what was said.
+  let log = Logger(subsystem: "ClaudeGlasses", category: "glasses")
 
   /// Finds the glasses on its own, a moment after it's made. One made while connecting is still empty, and connecting fails.
   private var selector: AutoDeviceSelector?
@@ -64,9 +83,11 @@ final class GlassesController {
   // Rendering is coalesced: the latest view wins, one at a time, at `pace`.
   private var pendingView: FlexBox?
   private var sending = false
-  /// Twelve frames a second when the link keeps up. On a slower one it eases off, so frames never pile up.
+  /// Every frame replaces the whole screen, and on real glasses the buttons blink each time. So those get two a second
+  /// at most, which also leaves the link to the microphone. Simulated ones get twelve.
   private(set) var pace = GlassesController.smooth
   static let smooth: Duration = .milliseconds(80)
+  private var quickest: Duration { mock == nil ? .milliseconds(500) : Self.smooth }
   /// What should be on the display, to draw it again after a full-screen moment.
   private var lastView: FlexBox?
   /// The glasses need an update before they can connect. Kept until they do.
@@ -93,7 +114,7 @@ final class GlassesController {
         guard let self else { return }
         switch state {
         case .registered:
-          if self.session == nil { self.status = .waitingForGlasses }
+          if self.session == nil { self.status = self.closed ? .closed : .waitingForGlasses }
         case .registering: self.status = .registering
         case .available, .unavailable: self.status = .needsRegistration
         @unknown default: break
@@ -103,6 +124,7 @@ final class GlassesController {
     tasks.append(Task { [weak self] in
       for await device in picker.activeDeviceStream() {
         guard let self else { return }
+        self.takeVoiceLaunches(from: device)
         if device != nil, self.session == nil { self.connect() }
       }
     })
@@ -142,9 +164,9 @@ final class GlassesController {
     guard mock != nil else { return }
     mock = nil
     MockDeviceKit.shared.disable()
-    teardown()
+    drop()
     status = .waitingForGlasses
-    reconnect()
+    reopen()
   }
 
   func simulatedPreview() -> UIView? { mock?.services.display.createPreviewView() }
@@ -160,8 +182,37 @@ final class GlassesController {
 
   // MARK: Session
 
-  /// Tries again right now: when the app comes to the front, or the wearer taps the status.
+  /// Back on the home screen: gives the display back, and leaves it that way.
+  func close() {
+    guard session != nil else { return }
+    log.notice("Left from the home screen")
+    closed = true
+    retry?.cancel()
+    drop()
+    status = .closed
+  }
+
+  /// Opens Claude on the glasses, because the wearer asked for it. An attempt that's stuck gives way to a new one.
+  func reopen() {
+    closed = false
+    // One that's only just begun gets its chance, so tapping twice doesn't hold it up.
+    if let s = session, !displayReady || s.state != .started, ContinuousClock.now - began > .seconds(4) {
+      log.notice("Starting over. Session: \(String(describing: s.state), privacy: .public)")
+      drop()
+    }
+    reconnect()
+  }
+
+  /// Lets go of this session. The glasses only take a new one once it has really stopped.
+  private func drop() {
+    let s = session
+    teardown()
+    s?.stop()
+  }
+
+  /// Tries again right now, like when the app comes to the front. Leaves it closed if the wearer closed it.
   func reconnect() {
+    guard !closed else { return }
     if needsUpdate, let w = wearables {
       needsUpdate = false
       Task { try? await w.openDATGlassesAppUpdate() }
@@ -183,49 +234,101 @@ final class GlassesController {
     }
   }
 
+  /// An attempt can hang without an error. Then it starts over, and waits a little longer each time.
+  private func watch(_ s: DeviceSession) {
+    deadline?.cancel()
+    let wait = min(60, 20 + 10 * tries)
+    deadline = Task { [weak self] in
+      while true {
+        try? await Task.sleep(for: .seconds(wait))
+        guard let self, !Task.isCancelled, self.session === s, !self.shown, !self.needsUpdate else { return }
+        // The glasses paused it, so they decide when it goes on.
+        if s.state == .paused { continue }
+        self.log.notice("Gave up after \(wait) s. Session: \(String(describing: s.state), privacy: .public)")
+        self.drop()
+        self.status = .waitingForGlasses
+        return self.reconnectLater()
+      }
+    }
+  }
+
+  /// The glasses don't say why a session ended. If they're still connected and being worn, the wearer
+  /// left Claude or opened something else. If not, they were folded, taken off or out of range.
+  /// When it can't tell, it counts as leaving: having to open Claude again beats being stuck in it.
+  private func ended(on device: DeviceIdentifier) {
+    // Closed until it's known otherwise, so nothing reconnects in the meantime.
+    closed = true
+    retry?.cancel()
+    retry = Task { [weak self] in
+      // The connection and the hinges can take a moment to report.
+      try? await Task.sleep(for: .seconds(2))
+      guard let self, !Task.isCancelled, self.session == nil else { return }
+      let d = self.wearables?.deviceForIdentifier(device)
+      let link = d?.linkState ?? .disconnected, worn = d?.donState ?? .unknown, hinge = d?.hingeState ?? .unknown
+      self.log.notice("Session ended. Link: \(String(describing: link), privacy: .public), worn: \(String(describing: worn), privacy: .public), hinge: \(String(describing: hinge), privacy: .public)")
+      if link == .connected, worn != .doffed, hinge != .closed {
+        self.status = .closed
+      } else {
+        self.closed = false
+        self.reconnectLater()
+      }
+    }
+  }
+
   private func connect() {
-    guard let w = wearables, let selector, session == nil else { return }
+    guard let w = wearables, let selector, session == nil, !closed else { return }
     // Out of reach or in their case. activeDeviceStream() comes back here when they turn up.
     guard selector.activeDevice != nil else {
       status = .waitingForGlasses
       return reconnectLater()
     }
     status = .connecting
+    shown = false
+    began = .now
     do {
       let s = try w.createSession(deviceSelector: selector)
       session = s
+      // Made before it starts. A task runs too late, and would miss how it began.
+      let states = s.stateStream(), errors = s.errorStream()
       tasks.append(Task { [weak self] in
-        for await state in s.stateStream() {
-          guard let self else { return }
+        for await state in states {
+          // An old session ending late mustn't touch the new one.
+          guard let self, self.session === s else { return }
+          self.log.notice("Session: \(String(describing: state), privacy: .public)")
           switch state {
           // The glasses can pause a session and carry on with it, so what's already attached stays.
           case .started:
             if self.display == nil { self.attachCapabilities(s) }
             else if self.displayReady { self.status = .connected; self.onDisplayReady?() }
           case .stopped:
-            // An old session ending late mustn't take the new one with it.
-            guard self.session === s else { return }
+            let left = self.shown && !self.needsUpdate
             self.teardown()
             if !self.needsUpdate { self.status = .waitingForGlasses }
-            self.reconnectLater()
+            if left { self.ended(on: s.deviceId) } else { self.reconnectLater() }
           default: break
           }
         }
       })
       tasks.append(Task { [weak self] in
-        for await error in s.errorStream() {
+        for await error in errors {
           guard let self else { return }
+          self.log.notice("Session error: \(String(describing: error), privacy: .public)")
           if case .datAppOnTheGlassesUpdateRequired = error {
             self.needsUpdate = true
             self.status = .failed("Update your glasses. Tap to open the Meta AI app")
-          } else {
+          } else if !self.closed, self.session == nil || self.session === s {
             self.status = .failed(error.localizedDescription)
           }
         }
       })
       try s.start()
+      watch(s)
     } catch {
-      session = nil
+      log.notice("Could not connect: \(String(describing: error), privacy: .public)")
+      // One that never started still counts as open until it's stopped.
+      drop()
+      // The one before is still stopping, which only takes a moment.
+      if case DeviceSessionError.sessionAlreadyExists = error, tries < 3 { return reconnectLater() }
       status = tries > 0 ? .waitingForGlasses : .failed("Could not connect: \(error.localizedDescription)")
       reconnectLater()
     }
@@ -237,14 +340,16 @@ final class GlassesController {
       display = d
       d.statePublisher.listen { [weak self] state in
         Task { @MainActor in
-          guard let self else { return }
+          guard let self, self.session === s else { return }
+          self.log.notice("Display: \(String(describing: state), privacy: .public)")
           self.displayReady = state == .started
           if self.displayReady {
+            self.shown = true
             self.status = .connected
             self.tries = 0
             self.needsUpdate = false
             self.onDisplayReady?()
-          } else if state == .stopped, self.session === s { s.stop() }  // start over with a new one
+          } else if state == .stopped { s.stop() }  // start over with a new one
         }
       }.store(in: bag)
       d.start()
@@ -253,37 +358,108 @@ final class GlassesController {
       return
     }
 
-    if let i = try? s.addInputs(configuration: InputsConfiguration(consumeBack: true)) {
+    // Only the two physical buttons. Asking for the touchpad and Neural Band too takes their swipes and
+    // pinches away from the display, and then nothing moves between its buttons or presses them.
+    if let i = try? s.addInputs(configuration: InputsConfiguration(sources: [.actionButton, .captureButton], consumeBack: true)) {
       inputs = i
+      i.errorPublisher.listen { [weak self] error in
+        Task { @MainActor in self?.log.notice("Inputs: \(String(describing: error), privacy: .public)") }
+      }.store(in: bag)
       tasks.append(Task { [weak self] in
         for await event in i.events {
-          guard let self, let input = Self.map(event) else { continue }
-          self.onInput?(input)
+          guard let self else { return }
+          self.log.notice("Input: \(String(describing: event).prefix(80), privacy: .public)")
+          if let input = Self.map(event) { self.onInput?(input) }
         }
       })
     }
 
-    if let sp = try? s.addSpeech() {
+    attachSpeech(s)
+  }
+
+  private func takeVoiceLaunches(from device: DeviceIdentifier?) {
+    guard let w = wearables, voiceFrom != device else { return }
+    voiceRetry?.cancel()
+    voiceTries = 0
+    if voiceFrom != nil { voice?.stop() }
+    voiceFrom = nil
+    guard let device else { return }
+    openVoice(w, device)
+  }
+
+  private func openVoice(_ w: any WearablesInterface, _ device: DeviceIdentifier) {
+    do {
+      if voice == nil {
+        let v = try VoiceInvocationsStream(wearables: w)
+        voice = v
+        v.invocationsPublisher.listen { [weak self] invocation in
+          guard let launch = invocation as? LaunchApp else { return }
+          Task { _ = await launch.responseHandle.sendSuccess(actionOutput: "Opening Claude") }
+          Task { @MainActor in
+            self?.log.notice("Opened with Hey Meta")
+            self?.onVoiceLaunch?()
+          }
+        }.store(in: voiceBag)
+        v.errorPublisher.listen { [weak self] error in
+          Task { @MainActor in self?.voiceFailed(String(describing: error), w, device) }
+        }.store(in: voiceBag)
+      }
+      try voice?.start(deviceIdentifier: device)
+      voiceFrom = device
+      log.notice("Ready for Hey Meta")
+    } catch {
+      voiceFailed(String(describing: error), w, device)
+    }
+  }
+
+  /// A dropped channel is only reported, never reopened. Without Meta's go-ahead it never opens, so this doesn't go on forever.
+  private func voiceFailed(_ why: String, _ w: any WearablesInterface, _ device: DeviceIdentifier) {
+    log.notice("Hey Meta can't open this app right now: \(why, privacy: .public)")
+    voice?.stop()
+    voice = nil
+    voiceBag.clear()
+    voiceFrom = nil
+    voiceTries += 1
+    voiceRetry?.cancel()
+    guard voiceTries < 8 else { return }
+    let wait = 5 * pow(2, Double(voiceTries - 1))
+    voiceRetry = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(wait))
+      guard let self, !Task.isCancelled, self.voiceFrom == nil, self.selector?.activeDevice == device else { return }
+      self.openVoice(w, device)
+    }
+  }
+
+  private func attachSpeech(_ s: DeviceSession) {
+    do {
+      guard let sp = try s.addSpeech() else { return log.notice("No speech. Session: \(String(describing: s.state), privacy: .public)") }
       speech = sp
       sp.transcriptionPublisher.listen { [weak self] r in
-        Task { @MainActor in self?.onTranscript?(r.text, r.isFinal) }
+        Task { @MainActor in
+          guard let self else { return }
+          self.results += 1
+          self.resultAt = .now
+          // One or two can come just before it goes silent again.
+          if self.results > 10 { self.silences = 0 }
+          // Silence comes through as results without words. They'd wipe the words before them.
+          guard !r.text.isEmpty else { return }
+          self.heardAt = .now
+          self.onTranscript?(r.text, r.isFinal)
+        }
       }.store(in: bag)
       sp.statePublisher.listen { [weak self] state in
-        guard state == .stopped else { return }
-        Task { @MainActor in self?.onSpeechStopped?() }
-      }.store(in: bag)
-    }
-
-    if let w = wearables, let v = try? VoiceInvocationsStream(wearables: w) {
-      voice = v
-      v.invocationsPublisher.listen { [weak self] invocation in
-        guard let launch = invocation as? LaunchApp else { return }
-        Task {
-          _ = await launch.responseHandle.sendSuccess(actionOutput: "Claude is listening")
+        Task { @MainActor in
+          guard let self else { return }
+          self.log.notice("Speech: \(String(describing: state), privacy: .public)")
+          if state == .started { self.renewSpeechInTime() }
+          if state == .stopped { self.renewal?.cancel(); self.onSpeechStopped?() }
         }
-        Task { @MainActor in self?.onVoiceLaunch?() }
       }.store(in: bag)
-      try? v.start(deviceIdentifier: s.deviceId)
+      sp.errorPublisher.listen { [weak self] error in
+        Task { @MainActor in self?.log.notice("Speech error: \(String(describing: error), privacy: .public)") }
+      }.store(in: bag)
+    } catch {
+      log.notice("No speech: \(String(describing: error), privacy: .public)")
     }
   }
 
@@ -306,8 +482,8 @@ final class GlassesController {
   }
 
   private func teardown() {
-    voice?.stop()
-    voice = nil
+    deadline?.cancel()
+    renewal?.cancel()
     speech?.stop()
     speech = nil
     inputs = nil
@@ -320,6 +496,8 @@ final class GlassesController {
     playingClip = false
     pendingView = nil
     lastView = nil
+    drawn = nil
+    rest?.cancel()
     drawing += 1
     bag.clear()
   }
@@ -331,29 +509,81 @@ final class GlassesController {
   /// Draw the screen for this state (coalesced).
   func show(_ snapshot: GlassesSnapshot, _ actions: GlassesActions) {
     guard displayReady else { return }
-    render(GlassesScreens.view(snapshot, actions))
+    let new = snapshot.screen != drawn
+    drawn = snapshot.screen
+    render(GlassesScreens.view(snapshot, actions), now: new)
   }
+  /// The screen that was drawn last, whatever was on it.
+  private var drawn: GlassesScreen?
+  /// The wait between two frames. A new screen cuts it short, so a press shows right away.
+  private var rest: Task<Void, Never>?
+  private var hurry = false
 
-  func render(_ view: FlexBox) {
+  func render(_ view: FlexBox, now: Bool = false) {
     lastView = view
+    // The photo needs the link, so only a new screen is worth it.
+    if takingPhoto, !now { return }
     pendingView = view
+    if now {
+      hurry = true
+      rest?.cancel()
+    }
     guard !sending, !playingClip, displayReady else { return }
     sending = true
     let mine = drawing
     Task { [weak self] in
       while let self, self.drawing == mine, !self.playingClip, let next = self.pendingView {
         self.pendingView = nil
+        self.hurry = false
         let began = ContinuousClock.now
-        try? await self.display?.send(next)
+        await self.deliver(next)
         // The wait includes the time it took, so a slow link doesn't get slower.
         let took = ContinuousClock.now - began
-        // At most two thirds of the time goes to sending, which leaves room for the microphone.
-        self.pace = min(max(Self.smooth, (self.pace + took * 1.5) / 2), .milliseconds(400))
-        if took < self.pace { try? await Task.sleep(for: self.pace - took) }
+        // At most two thirds of the time goes to sending. On a slower link it eases off, so frames never pile up.
+        self.pace = min(max(self.quickest, (self.pace + took * 1.5) / 2), .milliseconds(800))
+        if took < self.pace, !self.hurry {
+          let left = self.pace - took
+          let rest = Task { _ = try? await Task.sleep(for: left) }
+          self.rest = rest
+          _ = await rest.value
+        }
       }
       if let self, self.drawing == mine { self.sending = false }
     }
   }
+  /// How many in a row the display didn't take.
+  private var lost = 0
+
+  /// A frame can hang when the link hiccups, and nothing else would be drawn while it's waited for: the screen
+  /// freezes, buttons and all. So it gets a few seconds, and after three of those the connection starts over.
+  private func deliver(_ view: FlexBox) async {
+    guard let d = display, let s = session else { return }
+    let arrived = try? await withCheckedThrowingContinuation { (c: CheckedContinuation<Bool, Error>) in
+      let once = OnceBox(c)
+      Task { @MainActor in
+        do {
+          try await d.send(view)
+          once.resume(.success(true))
+        } catch { once.resume(.failure(error)) }
+      }
+      Task {
+        try? await Task.sleep(for: .seconds(4))
+        once.resume(.success(false))
+      }
+    }
+    guard session === s else { return }
+    if arrived == true { lost = 0; return }
+    lost += 1
+    log.notice("The display didn't take a frame. In a row: \(self.lost)")
+    // What it missed is drawn again, unless there's something newer.
+    if pendingView == nil { pendingView = lastView }
+    guard lost >= 3 else { return }
+    lost = 0
+    drop()
+    status = .waitingForGlasses
+    reconnectLater()
+  }
+
   /// Counts connections, so a loop left over from the last one stops.
   private var drawing = 0
 
@@ -386,10 +616,60 @@ final class GlassesController {
 
   // MARK: Speech
 
+  // The glasses listen for about a minute at a time. After that no words come, while the toolkit still says it's
+  // listening (github.com/facebook/meta-wearables-dat-ios/issues/360). So it's started again before that.
+  private var renewal: Task<Void, Never>?
+  private var listeningSince = ContinuousClock.now
+  private var heardAt = ContinuousClock.now
+  /// Results since it started, to tell from the log whether any came.
+  private var results = 0
+  private var resultAt = ContinuousClock.now
+  /// How many times in a row it went silent and was started again.
+  private var silences = 0
+
   func startListening() {
+    guard !takingPhoto else { return }
+    if speech == nil, displayReady, let session { attachSpeech(session) }
     guard let speech, speech.state == .stopped else { return }
     speech.start()
   }
+
+  /// Enough time to talk, for when they've just pressed Talk. Starting again takes a moment, so only when it's needed.
+  func listenAfresh() {
+    if ContinuousClock.now - listeningSince > .seconds(30) { restartSpeech() }
+  }
+
+  private func renewSpeechInTime() {
+    listeningSince = .now
+    resultAt = .now
+    results = 0
+    renewal?.cancel()
+    renewal = Task { [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .milliseconds(300))
+        guard let self, !Task.isCancelled else { return }
+        let now = ContinuousClock.now
+        // Even silence brings a result several times a second. When none come at all, nothing would be heard.
+        // It waits longer each time, in case something else has the microphone.
+        if now - self.resultAt > .seconds(min(30, 3 * pow(2, Double(self.silences)))) {
+          self.silences += 1
+          self.log.notice("No results for \(Self.seconds(since: self.resultAt), format: .fixed(precision: 1)) s")
+          return self.restartSpeech()
+        }
+        guard now - self.listeningSince > .seconds(45) else { continue }
+        // Between two sentences if there's a gap, so no words are lost.
+        if now - self.heardAt > .seconds(1.5) || now - self.listeningSince > .seconds(56) { return self.restartSpeech() }
+      }
+    }
+  }
+
+  /// Only stops it. onSpeechStopped starts it again if the microphone is still wanted.
+  private func restartSpeech() {
+    guard let speech, speech.state == .started else { return }
+    log.notice("Listening again. Results so far: \(self.results)")
+    speech.stop()
+  }
+
   func stopListening() {
     guard let speech, speech.state != .stopped else { return }
     speech.stop()
@@ -416,7 +696,7 @@ final class GlassesController {
     var errorDescription: String? {
       switch self {
       case .notConnected: "Glasses aren't connected"
-      case .timedOut: "The photo took too long"
+      case .timedOut: "The photo took too long. Try again."
       case .failed(let m): m
       }
     }
@@ -429,23 +709,106 @@ final class GlassesController {
     return (try? await w.requestPermission(.camera)) == .granted
   }
 
+  /// The camera and the microphone can't be on together, so listening waits.
+  private(set) var takingPhoto = false
+
   /// Takes one photo with the glasses camera and closes the camera again.
   /// The photo stays on the phone until it's sent to Claude with the question.
   func capturePhoto() async throws -> Data {
     guard let s = session else { throw LookError.notConnected }
+    let began = ContinuousClock.now
+    takingPhoto = true
+    defer {
+      takingPhoto = false
+      // Whatever was held back meanwhile.
+      if let lastView { render(lastView, now: true) }
+    }
+    if speech?.state == .started {
+      speech?.stop()
+      for _ in 0..<20 where speech?.state != .stopped { try? await Task.sleep(for: .milliseconds(50)) }
+    }
+    let data = mock == nil ? try await still(from: s) : try await simulatedPhoto(from: s)
+    log.notice("Photo after \(Self.seconds(since: began), format: .fixed(precision: 1)) s, \(data.count / 1024) KB")
+    // Taking one can put the display away for a moment.
+    for _ in 0..<30 where !displayReady && session != nil && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+    return data
+  }
+
+  static func seconds(since: ContinuousClock.Instant) -> Double { (ContinuousClock.now - since) / .seconds(1) }
+
+  /// A still out of a small video stream. The toolkit's own way of taking a photo starts, then sends nothing when the
+  /// glasses are on Bluetooth (github.com/meta/meta-wearables-dat-ios/issues/432). This one works there and on Wi-Fi.
+  private func still(from s: DeviceSession) async throws -> Data {
     let camera: Camera
     do {
-      guard let c = try s.addCamera() else { throw LookError.failed("Camera unavailable") }
+      // Not raw video: that stops while the iPhone is locked.
+      guard let c = try s.addCamera(config: StreamConfiguration(videoCodec: .hvc1, resolution: .low, frameRate: 7)) else { throw LookError.failed("The camera isn't available") }
       camera = c
     } catch let e as LookError {
       throw e
     } catch {
+      log.notice("No camera: \(String(describing: error), privacy: .public)")
       throw LookError.failed(error.localizedDescription)
     }
+    let localBag = ListenerTokenBag()
+    defer {
+      localBag.clear()
+      camera.stop()
+    }
+    let (photos, out) = AsyncThrowingStream<Data, Error>.makeStream()
+    camera.stream.photoDataPublisher.listen { out.yield($0.data) }.store(in: localBag)
+    camera.stream.errorPublisher.listen { [log] error in
+      log.notice("Camera error: \(String(describing: error), privacy: .public)")
+      out.finish(throwing: LookError.failed(Self.words(for: error)))
+    }.store(in: localBag)
+    camera.stream.statePublisher.listen { [weak self, log] state in
+      log.notice("Camera: \(String(describing: state), privacy: .public)")
+      if state == .streaming { Task { @MainActor in self?.press(camera, out) } }
+    }.store(in: localBag)
+    pressed = false
+    camera.stream.start()
+    let deadline = Task {
+      try await Task.sleep(for: .seconds(20))
+      out.finish(throwing: LookError.timedOut)
+    }
+    defer { deadline.cancel() }
+    // It ends without a photo when they stop it.
+    for try await data in photos { return data }
+    throw CancellationError()
+  }
+
+  /// The video carries on after the photo, which mustn't take another.
+  private var pressed = false
+  private func press(_ camera: Camera, _ out: AsyncThrowingStream<Data, Error>.Continuation) {
+    guard !pressed else { return }
+    pressed = true
+    Task { [log] in
+      // It can say no for a moment while the link settles.
+      for _ in 0..<6 {
+        if camera.stream.capturePhoto(format: .jpeg) { return }
+        try? await Task.sleep(for: .milliseconds(500))
+      }
+      log.notice("The camera didn't start on a photo")
+      out.finish(throwing: LookError.failed("The camera didn't start. Try again."))
+    }
+  }
+
+  private nonisolated static func words(for error: StreamError) -> String {
+    switch error {
+    case .hingesClosed: "Open your glasses to take a photo."
+    case .thermalHot: "Your glasses are too warm for a photo. Try again in a few minutes."
+    case .batteryLow, .peakPowerLimit: "Your glasses' battery is too low for a photo."
+    case .permissionDenied: "The camera isn't allowed. Turn Look off and on again in the app's Settings."
+    case .localNetworkPermissionDenied: "Allow Local Network for Claude in the iPhone's Settings, then try again."
+    default: "The photo didn't come through. Try again."
+    }
+  }
+
+  private func simulatedPhoto(from s: DeviceSession) async throws -> Data {
+    guard let camera = try s.addCamera() else { throw LookError.failed("Camera unavailable") }
     defer { camera.stop() }
     let localBag = ListenerTokenBag()
     defer { localBag.clear() }
-
     return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
       let once = OnceBox(cont)
       camera.photo.photoDataPublisher.listen { data in once.resume(.success(data.imageData)) }.store(in: localBag)
@@ -455,8 +818,7 @@ final class GlassesController {
       }.store(in: localBag)
       camera.photo.start()
       Task {
-        // The glasses may set up their own Wi-Fi link first, and iOS may ask about it.
-        try? await Task.sleep(for: .seconds(45))
+        try? await Task.sleep(for: .seconds(20))
         once.resume(.failure(LookError.timedOut))
       }
     }

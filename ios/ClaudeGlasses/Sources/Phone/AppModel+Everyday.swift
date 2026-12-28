@@ -23,8 +23,18 @@ extension AppModel {
     if !library.reminders.isEmpty, DayPlan.isAbout(text) || text.range(of: #"\b(remind|reminders?|timers?|alarms?|how (much|long)|time (is )?left)\b"#, options: [.regularExpression, .caseInsensitive]) != nil {
       parts.append("Set on this phone:\n" + library.reminders.sorted { $0.at < $1.at }.prefix(12).map { "- \($0.isTimer ? "Timer" + ($0.text.isEmpty ? "" : " (\($0.text))") : $0.text), \($0.when())" }.joined(separator: "\n"))
     }
-    if settings.memory, let known = library.memory.context(for: topic) { parts.append(known) }
+    if settings.memory, let known = library.memory.context(for: topic, asking: true) { parts.append(known) }
+    if canHandOver {
+      parts.append(HandOver.context(projects: codeProjects, sessions: pointable))
+    }
     return parts.joined(separator: "\n\n")
+  }
+
+  /// What a job for an agent gets to know about them: who and where they are, and what's remembered that bears on it.
+  func aboutThem(for task: String) -> String {
+    let who = settings.situation
+    let known = [who == Situation() ? nil : who.text(), settings.memory ? library.memory.context(for: task, asking: true) : nil].compactMap { $0 }
+    return known.isEmpty ? "" : "\n\n<context>\n\(known.joined(separator: "\n\n"))\n</context>"
   }
 
   /// The meeting they're walking into, so Assistant knows what it's sitting in on.
@@ -243,7 +253,7 @@ extension AppModel {
   /// Once a morning: what's first, and what's due. Worked out here, and only titles, since others can see a screen.
   func greet(at now: Date = Date()) {
     let cal = Calendar.current, hour = cal.component(.hour, from: now)
-    guard settings.headsUps, !isDemo || settings.simulatedGlasses, (5..<12).contains(hour), library.greeted.map({ cal.isDate($0, inSameDayAs: now) }) != true else { return }
+    guard settings.headsUps, (5..<12).contains(hour), library.greeted.map({ cal.isDate($0, inSameDayAs: now) }) != true else { return }
     library.greeted = now
     library.save()
     let name = settings.situation.name.split(separator: " ").first.map { ", \($0)" } ?? ""
@@ -329,7 +339,7 @@ extension AppModel {
     guard needsMemory(said) else { return }
     guard settings.lookEnabled else { return tell(said, Self.lookIsOff) }
     let over = overToday
-    if let over, macChat == nil { return tell(said, over) }
+    if let over, !order(for: .look).contains(.local) { return tell(said, over) }
     tell(said, "")
     chat = Feed(phase: .thinking, phaseLabel: "Taking a photo")
     let engine = chatEngine
@@ -389,10 +399,17 @@ extension AppModel {
     guard let place = m.place, let sid = await m.run.sessionId(), runs.contains(where: { $0 === m }) else { return }
     m.recorded = true
     let r = RunRecord(id: m.id, sessionId: sid, title: m.title, mode: m.mode.rawValue, place: place, started: m.started, finished: m.feed.done,
-                      text: m.feed.text, files: m.files.map { .init(name: $0.name, saved: $0.url.lastPathComponent, driveId: $0.driveId, driveLink: $0.driveLink) }, spent: m.spent,
-                      fileIds: m.fileIds, ended: m.ended)
+                      text: m.detailed ? m.feed.answer : m.feed.text, ours: m.ours, files: m.files.map { .init(name: $0.name, saved: $0.url.lastPathComponent, driveId: $0.driveId, driveLink: $0.driveLink) }, spent: m.spent,
+                      fileIds: m.fileIds, ended: m.ended, reason: m.feed.stopReason, handed: m.handed, fresh: m.fresh)
     if let i = library.runs.firstIndex(where: { $0.sessionId == sid }) { library.runs[i] = r } else { library.runs.insert(r, at: 0) }
     library.save()
+  }
+
+  /// They've looked at what came out.
+  func saw(_ id: String) {
+    guard let r = runs.first(where: { $0.id == id }), r.fresh else { return }
+    r.fresh = false
+    Task { await record(r) }
   }
 
   /// Brings back every job from before. One that's still going catches up and carries on.
@@ -409,17 +426,25 @@ extension AppModel {
       m.recorded = true
       m.fileIds = r.fileIds ?? []
       m.ended = r.ended
+      m.ours = r.ours ?? true
+      // One from an older version of this app, without the time it ended, isn't news again.
+      m.reopened = !r.finished || r.ended != nil
+      m.handed = r.handed ?? false
+      m.fresh = r.fresh ?? false
       m.files = r.files.compactMap { f in
         guard let url = try? Self.folder().appendingPathComponent(f.saved), FileManager.default.fileExists(atPath: url.path) else { return nil }
         return RunFile(name: f.name, url: url, driveId: f.driveId, driveLink: f.driveLink)
       }
-      // Sessions on a computer replay themselves. Cloud ones come back from what was written down.
       let cloud = r.place == .agent || settings.code.targets.contains { r.place == .target($0.id) && $0.backend == .agent }
       m.resumed = cloud && !r.finished
-      if cloud, r.finished {
+      // It comes back from what was written down. A computer then tells it again with every step, once it's awake.
+      if r.finished {
         m.feed.apply(.text(r.text))
         m.feed.apply(.phase(.done, "Done"))
-        m.feed.done = true
+        m.feed.apply(.done(stopReason: r.reason ?? "end_turn", elapsedMs: 0))
+        m.fromNotes = !cloud
+        m.notes = cloud ? "" : r.text
+        m.reason = cloud || r.reason == "end_turn" ? nil : r.reason
       }
       runs.append(m)
       follow(m)
@@ -506,6 +531,7 @@ extension AppModel {
     items = Array(Set(items))
     let left = if let key = KeyStore.load() { await AccountCleanup(config: ClaudeConfig(apiKey: key)).remove(items) } else { items }
     let driveLeft = await disconnectDrive() ? [] : ["Google Drive access (remove it at myaccount.google.com/permissions)"]
+    let copiesLeft = await eraseMemoryCopies()
 
     // This iPhone.
     for t in alertTasks.values { t.cancel() }
@@ -523,7 +549,10 @@ extension AppModel {
     quiet = false
     for b in settings.brands { try? removeBrand(b.id) }
     runs = []
+    behind = []
+    sending = nil
     alerts = []
+    memoryOffers = []
     newConversation()
     turns = []
     lastNote = nil
@@ -537,7 +566,7 @@ extension AppModel {
     if left.isEmpty { removeKey() } else { library.save() }
     watchReminders()
     show(.home)
-    return Array(Set(left.map(\.label))).sorted() + driveLeft
+    return Array(Set(left.map(\.label))).sorted() + driveLeft + copiesLeft
   }
 
   // MARK: Coming back to the app
@@ -554,6 +583,8 @@ extension AppModel {
       watchReminders()
     }
     if glassesStatus != .connected { glasses.reconnect() }
+    // It can only start from here, if it couldn't while the phone was locked.
+    updateAwake()
     watchCalendar()
     // It may have stopped trying over something that's been fixed since, like credit.
     if let assisting, assistant?.problem != nil, assistant?.checkingIn == false { Task { await assisting.pause(false) } }

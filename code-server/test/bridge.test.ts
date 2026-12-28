@@ -26,6 +26,7 @@ let connector = false;
 let code = "";
 let outcome: "sent" | "locked" = "sent";
 let locked = false;
+let allowed = true;
 let server: Server;
 let base = "";
 const phone = { authorization: "Bearer test-token-1234567890", "content-type": "application/json" };
@@ -42,7 +43,7 @@ printf 'Created cloud session\\n\\033[1mhttps://claude.ai/code/session_01ABCdef\
 chmodSync(fakeClaude, 0o755);
 
 before(async () => {
-  server = makeServer(makeSessions({ idleSeconds: async () => idle, awayPollMs: 20, linkTimeoutMs: 150, cloud: new ClaudeCloud(fakeClaude, 5000), cowork: { locked: async () => locked, linked: () => connector, open: async (m, tail) => { opened.push(m); code = /session code (\w+)/.exec(tail ?? "")?.[1] ?? ""; return { running: true }; }, send: async () => { pressed++; return outcome; } }, coworkQuietMs: 400, coworkWaitMs: 60 }));
+  server = makeServer(makeSessions({ idleSeconds: async () => idle, awayPollMs: 20, linkTimeoutMs: 150, cloud: new ClaudeCloud(fakeClaude, 5000), cowork: { locked: async () => locked, allowed: async () => allowed, linked: () => connector, open: async (m, tail) => { opened.push(m); code = /session code (\w+)/.exec(tail ?? "")?.[1] ?? ""; return { running: true }; }, send: async () => { pressed++; return outcome; } }, coworkQuietMs: 400, coworkWaitMs: 60 }));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -254,6 +255,11 @@ test("a locked Mac says so right away, so an agent can take it", async () => {
   locked = false;
   assert.equal(status, 409);
   assert.match(json.error, /locked/);
+  allowed = false;
+  const refused = await call("POST", "/v1/sessions", { prompt: "make a deck", where: "cowork" });
+  allowed = true;
+  assert.equal(refused.status, 409);
+  assert.match(refused.json.error, /let the glasses send to Cowork/);
   assert.equal(opened.length, before);
 });
 
@@ -332,6 +338,7 @@ test("adding the connector keeps the Claude app's other settings", () => {
   link(file);
   writeFileSync(file, JSON.stringify({ theme: "dark", mcpServers: { notes: { command: "x" } } }));
   link(file);
+  assert.equal(JSON.parse(readFileSync(`${file}.before-glasses`, "utf8")).mcpServers?.glasses, undefined, "the copy stays the one from before");
   const c = JSON.parse(readFileSync(file, "utf8"));
   assert.deepEqual([c.theme, Object.keys(c.mcpServers)], ["dark", ["notes", "glasses"]]);
   assert.ok(isLinked(file));
@@ -431,5 +438,14 @@ test("project names are heard the way people say them", async () => {
   assert.equal(await where("in the shop project, fix the checkout bug"), "shop-api", "part of the name will do");
   assert.equal(await where("For my shop project can you fix the checkout bug"), "shop-api");
   await assert.rejects(where("in the sales project, fix the totals"), /sales-(tools|site), sales-(tools|site)\. Say which/);
+  for (const d of ["PhotoBook", "photo-book-tools"]) mkdirSync(join(root, d));
+  assert.equal(await where("in the photo book project, fix the cover"), "PhotoBook", "the whole name beats part of one");
+  assert.equal(await where("in the photobook project, fix the cover"), "PhotoBook");
+  assert.equal(await where("in photo book, fix the cover"), "PhotoBook");
+  assert.equal((await s.resolveProject("Photo Book", "hi")).slice(root.length + 1), "PhotoBook");
   await assert.rejects(where("in the garden project, fix the bug"), /no garden project/, "better than starting in the wrong folder");
+  mkdirSync(join(root, "PhotoGlassesClaude"));
+  for (const said of ["tell me what's in the photo glasses claude folder", "tell me what's in the photo glass cloud app folder", "list what's in the Photo Glasses cloth folder.", "In the PhotoGlassesClaude project, tell me what's in this folder",
+    "in photo glasses cloud, what's left to do?", "list what's in the photo glass claude app folder"]) assert.equal(await where(said), "PhotoGlassesClaude", said);
+  assert.equal(await where("what's in the garden folder?"), "", "Claude can look for it from the top");
 });

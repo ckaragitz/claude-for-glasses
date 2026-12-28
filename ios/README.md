@@ -25,7 +25,8 @@ API directly with your own key. No server is needed.
 - **Files**: a deck or document an agent makes is downloaded, previewed and shared from its card, and saved to Google Drive if
   connected.
 - **Agents**: Managed Agents, built-in or your own (**Agents → Connect**), with approvals and questions on the glasses. Each job has a
-  spending limit, and so can each day. Jobs are written down, so they carry on after the app closes.
+  spending limit, and so can each day. Jobs are written down, so they carry on after the app closes, and one
+  that finished in the meantime is marked as new. The list also has documents, and tasks that went to a project of theirs.
 - **Code** (optional): any number of destinations, one active. A coding agent, your Mac or a VM through
   [`code-server`](../code-server/README.md).
 - **Alerts**: cards on the glasses and local iPhone notifications with Allow, Deny and Reply. They're made on the phone, so they
@@ -64,11 +65,11 @@ API directly with your own key. No server is needed.
    the app, trust it under **Settings → General → VPN & Device Management**. On a free Apple account it stops working after 7 days,
    so press Run again.
 6. The app walks you through the rest: a Claude API key from [platform.claude.com](https://platform.claude.com/settings/keys) (add
-   credit there first), then **Connect glasses**, then your voice. Without a key you get the demo.
+   credit there first), then **Connect glasses**, then your voice. With your Mac connected, the key is optional. The demo only runs on simulated glasses.
 7. Say *"Claude, what can I say?"* Leave the app open in the background. Swiping it closed turns Claude off.
 
-According to Meta's docs, the action and capture buttons, the swipes and "Hey Meta, open Claude" also need approval in the Meta Wearables Developer Center.
-"Claude, …" and the buttons on the display shouldn't.
+According to Meta's docs, the action and capture buttons and "Hey Meta, open Claude" also need approval in the Meta Wearables Developer Center.
+"Claude, …" and the buttons on the display don't.
 
 ### Sharing it, and Meta's review
 
@@ -94,10 +95,11 @@ Quick questions and Assistant's live board use Claude Sonnet 5.6. Agents, code a
 | API key | iPhone Keychain, this device only (`…AfterFirstUnlockThisDeviceOnly`), never iCloud. |
 | Voice | Transcribed by the DAT speech capability. Only the text reaches the app. With hands-free on, text that doesn't start with "Claude" is dropped on the phone, unless Assistant is on. |
 | Assistant | What it hears goes to `api.anthropic.com` to keep the board. The transcript lives in memory and is dropped at the end. |
-| Notes, memory, reminders, job list, spending | One protected file on the iPhone, excluded from backups. Memory entries related to a question are sent with it. |
+| Notes, memory, reminders, job list, spending | One protected file on the iPhone, excluded from backups. Memory entries related to a question, or to a job for the built-in agent, are sent with it. A question about yourself takes up to 12,000 characters of them. |
+| Memory on your computer | Off by default. While Memory → Use on my computer is on, your computer keeps a copy for the Claude app and Claude Code there. Turning it off, disconnecting the computer or erasing everything deletes it. What Claude there wants to add is kept only after a yes on the iPhone. |
 | About you | Name, city and what you do, if filled in. Kept in the app's settings, which iPhone backups include. Sent with questions and jobs for the built-in agent. The city also goes to Anthropic's web search. |
 | Calendar | Off by default, read-only. The next week is sent with questions about your schedule. Assistant gets the current meeting's name and invitees. |
-| Camera | Closed unless Look is on *and* you ask for a photo. Opened for one photo, then closed. Camera permission is asked only when you turn Look on. |
+| Camera | Closed unless Look is on *and* you ask for a photo. Opened as a small video stream for a few seconds, because that's how one photo comes through over Bluetooth, then closed. Only the photo is used. Camera permission is asked only when you turn Look on. |
 | DAT analytics / crash reports | Opted out in `Info.plist` (`MWDAT > Analytics` and `MWDAT > CrashReporting`, `OptOut = YES`). |
 | Chat history | In memory only. Resets after 15 quiet minutes or "Start a fresh conversation". |
 | Agent sessions | Kept on your Anthropic account until dismissed. Dismissing deletes them by default, and retries later if it can't reach Anthropic. |
@@ -119,7 +121,7 @@ over Meta AI, use "Hey Meta, open Claude" and keep using Claude from there.
 On the glasses:
 - A 2-second intro plays when the glasses connect or when you open Claude by voice. A short "agent finished" moment plays when an agent completes. Both are stepped through as still frames (`Resources/Clips/`, 12 a second), made from the real brand assets, because the display's video player only accepts web addresses. You can turn them off in Settings → Glasses.
 - One thing moves at a time, and words never do. While it listens there's a drawn wave, calm until you speak. While it works, the mode's mark moves: the starburst breathes, Clawd hops, the rings turn, the terminal's cursor blinks. Assistant holds still while it's only listening.
-- Everything is a two-second loop of 24 still frames, made to have no jump at the seam (`Clips/make-marks.mjs`). They go out up to 12 times a second. When the link to the glasses is slower, the app sends fewer and the motion keeps its speed.
+- Everything is a two-second loop of 24 still frames, made to have no jump at the seam (`Clips/make-marks.mjs`). Only the simulated glasses play them. Each frame replaces the whole screen, which makes the buttons blink on real glasses, so those stay still and get at most two updates a second.
 - Code is drawn as a picture (`CodePicture.swift`), because the display's text has no monospaced font: colored, broken before `&&` and `|`, with edits as a diff. The layout and colors are in ClaudeKit (`CodeBlock.swift`), and the iPhone uses the same ones.
 - If a frame can't be sent, the app goes straight back to the normal screen.
 
@@ -151,8 +153,16 @@ screens can be reviewed as images without a device. Meta's real renderer will
 differ in fonts and spacing. Check on the glasses, or with the simulated-glasses
 preview in the app.
 
-**Not yet verified on a device:** the app target (the SwiftUI UI and the DAT
-calls in `GlassesController.swift`) was written against the DAT 1.2.0 Swift
-interfaces but hasn't been compiled in Xcode yet. ClaudeKit, the glasses
-screens and the app's logic (`AppModel*.swift`) compile on Linux with Swift 6. The SwiftUI views have been type-checked there too, against stand-ins
-for Apple's frameworks and Meta's real 1.2.0 interfaces.
+**On real hardware:** the app runs on an iPhone 16 Pro Max (iOS 27.3.1) with Meta Ray-Ban Display glasses, built in Xcode 27.3
+against DAT 1.2.0. Connecting, leaving, moving between buttons, pinching them and asking a question by voice have been tried there. Look, Assistant,
+agents, Code, the action and capture buttons and "Hey Meta, open Claude" haven't yet.
+
+ClaudeKit, the glasses screens and the app's logic (`AppModel*.swift`) compile on Linux with Swift 6. The SwiftUI views have been
+type-checked there too, against stand-ins for Apple's frameworks and Meta's real 1.2.0 interfaces.
+
+The toolkit's speech runs for about a minute at a time and then goes silent while its state stays `started`
+([Meta's issue 360](https://github.com/facebook/meta-wearables-dat-ios/issues/360)). `GlassesController` starts it again every 45 seconds, and when Talk is pressed late in a run.
+
+iOS pauses the app when the phone is locked or another app is open, even with the Bluetooth background modes Meta asks for. The glasses keep
+showing the last screen, but a press on it goes nowhere. So while the glasses are connected the app plays silence (`StayAwake`), mixed with
+other sound. It costs battery, it can be turned off in Settings, and Apple's review wouldn't accept it in the App Store.

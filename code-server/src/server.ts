@@ -3,14 +3,18 @@
 // always-on VM (so new sessions never need your laptop awake).
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { createReadStream, readFileSync, statSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { basename, join } from "node:path";
 import { Chats, MockChats, type Ask, type Chatting } from "./chat.ts";
 import { ClaudeCodeRunner } from "./runner.ts";
 import { MockRunner } from "./mock.ts";
+import { ideas, outline } from "./aside.ts";
 import { ClaudeCloud } from "./cloud.ts";
 import { ClaudeDesktop } from "./cowork.ts";
 import { isMain } from "./main.ts";
+import { askClaudeApp, linkMemory } from "./memory-link.ts";
+import { Memory } from "./memory.ts";
 import { ClaudeRoster } from "./roster.ts";
 import { idleSeconds } from "./presence.ts";
 import { bridgeKey } from "./secrets.ts";
@@ -31,22 +35,42 @@ delete env.GITHUB_TOKEN;
 const expand = (p: string) => p.replace(/^~(?=$|\/)/, homedir());
 const roots = (env.CODE_ROOTS ?? (mock ? "" : "~/code")).split(",").map((s) => s.trim()).filter(Boolean).map(expand);
 
+/** Folders the wearer calls something else: {"~/code/api2": "Shop"}. Read again when the file changes. */
+const NAMES = expand(env.PROJECT_NAMES ?? "~/.claude-glasses-names.json");
+let named: { at: number; names: Record<string, string> } = { at: 0, names: {} };
+export function names(file = NAMES): Record<string, string> {
+  try {
+    const at = statSync(file).mtimeMs;
+    if (at !== named.at) {
+      const said = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+      named = { at, names: Object.fromEntries(Object.entries(said).flatMap(([p, n]) => (typeof n === "string" && n.trim() ? [[expand(p).replace(/\/+$/, ""), n.trim()]] : []))) };
+    }
+  } catch { named = { at: 0, names: {} }; }
+  return named.names;
+}
+
 const demoSessions: SessionSummary[] = [
   { id: "demo-keyboard-1", title: "Add motion to the glasses app", project: "claude-for-glasses", cwd: "/tmp", lastModified: Date.now() - 6 * 60_000, status: "idle", state: "earlier", origin: "keyboard", branch: "animations" },
   { id: "demo-keyboard-2", title: "Speed up the photo upload", project: "family-photos", cwd: "/tmp", lastModified: Date.now() - 3 * 3600_000, status: "idle", state: "earlier", origin: "keyboard" },
 ];
 
+/** How hard jobs from the glasses may think, whatever Claude Code here is set to. */
+export function effortCap(said: string | undefined) {
+  return (["low", "medium", "high", "xhigh", "max"] as const).find((e) => e === said?.trim().toLowerCase()) ?? "high";
+}
+
 export function makeSessions(extra: Partial<Config> = {}) {
-  return new Sessions(mock ? new MockRunner(Number(env.MOCK_SPEED ?? 1)) : new ClaudeCodeRunner(env.CLAUDE_MODEL ? { model: env.CLAUDE_MODEL } : {}), {
+  return new Sessions(mock ? new MockRunner(Number(env.MOCK_SPEED ?? 1)) : new ClaudeCodeRunner({ ...(env.CLAUDE_MODEL ? { model: env.CLAUDE_MODEL } : {}), maxEffort: effortCap(env.MAX_EFFORT) }), {
     roots: mock && roots.length === 0 ? ["/tmp"] : roots,
     reposDir: expand(env.REPOS_DIR ?? join(homedir(), "glasses-repos")),
+    workDir: expand(env.WORK_DIR ?? join(mock ? tmpdir() : homedir(), "glasses-work")),
     ...(githubToken ? { githubToken } : {}),
-    approvalTimeoutMs: Number(env.APPROVAL_TIMEOUT_S ?? 180) * 1000,
+    approvalTimeoutMs: Number(env.APPROVAL_TIMEOUT_S ?? 1800) * 1000,
     awayAfterS: Number(env.AWAY_AFTER_S ?? 45),
     ...(mock ? {
       listExisting: async () => demoSessions,
-      cowork: { locked: async () => false, linked: () => false, open: async () => ({ running: true }), send: async () => "sent" as const },
-    } : { idleSeconds, roster: new ClaudeRoster(env.CLAUDE_BIN), cloud: new ClaudeCloud(env.CLAUDE_BIN), ...(process.platform === "darwin" ? { cowork: new ClaudeDesktop() } : {}) }),
+      cowork: { locked: async () => false, allowed: async () => true, linked: () => false, open: async () => ({ running: true }), send: async () => "sent" as const },
+    } : { names, idleSeconds, roster: new ClaudeRoster(env.CLAUDE_BIN), cloud: new ClaudeCloud(env.CLAUDE_BIN), ...(process.platform === "darwin" ? { cowork: new ClaudeDesktop() } : {}) }),
     ...extra,
   });
 }
@@ -72,11 +96,11 @@ async function body(req: IncomingMessage, limit = 64_000): Promise<Record<string
   return v as Record<string, unknown>;
 }
 
-/** Starts a server-sent event stream and returns how to write to it. */
-function events(req: IncomingMessage, res: ServerResponse, onClose: () => void, until: IncomingMessage | ServerResponse = req) {
+/** Starts a server-sent event stream and returns how to write to it. With `alive`, whoever listens can tell that this computer is still there. */
+function events(req: IncomingMessage, res: ServerResponse, onClose: () => void, until: IncomingMessage | ServerResponse = req, alive = false) {
   res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
   res.write(": connected\n\n");
-  const beat = setInterval(() => res.write(": keep-alive\n\n"), 15_000);
+  const beat = setInterval(() => res.write(alive ? `data: ${JSON.stringify({ type: "alive", at: Date.now() })}\n\n` : ": keep-alive\n\n"), alive ? 10_000 : 15_000);
   // With a body, the request is over once it has been read, so those last until the answer is.
   until.on("close", () => { clearInterval(beat); onClose(); });
   return (e: unknown) => { res.write(`data: ${JSON.stringify(e)}\n\n`); };
@@ -89,8 +113,8 @@ function send(res: ServerResponse, status: number, data: unknown) {
 
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 
-/** Routes for Claude Code sessions in a terminal. They use the bridge key, which can't approve anything. */
-async function bridge(sessions: Sessions, req: IncomingMessage, res: ServerResponse, [id, action]: string[]) {
+/** Routes for Claude on this machine. They use the bridge key, which can't approve anything. */
+async function bridge(sessions: Sessions, memory: Memory, req: IncomingMessage, res: ServerResponse, [id, action]: string[]) {
   // Terminals are always on this machine, never across the network.
   if (req.headers["x-forwarded-for"] || !/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(req.headers.host ?? "") || req.headers.origin) {
     throw new HttpError(403, "Only for terminals on this machine");
@@ -112,6 +136,12 @@ async function bridge(sessions: Sessions, req: IncomingMessage, res: ServerRespo
     else if (action === "ask") sessions.coworkAsk(code, { question: String(b.question ?? ""), options: Array.isArray(b.options) ? b.options.map(String) : [] });
     else if (action !== "wait") throw new HttpError(404, "Not found");
     return send(res, 200, { said: await sessions.heard(code, action === "update" ? 0 : undefined) });
+  }
+  if (id === "memory" && req.method === "POST") {
+    const b = await body(req, 2_000_000);
+    if (action === "recall") return send(res, 200, { known: memory.recall(str(b.about)) ?? null });
+    if (action === "remember") return send(res, 200, { sent: memory.offer(b.facts) });
+    throw new HttpError(404, "Not found");
   }
   if (!id) throw new HttpError(404, "Not found");
   if (action === "inbox" && req.method === "GET") {
@@ -138,11 +168,18 @@ function askFrom(b: Record<string, unknown>): Ask {
   if (!question || !system || !chat) throw new HttpError(400, "Missing question, system or chat");
   const photo = str(b.photo), context = str(b.context);
   if (photo && !/^[A-Za-z0-9+/]+=*$/.test(photo)) throw new HttpError(400, "The photo should be base64");
-  const history = (Array.isArray(b.history) ? b.history : []).map((t) => ({ q: String(t?.q ?? ""), a: String(t?.a ?? "") }));
-  return { chat, question, system, history, web: b.web === true, once: b.once === true, ...(photo ? { photo } : {}), ...(context ? { context } : {}) };
+  const photos = Array.isArray(b.photos) ? b.photos.map(String) : [];
+  if (photos.some((p) => !/^[A-Za-z0-9+/]+=*$/.test(p))) throw new HttpError(400, "The photo should be base64");
+  const schema = b.schema && typeof b.schema === "object" && !Array.isArray(b.schema) ? b.schema as Record<string, unknown> : undefined;
+  return { chat, question, system, history: said(b), web: b.web === true, once: b.once === true, ...(photo ? { photo } : {}), ...(context ? { context } : {}),
+    ...(photos.length ? { photos } : {}), ...(schema ? { schema } : {}), ...(b.careful === true ? { careful: true } : {}) };
 }
 
-export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? new MockChats() : new Chats(env.CHAT_MODEL ? { model: env.CHAT_MODEL } : {})) {
+const said = (b: Record<string, unknown>) => (Array.isArray(b.history) ? b.history : []).map((t) => ({ q: String(t?.q ?? ""), a: String(t?.a ?? "") }));
+
+export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? new MockChats() : new Chats(env.CHAT_MODEL ? { model: env.CHAT_MODEL } : {}),
+                           memory = new Memory(mock ? undefined : expand(env.MEMORY_FILE ?? "~/.claude-glasses-memory.json")),
+                           claude = mock ? { linkMemory: async () => ({ code: true, restart: false }), askClaudeApp: async () => "sent" as const } : { linkMemory, askClaudeApp }) {
   // A phone that lost the reply asks again with the same id, and gets the session it already started.
   const starts = new Map<string, Promise<SessionSummary>>();
   const once = (key: string | undefined, start: () => Promise<SessionSummary>) => {
@@ -160,16 +197,28 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
       const url = new URL("http://x" + (req.url ?? "/")); // in here, because a strange address throws
       const parts = url.pathname.split("/").filter(Boolean); // v1, sessions, :id, action
       if (url.pathname === "/v1/health") return send(res, 200, { ok: true, mock });
-      if (parts[0] === "v1" && parts[1] === "bridge") return await bridge(sessions, req, res, parts.slice(2));
+      if (parts[0] === "v1" && parts[1] === "bridge") return await bridge(sessions, memory, req, res, parts.slice(2));
       if (!authorized(req)) return send(res, 401, { error: "Pair the app with this server's token" });
       if (parts[0] !== "v1") throw new HttpError(404, "Not found");
 
-      if (parts[1] === "projects" && req.method === "GET") return send(res, 200, { data: sessions.projects().map((p) => p.name) });
+      if (parts[1] === "projects" && req.method === "GET") {
+        const all = sessions.projects();
+        // One they named themselves also says what its folder is called.
+        const folders = Object.fromEntries(all.filter((p) => !p.cwd.endsWith(p.name)).map((p) => [p.name, basename(p.cwd)]));
+        return send(res, 200, { data: all.map((p) => p.name), folders });
+      }
       if (parts[1] === "events" && req.method === "GET") {
         let stop = () => {};
         const write = events(req, res, () => stop());
-        stop = sessions.watch(write);
+        const hangUp = [sessions.watch(write), memory.watch(write)];
+        stop = () => hangUp.forEach((h) => h());
         return;
+      }
+      if (parts[1] === "chat" && parts[2] === "warm" && req.method === "POST") {
+        const b = await body(req, 8_000_000), system = str(b.system), chat = str(b.chat);
+        if (!system || !chat) throw new HttpError(400, "Missing system or chat");
+        chats.warm({ chat, system, history: said(b), web: b.web === true });
+        return send(res, 200, { ok: true });
       }
       if (parts[1] === "chat" && req.method === "POST") {
         const ask = askFrom(await body(req, 8_000_000));
@@ -179,6 +228,31 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
         await chats.ask(ask, write, gone.signal);
         res.end();
         return;
+      }
+      if (parts[1] === "outline" && req.method === "POST") {
+        const said = str((await body(req)).text);
+        if (!said) throw new HttpError(400, "Say what to do");
+        const o = await outline(chats, said, sessions.projects().map((p) => p.name));
+        if (!o) throw new HttpError(504, "Couldn't sum that up");
+        return send(res, 200, o);
+      }
+      if (parts[1] === "memory") {
+        // What's waiting for a yes on the phone, and whether this computer has a copy.
+        if (!parts[2] && req.method === "GET") return send(res, 200, { shared: memory.shared, waiting: memory.waiting });
+        if (!parts[2] && req.method === "PUT") {
+          const b = await body(req, 2_000_000), first = !memory.shared;
+          memory.share(b.about, b.facts);
+          return send(res, 200, { ok: true, ...(first ? await claude.linkMemory() : {}) });
+        }
+        if (!parts[2] && req.method === "DELETE") { memory.unshare(); return send(res, 200, { ok: true }); }
+        if (parts[2] === "settled" && req.method === "POST") {
+          const b = await body(req, 200_000);
+          memory.settle(Array.isArray(b.ids) ? b.ids.map(String) : undefined);
+          return send(res, 200, { ok: true });
+        }
+        // Has the Claude app here send what it remembers about them.
+        if (parts[2] === "ask" && req.method === "POST") return send(res, 200, { outcome: await claude.askClaudeApp() });
+        throw new HttpError(404, "Not found");
       }
       if (parts[1] !== "sessions") throw new HttpError(404, "Not found");
       const id = parts[2];
@@ -192,7 +266,8 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
         return send(res, 201, await once(str(b.request), () =>
           b.where === "cloud" ? sessions.createInCloud(prompt, str(b.project))
             : b.where === "cowork" ? sessions.createInCowork(prompt)
-            : sessions.create(prompt, str(b.project), b.auto === true)));
+            : b.where === "desk" ? Promise.resolve(sessions.createAtDesk(prompt, str(b.title) ?? "Job", b.auto === true))
+            : sessions.create(prompt, str(b.project), b.auto === true, str(b.about)?.slice(0, 8000), str(b.title)?.slice(0, 80))));
       }
       if (!id) throw new HttpError(405, "Method not allowed");
 
@@ -217,15 +292,25 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
         sessions.answer(id, questionId, answer);
         return send(res, 200, { ok: true });
       }
+      if (action === "ideas" && req.method === "GET") {
+        const last = await sessions.leftOff(id);
+        return send(res, 200, { ideas: last ? await ideas(chats, last) : [] });
+      }
       if (action === "interrupt" && req.method === "POST") { await sessions.stop(id); return send(res, 200, { ok: true }); }
+      if (action === "files" && parts[4] && req.method === "GET") {
+        const path = await sessions.file(id, decodeURIComponent(parts[4]));
+        res.writeHead(200, { "content-type": "application/octet-stream", "cache-control": "no-store" });
+        createReadStream(path).on("error", () => res.destroy()).pipe(res);
+        return;
+      }
       if (action === "stream" && req.method === "GET") {
-        await sessions.open(id);
         const after = Number(url.searchParams.get("after") ?? 0) || 0;
+        await sessions.open(id, after > 0);
         let write: ((e: unknown) => void) | undefined;
         const early: unknown[] = [];
         // Subscribing first means an unknown session is still a plain 404.
         const stop = sessions.subscribe(id, after, (e) => (write ? write(e) : early.push(e)));
-        write = events(req, res, stop);
+        write = events(req, res, stop, req, true);
         early.forEach(write);
         return;
       }

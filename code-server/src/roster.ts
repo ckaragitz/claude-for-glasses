@@ -2,8 +2,12 @@
 // terminal, in the background, needing an answer. This is the list behind
 // Claude Code's own agent view (`claude agents`), which only the CLI can read.
 import { execFile } from "node:child_process";
+import { open } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { getSessionMessages } from "@anthropic-ai/claude-agent-sdk";
+import { Plan, type PlanItem } from "./events.ts";
 
 const run = promisify(execFile);
 
@@ -22,11 +26,36 @@ export interface Seat {
   waitingFor?: string;
 }
 
+export interface Doing {
+  id: string;
+  tool: string;
+  input: Record<string, unknown>;
+  state: "going" | "done" | "failed";
+  /** Something it said between two steps, instead of a step. */
+  said?: string;
+  at?: number;
+  ended?: number;
+  /** What the tool gave back. */
+  out?: unknown;
+}
+
+/** What a session is doing. */
+export interface Now {
+  /** Its latest commands, edits and words, oldest first. */
+  steps: Doing[];
+  /** What it says it will do, when it keeps a list. */
+  plan: PlanItem[];
+  /** When it was told the last thing. */
+  since?: number;
+}
+
 export interface Roster {
   /** Undefined when Claude Code can't say: not installed, or too old. */
   list(): Promise<Seat[] | undefined>;
   /** The last thing Claude said in a session. */
   lastWords(sessionId: string, cwd: string): Promise<string>;
+  /** What it's doing right now. */
+  doing?(sessionId: string, cwd: string): Promise<Now>;
   /** Carries on a background session that isn't working. */
   send(seat: Seat, text: string): Promise<void>;
   /** Stops a background session. */
@@ -64,6 +93,47 @@ export function needs(seat: Seat): string {
   return "Waiting for you";
 }
 
+/** The end of a file, which can be very long. */
+async function tail(file: string, most = 256_000): Promise<string> {
+  const f = await open(file);
+  try {
+    const { size } = await f.stat(), from = Math.max(0, size - most);
+    const { buffer, bytesRead } = await f.read(Buffer.alloc(Math.min(size, most)), 0, Math.min(size, most), from);
+    return buffer.toString("utf8", 0, bytesRead);
+  } finally { await f.close(); }
+}
+
+/** The last few things Claude did since the last thing it was told, from the end of a session's record. */
+export function latest(lines: string, most = 14): Now {
+  let steps: Doing[] = [], plan = new Plan(), since: number | undefined;
+  for (const line of lines.split("\n")) {
+    let m: any;
+    try { m = JSON.parse(line); } catch { continue; } // the first one may be cut, and the last one half written
+    if (!m || m.isSidechain || m.isMeta) continue;
+    const said = m.message?.content, at = Date.parse(m.timestamp) || undefined;
+    if (m.type === "user" && (typeof said === "string" || Array.isArray(said) && said.some((b) => b?.type === "text") && !said.some((b) => b?.type === "tool_result"))) {
+      steps = [];
+      plan = new Plan();
+      since = at;
+    }
+    if (!Array.isArray(said)) continue;
+    for (const [i, b] of said.entries()) {
+      if (m.type === "assistant" && b?.type === "text" && str(b.text)?.trim()) {
+        steps.push({ id: `${m.uuid ?? m.message.id}-${i}`, tool: "", input: {}, state: "done", said: b.text.trim(), ...(at ? { at } : {}) });
+      }
+      if (m.type === "assistant" && b?.type === "tool_use" && str(b.id) && str(b.name)) {
+        if (Plan.keeps(b.name)) plan.use(b.id, b.name, b.input ?? {});
+        else steps.push({ id: b.id, tool: b.name, input: b.input ?? {}, state: "going", ...(at ? { at } : {}) });
+      }
+      if (m.type !== "user" || b?.type !== "tool_result") continue;
+      plan.result(b.tool_use_id, m.toolUseResult?.task ? m.toolUseResult : b.content);
+      const of = steps.find((d) => d.id === b.tool_use_id);
+      if (of) Object.assign(of, { state: b.is_error ? "failed" : "done", out: b.content, ...(at ? { ended: at } : {}) });
+    }
+  }
+  return { steps: steps.slice(-most), plan: plan.items, ...(since ? { since } : {}) };
+}
+
 export class ClaudeRoster implements Roster {
   constructor(private bin = "claude") {}
 
@@ -85,6 +155,12 @@ export class ClaudeRoster implements Roster {
       if (text) return text;
     }
     return "";
+  }
+
+  async doing(sessionId: string, cwd: string): Promise<Now> {
+    // Claude Code writes a session down as it goes, in a folder named after the project's path.
+    const file = join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${sessionId}.jsonl`);
+    return latest(await tail(file).catch(() => ""));
   }
 
   async send(seat: Seat, text: string): Promise<void> {

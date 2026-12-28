@@ -33,6 +33,9 @@ struct HomeView: View {
       }
     }
     .sheet(isPresented: $showSettings) { SettingsView() }
+    .sheet(isPresented: Binding(get: { model.memoryOpen }, set: { model.memoryOpen = $0 })) {
+      NavigationStack { MemoryView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.memoryOpen = false } } } }.tint(Theme.accent)
+    }
     .sheet(item: Binding(get: { model.pairing }, set: { model.pairing = $0 })) { PairingSheet(link: $0) }
     // The phone follows whatever the glasses are doing.
     // Not while they're typing: the field would go from under their fingers.
@@ -41,6 +44,7 @@ struct HomeView: View {
     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
     // A scanned code matters more than the settings it was scanned from.
     .onChange(of: model.pairing, initial: true) { _, link in if link != nil { showSettings = false } }
+    .onChange(of: model.memoryOpen) { _, open in if open { showSettings = false } }
     .onChange(of: pickedPhoto) { _, item in
       guard let item else { return }
       photoProblem = false
@@ -48,6 +52,12 @@ struct HomeView: View {
         if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) { attached = image; typing = true } else { photoProblem = true }
         pickedPhoto = nil
       }
+    }
+    .onChange(of: model.unsent) { _, text in
+      guard let text else { return }
+      // Into the field they're looking at: a task typed in Chat ends up on the Code tab.
+      if mode == .code { if (model.drafts["code"] ?? "").isEmpty { model.drafts["code"] = text } } else if draft.isEmpty { draft = text }
+      model.unsent = nil
     }
     .onChange(of: model.answerLanded) { announce(plainInline(model.chat.text)) }
     .onChange(of: model.chat.error) { _, e in if let e { announce(e) } }
@@ -73,7 +83,7 @@ struct HomeView: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
           if m == .chat {
-            if model.isDemo, model.macChat == nil { demoBanner }
+            if !model.isSetUp { setUpBanner }
             if !model.microphoneAllowed, model.glassesStatus == .connected { voiceBanner }
           }
           if model.screen == .listening, !showsLens, m == mode { listening }
@@ -81,6 +91,7 @@ struct HomeView: View {
             HudMirror(snap: model.snapshot, act: model.actions).transition(.opacity.combined(with: .scale(scale: 0.97)))
           } else if m == .chat { greeting }
           if m == .chat {
+            if !model.memoryOffers.isEmpty { MemoryOffersCard() }
             if model.screen == .home, let nextUp { upNext(nextUp.item, nextUp.line) }
             ForEach(model.library.reminders.sorted { $0.at < $1.at }) { ReminderRow(reminder: $0) }
           }
@@ -127,9 +138,16 @@ struct HomeView: View {
     }
   }
 
-  /// How many things on this tab need an answer.
+  /// Everything they handed over, the same list as on the glasses.
+  private var jobs: [RunModel] { model.runs.filter { $0.mode != .code || $0.handed } }
+
+  /// The ones that were only just sent.
+  private var started: [Sending] { model.starting.filter { $0.mode != .code || $0.handed } }
+
+  /// How many things on this tab need an answer, or are new.
   private func waiting(_ m: Mode) -> Int {
     model.runs.filter { $0.mode == m && $0.feed.needsYou }.count + (m == .code ? model.alerts.filter { $0.attention.kind != .finished }.count : 0)
+      + (m == .agents ? jobs.filter { $0.fresh && !$0.feed.needsYou }.count : 0)
   }
 
   /// Says it to someone using VoiceOver.
@@ -140,7 +158,7 @@ struct HomeView: View {
   }
 
   private var status: some View {
-    Button { if model.glassesStatus == .needsRegistration { Task { await model.glasses.register() } } else { model.glasses.reconnect() } } label: {
+    Button { if model.glassesStatus == .needsRegistration { Task { await model.glasses.register() } } else { model.glasses.reopen() } } label: {
       HStack(spacing: 6) {
         PulsingDot(color: statusColor, pulsing: false)
         SwiftUI.Text(model.glassesStatus.label).font(.subheadline).foregroundStyle(Theme.secondary)
@@ -148,7 +166,7 @@ struct HomeView: View {
       .fixedSize()
     }
     .buttonStyle(.plain)
-    .accessibilityHint(model.glassesStatus == .connected ? "" : "Tries to connect again")
+    .accessibilityHint(model.glassesStatus == .connected ? "" : model.glassesStatus == .closed ? "Opens Claude on your glasses" : "Tries to connect again")
   }
 
   // MARK: Hero
@@ -219,12 +237,13 @@ struct HomeView: View {
   private func field(_ m: Mode) -> some View {
     Group {
       switch m {
+      case .agents where model.agentsOff: EmptyView()
       case .agents:
         TaskField(placeholder: chosen.map { "Hand \($0.name) a job" } ?? "Hand off a job", icon: "arrow.up", tint: Theme.accent, text: draft("agents")) {
           model.startAgent($0, with: chosen)
         }
       case .code where model.codeReady:
-        TaskField(placeholder: "Build or fix something", icon: "arrow.up", tint: Theme.accent, text: draft("code")) { model.startCode($0) }
+        TaskField(placeholder: "Build or fix something", icon: "arrow.up", tint: Theme.accent, text: draft("code")) { model.typed = $0; model.sendTask($0) }
       default: composer
       }
     }
@@ -235,18 +254,18 @@ struct HomeView: View {
     switch model.glassesStatus {
     case .connected: .green
     case .failed: .red
-    case .needsRegistration: Theme.secondary
+    case .needsRegistration, .closed: Theme.secondary
     default: .yellow
     }
   }
 
-  private var demoBanner: some View {
+  private var setUpBanner: some View {
     Button { showSettings = true } label: {
       HStack(spacing: 12) {
         ClawdView(mood: .idle, size: 34)
         VStack(alignment: .leading, spacing: 2) {
-          SwiftUI.Text("You're in demo mode").font(.subheadline.weight(.semibold))
-          SwiftUI.Text("Add your Claude API key to get real answers.").font(.caption).foregroundStyle(Theme.secondary)
+          SwiftUI.Text(model.isDemo ? "You're in demo mode" : "Not set up yet").font(.subheadline.weight(.semibold))
+          SwiftUI.Text("\(model.isDemo ? "These answers are samples. " : "")Connect your Mac to use your Claude plan, or add an API key.").font(.caption).foregroundStyle(Theme.secondary)
         }
         Spacer()
         SwiftUI.Image(systemName: "chevron.right").foregroundStyle(Theme.secondary)
@@ -402,6 +421,7 @@ struct HomeView: View {
     attached = nil
     typing = false
     keyboardUp = false
+    model.typed = photo == nil ? text : nil
     if let photo { model.submit(text.isEmpty ? "What's in this photo?" : text, intent: .ask, photo: photo) } else { model.submit(text, intent: .command) }
     // The answer may be on another tab.
     if model.screen != .home { mode = model.snapshot.mode }
@@ -425,12 +445,34 @@ struct HomeView: View {
           }
         }
       }
-      if !model.runs.contains(where: { $0.mode == .agents }) {
+      if model.agentsOff {
+        VStack(alignment: .leading, spacing: 8) {
+          SwiftUI.Text("Agents need Remote").font(.subheadline.weight(.semibold))
+          SwiftUI.Text("They run in the cloud, in your Anthropic account, so they need an API key. Until then, ask for slides, a document or research, and your Mac does it on your Claude plan.")
+            .font(.footnote).foregroundStyle(Theme.secondary)
+          NavigationLink("Add an API key") { KeySetupView() }.font(.footnote.weight(.semibold)).tint(Theme.accent)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).padding(14).card()
+      } else if jobs.isEmpty, started.isEmpty {
         SwiftUI.Text("Agents work in the cloud on your Anthropic account and keep going while you do other things. Connect the ones you've built and call them by name.")
           .font(.footnote).foregroundStyle(Theme.secondary)
       }
-      runs(.agents)
+      let going = jobs.filter { $0.feed.needsYou || $0.feed.isBusy }
+      let over = jobs.filter { !$0.feed.needsYou && !$0.feed.isBusy }
+      if !going.isEmpty || !started.isEmpty {
+        group("RUNNING")
+        ForEach(started) { StartingRow(job: $0).transition(.opacity) }
+        ForEach(going) { RunCard(run: $0).transition(.opacity) }
+      }
+      if !over.isEmpty {
+        group("DONE")
+        ForEach(over) { FinishedJob(run: $0, inView: mode == .agents && !showSettings).transition(.opacity) }
+      }
     }
+  }
+
+  private func group(_ title: String) -> some View {
+    SwiftUI.Text(title).font(.caption2.weight(.bold)).tracking(1).foregroundStyle(Theme.secondary)
   }
 
   private func draft(_ place: String) -> Binding<String> {
@@ -489,6 +531,7 @@ struct HomeView: View {
           SwiftUI.Text(tally).font(Theme.title(20)).contentTransition(.numericText())
         }
         sessions("NEEDS YOU", rows, .needs)
+        ForEach(model.starting.filter { $0.mode == .code }) { StartingRow(job: $0).transition(.opacity) }
         runs(.code)
         sessions("WORKING", rows, .working)
         sessions("DONE", rows, .done)
@@ -593,9 +636,71 @@ struct HomeView: View {
   }
 }
 
+/// A job that was just sent, before anyone has answered. It turns into its card as soon as they do.
+struct StartingRow: View {
+  @Environment(AppModel.self) private var model
+  var job: Sending
+
+  var body: some View {
+    let row = RunSummary.starting(job)
+    HStack(spacing: 10) {
+      ModeMark(mode: job.mode, active: true, size: 26)
+      VStack(alignment: .leading, spacing: 2) {
+        SwiftUI.Text(row.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+        SwiftUI.Text(GlassesScreens.inShort(row, model.snapshot)).font(.caption).foregroundStyle(Theme.secondary)
+      }
+      Spacer()
+      Button("Stop") { model.stopStarting(job) }.font(.footnote.weight(.semibold)).tint(Theme.accent).disabled(job.stop)
+    }
+    .padding(14)
+    .card()
+  }
+}
+
+/// A job that's over: one line with how it came out, and the whole card behind it. A new one is open already.
+struct FinishedJob: View {
+  @Environment(AppModel.self) private var model
+  @Environment(\.scenePhase) private var phase
+  var run: RunModel
+  /// Its tab is the one on screen.
+  var inView: Bool
+  @State private var open = false
+
+  var body: some View {
+    Group {
+      if open {
+        RunCard(run: run) { open = false }
+      } else {
+        let job = model.summary(of: run)
+        Button { open = true } label: {
+          HStack(spacing: 10) {
+            ModeMark(mode: run.mode, active: false, size: 26, mood: run.feed.mood)
+            VStack(alignment: .leading, spacing: 2) {
+              SwiftUI.Text(run.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+              SwiftUI.Text(GlassesScreens.inShort(job, model.snapshot)).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
+            }
+            Spacer()
+            if run.fresh { Pill(text: "New", color: Theme.accent) }
+            SwiftUI.Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondary)
+          }
+          .padding(14).contentShape(Rectangle()).card()
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Shows what came out")
+      }
+    }
+    .animation(.snappy, value: open)
+    .onChange(of: open) { _, now in if now { model.saw(run.id) } }
+    // Only while they're looking: a job can finish with the iPhone in a pocket.
+    .onChange(of: run.fresh && inView && phase == .active, initial: true) { _, now in if now { open = true } }
+  }
+}
+
 struct RunCard: View {
   @Environment(AppModel.self) private var model
   var run: RunModel
+  /// Folds it up again, on a list of finished ones.
+  var close: (() -> Void)?
   /// Kept in the model, so it survives a change of mode.
   private var reply: String { get { model.drafts[run.id] ?? "" } nonmutating set { model.drafts[run.id] = newValue } }
   private var replying: Binding<String> { Binding(get: { reply }, set: { reply = $0 }) }
@@ -612,7 +717,7 @@ struct RunCard: View {
         Spacer()
         Menu {
           Button("Show on glasses") { model.show(.run(run.id)) }
-          if run.feed.isBusy { Button("Stop", role: .destructive) { model.stop(runId: run.id) } }
+          if run.feed.isBusy, !model.codeSessions.contains(where: { $0.id == run.id && $0.origin == .open }) { Button("Stop", role: .destructive) { model.stop(runId: run.id) } }
           Button(model.settings.deleteAgentSessions ? "Dismiss and delete" : "Dismiss", role: .destructive) {
             model.dismiss(runId: run.id)
           }
@@ -620,12 +725,17 @@ struct RunCard: View {
           SwiftUI.Image(systemName: "ellipsis.circle").font(.title3).foregroundStyle(Theme.secondary).hitTarget()
         }
         .accessibilityLabel("Options for \(run.title)")
+        if let close {
+          Button(action: close) { SwiftUI.Image(systemName: "chevron.up").font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondary).hitTarget() }
+            .accessibilityLabel("Close \(run.title)")
+        }
       }
       ForEach(run.feed.steps.suffix(4)) {
         StepRow(step: $0).transition(.move(edge: .bottom).combined(with: .opacity))
       }
       if !run.feed.text.isEmpty {
-        StreamingText(text: run.feed.text, writing: run.feed.phase == .writing && !run.feed.done, size: 15)
+        // What Claude Code said between two steps isn't the answer.
+        StreamingText(text: run.detailed ? run.feed.answer : run.feed.text, writing: run.feed.phase == .writing && !run.feed.done, size: 15)
       }
       if let note = run.feed.note { SwiftUI.Text(note).font(.caption).foregroundStyle(Theme.secondary) }
       ForEach(run.files) { f in
@@ -679,6 +789,9 @@ struct RunCard: View {
         .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12))
       }
       if run.feed.done {
+        ForEach(run.feed.ideas.prefix(3), id: \.self) { idea in
+          Button(idea) { model.doIdea(run.id, idea, spoken: true) }.buttonStyle(.bordered).tint(Theme.accent)
+        }
         HStack {
           TextField("Follow up…", text: replying).submitLabel(.send).onSubmit(followUp)
           Button(action: followUp) { SwiftUI.Image(systemName: "arrow.up.circle.fill").font(.title2).hitTarget() }
@@ -812,7 +925,7 @@ struct PairingSheet: View {
       ModeMark(mode: .code, active: true, size: 84).padding(.top, 30)
       SwiftUI.Text("Connect \(link.name)?").font(Theme.title(28))
       SwiftUI.Text(link.host).font(.system(.footnote, design: .monospaced)).foregroundStyle(Theme.accent)
-      SwiftUI.Text("What you ask Code mode to do will run on this computer\(model.settings.chatRoute == .key ? "" : ", and it will answer chat on your Claude plan while it's awake"). Only continue if you just scanned the code on its screen.")
+      SwiftUI.Text("What you ask Code mode to do will run on this computer, and it can answer your questions on your Claude plan while it's awake. Only continue if you just scanned the code on its screen.")
         .font(.subheadline).foregroundStyle(Theme.secondary).multilineTextAlignment(.center)
       if let problem { SwiftUI.Text(problem).font(.footnote).foregroundStyle(.orange).multilineTextAlignment(.center) }
     }.padding(24) }

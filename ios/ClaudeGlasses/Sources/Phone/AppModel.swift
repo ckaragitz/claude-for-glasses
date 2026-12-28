@@ -8,8 +8,8 @@ struct AppSettings: Codable, Equatable {
   var lookEnabled = false
   /// Lets chat answers use web search (queries go through Anthropic's search tool).
   var chatWebSearch = true
-  /// Who answers chat. Automatic is the key until they connect a computer of their own, then that while it's awake.
-  var chatRoute = ChatRoute.auto
+  /// Which work goes to their own computer, on their plan, and which to Claude's API, with their key.
+  var places = Places()
   /// Lets agents search and read the web.
   var agentWebAccess = true
   /// Agents take every step without asking. They work in the cloud, away from the wearer's own things.
@@ -34,11 +34,15 @@ struct AppSettings: Codable, Equatable {
   var simulatedGlasses = false
   /// Full-screen intro and celebration animations on the glasses.
   var glassesAnimations = true
+  /// Keeps running while the glasses are connected and the iPhone is locked, so their buttons always work.
+  var stayAwake = true
   /// Saying "Claude, …" works without pressing anything while the glasses are connected.
   /// Anything not said to Claude is dropped on the phone.
   var handsFree = true
   /// Assistant remembers people, projects and decisions (on this phone only).
   var memory = true
+  /// Claude on their own computer may look up what's remembered here. A copy is kept there while this is on.
+  var shareMemory = false
   /// The wearer's own Managed Agents, connected from their Anthropic account.
   var agents: [ConnectedAgent] = []
   /// Code mode (optional): everywhere code can run, and which one is active.
@@ -58,7 +62,7 @@ struct AppSettings: Codable, Equatable {
     let d = AppSettings()
     lookEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .lookEnabled)) ?? d.lookEnabled
     chatWebSearch = (try? c.decodeIfPresent(Bool.self, forKey: .chatWebSearch)) ?? d.chatWebSearch
-    chatRoute = (try? c.decodeIfPresent(ChatRoute.self, forKey: .chatRoute)) ?? d.chatRoute
+    places = (try? c.decodeIfPresent(Places.self, forKey: .places)) ?? d.places
     agentWebAccess = (try? c.decodeIfPresent(Bool.self, forKey: .agentWebAccess)) ?? d.agentWebAccess
     autoApprove = (try? c.decodeIfPresent(Bool.self, forKey: .autoApprove)) ?? d.autoApprove
     autoApproveComputer = (try? c.decodeIfPresent(Bool.self, forKey: .autoApproveComputer)) ?? d.autoApproveComputer
@@ -71,8 +75,10 @@ struct AppSettings: Codable, Equatable {
     deleteAgentSessions = (try? c.decodeIfPresent(Bool.self, forKey: .deleteAgentSessions)) ?? d.deleteAgentSessions
     simulatedGlasses = (try? c.decodeIfPresent(Bool.self, forKey: .simulatedGlasses)) ?? d.simulatedGlasses
     glassesAnimations = (try? c.decodeIfPresent(Bool.self, forKey: .glassesAnimations)) ?? d.glassesAnimations
+    stayAwake = (try? c.decodeIfPresent(Bool.self, forKey: .stayAwake)) ?? d.stayAwake
     handsFree = (try? c.decodeIfPresent(Bool.self, forKey: .handsFree)) ?? d.handsFree
     memory = (try? c.decodeIfPresent(Bool.self, forKey: .memory)) ?? d.memory
+    shareMemory = (try? c.decodeIfPresent(Bool.self, forKey: .shareMemory)) ?? d.shareMemory
     agents = (try? c.decodeIfPresent([ConnectedAgent].self, forKey: .agents)) ?? d.agents
     code = (try? c.decodeIfPresent(CodeSettings.self, forKey: .code)) ?? d.code
     googleClientId = (try? c.decodeIfPresent(String.self, forKey: .googleClientId)) ?? d.googleClientId
@@ -98,13 +104,42 @@ final class RunModel: Identifiable {
   let run: any AgentRunning
   let mode: Mode
   var isCode: Bool { mode == .code }
+  /// Claude does it on their computer and says what it's doing as it goes, wherever it was asked for.
+  /// Not in Cowork, which only sends word now and then.
+  var detailed: Bool {
+    guard !isCode, case .target = place else { return isCode }
+    return !feed.phaseLabel.contains("Cowork")
+  }
   let started: Date
-  /// When it was put on screen, which is later than `started` for one that was picked up again.
-  let opened = Date()
+  /// When the work that's going on now began, as seen from here.
+  @ObservationIgnored var working: Date?
   /// Where it runs, to find it again after the app closes. Nil until that's known.
   var place: RunRecord.Place?
+  /// What they said to it last, in a few words, and when. Nil for one that was only opened.
+  var asked: String?
+  var sent: Date?
+  /// They asked for something here, so its result comes up on the glasses. One that's only watched never takes the display.
+  var ours = true
+  /// They've seen that nothing's new, and chose to wait. Until the next step.
+  var patient = false
+  /// How it looked when it was last drawn.
+  @ObservationIgnored var drawn: JobState?
+  /// When its suggestions came in. A pinch right after that was meant for something else.
+  @ObservationIgnored var ideasAt = ContinuousClock.now
   /// It was still going when the app closed, so its ending is news.
   var resumed = false
+  /// It's from before the app was opened. An ending later than the one that was written down is news.
+  var reopened = false
+  /// What it shows is what was written down when it ended. Its computer hasn't said anything yet.
+  var fromNotes = false
+  /// The answer as it was written down, in case its computer has lost it.
+  @ObservationIgnored var notes = ""
+  /// How it ended, when that wasn't on its own. Its computer forgets that when the helper starts again.
+  @ObservationIgnored var reason: String?
+  /// They gave it to an agent, and it went to Claude Code because it's about a project.
+  var handed = false
+  /// It finished, and they haven't looked at what came out.
+  var fresh = false
   var spent = 0.0
   @ObservationIgnored var recorded = false
   var feed: Feed
@@ -113,7 +148,7 @@ final class RunModel: Identifiable {
   /// Ones that couldn't be fetched yet. The agent's copy is kept until they are.
   var missing: [MadeFile] = []
   @ObservationIgnored var fileIds: [String] = []
-  @ObservationIgnored var ended: Date?
+  var ended: Date?
   @ObservationIgnored var saving: Task<Void, Never>?
 
   init(run: any AgentRunning, mode: Mode = .agents, title: String? = nil, place: RunRecord.Place? = nil, started: Date = Date()) {
@@ -143,22 +178,34 @@ final class AppModel {
     didSet {
       guard settings != oldValue else { return }
       UserDefaults.standard.set(try? JSONEncoder().encode(settings), forKey: "settings")
+      if settings.situation != oldValue.situation || settings.memory != oldValue.memory { memoryChanged() }
       if settings.simulatedGlasses != oldValue.simulatedGlasses {
         if settings.simulatedGlasses { glasses.useSimulatedGlasses() } else { microphoneAllowed = false; glasses.stopSimulating() }
       }
       // A new engine forgets the conversation, so only rebuild for settings an engine uses.
-      if settings.chatWebSearch != oldValue.chatWebSearch || settings.agentWebAccess != oldValue.agentWebAccess
+      if settings.simulatedGlasses != oldValue.simulatedGlasses || settings.chatWebSearch != oldValue.chatWebSearch || settings.agentWebAccess != oldValue.agentWebAccess
           || settings.autoApprove != oldValue.autoApprove || settings.autoApproveComputer != oldValue.autoApproveComputer
           || settings.budgetCents != oldValue.budgetCents || settings.situation.here != oldValue.situation.here || settings.deleteAgentSessions != oldValue.deleteAgentSessions
-          || settings.chatRoute != oldValue.chatRoute || settings.brands != oldValue.brands || settings.code != oldValue.code { rebuildEngines() }
+          || settings.places != oldValue.places || settings.brands != oldValue.brands || settings.code != oldValue.code { rebuildEngines() }
       if settings.code.targets != oldValue.code.targets { followAlerts() }
       if settings.calendar != oldValue.calendar || settings.headsUps != oldValue.headsUps || settings.memory != oldValue.memory { watchCalendar() }
+      if settings.stayAwake != oldValue.stayAwake { updateAwake() }
       updateMicrophone()
       scheduleRender()
     }
   }
   var hasKey = false
-  var isDemo: Bool { !hasKey }
+  /// The wearer's own computers. Kept here because their pairing lives in the Keychain.
+  var computers: [CodeServerClient] = []
+  /// There's someone to ask: their computer, on their plan, or Claude's API with their key.
+  var isSetUp: Bool { hasKey || !computers.isEmpty }
+  /// Chat can pass a request on to Claude Code on their computer.
+  var canHandOver: Bool { codeReady && settings.code.active?.backend == .server && online[settings.code.active?.id ?? ""] != false }
+  /// Agents live in their Anthropic account, which takes a key.
+  var agentsOff: Bool { !hasKey && !isDemo }
+  /// The scripted demo, only on simulated glasses with nothing set up. Real glasses never show anything made up.
+  var isDemo: Bool { !isSetUp && settings.simulatedGlasses }
+  private var wasDemo = false
 
   // Glasses
   let glasses = GlassesController()
@@ -171,6 +218,11 @@ final class AppModel {
       if screen != .listening, screen != pageOwner { page = 0; pageOwner = screen }
       // Moving on from a reminder puts it down, so the next one can ring.
       if screen != .reminder, screen != .listening { ringing = nil }
+      // A longer message that was put aside for something else is gone.
+      if ![.check, .listening].contains(screen) { draft = nil }
+      if screen != oldValue { screenSince = .now }
+      // Only which kind of screen: what's on it stays out of the log.
+      if screen != oldValue { glasses.log.notice("Screen: \(String(describing: self.screen).prefix { $0 != "(" }, privacy: .public)") }
       scheduleRender()
     }
   }
@@ -180,6 +232,30 @@ final class AppModel {
   /// The request on the display when they started talking. A yes only counts for that one.
   var requestWhenAsked: String?
   var listenIntent: ListenIntent = .ask
+  /// When what's on the display came up.
+  var screenSince = ContinuousClock.now
+  /// What's being sent was given to an agent, and turned out to be about a project.
+  @ObservationIgnored var handing = false
+  /// The longer message for Claude Code they're saying, or checking before it goes.
+  var draft: Draft? { didSet { if draft != oldValue { scheduleRender() } } }
+  /// What was just sent, until its session is there.
+  var sending: Sending? {
+    didSet {
+      // Something else went out before that one had begun. It's still on its way.
+      if let old = oldValue, let sending, old.since != sending.since { behind.append(old) }
+      scheduleRender()
+    }
+  }
+  /// Others that are still on their way.
+  var behind: [Sending] = [] { didSet { scheduleRender() } }
+  /// Everything that was sent and hasn't begun, the last one first. It's on the lists from the first moment.
+  var starting: [Sending] { (sending.map { [$0] } ?? []) + behind.reversed() }
+  /// Keeps the clocks on the glasses going.
+  @ObservationIgnored var clock: Task<Void, Never>?
+  @ObservationIgnored var clockEvery: Double?
+  /// When a job's news was last drawn, and the drawing that's waiting its turn.
+  @ObservationIgnored var newsDrawn = ContinuousClock.now
+  @ObservationIgnored var newsWaiting: Task<Void, Never>?
   var partial = "" { didSet { scheduleRender() } }
   var prompt: String?
   var photo: UIImage? { didSet { photoOnGlasses = photo.map(Self.forGlasses) } }
@@ -212,6 +288,7 @@ final class AppModel {
   var waitingQuestion: (text: String, photo: UIImage?, at: Date)?
   let signal = SignalWatcher()
   let calls = CallWatcher()
+  let awake = StayAwake()
   /// Goes up when everything is erased, so work that was already under way doesn't bring any of it back.
   var epoch = 0
   /// What "undo that" takes back.
@@ -251,7 +328,12 @@ final class AppModel {
   /// When Assistant last heard anyone, and when it asks if it's still needed.
   var lastHeard = Date()
   var checkInAt = 60
-  var library = Library.load()
+  var library = Library.load() { didSet { if library.memory != oldValue.memory { memoryChanged() } } }
+  /// Facts Claude on their computer sent, waiting for a yes.
+  var memoryOffers: [MemoryOffer] = []
+  /// They tapped the notification about those.
+  var memoryOpen = false
+  @ObservationIgnored var memorySync: Task<Void, Never>?
   /// What a new document or deck should be based on, once Assistant is done.
   var lastNote: SavedNote?
   /// The document or deck Claude is working on with the wearer.
@@ -264,6 +346,9 @@ final class AppModel {
   var alertTasks: [String: Task<Void, Never>] = [:]
   /// A task that couldn't be sent because the computer is asleep. It goes out after a switch.
   var waitingTask: String?
+  /// What was typed on the phone, until something else is asked, and the same words again when the task in them couldn't be sent.
+  @ObservationIgnored var typed: String?
+  var unsent: String?
   /// Replies from a notification to something that hasn't loaded yet.
   var pendingReplies: [String: (reply: Notifier.Reply, at: Date)] = [:]
   /// A Mac or VM asking to be connected (from its QR code).
@@ -272,6 +357,10 @@ final class AppModel {
 
   /// Sessions from your own Claude Code that the glasses can pick up.
   var codeSessions: [CodeSession] = [] { didSet { scheduleRender() } }
+  /// They asked for Claude by voice, so it listens as soon as it's on the glasses.
+  private var opening: ContinuousClock.Instant?
+  /// The folders Claude Code can work in on their computer.
+  var codeProjects: [CodeProject] = []
   var boardWatch: Task<Void, Never>?
   /// More than one session could be meant: the few to pick from, and what to say to the one they pick.
   var choosing: (ids: [String], task: String?)? { didSet { scheduleRender() } }
@@ -285,16 +374,19 @@ final class AppModel {
   var ticker: Task<Void, Never>?
   var introPlayed = false
 
-  var chatEngine: any ChatAnswering = DemoChat()
+  var chatEngine: any ChatAnswering = NotSetUp()
   /// What the engine was made with. It remembers the conversation, so it's only replaced when this changes.
   var chatMadeWith = ""
   var driveConnected = KeyStore.load(.google) != nil
-  var agentEngine: any AgentStarting = DemoAgents()
+  var agentEngine: any AgentStarting = NotSetUp()
   /// Nil until Code mode is set up (it's optional).
   var codeEngine: (any CodeStarting)?
   var chatTask: Task<Void, Never>?
   var listenDeadline: Task<Void, Never>?
   var renderQueued = false
+
+  /// Siri can start the app without its screen, and needs the same one.
+  static let shared = AppModel()
 
   init() {
     KeyStore.wipeIfNewInstall()
@@ -325,19 +417,19 @@ final class AppModel {
     guard !k.isEmpty else { return "Paste your key first." }
     let problem = await ClaudeHTTP(config: ClaudeConfig(apiKey: k)).problemWithKey()
     if let problem, problem.contains("didn't accept") { return problem }
-    let wasDemo = isDemo
     guard KeyStore.save(k) else { return "Couldn't save the key on this iPhone." }
     rebuildEngines()
-    if wasDemo {
-      // Nothing made up carries over into the real thing.
-      if assisting is DemoAssistant { discardAssistant() }
-      runs.removeAll { !$0.recorded }
-      newConversation()
-      turns = []
-      reopenRuns()
-    }
     scheduleRender()
     return problem.map { "Saved. \($0)" }
+  }
+
+  /// Nothing made up carries over into the real thing.
+  private func leaveDemo() {
+    if assisting is DemoAssistant { discardAssistant() }
+    runs.removeAll { !$0.recorded }
+    newConversation()
+    turns = []
+    reopenRuns()
   }
 
   /// Takes the key off this iPhone. What agents made in the account stays there (see `eraseEverything`).
@@ -359,42 +451,86 @@ final class AppModel {
                   deleteWhenDismissed: settings.deleteAgentSessions, budgetCents: settings.budgetCents > 0 ? settings.budgetCents : nil)
   }
 
+  /// Where this kind of work goes, first choice first. Only places that are set up count.
+  func order(for w: Work) -> [Place] {
+    guard !computers.isEmpty else { return hasKey ? [.remote] : [] }
+    return hasKey ? settings.places.order(for: w) : [.local]
+  }
+  /// The computers this goes to. None when it goes to Claude's API first.
+  func workers(for w: Work) -> [CodeServerClient] { order(for: w).first == .local ? computers : [] }
+
+  /// What the switch says. Nil when each kind of work goes to its own place.
+  var placeForAll: Place? { computers.isEmpty ? .remote : hasKey ? settings.places.all : .local }
+
+  /// Everything in one place, or nil for each one's own.
+  func switchPlace(_ p: Place?) {
+    show(.home)
+    if p != .local, !hasKey {
+      hint = "Remote isn't set up. Add an API key on your iPhone, in Claude's Settings."
+    } else if p != .remote, computers.isEmpty {
+      hint = "Local isn't set up. Connect your Mac on your iPhone, in Claude's Settings."
+    } else {
+      settings.places.all = p
+      hint = switch p {
+      case .local: "Everything's Local. Your Mac does the work, on your Claude plan."
+      case .remote: "Everything's Remote. Claude's API does the work, with your key."
+      case nil: "Back to your defaults for each kind of work."
+      }
+    }
+  }
+
+  /// The button on the glasses goes round: defaults, all Local, all Remote.
+  func nextPlace() {
+    switch placeForAll {
+    case nil: switchPlace(.local)
+    case .local: switchPlace(.remote)
+    case .remote: switchPlace(computers.isEmpty ? .local : nil)
+    }
+  }
+
+  /// After the day's limit, their plan can still do the work. Only the key can't.
+  var workEngine: any AgentStarting { overToday == nil ? agentEngine : (agentEngine as? MacAgents)?.planOnly ?? agentEngine }
+
   func rebuildEngines() {
+    computers = settings.code.targets.compactMap(client(for:))
     if let key = KeyStore.load() {
       hasKey = true
       let config = ClaudeConfig(apiKey: key, webSearch: settings.chatWebSearch, city: settings.situation.here)
       setChat("\(key)|\(settings.situation.here)") { ChatEngine(config: config) }
       let saved = UserDefaults.standard.data(forKey: "agentSetup").flatMap { try? JSONDecoder().decode(AgentSetup.self, from: $0) }
-      agentEngine = AgentEngine(config: config, settings: agentSettings, setup: saved, brandKit: brandKits) { setup in
+      let agents = AgentEngine(config: config, settings: agentSettings, setup: saved, brandKit: brandKits) { setup in
         UserDefaults.standard.set(try? JSONEncoder().encode(setup), forKey: "agentSetup")
       }
+      let macs = workers(for: .files)
+      agentEngine = macs.isEmpty ? agents : MacAgents(computers: macs, key: agents, standIn: order(for: .files).contains(.remote), autoApprove: settings.autoApproveComputer)
     } else {
       hasKey = false
       setChat("") { nil }
-      agentEngine = DemoAgents(autoApprove: settings.autoApprove)
+      if !computers.isEmpty { agentEngine = MacAgents(computers: computers, key: nil, autoApprove: settings.autoApproveComputer) }
+      else if isDemo { agentEngine = DemoAgents(autoApprove: settings.autoApprove) } else { agentEngine = NotSetUp() }
     }
     codeEngine = settings.code.active.flatMap(engine(for:))
+    let before = wasDemo
+    wasDemo = isDemo
+    if before, !isDemo { leaveDemo() }
   }
 
-  /// The wearer's own computers, when chat may use them.
-  private var chatComputers: [CodeServerClient] {
-    settings.chatRoute == .key ? [] : settings.code.targets.compactMap(client(for:))
-  }
-
-  /// Chat on their own computer, if that's how it's set up.
+  /// Chat when they have their own computer connected. It asks the key too, if that's how it's set up.
   var macChat: MacChat? { chatEngine as? MacChat }
 
   /// A new chat engine forgets the conversation, so there's only a new one when something it uses changed.
   private func setChat(_ made: String, keyed: () -> ChatEngine?) {
-    let macs = chatComputers
-    let with = "\(made)|\(settings.chatWebSearch)|\(settings.chatRoute.rawValue)|" + macs.map(\.identity).joined(separator: ",")
+    let macs = computers
+    // Where questions go can change in the middle of a conversation.
+    let routes = Dictionary(uniqueKeysWithValues: [Work.chat, .web, .look].map { ($0, order(for: $0)) })
+    defer { if let macChat { Task { await macChat.setRoutes(routes) } } }
+    let with = "\(made)|\(isDemo)|\(settings.chatWebSearch)|" + macs.map(\.identity).joined(separator: ",")
     guard with != chatMadeWith else { return }
     chatMadeWith = with
     if macs.isEmpty {
-      if let key = keyed() { chatEngine = key } else { chatEngine = DemoChat() }
+      if let key = keyed() { chatEngine = key } else if isDemo { chatEngine = DemoChat() } else { chatEngine = NotSetUp() }
     } else {
-      let key: ChatEngine? = settings.chatRoute == .mac ? nil : keyed()
-      chatEngine = MacChat(computers: macs, key: key, web: settings.chatWebSearch)
+      chatEngine = MacChat(computers: macs, key: keyed(), web: settings.chatWebSearch)
     }
   }
 
@@ -405,6 +541,7 @@ final class AppModel {
       guard let self else { return }
       let was = self.glassesStatus
       self.glassesStatus = s
+      self.updateAwake()
       guard s == .connected else {
         if was == .connected { self.glassesLeft() }
         return
@@ -419,6 +556,10 @@ final class AppModel {
     glasses.onDisplayReady = { [weak self] in
       guard let self else { return }
       self.renderNow()
+      if let asked = self.opening {
+        self.opening = nil
+        if ContinuousClock.now - asked < .seconds(60) { self.introPlayed = true; self.listen(.command) }
+      }
       if !self.introPlayed {
         self.introPlayed = true
         self.playMoment(.intro)
@@ -426,13 +567,43 @@ final class AppModel {
     }
     glasses.onTranscript = { [weak self] text, isFinal in self?.heard(text, isFinal: isFinal) }
     glasses.onVoiceLaunch = { [weak self] in
-      // The glasses just said "Claude is listening", so it has to be.
-      self?.introPlayed = true
-      self?.listen(.command)
+      guard let self else { return }
+      if self.glasses.isDisplayReady { self.introPlayed = true; return self.listen(.command) }
+      self.openOnGlasses(listening: true)
     }
     glasses.onInput = { [weak self] input in self?.handle(input) }
     glasses.start()
     if settings.simulatedGlasses { glasses.useSimulatedGlasses() }
+  }
+
+  func updateAwake() {
+    if !settings.stayAwake || settings.simulatedGlasses || glassesStatus == .needsRegistration { awake.stop() }
+    else if glassesStatus == .connected { awake.start() }
+    // They left for another app. "Hey Meta, open the Claude app" only gets through while this one is awake.
+    else {
+      awake.stopLater(after: glassesStatus == .closed ? .seconds(4 * 3600) : .seconds(600)) { [weak self] in
+        guard let self else { return false }
+        return !self.starting.isEmpty || self.runs.contains { $0.ours && !$0.feed.done && $0.feed.error == nil }
+      }
+    }
+  }
+
+  /// Opens Claude on the glasses again, and starts listening there if they just asked for it by voice.
+  func openOnGlasses(listening: Bool) {
+    if listening { opening = .now }
+    if settings.stayAwake, !settings.simulatedGlasses { awake.start() }
+    glasses.reopen()
+  }
+
+  /// The same for Siri, which says how it went.
+  func openForSiri() async -> String {
+    if glassesStatus == .needsRegistration { return "Connect your glasses in the app first." }
+    if !glasses.isDisplayReady { openOnGlasses(listening: false) }
+    for _ in 0..<40 {
+      if glasses.isDisplayReady { return "Claude is on your glasses." }
+      try? await Task.sleep(for: .milliseconds(500))
+    }
+    return "Your glasses didn't answer. Check that they're on and near your iPhone."
   }
 
   func handleURL(_ url: URL) {
@@ -443,6 +614,8 @@ final class AppModel {
   /// On-display buttons handle select. The action button talks to Claude; the capture button takes a photo.
   func handle(_ input: GlassesInput) {
     switch input {
+    case .action where screen == .check: draftCommand(.more)
+    case .action where screen == .listening && draft != nil: draftCommand(.send)
     case .action: screen == .listening ? finishListening(partial) : listen(.command)
     case .capture where assistant?.result == nil && assistant != nil: capture()
     case .capture where !settings.lookEnabled: tell(nil, Self.lookIsOff)
@@ -451,6 +624,8 @@ final class AppModel {
     case .left where hasPages && requestInView == nil, .up where hasPages: turnPage(-1)
     case .right where hasPages && requestInView == nil, .down where hasPages: turnPage(1)
     case .select where screen == .quiet: wake()
+    // There's nothing behind the home screen, so this is how they leave for another app.
+    case .back where screen == .home: glasses.close()
     case .back: goBack()
     default: break
     }
@@ -459,6 +634,9 @@ final class AppModel {
   func goBack() {
     switch screen {
     case .listening: cancelListening(); screen = before
+    case .check: draftCommand(.cancel)
+    case .desktop(let id), .ideas(let id), .full(.some(let id)): show(.run(id))
+    case .full(nil): show(.chat)
     case .quiet: wake()
     case .headsUp: endHeadsUp()
     case .approval, .question, .alert: later()
@@ -487,18 +665,25 @@ final class AppModel {
     GlassesActions(
       listen: { [weak self] in self?.listen($0) },
       look: { [weak self] in self?.look() },
-      show: { [weak self] in self?.show($0) },
+      show: { [weak self] in
+        self?.glasses.log.notice("Pressed a button that opens a screen")
+        self?.show($0)
+      },
       decide: { [weak self] run, approval, allow in
         guard let self, !(allow && self.tooSoon) else { return }
         self.decide(runId: run, approvalId: approval, allow: allow)
       },
       answer: { [weak self] run, question, answer in self?.answer(runId: run, questionId: question, with: answer) },
-      stopRun: { [weak self] in self?.stop(runId: $0) },
+      stopRun: { [weak self] in
+        self?.glasses.log.notice("Pressed Stop")
+        self?.stop(runId: $0)
+      },
       openSession: { [weak self] in self?.openSession($0) },
       nextSession: { [weak self] in self?.nextSession() },
       page: { [weak self] in self?.turnPage($0) },
       useTarget: { [weak self] in self?.useTarget($0) },
       startAssistant: { [weak self] in self?.startAssistant() },
+      nextPlace: { [weak self] in self?.nextPlace() },
       capture: { [weak self] in self?.capture() },
       wrapUp: { [weak self] in self?.wrapUp($0) },
       alert: { [weak self] id, allow in
@@ -513,14 +698,27 @@ final class AppModel {
       back: { [weak self] in self?.goBack() },
       stopChat: { [weak self] in self?.stopChat() },
       later: { [weak self] in self?.later() },
-      offer: { [weak self] in self?.settleOffer($0) })
+      offer: { [weak self] in self?.settleOffer($0) },
+      draft: { [weak self] in
+        self?.glasses.log.notice("Pressed \(String(describing: $0), privacy: .public) on a longer message")
+        self?.draftCommand($0)
+      },
+      idea: { [weak self] run, idea in self?.doIdea(run, idea) },
+      keepWaiting: { [weak self] in self?.keepWaiting($0) },
+      reach: { [weak self] in self?.reach($0) },
+      stopSending: { [weak self] in self?.stopSending() })
   }
 
   var snapshot: GlassesSnapshot {
     var s = GlassesSnapshot(
       screen: screen, listenIntent: listenIntent, partialTranscript: partial, prompt: prompt, photo: photoOnGlasses,
-      chat: chat, page: page, runs: runs.map { RunSummary(id: $0.id, title: $0.title, feed: $0.feed, mode: $0.mode) },
-      visionEnabled: settings.lookEnabled, demo: isDemo && macChat == nil, tick: tick, code: codePanel)
+      chat: chat, page: page, runs: starting.map(RunSummary.starting) + runs.map(summary(of:)),
+      visionEnabled: settings.lookEnabled, demo: isDemo, tick: tick, code: codePanel)
+    s.draft = draft
+    s.sending = sending
+    s.notSetUp = !isSetUp && !isDemo
+    s.place = isSetUp ? placeForAll?.name ?? "Defaults" : nil
+    s.agentsOff = agentsOff
     s.assistant = assistant
     s.alert = alerts.first?.attention
     s.agentNames = settings.agents.map(\.name)
@@ -563,8 +761,11 @@ final class AppModel {
     }
     // Everything rests on its first frame, so nothing is left hanging in the air.
     if !somethingMoving, tick != 0 { tick = 0 }
-    glasses.show(snapshot, actions)
+    let now = snapshot
+    glasses.show(now, actions)
+    for r in now.runs where r.detailed { runs.first { $0.id == r.id }?.drawn = r.state(at: now.now) }
     updateTicker()
+    updateClock()
   }
 
   var somethingMoving: Bool {
@@ -579,17 +780,17 @@ final class AppModel {
     }
   }
 
-  /// Runs the glasses' animation clock, only while something is happening. It follows the time, so a slow
-  /// link skips frames and the motion keeps its speed.
+  /// Runs the animation clock of the simulated glasses, only while something is happening. It follows the time,
+  /// so a slow moment skips frames and the motion keeps its speed.
   func updateTicker() {
-    // Reduce Motion on the iPhone keeps the glasses still too.
-    if somethingMoving, ticker == nil, !UIAccessibility.isReduceMotionEnabled {
+    // Real glasses stay still: each frame makes their buttons blink. Reduce Motion on the iPhone does the same.
+    if somethingMoving, ticker == nil, settings.simulatedGlasses, !UIAccessibility.isReduceMotionEnabled {
       ticker = Task { @MainActor [weak self] in
         let began = ContinuousClock.now
         while !Task.isCancelled {
           guard let pace = self?.glasses.pace else { break }
           try? await Task.sleep(for: pace)
-          guard let self, self.somethingMoving else { break }
+          guard let self, self.somethingMoving, self.settings.simulatedGlasses else { break }
           self.tick = Int((ContinuousClock.now - began) / GlassesController.smooth)
           self.scheduleRender()
         }
@@ -610,9 +811,11 @@ final class AppModel {
   // MARK: Navigation
 
   func show(_ s: GlassesScreen) {
+    // Going to a result, or on from it, takes a press. So they've seen it.
+    for id in [screen.runId, s.runId] { if let id { saw(id) } }
     if screen == .listening { cancelListening() }
     // A task that was waiting for somewhere to run goes when they do something else.
-    if s != .code, s != .destinations { waitingTask = nil }
+    if s != .code, s != .destinations, waitingTask != nil { waitingTask = nil; giveBack() }
     hint = nil
     choosing = nil
     greeting = nil
@@ -623,9 +826,18 @@ final class AppModel {
     if s == .code { watchBoard() }
   }
 
+  /// Puts what they typed back where they typed it.
+  func giveBack() {
+    guard let typed else { return }
+    self.typed = nil
+    unsent = typed
+  }
+
   private var hasPages: Bool {
-    if case .run = screen { return true }
-    return [.chat, .wrapUp, .alert, .code].contains(screen) || requestInView != nil
+    switch screen {
+    case .run, .full: return true
+    default: return [.chat, .wrapUp, .alert, .code, .agents].contains(screen) || requestInView != nil
+    }
   }
 
   /// The approval on the display right now, by its own id. While listening, it's the one underneath.
@@ -642,9 +854,12 @@ final class AppModel {
   func pageCount(of s: GlassesScreen) -> Int {
     switch s {
     case .code: GlassesScreens.boardPages(snapshot).count
+    case .agents: GlassesScreens.jobPages(snapshot).count
     case .wrapUp: GlassesScreens.notePages(assistant ?? AssistantPanel(), large: settings.largeText).count
-    case .chat: paginate(parseMarkdown(chat.text), budget: GlassesScreens.budget(large: settings.largeText), fit: settings.largeText ? .large : .regular).count
-    case .run(let id): runs.first { $0.id == id }.map { GlassesScreens.report($0.feed, large: settings.largeText).count } ?? 1
+    // Once it's done, a long answer shows its short version, and the pages are behind that.
+    case .chat: chat.done && chat.error == nil ? 1 : GlassesScreens.report(chat.text, large: settings.largeText).count
+    case .full(let id): GlassesScreens.report(id.map { id in runs.first { $0.id == id }?.feed.answer ?? "" } ?? chat.text, large: settings.largeText).count
+    case .run(let id): runs.first { $0.id == id }.map { $0.detailed ? 1 : GlassesScreens.report($0.feed.text, large: settings.largeText).count } ?? 1
     case .approval(let id): runs.first { $0.id == id }?.feed.approval.map { approvalPages($0.code, lang: codeLang(tool: $0.tool)).count } ?? 1
     case .alert: alerts.first.flatMap { $0.attention.kind == .approval ? approvalPages($0.attention.text, lang: codeLang(tool: $0.attention.tool)).count : nil } ?? 1
     default: 1
@@ -652,6 +867,7 @@ final class AppModel {
   }
 
   func turnPage(_ delta: Int) {
+    if let to = beside(delta) { return show(to) }
     let to = min(max(page + delta, 0), max(pageCount(of: screen), 1) - 1)
     guard to != page else { return }
     page = to
@@ -659,11 +875,27 @@ final class AppModel {
     if requestInView != nil { cardSince = .now }
   }
 
+  /// A long answer goes on behind its short version, and back again.
+  private func beside(_ delta: Int) -> GlassesScreen? {
+    func long(_ f: Feed, _ text: String) -> Bool { f.done && f.error == nil && GlassesScreens.report(text, large: settings.largeText).count > 1 }
+    switch screen {
+    case .chat where delta > 0 && long(chat, chat.text): return .full(nil)
+    case .run(let id) where delta > 0:
+      guard let r = runs.first(where: { $0.id == id }), r.detailed, long(r.feed, r.feed.answer) else { return nil }
+      return .full(id)
+    case .full(let id) where delta < 0 && page == 0: return id.map { .run($0) } ?? .chat
+    default: return nil
+    }
+  }
+
   // MARK: Requests
 
   /// A request from the glasses (spoken) or the phone (typed).
-  func submit(_ raw: String, intent: ListenIntent, photo phonePhoto: UIImage? = nil) {
+  /// `titled` when a longer one already has a short name.
+  func submit(_ raw: String, intent: ListenIntent, photo phonePhoto: UIImage? = nil, titled: String? = nil) {
     let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if text != typed { typed = nil }
+    if case .followUp = intent {} else { handing = false }
     switch intent {
     case .command:
       guard !text.isEmpty else { screen = before; return }
@@ -683,6 +915,11 @@ final class AppModel {
       // It's waiting on an answer, and this isn't one.
       if r.feed.needsYou { screen = r.feed.approval != nil ? .approval(id) : .question(id); return }
       if let over = overToday, usesKey(r) { return tell(text, over) }
+      r.asked = titled ?? Self.brief(text)
+      r.sent = Date()
+      r.ours = true
+      r.patient = false
+      r.fresh = false
       r.feed = Feed(phase: .thinking, phaseLabel: "Sending")
       screen = .run(id)
       finishing {
@@ -692,10 +929,10 @@ final class AppModel {
       }
     case .codeTask:
       guard !text.isEmpty else { screen = .code; return }
-      startCode(text)
+      sendTask(text, titled: titled)
     case .codePickup(let sid):
       guard !text.isEmpty, let session = codeSessions.first(where: { $0.id == sid }) else { screen = .code; return }
-      pickUp(session, with: text)
+      pickUp(session, with: text, titled: titled)
     }
   }
 
@@ -722,6 +959,12 @@ final class AppModel {
     screen = .chat
   }
 
+  /// What to say when something didn't start.
+  static func why(_ error: Error, _ couldnt: String) -> String {
+    if let e = error as? Unavailable { return e.description }
+    return "\(couldnt): \((error as? ClaudeAPIError)?.description ?? (error as? CodeModeError)?.description ?? error.localizedDescription)"
+  }
+
   /// Something that didn't work, and how to try it again.
   func failed(_ said: String, _ message: String, again retry: (() -> Void)?) {
     putAwayTurn()
@@ -733,7 +976,8 @@ final class AppModel {
   }
 
   /// A job that didn't start. If they've moved on since, it doesn't take the display back.
-  func couldnt(_ said: String, _ message: String, askedFrom: GlassesScreen, again retry: (() -> Void)?) {
+  /// `askedFrom` is nil when they've sent something else since.
+  func couldnt(_ said: String, _ message: String, askedFrom: GlassesScreen?, again retry: (() -> Void)?) {
     guard screen != askedFrom else { return failed(said, message, again: retry) }
     hint = "“\(titleFor(said))” didn't start. \(message)"
     notifier.post(kind: "app", id: "failed", category: "done", title: "That didn't start", subtitle: titleFor(said), body: message)
@@ -779,40 +1023,69 @@ final class AppModel {
   }
 
   /// `quietly` is for one that was waiting for a signal: they've moved on, so it doesn't take the display.
-  func ask(_ text: String, photo image: UIImage? = nil, quietly: Bool = false) {
+  /// `forCode` is for work on their computer that didn't say where: Chat finds the project or session, or asks.
+  func ask(_ text: String, photo image: UIImage? = nil, quietly: Bool = false, forCode: Bool = false, titled: String? = nil) {
     waitingQuestion = nil
     // Their plan can still answer after the day's limit. Only the key can't.
     let over = overToday
-    if let over, macChat == nil { return tell(text, over) }
+    if let over, !order(for: Work.of(text, photo: image != nil, web: settings.chatWebSearch)).contains(.local) {
+      return forCode ? say(text, cloud: false, choosing: false, titled: titled) : tell(text, over)
+    }
     putAwayTurn()
     prompt = text
     photo = image
     page = 0
-    again = { [weak self] in self?.ask(text, photo: image) }
-    chat = Feed(phase: .thinking, phaseLabel: image == nil ? "Thinking" : "Looking")
+    again = { [weak self] in self?.ask(text, photo: image, forCode: forCode, titled: titled) }
+    chat = Feed(phase: .thinking, phaseLabel: forCode ? "Finding the project" : image == nil ? "Thinking" : "Looking")
     if !quietly { screen = .chat }
     let jpeg = image.flatMap { Self.jpeg($0) }
     let engine = chatEngine
     let live = assistant?.result == nil ? assisting : nil
     // What Claude remembers about this goes along with the question.
     let known = context(for: text)
+    let asked = ContinuousClock.now
+    // The list as Chat sees it now. It answers with a number.
+    let listed = pointable, mayPass = image == nil && canHandOver
     let task = Task { @MainActor [weak self] in
       let sofar = await live?.context()
       await (engine as? MacChat)?.setPlanOnly(over != nil)
-      let context = [known, sofar].compactMap { $0 }.joined(separator: "\n\n")
-      for await e in engine.ask(text, photo: jpeg, context: context.isEmpty ? nil : context) {
+      let context = [known, sofar, forCode && mayPass ? HandOver.mustPass : nil].compactMap { $0 }.joined(separator: "\n\n")
+      var passing = mayPass ? HandOver() : nil
+      for await event in engine.ask(text, photo: jpeg, context: context.isEmpty ? nil : context) {
         guard let self, !Task.isCancelled else { return }
+        var e = event
+        if case .text(let piece) = event, passing != nil {
+          guard let show = passing?.take(piece) else { continue }
+          e = .text(show)
+        }
+        if case .done = event {
+          if let r = passing?.request {
+            self.glasses.log.notice("Chat passed it on after \(GlassesController.seconds(since: asked), format: .fixed(precision: 1)) s")
+            self.chat = Feed()
+            return self.passOn(r, said: text, listed: listed, titled: titled)
+          }
+          if let rest = passing?.rest, !rest.isEmpty { self.chat.apply(.text(rest)) }
+        }
         let wasEmpty = self.chat.text.isEmpty
         self.chat.apply(e)
-        if case .text = e, wasEmpty { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
+        if case .text = e, wasEmpty {
+          UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+          self.glasses.log.notice("First words after \(GlassesController.seconds(since: asked), format: .fixed(precision: 1)) s, photo: \(image != nil)")
+        }
         if case .spent(let d) = e { self.spent(d) }
         if case .done = e {
+          self.glasses.log.notice("Answered after \(GlassesController.seconds(since: asked), format: .fixed(precision: 1)) s")
           self.answerLanded += 1
+          // They'd already gone on to a later page.
+          if self.screen == .chat, self.page > 0 { let at = self.page; self.screen = .full(nil); self.page = at }
           Self.haptic(.success)
           if quietly { self.answerIsReady(text) }
         }
       }
       guard let self, !Task.isCancelled else { return }
+      // Without Chat to say where, it goes the way it's worded.
+      if forCode, self.chat.error != nil, self.chat.text.isEmpty { return self.say(text, cloud: false, choosing: false, titled: titled) }
+      if self.chat.error == Unavailable.notConnected.description, self.hasKey, self.settings.places.all == .local { self.chat.error? += " Say “Claude, switch to Remote” to use your API key." }
       // Without a signal, the question waits for one instead of being asked twice.
       if self.chat.error != nil, self.chat.retryable, !self.signal.online {
         self.waitingQuestion = (text, image, Date())
@@ -835,7 +1108,7 @@ final class AppModel {
   }
 
   private func answerIsReady(_ question: String) {
-    guard screen != .chat else { return }
+    guard ![.chat, .full(nil)].contains(screen) else { return }
     hint = "Your answer's ready. Say “Claude, show me that again.”"
     notifier.post(kind: "answer", id: "later", category: "done", title: "Your answer's ready", subtitle: question, body: chat.text)
   }
@@ -916,25 +1189,48 @@ final class AppModel {
 
   // MARK: Agents
 
+  static let stopping = "I'll stop it as soon as it starts."
+
+  /// It has begun, or it won't. Says whether they pressed Stop meanwhile, and whether they're still looking at it.
+  @discardableResult
+  func settle(_ mark: Sending?) -> (stop: Bool, inView: Bool) {
+    guard let mark else { return (false, false) }
+    let stop = starting.first { $0.since == mark.since }?.stop == true, front = sending?.since == mark.since
+    if stop, hint == Self.stopping { hint = nil }
+    if front { sending = nil }
+    behind.removeAll { $0.since == mark.since }
+    return (stop, front && screen == .starting)
+  }
+
   func startAgent(_ task: String, with agent: ConnectedAgent? = nil) {
+    if agent == nil, canHandOver, VoiceRouter.belongsToCode(task, projects: codeProjects.map(\.name)) {
+      handing = true
+      return say(task, cloud: false)
+    }
+    // Their own computer does everything but their own agents, which live in their Anthropic account.
+    if agent == nil, !workers(for: .files).isEmpty { return make(.agent, task) }
     if let over = overToday { return tell(task, over) }
     let engine = agentEngine, mine = epoch
-    screen = .agents
+    let title = titleFor(task), mark = Sending(title: agent.map { "\($0.name): \(title)" } ?? title, mode: .agents, remote: true)
+    sending = mark
+    screen = .starting
+    hint = nil
     finishing { [self] in
       do {
-        // The built-in agent gets who they are and where. Their own agents get exactly what was said.
-        let s = settings.situation
-        let told = agent != nil || s == Situation() ? task : "\(task)\n\n<context>\n\(s.text())\n</context>"
+        // The built-in agent gets who they are and what they've saved that bears on it. Their own agents get exactly what was said.
+        let told = agent != nil ? task : task + aboutThem(for: task)
         let run = try await engine.start(told, with: agent)
         guard epoch == mine else { _ = await run.dismiss(); return }
         let model = RunModel(run: run, title: agent.map { "\($0.name): \(titleFor(task))" }, place: .agent)
         runs.insert(model, at: 0)
+        let was = settle(mark)
+        if was.stop { await run.interrupt() }
         // Only if they're still waiting for it.
-        if screen == .agents { screen = .run(model.id) }
+        if was.inView { screen = .run(model.id) }
         follow(model)
       } catch {
         guard epoch == mine else { return }
-        couldnt(task, "Couldn't start the agent: \((error as? ClaudeAPIError)?.description ?? error.localizedDescription)", askedFrom: .agents) { [weak self] in
+        couldnt(task, Self.why(error, "Couldn't start the agent"), askedFrom: settle(mark).inView ? .starting : nil) { [weak self] in
           self?.startAgent(task, with: agent)
         }
       }
@@ -945,10 +1241,19 @@ final class AppModel {
   /// or a meeting it waits as a line on the screen instead.
   var canInterrupt: Bool {
     // A card that's being read stays put, so nobody allows one thing and gets another.
-    if requestInView != nil || [.alert, .reminder, .headsUp].contains(screen) { return false }
+    if requestInView != nil || [.alert, .reminder, .headsUp, .check, .starting].contains(screen) { return false }
     if case .question(let id) = screen, runs.contains(where: { $0.id == id && $0.feed.question != nil }) { return false }
     if screen == .listening || chat.isBusy && screen == .chat { return false }
     return assistant == nil || assistant?.result != nil && screen != .wrapUp
+  }
+
+  /// There's an answer up, and they may be in the middle of it.
+  private var reading: Bool {
+    switch screen {
+    case .chat, .full, .ideas, .quiet: true
+    case .run(let id): runs.first { $0.id == id }?.feed.isBusy == false
+    default: false
+    }
   }
 
   func follow(_ model: RunModel) {
@@ -962,7 +1267,29 @@ final class AppModel {
           if case .spent(let d) = e { self.library.spend.add(d); self.library.save() }
           continue
         }
+        if model.fromNotes {
+          // It's too old for its computer to have it, but how it ended is known.
+          if case .error = e { continue }
+          // It tells all of it again, so that takes the place of the notes.
+          model.fromNotes = false
+          model.feed = Feed(phase: .thinking, phaseLabel: "Opening it")
+        }
+        // A job heard from its computer, so that's awake, whatever the other line to it still thinks.
+        if case .heard = e, case .target(let id)? = model.place, self.online[id] == false {
+          self.online[id] = nil
+          self.followAlerts(restart: id)
+        }
         let waited = model.feed.needsYou
+        model.feed.contact = Date()
+        switch e {
+        case .step:
+          model.working = model.working ?? Date()
+          model.patient = false
+        case .text, .thinking: model.working = model.working ?? Date()
+        case .next: model.ideasAt = .now
+        case .phase(let p, _) where p != .done: model.working = model.working ?? Date()
+        default: break
+        }
         model.feed.apply(e)
         // It answered itself, or ran out of time. Its notification can't do anything any more.
         if waited, !model.feed.needsYou { self.notifier.clear(kind: "run", id: model.id) }
@@ -979,24 +1306,39 @@ final class AppModel {
           // It may have more than one thing to ask.
           if model.feed.needsYou { self.raise(model) }
         case .done(let reason, _):
-          model.ended = Date()
-          if self.screen == .approval(model.id) || self.screen == .question(model.id) { self.screen = .run(model.id) }
-          // Opening an older session replays its past, which isn't news.
+          if model.feed.answer.isEmpty, !model.notes.isEmpty { model.feed.apply(.text(model.notes)) }
+          model.notes = ""
+          // Its computer says when that was. It may have been while this app was closed.
+          let at = model.feed.heard ?? Date()
+          let missed = model.reopened && at > (model.ended.map { $0 + 30 } ?? model.started - 5)
+          model.ended = max(model.ended ?? at, at)
+          if !missed, reason == "end_turn", let known = model.reason { model.feed.stopReason = known }
+          model.reason = nil
+          if [.approval(model.id), .question(model.id), .desktop(model.id)].contains(self.screen) { self.screen = .run(model.id) }
+          self.suggest(model)
+          // Opening an older session, or the computer starting again, replays the past all at once. That isn't news.
+          let took = model.working.map { Date().timeIntervalSince($0) } ?? 0
+          model.working = nil
+          let news = model.resumed || missed || took > 1
+          let watched = self.screen == .run(model.id) && self.glassesStatus == .connected
+          if news, !watched, model.ours || model.handed, !GlassesScreens.stopped(model.feed) { model.fresh = true }
           await self.record(model)
-          if reason == "end_turn", model.resumed || Date().timeIntervalSince(model.opened) > 1 {
+          if reason == "end_turn", news {
             model.resumed = false
             Self.haptic(.success)
-            self.notifier.post(kind: "run", id: model.id, category: "done", title: "Done", subtitle: model.title, body: model.feed.text)
-            // Celebrate on the glasses unless the wearer is in the middle of something.
-            // or reading something.
-            if self.canInterrupt, self.screen != .chat, self.screen != .quiet {
+            self.notifier.post(kind: "run", id: model.id, category: "done", title: "Done", subtitle: model.title, body: model.detailed ? model.feed.answer : model.feed.text)
+            // Celebrate on the glasses unless the wearer is in the middle of something or reading something.
+            // One they only watched, or that was started on the computer, stays where it is.
+            if self.screen == .run(model.id) { self.playMoment(.done) } else if model.ours, self.canInterrupt, !self.reading {
               self.playMoment(.done)
               self.screen = .run(model.id)
+            } else if model.ours, self.screen.runId != nil {
+              self.hint = "“\(splitTitle(model.title).project ?? titleFor(model.title))” is done."
             }
           }
         default: break
         }
-        self.scheduleRender()
+        self.draw(e, of: model)
       }
     }
   }
@@ -1085,6 +1427,6 @@ final class AppModel {
     notifier.clear(kind: "run", id: runId)
     putAway(r)
     if draftId == runId { draftId = nil }
-    if [.run(runId), .approval(runId), .question(runId)].contains(screen) { screen = r.isCode ? .code : .agents }
+    if screen.runId == runId { screen = r.isCode ? .code : .agents }
   }
 }

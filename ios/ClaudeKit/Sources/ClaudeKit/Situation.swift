@@ -25,6 +25,11 @@ public struct Situation: Codable, Sendable, Equatable {
     away = try c.decodeIfPresent(String.self, forKey: .away) ?? ""
   }
 
+  /// Who they are, without the time or where they are right now.
+  public var known: String {
+    [name.isEmpty ? nil : "Their name is \(name).", about.isEmpty ? nil : "About them: \(about)", city.isEmpty ? nil : "They live in \(city)."].compactMap { $0 }.joined(separator: "\n")
+  }
+
   public func text(at now: Date = Date(), zone: TimeZone = .current) -> String {
     let f = DateFormatter()
     f.locale = Locale(identifier: "en_US_POSIX")
@@ -35,6 +40,8 @@ public struct Situation: Codable, Sendable, Equatable {
     if !about.isEmpty { lines.append("About them: \(about)") }
     if !away.isEmpty { lines.append("They're in \(away) right now." + (city.isEmpty ? "" : " Home is \(city).")) }
     else if !city.isEmpty { lines.append("They're usually in \(city).") }
+    // Without this it takes the time zone's name for their city.
+    else { lines.append("Where they are isn't known, and a time zone isn't a place. If the answer depends on it, don't guess: say they can tell you “Claude, I'm in…”, or add their city under About you in the app's Settings.") }
     return lines.joined(separator: "\n")
   }
 }

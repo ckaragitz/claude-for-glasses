@@ -1,8 +1,8 @@
 import Foundation
 
 // What Claude remembers about the wearer's world: people, projects, decisions
-// and to-dos, linked to each other. It lives in one file on the phone. Only the
-// few entries that bear on a question go along with it.
+// and to-dos, linked to each other. It lives in one file on the phone. The entries
+// that bear on a question go along with it, and all there's room for when it's about them.
 
 public struct MemoryNode: Sendable, Equatable, Codable, Identifiable {
   public enum Kind: String, Sendable, Codable, CaseIterable { case person, project, decision, todo, fact }
@@ -24,6 +24,12 @@ public struct MemoryNode: Sendable, Equatable, Codable, Identifiable {
     self.note = note
     self.updated = updated
   }
+
+  /// Something said in one sentence, which is named after its own first words.
+  public var isSentence: Bool { !note.isEmpty && note.hasPrefix(name.hasSuffix("…") ? String(name.dropLast()) : name) }
+
+  /// Name and note in one line.
+  public var said: String { note.isEmpty ? name : isSentence ? note : "\(name): \(note)" }
 }
 
 public struct MemoryLink: Sendable, Equatable, Hashable, Codable {
@@ -101,12 +107,73 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
     let words = text.split(separator: " ")
     let node = MemoryNode(kind: kind, name: words.prefix(6).joined(separator: " ") + (words.count > 6 ? "…" : ""), note: text, updated: date)
     nodes.append(node)
-    // Tie it to the people and projects it names.
-    let t = " " + text.lowercased().map { $0.isLetter || $0.isNumber ? String($0) : " " }.joined() + " "
-    for n in nodes where n.id != node.id && [.person, .project].contains(n.kind) && t.contains(" \(n.name.lowercased()) ") {
-      links.append(MemoryLink(from: node.id, to: n.id, label: "about"))
-    }
+    tie([node.id])
     return node
+  }
+
+  /// Ties entries to the people and projects they name, and to what names them.
+  private mutating func tie(_ fresh: Set<String>) {
+    func spaced(_ s: String) -> String { " " + s.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ") + " " }
+    let named = nodes.filter { [.person, .project].contains($0.kind) && $0.done == nil }.map { ($0, spaced($0.name)) }.filter { $0.1.count > 3 }
+    var tied = Set(links.flatMap { ["\($0.from) \($0.to)", "\($0.to) \($0.from)"] })
+    for n in nodes where n.done == nil {
+      let text = spaced(n.name + " " + n.note)
+      for (to, name) in named where to.id != n.id && (fresh.contains(n.id) || fresh.contains(to.id)) && text.contains(name) {
+        guard tied.insert("\(n.id) \(to.id)").inserted, tied.insert("\(to.id) \(n.id)").inserted else { continue }
+        links.append(MemoryLink(from: n.id, to: to.id, label: "about"))
+      }
+    }
+  }
+
+  // MARK: Bringing things in
+
+  /// Something from elsewhere that isn't known here yet, and what it would replace.
+  public struct News: Sendable, Equatable {
+    public var entry: MemoryDelta.Entry
+    public var was: String?
+    public init(entry: MemoryDelta.Entry, was: String? = nil) { self.entry = entry; self.was = was }
+  }
+
+  /// What these would add or change. Things that are known already, in any wording of name and note, are left out.
+  public func news(in entries: [MemoryDelta.Entry]) -> [News] {
+    let known = Set(nodes.flatMap { [Self.key($0.note), Self.key($0.name + $0.note)] }.filter { !$0.isEmpty })
+    return entries.compactMap { e in
+      let same = e.name.isEmpty ? nil : nodes.first { $0.kind == e.kind && Self.key($0.name) == Self.key(e.name) }
+      if e.note.isEmpty { return e.name.isEmpty || same != nil ? nil : News(entry: e) }
+      if known.contains(Self.key(e.note)) || known.contains(Self.key(e.name + e.note)) { return nil }
+      if let same, Self.key(same.note).contains(Self.key(e.note)) { return nil }
+      return News(entry: e, was: same.flatMap { $0.note.isEmpty ? nil : $0.note })
+    }
+  }
+
+  /// Adds things from elsewhere, tied to the people and projects they name. One with the same kind and name is corrected.
+  public mutating func add(_ entries: [MemoryDelta.Entry], at date: Date = Date()) {
+    let had = Set(nodes.map(\.id))
+    for e in entries {
+      // Without a name it's a sentence, the same as something they said.
+      if !e.name.isEmpty { merge(MemoryDelta(entries: [e]), at: date) }
+      else if !e.note.isEmpty {
+        let n = remember(e.note, kind: e.kind, at: date)
+        if let i = nodes.firstIndex(where: { $0.id == n.id }) { nodes[i].owner = e.owner ?? n.owner; nodes[i].due = e.due ?? n.due }
+      }
+    }
+    let known = Set(entries.map { "\($0.kind.rawValue) \(Self.key($0.name))" })
+    tie(Set(nodes.filter { !had.contains($0.id) || known.contains("\($0.kind.rawValue) \(Self.key($0.name))") }.map(\.id)))
+  }
+
+  /// Changes what it says. An empty name leaves the old one.
+  public mutating func edit(_ id: String, name: String, note: String, at date: Date = Date()) {
+    guard let i = nodes.firstIndex(where: { $0.id == id }) else { return }
+    let name = name.trimmingCharacters(in: .whitespacesAndNewlines), note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !name.isEmpty || !note.isEmpty, name != nodes[i].name || note != nodes[i].note else { return }
+    // One that was named after its own first words still is.
+    if nodes[i].isSentence, name == nodes[i].name, !note.isEmpty {
+      let words = note.split(separator: " ")
+      nodes[i].name = words.prefix(6).joined(separator: " ") + (words.count > 6 ? "…" : "")
+    } else if !name.isEmpty { nodes[i].name = name }
+    nodes[i].note = note
+    nodes[i].updated = date
+    tie([id])
   }
 
   public var openTodos: [MemoryNode] { nodes.filter { $0.kind == .todo && $0.done == nil }.sorted { $0.updated > $1.updated } }
@@ -159,6 +226,10 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
                                       options: .regularExpression) != nil
   }
 
+  static func isAboutThem(_ said: String) -> Bool {
+    said.range(of: #"\b(i|i'm|i’m|i've|i’ve|me|my|mine|we|us|our|the (kids|boys|girls|children|baby|family|house|dog|cat))\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+  }
+
   public mutating func forget(_ id: String) {
     nodes.removeAll { $0.id == id }
     links.removeAll { $0.from == id || $0.to == id }
@@ -194,19 +265,32 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
       .prefix(limit).map { $0 }
   }
 
-  /// Memory as Claude reads it, or nil when nothing bears on the text.
-  public func context(for text: String, limit: Int = 12) -> String? {
+  /// Memory as Claude reads it, or nil when nothing bears on the text. `asking` is for the wearer's own questions.
+  /// `room` is how many characters it may take: a few thousand tokens at most, however much there is.
+  public func context(for text: String, limit: Int = 12, asking: Bool = false, room: Int = 12_000) -> String? {
     var picked = relevant(to: text, limit: limit)
+    func more(_ nodes: [MemoryNode]) { let had = Set(picked.map(\.id)); picked += nodes.filter { !had.contains($0.id) } }
     // Asked about promises or the list, every open to-do bears on it.
-    if Self.isAboutTodos(text) { picked += openTodos.prefix(20).filter { t in !picked.contains { $0.id == t.id } } }
-    guard !picked.isEmpty else { return nil }
+    if Self.isAboutTodos(text) { more(Array(openTodos.prefix(20))) }
+    // "Who are my kids?" shares no word with "My sons are…", so a question about themselves gets everything there's room
+    // for: people first, then the newest.
+    if asking, Self.isAboutThem(text) {
+      more(nodes.filter { $0.done == nil && $0.kind != .todo }.sorted { ($0.kind == .person ? 1 : 0, $0.updated) > ($1.kind == .person ? 1 : 0, $1.updated) })
+    }
+    var left = room
+    let lines = picked.map { "- " + line($0) }.prefix { left -= $0.count; return left >= 0 }
+    return lines.isEmpty ? nil : "What you remember that may help:\n" + lines.joined(separator: "\n")
+  }
+
+  /// Everything but finished to-dos, newest first, for Claude on the wearer's own computer.
+  public var shared: [String] { nodes.filter { $0.done == nil }.sorted { $0.updated > $1.updated }.map(line) }
+
+  private func line(_ n: MemoryNode) -> String {
     let day = DateFormatter()
     day.locale = Locale(identifier: "en_US_POSIX")
     day.dateFormat = "MMM d"
-    return "What you remember that may help:\n" + picked.map { n in
-      let ties = linked(to: n.id).prefix(4).map { "\($0.label) \($0.node.name)" }.joined(separator: "; ")
-      let who = [n.owner.map { "owner: \($0)" }, n.due.map { "due: \($0)" }].compactMap { $0 }.joined(separator: ", ")
-      return "- [\(n.kind.rawValue)] \(n.name): \(n.note)" + (who.isEmpty ? "" : " [\(who)]") + (ties.isEmpty ? "" : " (\(ties))") + " (noted \(day.string(from: n.updated)))"
-    }.joined(separator: "\n")
+    let ties = linked(to: n.id).prefix(4).map { "\($0.label) \($0.node.name)" }.joined(separator: "; ")
+    let who = [n.owner.map { "owner: \($0)" }, n.due.map { "due: \($0)" }].compactMap { $0 }.joined(separator: ", ")
+    return "[\(n.kind.rawValue)] \(n.said)" + (who.isEmpty ? "" : " [\(who)]") + (ties.isEmpty ? "" : " (\(ties))") + " (noted \(day.string(from: n.updated)))"
   }
 }

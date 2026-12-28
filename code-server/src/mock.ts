@@ -1,6 +1,6 @@
 // A scripted Claude Code for demos and tests (CODE_SERVER_MOCK=1). No account needed.
 import type { Runner, TurnRequest } from "./runner.ts";
-import { describeTool } from "./events.ts";
+import { ending, starting } from "./events.ts";
 
 const sleep = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
@@ -14,15 +14,13 @@ export class MockRunner implements Runner {
   async turn(req: TurnRequest): Promise<{ stopReason: string }> {
     const wait = (ms: number) => sleep(ms * this.speed, req.signal);
     const tool = async (id: string, name: string, input: Record<string, unknown>, ask = false) => {
-      const d = describeTool(name, input);
-      req.emit({ type: "phase", phase: "working", label: d.label });
-      req.emit({ type: "step", id, status: "start", icon: d.icon, label: d.label, ...(d.detail ? { detail: d.detail } : {}) });
+      for (const e of starting(id, name, input)) req.emit(e);
       if (ask && !(await req.decide({ id, tool: name, input }))) {
-        req.emit({ type: "step", id, status: "error", icon: "check", label: "Step failed" });
+        req.emit(ending(id, true));
         return false;
       }
       await wait(350);
-      req.emit({ type: "step", id, status: "end", icon: "check", label: "Done" });
+      req.emit(ending(id, false, name, name === "Bash" ? "42 tests passed" : ""));
       return true;
     };
     try {
@@ -44,6 +42,7 @@ export class MockRunner implements Runner {
         req.emit({ type: "text", text: w });
         await wait(25);
       }
+      req.emit({ type: "next", ideas: ran ? ["Commit this and open a pull request", "Add a test for the end of the month"] : ["Run the tests now"] });
       return { stopReason: "end_turn" };
     } catch {
       return { stopReason: "interrupted" };

@@ -54,6 +54,8 @@ public enum VoiceCommand: Sendable, Equatable {
   /// Says something to the run that's on the display.
   case followUp(String)
   case switchTo(String)
+  /// Everything on Remote (Claude's API) or Local (their own computer). Nil is each kind of work in its own place.
+  case switchPlace(Place?)
   /// Turns Assistant on. `about` is what they're working on, if they said.
   case assistant(about: String?)
   /// Wraps Assistant up, optionally sending the result somewhere.
@@ -65,6 +67,10 @@ public enum VoiceCommand: Sendable, Equatable {
   case make(Handoff, String)
   case stop, home, next, back
   case showAgents, showCode
+  /// They're about to give Claude Code something longer, so listening doesn't end when they pause.
+  case dictate
+  /// Another view of the job or the answer that's up.
+  case view(ProgressView)
   /// The next Claude Code session that needs them.
   case nextSession
   /// One session out of many, by what they called it.
@@ -74,6 +80,12 @@ public enum VoiceCommand: Sendable, Equatable {
   /// More than one goes by that name. What they wanted said waits until they pick.
   case whichSession(String, [String], task: String?)
 }
+
+/// The views of one job, and what they can do from there.
+public enum ProgressView: Sendable, Equatable { case desktop, steps, full, short, ideas, doIt, keepWaiting }
+
+/// What someone says to a long message they're dictating, or to the list of what it came down to.
+public enum DraftCommand: Sendable, Equatable { case send, startOver, more, cancel }
 
 /// A Claude Code session, by the words someone would call it.
 public struct SpokenSession: Sendable, Equatable {
@@ -85,8 +97,9 @@ public struct SpokenSession: Sendable, Equatable {
   public init(id: String, title: String, project: String, open: Bool = true) {
     self.id = id
     self.open = open
-    self.project = Set(VoiceRouter.plain(project.replacingOccurrences(of: "-", with: " ")).split(separator: " ").map(String.init))
-    words = Set(VoiceRouter.plain("\(title) \(project)".replacingOccurrences(of: "-", with: " ")).split(separator: " ").map(String.init))
+    let name = project.replacingOccurrences(of: "([a-z0-9])([A-Z])", with: "$1 $2", options: .regularExpression)
+    self.project = Set(VoiceRouter.plain(name.replacingOccurrences(of: "-", with: " ")).split(separator: " ").map(String.init))
+    words = Set(VoiceRouter.plain("\(title) \(name)".replacingOccurrences(of: "-", with: " ")).split(separator: " ").map(String.init))
   }
 }
 
@@ -127,6 +140,14 @@ public struct VoiceContext: Sendable {
   public var targets: [String] = []
   /// Every Claude Code session on the board.
   public var sessions: [SpokenSession] = []
+  /// The folders Claude Code can work in on their computer.
+  public var projects: [String] = []
+  /// A job of Claude Code is up, with something it suggests to do next.
+  public var ideaUp = false
+  /// What's up is waiting for a yes, a no or an answer.
+  public var needsAnswer: Bool { approvalUp || approvalChanged || options != nil }
+  /// The project of the session on the display.
+  public var runProject: String?
   public init() {}
 }
 
@@ -136,7 +157,7 @@ public enum VoiceRouter {
   public static func addressed(_ text: String) -> String? {
     let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
     // "cloud" is a real word, so it only counts with a greeting or a pause after it.
-    let pattern = #"^(?:(?:(?:um|uh|so|oh|well|now|and|yes|yeah|no|alright|all right|please|excuse me)[,.]?\s+){1,3}(?=(?:(?:hey|hi|hello|ok|okay)[,.!]?\s+)?claud))?(?:(?:um|uh|so|oh|well|excuse me)[,.]?\s+)?(?:(?:hey|hi|hello)[,.!]?\s+(?:claude|claud|clawed|clod|cloud)|(?:ok|okay|yo)[,.!]?\s+(?:claude|claud|clawed|clod|cloud(?=$|[,.!?]))|claude|claud|(?:clod|clawed)(?=$|[,.!?])|cloud(?=[,.!?]|\s+(?:what's|what is|who's|who is|remind me|set (?:a|an)|take notes|wrap up|never mind|stop$|undo|brief me)\b))(?=$|[\s,.!?:])[\s,.!?:]*"#
+    let pattern = #"^(?:(?:(?:um|uh|so|oh|well|now|and|yes|yeah|no|alright|all right|please|excuse me)[,.]?\s+){1,3}(?=(?:(?:hey|hi|hello|ok|okay)[,.!]?\s+)?claud))?(?:(?:um|uh|so|oh|well|excuse me)[,.]?\s+)?(?:(?:hey|hi|hello)[,.!]?\s+(?:claude|claud|clawed|clod|cloud)|(?:ok|okay|yo)[,.!]?\s+(?:claude|claud|clawed|clod|cloud(?=$|[,.!?]))|claude|claud|(?:clod|clawed)(?=$|[,.!?])|(?:cloud|clod|clawed)(?=[,.!?]|\s+(?:what's|what is|what are|who's|who is|where's|when's|how do|how long|how many|how much|remind me|set (?:a|an)|take notes|wrap up|never mind|stop$|undo|brief me|show me|tell me|give me|make me|make a|open|start (?:a|an)|look at|look up|can you|could you|switch to|go (?:back|home)|my sessions|be quiet|help(?: me)?|find me|read)\b))(?=$|[\s,.!?:])[\s,.!?:]*"#
     guard let r = t.range(of: pattern, options: [.regularExpression, .caseInsensitive]) else { return nil }
     let rest = String(t[r.upperBound...])
     // "Claude, has the market closed?" is to Claude: they paused, or asked.
@@ -146,6 +167,41 @@ public enum VoiceRouter {
     // About Claude (or someone called Claude), not to Claude.
     let about = #"^(and (i|he|she|we|they|chat ?gpt|gemini|copilot)|or (chat ?gpt|gemini|copilot)|said|says|told|thinks|wants|was|has|had|monet|is (a|an|coming|going|done|not|in|on|at|really|great|good|pretty|so|just|probably|also|what|better|cheaper|faster|slower)|(can|could|will|would|might|may) (be|do|write|handle|make|also|probably|just)|did (that|this|it) (for|on|in|by)|does (it|that) (automatically|for)|wrote|helped|gave|made|might|costs?|seems?|works|already|just|code is)\b"#
     return rest.range(of: about, options: [.regularExpression, .caseInsensitive]) == nil ? rest : nil
+  }
+
+  /// The name on its own, as the recognizer may write it. Only for a whole utterance: "cloud" also starts real sentences.
+  public static func soundsLikeName(_ text: String) -> Bool {
+    plain(text).range(of: #"^((hey|hi|hello|ok|okay|yo|a|uh|um|so) )?(claud(e|es|ia|s)?|cloud(s|ed|y)?|clawed|clawd|claw(s)?|clod|clot|cloth|cla?us|clause|clyde|klaud(e|s)?|klaus|laud|quad)( (claude|cloud))?$"#, options: .regularExpression) != nil
+  }
+
+  private static func progressView(_ t: String, _ ctx: VoiceContext) -> ProgressView? {
+    let said = t.replacingOccurrences(of: #"^(show me|show|open|go to|back to|give me|read me|read|let me see|see) (the |its |your )?|^the "#, with: "", options: .regularExpression)
+    if ["full answer", "whole answer", "rest", "rest of it", "whole thing", "all of it", "everything", "more"].contains(said) { return .full }
+    if ["short version", "short answer", "summary"].contains(said) { return .short }
+    guard ctx.runUp else { return nil }
+    if ["desktop view", "desktop", "computer view", "what's on my mac", "terminal view", "details", "what it looks like on my mac"].contains(said) { return .desktop }
+    if ["steps", "progress", "how it's going", "where it is"].contains(said) { return .steps }
+    if ["keep waiting", "just wait", "give it time", "it's fine"].contains(t) { return .keepWaiting }
+    if ["what next", "what's next", "what now", "other ideas", "ideas", "suggestions", "what do you suggest", "what should i say", "what should i do next"].contains(said) { return ctx.runDone ? .ideas : nil }
+    if ctx.ideaUp, ["do it", "do that", "yes do it", "yes do that", "yes", "yes please", "go ahead", "sounds good do it", "ok do it", "okay do it"].contains(t) { return .doIt }
+    return nil
+  }
+
+  /// "…and then run the tests. Send it": the message, and what to do with it. Nil while it's only the message.
+  public static func draft(_ said: String) -> (message: String, does: DraftCommand)? {
+    let whole = plain(said).replacingOccurrences(of: #"^(ok|okay|alright|all right|yes|yeah|yep|so|um|uh|no|actually|please|hey|claude)( claude)? "#, with: "", options: .regularExpression)
+    let send = "(send it|send that|send this|send|send it now|send it off|send it please|that's it send it|that's all send it|go ahead and send it|you can send it|please send it)"
+    if whole.range(of: "^\(send)$", options: .regularExpression) != nil { return ("", .send) }
+    if whole.range(of: #"^(start over|start again|start from the beginning|scratch that|scratch all that|delete that|let me start over|let me start again)$"#, options: .regularExpression) != nil { return ("", .startOver) }
+    if whole.range(of: #"^(add more|add something|add to it|there's more|one more thing|wait there's more|let me add something)$"#, options: .regularExpression) != nil { return ("", .more) }
+    if whole.range(of: #"^(cancel|cancel it|cancel that|never mind|nevermind|forget it|don't send it|do not send it|don't send that|stop)$"#, options: .regularExpression) != nil { return ("", .cancel) }
+    // At the end of a sentence it's for us, unless it belongs to it: "…and then send it".
+    let end = #"[\s,;:]+(?:ok(?:ay)?[,.]?\s+|alright[,.]?\s+|that's (?:it|all)[,.]?\s+|claude[,.]?\s+|now[,.]?\s+)*send (?:it|that|this)(?: now| off| please)?[.!?]*$"#
+    guard let r = said.range(of: end, options: [.regularExpression, .caseInsensitive]) else { return nil }
+    let message = String(said[..<r.lowerBound]), before = message.split(separator: " ").last.map { $0.lowercased() } ?? ""
+    let joins = ["and", "then", "to", "or", "but", "can", "could", "you", "i", "i'll", "we", "we'll", "they", "it", "he", "she", "don't", "not", "never", "should", "must", "will", "would", "who", "please", "just", "also", "automatically", "before", "after", "when", "that", "which"]
+    if joins.contains(before) { return nil }
+    return (message.trimmingCharacters(in: CharacterSet(charactersIn: " ,;:")), .send)
   }
 
   /// They've started something and are thinking about the rest, so give them longer.
@@ -186,6 +242,9 @@ public enum VoiceRouter {
     if ctx.checkingIn, ["yes", "yeah", "yep", "keep going", "yes keep going", "still going", "carry on", "keep listening", "i'm still here", "still here", "yes i am", "yes please", "sure", "continue", "go on"].contains(t) { return .keepGoing }
     if ctx.checkingIn, ["no", "nope", "no thanks", "no thank you", "no we're done", "no i'm done"].contains(t) { return .wrapUp(nil) }
     if let options = ctx.options, let exact = options.first(where: { normalize($0) == t }) { return ctx.assistantOn ? .confirmByTap : .answer(exact) }
+    if ctx.codeReady, !ctx.assistantOn, ["new task", "a new task", "new code task", "new coding task", "start a new task", "i have a new task", "give claude code a task", "i have a long one", "this is a long one",
+        "this will be long", "this will take a while", "take your time", "let me explain", "let me explain it"].contains(t) { return .dictate }
+    if ctx.runUp && !ctx.needsAnswer || ctx.answerUp, let v = progressView(t, ctx) { return .view(v) }
     if ["help", "what can i say", "what can i ask", "what can you do", "what can i ask you", "what do i say", "how does this work"].contains(t), !(ctx.assistantOn && t == "what do i say") { return .help }
     if ["show that again", "show me that again", "say that again", "repeat that", "what did you say", "what was that", "last answer", "show the last answer",
         "show me the last answer", "what was the answer", "bring that back"].contains(t) { return .showLast }
@@ -196,7 +255,9 @@ public enum VoiceRouter {
     if ["stop", "stop it", "cancel", "never mind", "nevermind", "forget it", "forget about it", "never mind that", "stop talking", "stop that", "stop working", "stop doing that", "no stop", "never mind stop", "cancel that", "hold on", "pause", "that's enough"].contains(t) {
       return t == "pause" && (!ctx.runUp || ctx.runDone) ? .quiet : .stop
     }
-    if ctx.codeReady, !ctx.assistantOn, let c = aboutSession(t, text, ctx) { return c }
+    // "Ask Claude Code to…" comes off first, so what's left can name a session or a project.
+    let forCode = ctx.codeReady ? askedOfCode(text) : nil
+    if ctx.codeReady, !ctx.assistantOn, let c = aboutSession(forCode.map(normalize) ?? t, forCode ?? text, ctx) { return c }
     // "Stop stop stop", "wait, stop", "stop everything": never a message to the job they want stopped.
     if t.range(of: #"^((no|wait|whoa|ah|oh|hang on|hold on|i said|you know what) )*(stop|cancel|abort|never mind|nevermind)( (stop|it|that|this|now|right now|everything|running|working|claude|what you're doing|the (agent|task|job|whole thing)))*$"#, options: .regularExpression) != nil
         || ctx.options == nil && t.range(of: #"^hang on$|^wait( wait)*$"#, options: .regularExpression) != nil { return .stop }
@@ -215,7 +276,9 @@ public enum VoiceRouter {
     if ["home", "go home", "go back home", "close"].contains(t) { return .home }
     if ["next", "more", "next page", "keep going"].contains(t) { return .next }
     if ["back", "previous", "go back", "previous page"].contains(t) { return .back }
-    if ["agents", "show agents", "show my agents"].contains(t) { return .showAgents }
+    if ["agents", "show agents", "show my agents", "my agents", "check on my agents", "how are my agents", "how are my agents doing", "what are my agents doing", "what are the agents doing", "what are my agents working on",
+        "jobs", "my jobs", "show jobs", "show my jobs", "show me my jobs", "check my jobs", "how are my jobs", "how are my jobs doing", "how's my job", "how's my job doing", "how's my job going", "is my job done", "are my jobs done",
+        "agent status", "job status", "what's my job doing", "what's the status of my job", "what's the status of my jobs", "what's the status of my agents"].contains(t) { return .showAgents }
     if ctx.codeReady, ["code", "code mode", "show code", "open code"].contains(t) { return .showCode }
 
     // Reminders and timers
@@ -290,6 +353,10 @@ public enum VoiceRouter {
     if let r = after(t, ["switch to", "switch over to", "use my", "use the", "route to", "send code to"]), !ctx.targets.isEmpty,
        let hit = named(r, ctx.targets) { return .switchTo(hit) }
 
+    if t.range(of: #"^(switch|change|go|use|turn on)( over| back)?( to)?( the| my)? (local|remote|defaults?)( mode)?$"#, options: .regularExpression) != nil {
+      return .switchPlace(t.contains("remote") ? .remote : t.contains("local") ? .local : nil)
+    }
+
     // Agents by name: "ask Research to compare…", "tell Bookkeeper…"
     for name in ctx.agents.sorted(by: { $0.count > $1.count }) {
       let n = normalize(name)
@@ -303,6 +370,8 @@ public enum VoiceRouter {
     if let r = after(t, ["start an agent to", "start an agent", "have an agent", "get an agent to", "ask an agent to", "send an agent to", "kick off an agent to", "agent"]) {
       let task = strip(r, ["to ", "that ", "and "])
       if task.isEmpty { return .showAgents }
+      // An agent works in the cloud and can't see their folders.
+      if ctx.codeReady, needsComputer(task, projects: ctx.projects) { return .code(original(task, in: text), cloud: false) }
       return .agent(task: original(task, in: text), name: nil)
     }
 
@@ -337,10 +406,16 @@ public enum VoiceRouter {
     }
     if ctx.codeReady {
       let c = normalize(spoken)
-      if let r = after(c, ["code", "in code", "tell claude code to", "ask claude code to", "have claude code", "claude code", "in the terminal", "in my terminal"]), !r.isEmpty {
+      if let r = askedOfCode(spoken) { return .code(r, cloud: cloud) }
+      if let r = after(c, ["code", "in code", "claude code", "in the terminal", "in my terminal"]), !r.isEmpty {
         return .code(original(strip(r, ["to "]), in: spoken), cloud: cloud)
       }
       if cloud || ctx.onCode && !ctx.runUp { return .code(spoken, cloud: cloud) }
+      if !ctx.runUp, needsComputer(spoken, projects: ctx.projects) { return .code(spoken, cloud: false) }
+      // Another project than the one on the display.
+      if ctx.runUp, !ctx.approvalUp, !ctx.approvalChanged, let named = project(in: spoken, ctx.projects), VoiceRouter.spoken(named) != ctx.runProject.map(VoiceRouter.spoken) {
+        return .code(spoken, cloud: false)
+      }
       // "In the shop project, fix the checkout bug", with no session there yet.
       let task = c.firstMatch(of: /^(?:in|for|on) (?:the|my) .+? project,? (?:(?:can|could|would|will) you )?(?:please )?(.+)$/).map { String($0.1) }
       if !ctx.runUp, looksLikeCode(task ?? c) { return .code(spoken, cloud: false) }
@@ -415,6 +490,11 @@ public enum VoiceRouter {
     return nil
   }
 
+  private static func askedOfCode(_ text: String) -> String? {
+    guard let r = text.range(of: #"^((can|could|would) you )?(please )?(ask|tell|have|get|let) (claude|cloud|claud|clawed|clod|cloth) code (to )?(?=\w)"#, options: [.regularExpression, .caseInsensitive]) else { return nil }
+    return String(text[r.upperBound...])
+  }
+
   /// "For the shop-api integration, can you add webhooks", "can you add tests in the checkout session".
   private static func forSession(_ text: String, _ all: [SpokenSession]) -> (name: String, task: String)? {
     let said = text.replacingOccurrences(of: "’", with: "'")
@@ -429,7 +509,11 @@ public enum VoiceRouter {
       return (String(said[a]), String(said[b]))
     }
     for p in first { if let (name, task) = parts(p), means(name, all, leading: true) { return (name, task) } }
-    if let (task, name) = parts(last), means(name, all, leading: false) { return (name, task) }
+    if let (task, name) = parts(last), means(name, all, leading: false) {
+      // "Tell me what's in the shop project" is about the project, so it isn't cut short.
+      let whole = plain(task).range(of: #"(^| )(what's|what|who's|who|where's|is|are|was|were|be|there|anything|everything|something|files|folders|left|new|next|happening|changed|wrong)$"#, options: .regularExpression) != nil
+      return (name, whole ? text : task)
+    }
     return nil
   }
 
@@ -530,7 +614,7 @@ public enum VoiceRouter {
   /// However speech recognition spells it.
   private static let cowork = #"\bco[- ]?work\b"#
 
-  private static func making(_ t: String) -> Handoff? {
+  static func making(_ t: String) -> Handoff? {
     // "Open this in Cowork", "make a slide deck in Cowork". A question about Cowork is just a question.
     if t.range(of: #"^(let's |lets |i want to |i need to |help me )?(open|start|make|turn|create|build|draft|write|do(?! (i|you|we|they)\b)|put|send|take|move|continue|finish|work on|spin up|use)\b.*"# + cowork,
                options: .regularExpression) != nil { return .cowork }

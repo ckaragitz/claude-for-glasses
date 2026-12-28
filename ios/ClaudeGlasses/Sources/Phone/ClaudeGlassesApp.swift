@@ -3,7 +3,7 @@ import SwiftUI
 
 @main
 struct ClaudeGlassesApp: App {
-  @State private var model = AppModel()
+  @State private var model = AppModel.shared
   @AppStorage("onboarded") private var onboarded = false
   @Environment(\.scenePhase) private var phase
 
@@ -47,7 +47,11 @@ struct OnboardingView: View {
 
       Button {
         if page < 2 { withAnimation { page += 1 } } else {
-          guard !key.isEmpty, !model.hasKey else { return finish() }
+          guard !key.isEmpty, !model.hasKey else {
+            // Made-up answers never go on real glasses.
+            if demoOnly { model.settings.simulatedGlasses = true }
+            return finish()
+          }
           checking = true
           Task {
             problem = await model.saveKey(key)
@@ -57,7 +61,7 @@ struct OnboardingView: View {
           }
         }
       } label: {
-        SwiftUI.Text(page < 2 ? "Continue" : (checking ? "Checking your key…" : model.hasKey ? "Start" : key.isEmpty ? "Try the demo" : "Check key and start"))
+        SwiftUI.Text(page < 2 ? "Continue" : (checking ? "Checking your key…" : !key.isEmpty && !model.hasKey ? "Check key and start" : demoOnly ? "Try the demo" : model.isSetUp ? "Start" : "Set up later"))
           // Without a key, the demo is there, but it isn't the way forward.
           .font(.headline).foregroundStyle(demoOnly ? Color.white : .black)
           .frame(maxWidth: .infinity).padding(.vertical, 16)
@@ -73,7 +77,7 @@ struct OnboardingView: View {
     }
   }
 
-  private var demoOnly: Bool { page == 2 && key.isEmpty && !model.hasKey }
+  private var demoOnly: Bool { page == 2 && key.isEmpty && !model.isSetUp && !glassesReady }
 
   private var welcome: some View {
     VStack(spacing: 22) {
@@ -117,14 +121,14 @@ struct OnboardingView: View {
     .scrollBounceBehavior(.basedOnSize)
   }
 
-  private var glassesReady: Bool { [.waitingForGlasses, .connecting, .connected].contains(model.glassesStatus) }
+  private var glassesReady: Bool { [.waitingForGlasses, .connecting, .connected, .closed].contains(model.glassesStatus) }
 
   private var connect: some View {
     ScrollView { VStack(alignment: .leading, spacing: 26) {
       SwiftUI.Text("A few quick steps").font(Theme.title(30))
       VStack(alignment: .leading, spacing: 10) {
-        step("1. Add your Claude API key", done: model.hasKey)
-        SwiftUI.Text("It's what makes the answers real. It stays on this iPhone.").font(.footnote).foregroundStyle(Theme.secondary)
+        step("1. Add your Claude API key", done: model.isSetUp)
+        SwiftUI.Text(model.computers.isEmpty ? "It stays on this iPhone. To use your Claude plan instead, set up your Mac and scan its code with the iPhone's camera." : "Your Mac is connected, so Claude works on your plan. A key is optional.").font(.footnote).foregroundStyle(Theme.secondary)
         if !model.hasKey {
           SecureField("sk-ant-…", text: $key)
             .textInputAutocapitalization(.never).autocorrectionDisabled()

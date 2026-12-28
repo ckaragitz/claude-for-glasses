@@ -5,7 +5,7 @@
 // Cowork reports back through a small local connector (glasses-connector.ts), which
 // `npm run cowork` adds to the Claude app. Without it, the glasses stop at "sent".
 import { execFile } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,9 +25,14 @@ export interface Cowork {
   send(running: boolean): Promise<Sent>;
   /** A locked Mac can open Cowork but not send. */
   locked(): Promise<boolean>;
+  /** Whether macOS lets this helper press Return in the Claude app. */
+  allowed(): Promise<boolean>;
   /** Whether the Claude app has the connector that lets Cowork answer. */
   linked(): boolean;
 }
+
+/** Opens a new chat with the message filled in. A chat knows what Claude remembers about its user. */
+export const chatLink = (message: string) => `claude://claude.ai/new?q=${encodeURIComponent([...message].slice(0, LIMIT).join(""))}`;
 
 export function coworkLink(message: string, footer = ""): { url: string; cut: boolean } {
   const chars = [...message];
@@ -66,9 +71,18 @@ export class ClaudeDesktop implements Cowork {
     return /"CGSSessionScreenIsLocked"\s*=\s*Yes/.test(io);
   }
 
-  async open(message: string, footer = "") {
+  async allowed() {
+    // The first time, macOS asks on the Mac whether this helper may control System Events.
+    try { return (await this.exec("/usr/bin/osascript", ["-e", 'tell application "System Events" to return UI elements enabled'])).trim() === "true"; } catch { return false; }
+  }
+
+  async open(message: string, footer = "") { return this.follow(coworkLink(message, footer).url); }
+
+  async openChat(message: string) { return this.follow(chatLink(message)); }
+
+  private async follow(url: string) {
     const running = (await this.exec("/usr/bin/lsappinfo", ["info", "-only", "pid", "-app", CLAUDE]).catch(() => "")).includes("pid");
-    await this.exec("/usr/bin/open", ["-b", CLAUDE, coworkLink(message, footer).url]);
+    await this.exec("/usr/bin/open", ["-b", CLAUDE, url]);
     return { running };
   }
 
@@ -105,13 +119,21 @@ export function isLinked(file = CONFIG): boolean {
   try { return Boolean(read(file).mcpServers?.[NAME]); } catch { return false; }
 }
 
+/** Homebrew keeps each version of Node in its own folder and removes old ones. Its link to the latest stays put. */
+export function steady(node: string, real = realpathSync): string {
+  const [, prefix] = /^(.+)\/Cellar\/node[^/]*\/[^/]+\/bin\/node$/.exec(node) ?? [];
+  try { return prefix && real(`${prefix}/bin/node`) === node ? `${prefix}/bin/node` : node; } catch { return node; }
+}
+
 /** Adds the connector to the Claude app's config, keeping everything else and a copy of the old file. */
 export function link(file = CONFIG) {
   const config = read(file); // a file we can't read throws here, before anything is written
-  const entry = { command: process.execPath, args: ["--import", join(here, "../node_modules/tsx/dist/loader.mjs"), join(here, "glasses-connector.ts")] };
+  const entry = { command: steady(process.execPath), args: ["--import", join(here, "../node_modules/tsx/dist/loader.mjs"), join(here, "glasses-connector.ts")] };
+  const had = Boolean(config.mcpServers?.[NAME]);
   config.mcpServers = { ...config.mcpServers, [NAME]: entry };
   mkdirSync(dirname(file), { recursive: true });
-  if (existsSync(file)) copyFileSync(file, `${file}.before-glasses`);
+  // Only the first time, so the copy stays the one from before.
+  if (existsSync(file) && !had) copyFileSync(file, `${file}.before-glasses`);
   writeFileSync(`${file}.new`, JSON.stringify(config, null, 2) + "\n", { mode: 0o600 });
   renameSync(`${file}.new`, file);
 }

@@ -32,11 +32,19 @@ struct RunRecord: Codable, Equatable, Identifiable {
   var finished = false
   /// What it said at the end.
   var text = ""
+  /// They asked for it from the glasses or the phone. False for one that was only opened to watch.
+  var ours: Bool? = nil
   var files: [File] = []
   var spent = 0.0
   /// What the agent's copies are called, so one that never arrived is fetched after a restart.
   var fileIds: [String]?
   var ended: Date?
+  /// How it ended, when that wasn't on its own.
+  var reason: String?
+  /// Given to an agent, though Claude Code does it.
+  var handed: Bool?
+  /// Finished, and not looked at yet.
+  var fresh: Bool?
 }
 
 /// Notes and memory: one encrypted file on this iPhone, left out of backups and iCloud.

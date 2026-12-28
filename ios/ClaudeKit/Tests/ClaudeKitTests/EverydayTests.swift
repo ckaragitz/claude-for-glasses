@@ -294,6 +294,8 @@ final class JarvisTests: XCTestCase {
     XCTAssertNil(c.searchTool["user_location"])
     c.city = "Boston"
     XCTAssertEqual(c.searchTool["user_location"]?["city"]?.string, "Boston")
+    XCTAssertFalse(s.contains("isn't known"))
+    XCTAssertTrue(Situation(name: "Alex").text(at: now, zone: cal.timeZone).contains("a time zone isn't a place"))
   }
 
   func testTheCalendarOnlyGoesWithQuestionsAboutIt() {
@@ -362,5 +364,17 @@ final class JarvisTests: XCTestCase {
     await a.discard()
     let n = await watch.value
     XCTAssertEqual(n, 2)
+  }
+
+  func testAQuestionAboutThemselvesBringsWhatTheySaved() {
+    var m = MemoryGraph()
+    m.remember("my sons are Alex and Sam")
+    m.remember("the garage code changes on Monday")
+    for q in ["who are my sons?", "who are my kids?", "What do you know about me?"] { XCTAssertTrue(m.context(for: q, asking: true)?.contains("Alex and Sam") == true, q) }
+    XCTAssertTrue(m.context(for: "who's Alex?", asking: true)?.contains("Alex and Sam") == true)
+    XCTAssertNil(m.context(for: "how tall is Mount Fuji?", asking: true))
+    XCTAssertNil(m.context(for: "who are my kids?"), "a meeting's words don't bring everything")
+    for q in ["who are my sons?", "who are my kids?"] { XCTAssertEqual(VoiceRouter.route(q, VoiceContext()), .ask(q)) }
+    XCTAssertEqual(VoiceRouter.route("remember that my sons are Alex and Sam", VoiceContext()), .remember("my sons are Alex and Sam"))
   }
 }

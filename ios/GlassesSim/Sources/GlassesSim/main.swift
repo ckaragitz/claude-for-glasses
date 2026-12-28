@@ -95,8 +95,8 @@ write("04b-writing", "Streaming, with cursor", snap(.chat, prompt: "What's the w
 write("05-answer", "Answer with key fact", snap(.chat, prompt: "What's the weather this afternoon?", chat: feed(weather)))
 write("06-code", "Code answer", snap(.chat, prompt: "A shell command to find big files", chat: feed(code)))
 var long = Feed(); long.apply(.phase(.done, "Done")); long.apply(.text(longText)); long.apply(.done(stopReason: "end_turn", elapsedMs: 4200))
-write("07-long-p1", "Long answer, page 1", snap(.chat, prompt: "Explain how a heat pump works", chat: long))
-write("08-long-p2", "Long answer, page 2", snap(.chat, prompt: "Explain how a heat pump works", chat: long, page: 1))
+write("07-long-p1", "Long answer, short version", snap(.chat, prompt: "Explain how a heat pump works", chat: long))
+write("08-long-p2", "Long answer, page 2", snap(.full(nil), prompt: "Explain how a heat pump works", chat: long, page: 1))
 let lookPhoto = UIImage(path: ProcessInfo.processInfo.environment["PHOTO"] ?? "")
 write("09-look-listen", "Look: photo, then ask", snap(.listening, intent: .look, partial: "what grass is this", photo: lookPhoto))
 write("10-look-answer", "Look: answer", snap(.chat, prompt: "What grass is this?", chat: feed(look)))
@@ -236,6 +236,125 @@ live.result = "**Acme signs by October 14.** Sam gets a security review first.\n
 live.board.title = wrapped.title
 live.handoffs = [.slides, .document]
 write("27-assistant-wrap", "Assistant: wrap up, then hand it off", snap(.wrapUp, tick: 2, code: panel, assistant: live))
+// A long job, from saying it to what to say next.
+let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+/// The events of a job, each so many seconds after it began.
+func job(_ evs: [(Double, HudEvent)]) -> Feed {
+  var f = Feed(phase: .thinking, phaseLabel: "Starting Claude Code")
+  for (s, e) in evs { f.apply(.heard(t0.addingTimeInterval(s), thinking: false)); f.apply(e) }
+  return f
+}
+func step(_ at: Double, _ took: Double?, _ icon: StepIcon, _ now: String, _ past: String, _ line: String, small: String? = nil, out: String? = nil) -> [(Double, HudEvent)] {
+  var evs: [(Double, HudEvent)] = [(at, .step(id: line, status: .start, icon: icon, label: now, detail: nil)), (at, .words(id: line, StepWords(now: now, past: past, small: small, line: line)))]
+  if let took { evs += [(at + took, .step(id: line, status: .end, icon: icon, label: "Done", detail: nil)), (at + took, .words(id: line, StepWords(out: out)))] }
+  return evs
+}
+/// The screen some seconds in. The computer was heard from `silent` seconds before that.
+@MainActor func during(_ screen: GlassesScreen, _ f: Feed, at s: Double, silent: Double = 3, asked: String? = "Fix the stutter in the intro, then run the tests", panel p: CodePanel? = nil, page: Int = 0) -> GlassesSnapshot {
+  var f = f; f.contact = t0.addingTimeInterval(s - silent)
+  var shot = snap(screen, page: page, runs: [RunSummary(id: "long", title: "Photo Book: Fix the stutter in the intro", feed: f, mode: .code, asked: asked)], code: p ?? calm)
+  shot.now = t0.addingTimeInterval(s)
+  return shot
+}
+var calm = panel; calm.sessions = panel.sessions.filter { $0.state != .needs }
+var looked: [(Double, HudEvent)] = [(0, .began), (4, .phase(.thinking, "Thinking")), (6, .said("I'll look at how the display decides when to redraw."))]
+looked += step(8, 2, .file, "Reading display.cpp", "Read display.cpp", "Read(display.cpp)")
+looked += step(11, 1, .file, "Reading intro.cpp", "Read intro.cpp", "Read(intro.cpp)")
+looked += step(13, 1, .file, "Reading frames.h", "Read frames.h", "Read(frames.h)")
+looked.append((18, .said("The intro draws the whole screen again while the clip plays.")))
+looked += step(20, 1, .pencil, "Editing display.cpp", "Edited display.cpp", "Update(display.cpp)", small: "6 added, 2 removed")
+let testing = looked + step(35, nil, .terminal, "Running the tests", "Ran the tests", "Bash(npm test)", small: "npm test")
+var spoken = snap(.listening, intent: .codeTask, partial: "and when that's done run the tests", code: calm)
+spoken.draft = Draft(intent: .codeTask, words: "In the photo book, the intro stutters when the clip starts. Find out why, fix it without making the clip any shorter,")
+write("50-say-more", "A longer job. Pausing doesn't send it", spoken)
+var checking = snap(.check, code: calm)
+checking.draft = Draft(intent: .codeTask, words: spoken.draft!.words, title: "Fix the stutter in the intro", steps: ["Find out why the intro stutters", "Fix it without shortening the clip", "Run the tests", "Tell you what changed"], project: "Photo Book")
+write("51-check", "What it came down to, before it goes", checking)
+var unread = checking; unread.draft?.title = nil; unread.draft?.reading = true; unread.draft?.project = nil
+write("51b-check-words", "Your own words, until there's a list", unread)
+var sent = snap(.starting, code: calm); sent.sending = Sending(title: "Fix the stutter in the intro, then run the tests", project: "Photo Book", since: t0); sent.now = t0.addingTimeInterval(1)
+write("52-got-it", "It arrived", sent)
+write("53-steps", "What it has done, and what it's doing", during(.run("long"), job(testing), at: 83))
+let plan: [PlanItem] = [PlanItem("Find out why it stutters", .done), PlanItem("Fix the redraw", .done), PlanItem("Run the tests", now: "Running the tests", .doing), PlanItem("Say what changed")]
+let planned = job(looked + [(22, .plan(plan))] + step(35, nil, .terminal, "Running the tests", "Ran the tests", "Bash(npm test)", small: "npm test"))
+write("54-plan", "A bigger job shows its plan", during(.run("long"), planned, at: 83))
+let between: [PlanItem] = [PlanItem("Find out why it stutters", .done), PlanItem("Fix the redraw", .done), PlanItem("Run the tests", .done), PlanItem("Say what changed", now: "Writing down what changed")]
+write("54b-plan-between", "Between two parts of the plan", during(.run("long"), job(looked + step(35, 78, .terminal, "Running the tests", "Ran the tests", "Bash(npm test)", small: "npm test", out: "42 tests passed") + [(79, .plan(between))]), at: 83))
+write("54c-plan-thinking", "The tests are done, and it's thinking", during(.run("long"), job(looked + [(22, .plan(plan))] + step(35, 60, .terminal, "Running the tests", "Ran the tests", "Bash(npm test)", small: "npm test", out: "1 of 42 tests failed")), at: 83))
+write("55-desktop", "The same lines as on your Mac", during(.desktop("long"), job(testing), at: 83))
+var working1 = during(.home, job(testing), at: 83)
+working1.code?.sessions = []
+write("56-home-working", "Home, while it works", working1)
+write("57-thinking", "Still thinking", during(.run("long"), job(looked), at: 43))
+write("58-nothing-new", "Nothing new for a minute", during(.run("long"), job(testing), at: 98))
+write("59-lost", "Your Mac went to sleep", during(.run("long"), job(testing), at: 183, silent: 90))
+let answer = "**The intro doesn't stutter anymore.** It redrew the whole screen while the clip played. Now it waits until the clip ends."
+let ending: [(Double, HudEvent)] = [(240, .next(["Commit this and open a pull request", "Check the outro for the same problem", "Show me the timing before and after"])), (241, .phase(.done, "Done")), (241, .done(stopReason: "end_turn", elapsedMs: 241_000))]
+let tested = looked + step(35, 190, .terminal, "Running the tests", "Ran the tests", "Bash(npm test)", small: "npm test", out: "42 passed")
+write("60-result", "Done, and what you could say next", during(.run("long"), job(tested + [(230, .text(answer))] + ending), at: 260))
+let report = answer + "\n\n## What I changed\n\n- `display.cpp` waits for the clip before it draws\n- `intro.cpp` tells it when the clip is over\n\nI ran the tests three times. All 42 pass, and the intro takes as long as before.\n\n## Worth knowing\n\nThe outro draws the same way, so it may stutter on older screens too. I left it alone, because you only asked about the intro.\n\n1. Try it on the real screen\n2. Tell me if the outro does it too"
+let reported = job(tested + [(230, .text(report))] + ending)
+write("61-result-long", "The short version of a long answer", during(.run("long"), reported, at: 260))
+write("62-full", "All of it, a page at a time", during(.full("long"), reported, at: 260, page: 1))
+write("62b-full-end", "The last page", during(.full("long"), reported, at: 260, page: 9))
+write("63-ideas", "What next?", during(.ideas("long"), reported, at: 260))
+let halted: [(Double, HudEvent)] = [(90, .phase(.done, "Stopped")), (90, .done(stopReason: "interrupted", elapsedMs: 90_000))]
+write("64-stopped", "Stopped", during(.run("long"), job(testing + halted), at: 92))
+var there = calm; there.sessions = [CodeRow(id: "long", title: "Fix the stutter in the intro", detail: "Photo Book", state: .working, watchOnly: true)]
+var mixed = calm
+mixed.sessions = [CodeRow(id: "a", title: "Fix the stutter in the intro", detail: "Photo Book · Stopped", state: .done, cut: true), CodeRow(id: "b", title: "Add gift cards", detail: "Shop API · All tests pass", state: .done)]
+write("64b-board-stopped", "One that was stopped", snap(.code, code: mixed))
+var dozing = mixed; dozing.offline = true
+var unsent = snap(.code, code: dozing); unsent.hint = "“Fix the stutter in the intro” wasn't sent."
+write("64c-not-sent", "Your Mac isn't answering", unsent)
+// The same screens for a job that was given to an agent, which their Mac does.
+@MainActor func handedOff(_ s: GlassesSnapshot) -> GlassesSnapshot {
+  var s = s
+  s.runs[0] = RunSummary(id: "long", title: "Compare three printers for the photo book", feed: s.runs[0].feed, mode: .agents, onComputer: true, asked: "Compare three printers for the photo book")
+  return s
+}
+var passing = snap(.starting, code: calm); passing.sending = Sending(title: "Compare three printers for the photo book", since: t0, mode: .agents); passing.now = t0.addingTimeInterval(9)
+write("70-agent-starting", "An agent's job, on its way", passing)
+let research1 = [(0, .began), (4, .phase(.thinking, "Thinking"))] as [(Double, HudEvent)] + step(20, 6, .globe, "Reading printers.example", "Read printers.example", "Fetch(printers.example)") + step(30, nil, .globe, "Searching the web", "Searched the web", "Web Search(photo book printers)", small: "photo book printers")
+write("71-agent-steps", "An agent's job on your Mac", handedOff(during(.run("long"), job(research1), at: 53)))
+write("72-agent-quiet", "Nothing new for a while", handedOff(during(.run("long"), job(research1), at: 130)))
+write("73-agent-lost", "Your Mac went to sleep", handedOff(during(.run("long"), job(research1), at: 130, silent: 90)))
+write("74-agent-done", "An agent's job is done", handedOff(during(.run("long"), job(tested + [(230, .text(answer))] + ending), at: 260)))
+write("75-agent-home", "Home, while an agent works", handedOff(during(.home, job(research1), at: 53)))
+// Everything they handed over: what's running, what's new, and what came out.
+let printers = during(.run("long"), job(tested + [(230, .text(answer))] + ending), at: 260).runs[0].feed
+@MainActor func handedOver(_ screen: GlassesScreen, page: Int = 0, running: Bool = true) -> GlassesSnapshot {
+  var s = handedOff(during(screen, job(research1), at: 53))
+  s.page = page
+  func over(_ id: String, _ title: String, _ hours: Double, _ files: [String] = [], fresh: Bool = false, stopped: Bool = false, code: Bool = false) -> RunSummary {
+    var f = printers
+    if stopped { f.stopReason = "interrupted"; f.phaseLabel = "Stopped" }
+    f.contact = s.now
+    return RunSummary(id: id, title: title, feed: f, mode: code ? .code : .agents, onComputer: true, asked: title, handed: code, fresh: fresh, ended: s.now.addingTimeInterval(-hours * 3600), files: files)
+  }
+  s.runs = (running ? s.runs : []) + [
+    over("deck", "A deck about the photo book", 0.2, ["Photo book.pptx"], fresh: true),
+    over("cover", "Photo Book: Fix the cover", 1.5, code: true),
+    over("plan", "Plan the spring print run", 2, stopped: true),
+    over("flyer", "A flyer for the book fair", 50, ["Flyer.pdf", "Flyer.png"]),
+    over("paper", "Compare paper weights", 74),
+  ]
+  return s
+}
+write("76-jobs", "Everything you handed over", handedOver(.agents))
+var justSent = handedOver(.agents); justSent.runs.insert(.starting(Sending(title: "Find a frame for the cover photo", since: justSent.now, mode: .agents)), at: 0)
+write("76b-jobs-starting", "The moment it's sent", justSent)
+var sentHome = justSent; sentHome.screen = .home
+write("76c-home-starting", "Home, right after sending", sentHome)
+write("77-jobs-more", "The rest of them", handedOver(.agents, page: 1))
+write("78-job-file", "A finished job, and its file", handedOver(.run("deck")))
+write("79-home-new", "Home, when something new came out", handedOver(.home, running: false))
+write("79b-home-both", "Home, with one running and one new", handedOver(.home))
+write("65-watching", "Watching a session on your Mac", during(.run("long"), job(testing), at: 83, asked: nil, panel: there))
+there.sessions[0].state = .needs; there.sessions[0].watchOnly = false
+let asks: [(Double, HudEvent)] = [(30, .text("Two ways to fix it: wait for the clip to end, or draw only what changed. Waiting is simpler. Which one do you want?")), (30, .next(["Wait for the clip to end", "Draw only what changed"])), (31, .phase(.done, "Done")), (31, .done(stopReason: "end_turn", elapsedMs: 31_000))]
+write("66-waiting", "Your Mac is waiting for you", during(.run("long"), job(looked + asks), at: 271, asked: nil, panel: there))
+write("67-chat-short", "A long answer in Chat", told("How does a heat pump work?", longText))
 let deck = try! await DemoCode(speed: 200).start("Make the Acme renewal deck", at: .cowork)
 var deckEvents: [HudEvent] = []
 for await e in deck.events { deckEvents.append(e); if case .done = e { break } }

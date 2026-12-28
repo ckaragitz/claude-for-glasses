@@ -6,9 +6,16 @@ import XCTest
 /// Stands in for the key's engine, and keeps what it was asked.
 private final class KeyChat: ChatAnswering, @unchecked Sendable {
   let asked = LockedBox<[(String, String?)]>([])
+  let broken: Bool
+  init(broken: Bool = false) { self.broken = broken }
   func ask(_ text: String, photo: Data?, context: String?) -> AsyncStream<HudEvent> {
     asked.value.append((text, context))
+    let broken = broken
     return AsyncStream { c in
+      if broken {
+        c.yield(.error("The key was turned off.", retryable: false))
+        return c.finish()
+      }
       c.yield(.text("Key: \(text)"))
       c.yield(.spent(0.01))
       c.yield(.done(stopReason: "end_turn", elapsedMs: 1))
@@ -83,7 +90,7 @@ final class MacChatTests: XCTestCase {
 
   func testNoKeyMeansSayingWhyInsteadOfSpending() async throws {
     let only = await ask(MacChat(computers: [asleep], key: nil), "hello")
-    XCTAssertEqual(only.feed.error, "Your computer isn't answering. It may be asleep.")
+    XCTAssertEqual(only.feed.error, "Not connected. Your computer isn't answering. It may be asleep or closed.")
     XCTAssertTrue(only.feed.retryable)
     let key = KeyChat()
     let capped = MacChat(computers: [try mac()], key: key)
@@ -93,6 +100,80 @@ final class MacChatTests: XCTestCase {
     let ok = await ask(capped, "still works")
     XCTAssertTrue(ok.feed.text.hasPrefix("From your Mac"))
     XCTAssertTrue(key.asked.value.isEmpty)
+  }
+
+  func testEachKindOfQuestionGoesWhereItsBest() async throws {
+    let key = KeyChat()
+    let c = MacChat(computers: [try mac()], key: key)
+    await c.setRoutes([.chat: [.remote, .local]])
+    let words = await ask(c, "hello"), photo = await ask(c, "what is it", photo: Data([1]))
+    XCTAssertEqual(words.feed.text, "Key: hello")
+    XCTAssertTrue(photo.feed.text.hasPrefix("From your Mac") && photo.feed.text.contains("Heard 1 before"), "the same conversation")
+    // Everything in one place, and only there.
+    await c.setRoutes([.chat: [.local], .look: [.local]])
+    let local = await ask(c, "and now")
+    XCTAssertTrue(local.feed.text.hasPrefix("From your Mac"))
+    let off = MacChat(computers: [asleep], key: key)
+    await off.setRoutes([.chat: [.local]])
+    let said = await ask(off, "hello")
+    XCTAssertEqual(said.feed.error, Unavailable.notConnected.description)
+    XCTAssertEqual(key.asked.value.count, 1)
+  }
+
+  func testTheMacStandsInForTheKey() async throws {
+    let c = MacChat(computers: [try mac()], key: KeyChat(broken: true))
+    await c.setRoutes([.chat: [.remote, .local]])
+    let r = await ask(c, "hello")
+    XCTAssertTrue(r.feed.text.hasPrefix("From your Mac"))
+    XCTAssertNil(r.feed.error)
+    let none = MacChat(computers: [asleep], key: KeyChat(broken: true))
+    await none.setRoutes([.chat: [.remote, .local]])
+    let why = await ask(none, "hello")
+    XCTAssertEqual(why.feed.error, "The key was turned off.")
+  }
+
+  func testTheQuickerPlaceIsTheDefault() async throws {
+    var p = Places()
+    XCTAssertEqual(p.order(for: .chat), [.local, .remote])
+    p.timed[.chat] = [.local: 1.4, .remote: 0.9]
+    p.timed[.look] = [.local: 2.0, .remote: 1.9]
+    XCTAssertEqual(p.order(for: .chat), [.remote, .local])
+    XCTAssertEqual(p.place(for: .look), .local, "too close to notice")
+    p.choose(.local, for: .chat)
+    XCTAssertEqual(p.place(for: .chat), .local)
+    p.choose(.remote, for: .chat)
+    XCTAssertTrue(p.chosen.isEmpty, "that's the default, so it isn't a choice of theirs")
+    p.choose(.remote, for: .files)
+    p.all = .local
+    XCTAssertEqual(p.order(for: .files), [.local])
+    let back = try JSONDecoder().decode(Places.self, from: JSONEncoder().encode(p))
+    XCTAssertEqual(back, p)
+    let timed = await firstWords(KeyChat(), asking: ["a", "b", "c"]), failed = await firstWords(KeyChat(broken: true), asking: ["a"])
+    XCTAssertNotNil(timed.seconds)
+    XCTAssertEqual(timed.cost, 0.03, accuracy: 0.001)
+    XCTAssertNil(failed.seconds)
+  }
+
+  func testQuestionsThatNeedTheWeb() async throws {
+    for q in ["What's the weather like tomorrow?", "who won the game last night", "is the pharmacy open now", "What's the latest on the election", "look up Rosa Parks"] { XCTAssertEqual(Work.of(q, photo: false), .web, q) }
+    for q in ["How long do I boil an egg?", "what's a good opening line", "explain photosynthesis", "who was Rosa Parks", "what's a train of thought"] { XCTAssertEqual(Work.of(q, photo: false), .chat, q) }
+    XCTAssertEqual(Work.of("what's the weather like here", photo: true), .look)
+    XCTAssertEqual(Work.of("what's the weather", photo: false, web: false), .chat)
+    let c = MacChat(computers: [try mac()], key: KeyChat())
+    await c.setRoutes([.web: [.remote, .local]])
+    let web = await ask(c, "what's the weather"), plain = await ask(c, "boil an egg")
+    XCTAssertEqual(web.feed.text, "Key: what's the weather")
+    XCTAssertTrue(plain.feed.text.hasPrefix("From your Mac"))
+  }
+
+  func testNothingSetUpSaysSo() async throws {
+    var feed = Feed()
+    for await e in NotSetUp().ask("hello", photo: nil, context: nil) { feed.apply(e) }
+    XCTAssertEqual(feed.error, Unavailable.notSetUp.description)
+    do {
+      _ = try await MacAgents(computers: [asleep], key: nil, autoApprove: false).start("make a deck", with: nil)
+      XCTFail("Nobody was there to do it")
+    } catch { XCTAssertEqual((error as? Unavailable)?.description, Unavailable.notConnected.description) }
   }
 
   func testWrongPairingFallsBackAndACutOffAnswerIsntPassedOff() async throws {

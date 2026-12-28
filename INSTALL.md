@@ -110,13 +110,17 @@ Chat can then use your Claude plan instead of the paid key, decks open in the Cl
   cd ~/claude-glasses/code-server && npm run pair
   ```
 
-- [ ] Let the Claude app talk to the glasses, then quit it and open it again:
+- [ ] Let the Claude app talk to the glasses and use your memory, then quit it and open it again:
 
   ```bash
   cd ~/claude-glasses/code-server && npm run cowork
   ```
 
-- [ ] In the iPhone app, **Settings → My Mac** should show it connected. Leave **Settings → Chat → Answer with** on Automatic.
+- [ ] In the iPhone app, open **Settings → Memory** and tap **Get it from my Mac**. The Claude app opens with a question. Press Return there if it
+  wasn't sent. What Claude remembers about you then shows up on the iPhone, and **Keep all** adds it. No luck? Tap **Ask Claude on this iPhone**
+  and paste its answer.
+- [ ] To let Claude on your Mac look things up in it, turn on **Use on my computer** there.
+- [ ] In the iPhone app, **Settings → My Mac** should show it connected. **Settings → Local or Remote** shows what your Mac does and what needs an API key.
 
 ## 6. Link your Claude Code sessions
 
@@ -160,9 +164,14 @@ Do this for each [Project](https://code.claude.com/docs/en/claude-projects) you 
 | | |
 | --- | --- |
 | **Glasses won't connect** | Check Developer Mode is still on in the Meta AI app and the glasses are on your face. Then in this app: **Settings → Try to connect again**. |
+| **"You can't connect this app to these glasses"** | Meta says this until you've signed up as a developer (Part 2) and turned on Developer Mode in the Meta AI app. |
+| **It stays on "Connecting"** | Tap that line in the app. It drops the attempt and starts a new one. |
+| **It says "Closed on your glasses"** | You left Claude on the glasses, so it stays out of the way of your other apps. Say *"Hey Meta, open the Claude app"* or *"Hey Siri, open Claude on my glasses"*, or tap the line. An iPhone app has no icon in the glasses' own list. |
+| **Claude thinks you're in another city** | Say *"Claude, I'm in …"*, or set your city in **Settings → About you**. |
 | **Developer Mode won't turn on** | The Meta AI app must be signed in to the account you connected in Part 2. Check that verification went through. |
 | **Verification is stuck** | Do Parts 3 and 4 except Connect glasses. The app works on the phone, and **Settings → Try it without glasses** shows you the display. |
-| **"Hey Meta, open Claude", buttons or swipes do nothing** | Meta approves those separately. Use *"Claude, …"* and the buttons in the display. |
+| **"Hey Meta, open the Claude app" does nothing** | In the Meta AI app, turn on **Launch with "Hey Meta"** for Claude under **App connections**. Meta still calls this experimental. *"Hey Siri, open Claude on my glasses"* does the same. |
+| **The action button or the capture button do nothing** | Meta approves those separately. Use *"Claude, …"* and the buttons in the display. |
 | **The app stopped opening after a week** | That's the free Apple account. Plug in the iPhone and press Run in Xcode again. |
 | **The Mac isn't found** | Wake it, and check Tailscale is on for both. The log is `~/Library/Logs/claude-code-server.log`. |
 | **`claude-glasses` isn't found** | Open a new Terminal window. Still missing? `echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc`, then open another. |
