@@ -425,6 +425,8 @@ export class Sessions {
     l.emit({ type: "session", id, title: l.title });
     if (seat) { l.seat = seat; return this.report(l, seat, found.lastModified); }
     const { text, ideas } = takeIdeas(await this.cfg.roster?.lastWords(id, found.cwd).catch(() => "") ?? "");
+    // Stopped, or cut off when this server or the computer did. That's no answer, whatever it said before.
+    const cut = back && await this.cfg.roster?.cutOff?.(id, found.cwd).catch(() => false);
     if (l.events.length > 1) return; // they've already said something
     // The phone may have the answer already. This takes its place, and doesn't end up behind it.
     if (back && text) l.emit({ type: "began" });
@@ -434,7 +436,7 @@ export class Sessions {
     if (files.length) l.emit({ type: "files", files });
     if (ideas.length) l.emit({ type: "next", ideas });
     l.emit({ type: "phase", phase: "done", label: "Done" });
-    l.emit({ type: "done", stopReason: "end_turn", elapsedMs: 0 }, found.lastModified);
+    l.emit({ type: "done", stopReason: cut ? "closed" : "end_turn", elapsedMs: 0 }, found.lastModified);
   }
 
   /** The last thing Claude said in a session that's done and can be told what's next. Otherwise nothing. */
