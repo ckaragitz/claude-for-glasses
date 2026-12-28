@@ -1314,7 +1314,8 @@ final class AppModel {
             model.resumed = false
             Self.haptic(.success)
             self.notifier.post(kind: "run", id: model.id, category: "done", title: "Done", subtitle: model.title, body: model.feed.text)
-            if model.ours { self.announce(Spoken.done(self.spokenName(model), model.feed.answer, self.settings.speech)) { model.feed.done } }
+            // One that ended a while ago, like while the app was closed, is in the list. Hearing about it out of the blue would only confuse.
+            if model.ours, took > 1, Date().timeIntervalSince(at) < 120 { self.announce(Spoken.done(self.spokenName(model), model.feed.answer, self.settings.speech)) { model.feed.done } }
             // Celebrate on the glasses unless the wearer is in the middle of something or reading something.
             // One they only watched, or that was started on the computer, stays where it is.
             if self.screen == .run(model.id) { self.playMoment(.done) } else if model.ours, self.canInterrupt, !self.reading {
