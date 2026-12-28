@@ -427,4 +427,9 @@ test("project names are heard the way people say them", async () => {
   assert.equal(await where("fix the website"), "");
   assert.equal(await where("fix the site"), "site");
   await assert.rejects(s.resolveProject("x/..", "hi"), /No project/);
+  for (const d of ["shop-api", "sales-tools", "sales-site"]) mkdirSync(join(root, d));
+  assert.equal(await where("in the shop project, fix the checkout bug"), "shop-api", "part of the name will do");
+  assert.equal(await where("For my shop project can you fix the checkout bug"), "shop-api");
+  await assert.rejects(where("in the sales project, fix the totals"), /sales-(tools|site), sales-(tools|site)\. Say which/);
+  await assert.rejects(where("in the garden project, fix the bug"), /no garden project/, "better than starting in the wrong folder");
 });

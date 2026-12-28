@@ -99,6 +99,12 @@ async function bridge(sessions: Sessions, req: IncomingMessage, res: ServerRespo
   if (id === "hook" && req.method === "POST") {
     return send(res, 200, sessions.hook(String(req.headers["x-glasses-session"] ?? ""), await body(req, 20_000_000)));
   }
+  if (id === "thread" && req.method === "POST") {
+    const h = await body(req, 20_000_000);
+    const gone = new AbortController();
+    res.on("close", () => gone.abort());
+    return send(res, 200, await sessions.thread(h, gone.signal));
+  }
   if (id === "cowork" && req.method === "POST") {
     const b = await body(req);
     const code = String(b.session ?? "").trim();

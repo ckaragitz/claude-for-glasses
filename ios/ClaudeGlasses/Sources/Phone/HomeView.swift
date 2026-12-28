@@ -526,7 +526,7 @@ struct HomeView: View {
           }
           .buttonStyle(.plain)
           // One in a terminal that isn't linked can only be watched.
-          if s.origin != .open, state != .needs {
+          if s.origin != .open, state != .needs, s.origin != .project || s.inPlay {
             Button { model.listen(.codePickup(sessionId: s.id)) } label: { SwiftUI.Image(systemName: "waveform").foregroundStyle(Theme.secondary).hitTarget() }
               .accessibilityLabel("Talk to \(s.title)")
           }
@@ -546,6 +546,7 @@ struct HomeView: View {
     case .glasses: "eyeglasses"
     case .cloud: "cloud"
     case .cowork: "macwindow"
+    case .project: "square.stack.3d.up"
     }
   }
 

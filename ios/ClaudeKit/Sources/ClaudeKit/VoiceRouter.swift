@@ -341,7 +341,9 @@ public enum VoiceRouter {
         return .code(original(strip(r, ["to "]), in: spoken), cloud: cloud)
       }
       if cloud || ctx.onCode && !ctx.runUp { return .code(spoken, cloud: cloud) }
-      if !ctx.runUp, looksLikeCode(c) { return .code(spoken, cloud: false) }
+      // "In the shop project, fix the checkout bug", with no session there yet.
+      let task = c.firstMatch(of: /^(?:in|for|on) (?:the|my) .+? project,? (?:(?:can|could|would|will) you )?(?:please )?(.+)$/).map { String($0.1) }
+      if !ctx.runUp, looksLikeCode(task ?? c) { return .code(spoken, cloud: false) }
     }
 
     // A message can't reach a job that's waiting for a yes or no, and sending one would take the card away.
@@ -382,6 +384,10 @@ public enum VoiceRouter {
     }
     if let (name, task) = forSession(text, ctx.sessions), let c = pick(name, task: task, { .tellSession($0, task) }) { return c }
     // One of their projects, with nothing open in it: start there.
+    if !ctx.runUp, let m = plain(text.replacingOccurrences(of: "-", with: " ")).wholeMatch(of: /(?:in|for|on) (?:the|my) (.+?) project (?:(?:can|could|would|will) you )?(?:please )?(.+)/) {
+      let hits = sessions(called: String(m.1), in: ctx.sessions)
+      if !hits.isEmpty, !ctx.sessions.contains(where: { $0.open && hits.contains($0.id) }) || looksLikeCode(String(m.2)) { return .code(text, cloud: false) }
+    }
     if let m = t.firstMatch(of: /^(?:in|for|on) (?:the |my )?(.+)$/) {
       let words = plain(String(m.1).replacingOccurrences(of: "-", with: " ")).split(separator: " ").map(String.init)
       let known = ctx.sessions.contains { s in !s.open && s.project.count > 1 && s.project.isSubset(of: words.prefix(s.project.count)) }
@@ -415,7 +421,7 @@ public enum VoiceRouter {
     guard said.range(of: #"\b(new|fresh|separate|another) (session|terminal|one)\b"#, options: [.regularExpression, .caseInsensitive]) == nil else { return nil }
     // Where the name ends: at "can you", at a comma, or after "one" or "session".
     let first = [#"^(?:for|in|on|with) (.+?),? (?:can you|could you|would you|will you|please|i want you to|i need you to|i'd like you to|go ahead and)(?: please)? (.+)$"#,
-                 #"^(?:for|in|on|with) ([^,:]+)[,:] (.+)$"#, #"^(?:for|in|on|with) ((?:the|my) .+? (?:one|session|terminal)) (.+)$"#]
+                 #"^(?:for|in|on|with) ([^,:]+)[,:] (.+)$"#, #"^(?:for|in|on|with) ((?:the|my) .+? (?:one|session|terminal|project)) (.+)$"#]
     let last = #"^(?:(?:can|could|would|will) you |please )?(.+) (?:for|in|on) ((?:the|my) [^,]+?)[.?!]*$"#
     func parts(_ p: String) -> (String, String)? {
       guard let r = try? NSRegularExpression(pattern: p, options: .caseInsensitive), let m = r.firstMatch(in: said, range: NSRange(said.startIndex..., in: said)),
@@ -434,6 +440,7 @@ public enum VoiceRouter {
     if plain(name).range(of: #" (one|session|terminal)$"#, options: .regularExpression) != nil { return true }
     // Work on a project whose sessions are all closed gets a new one.
     guard all.contains(where: { hits.contains($0.id) && $0.open }) else { return false }
+    if plain(name).hasSuffix(" project") { return true }
     let whole = all.contains { hits.contains($0.id) && !$0.project.isEmpty && $0.project.isSubset(of: words) }
     return words.count > 1 || leading && whole
   }

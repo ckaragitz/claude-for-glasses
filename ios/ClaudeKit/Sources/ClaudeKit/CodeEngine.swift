@@ -124,7 +124,8 @@ public struct PairingLink: Sendable, Equatable, Identifiable {
 public struct CodeSession: Sendable, Equatable, Identifiable {
   /// `terminal` is a session open right now in a terminal that's linked to the glasses. `open` is in one that isn't,
   /// so it can be watched but not talked to. `background` is one of Claude Code's own background sessions.
-  public enum Origin: String, Sendable { case glasses, keyboard, terminal, cloud, cowork, open, background }
+  /// `project` is a thread of a Project in the Claude app that works on this computer. It listens until it finishes.
+  public enum Origin: String, Sendable { case glasses, keyboard, terminal, cloud, cowork, open, background, project }
   /// Where it stands. `done` is finished and ready for more; `earlier` isn't open anymore.
   public enum State: String, Sendable, CaseIterable { case needs, working, done, earlier }
   public let id: String
@@ -136,6 +137,9 @@ public struct CodeSession: Sendable, Equatable, Identifiable {
   public let state: State
   /// One line: what it needs, what it's doing, or what it last said.
   public let note: String?
+  /// Naming its project means this one. A Project's thread that has finished is picked up in the Claude app,
+  /// so naming the project starts something new.
+  public var inPlay: Bool { state != .earlier && !(origin == .project && state == .done) }
   public init(id: String, title: String, project: String, lastModified: Date, origin: Origin, busy: Bool, state: State? = nil, note: String? = nil) {
     self.state = state ?? (busy ? .working : origin == .keyboard ? .earlier : .done)
     self.note = note
@@ -812,7 +816,7 @@ public struct DemoCode: CodeStarting {
       s(2, "Move sign-in to passkeys", "shop-api", 4, .needs, "Wants a yes or no"),
       s(3, "Add motion to the glasses app", "claude-for-glasses", 1, .working, "Running the tests"),
       s(4, "Speed up the photo upload", "family-photos", 1, .working, "Editing upload.ts"),
-      s(5, "Weekly pipeline report", "sales-tools", 2, .working, "Reading a file", .background),
+      s(5, "Weekly pipeline report", "sales-tools", 2, .working, "Reading a file", .project),
       s(6, "Clean up flaky tests", "shop-api", 3, .working, nil, .background),
       s(7, "Trip planner prototype", "family-site", 5, .working, "Writing"),
       s(8, "Call notes to follow-ups", "sales-tools", 9, .done, "The follow-up email drafts are ready"),

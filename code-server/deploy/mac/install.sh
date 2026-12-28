@@ -102,4 +102,7 @@ Claude Code server is running on this Mac (port 8787, local only).
    glasses then lands in that terminal, and its questions reach you when you walk away.
    Run lots of sessions? This links every new one:
      echo 'alias claude=claude-glasses' >> ~/.zshrc
+5. Use Projects in the Claude app? In a project's folder, leave this running, then choose
+   Work locally in the Project. Its threads show up on your glasses:
+     claude-glasses projects
 NEXT

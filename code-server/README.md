@@ -50,6 +50,29 @@ Sessions that are already open stay as they are. To link one, quit it and run `c
 Background sessions (`claude --bg`) take messages too. One that's working gets yours when it finishes. One that's waiting for a yes or
 no has to be answered at the computer, in `claude agents`.
 
+## Projects in the Claude app
+
+A [Project](https://code.claude.com/docs/en/claude-projects) splits work into threads, and a thread can run on your own computer. To
+have those on your glasses, open a terminal in the project's folder and leave this running:
+
+```bash
+claude-glasses projects
+```
+
+Then, in the Project, choose **Work locally** from the **+** menu and pick that folder. Its threads join the board. You hear when one
+needs an OK, has a question or finishes, and you can answer from the glasses or in the Claude app, whichever comes first. What you say
+to one that's working reaches it when it's about to stop. In a git project, each thread gets its own copy of the code.
+
+It's `claude remote-control` with Claude Code's [hooks](https://code.claude.com/docs/en/hooks) pointed at this server. Its other
+options work too, such as `claude-glasses projects --permission-mode default` to be asked more often. Needs Claude Code 2.1.321 or newer.
+
+What it can't do:
+
+- **Start a new thread, or message the Project itself.** Claude has no way for another app to do that. Naming the project starts an
+  ordinary session in its folder instead.
+- **See threads that run in the cloud.** Those stay in the Claude app.
+- **Wake a finished thread.** Carry on with it in the Claude app.
+
 ## Slides, docs and Cowork
 
 This part doesn't use Claude Code, and works without it installed. When the Mac is asleep or locked, the app has an agent make the

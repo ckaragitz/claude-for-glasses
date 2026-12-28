@@ -35,7 +35,7 @@ export interface SessionSummary {
    * glasses: started from the glasses. cloud: running on Anthropic's servers.
    * cowork: handed to the Claude app on this Mac.
    */
-  origin: "glasses" | "keyboard" | "terminal" | "cloud" | "cowork" | "open" | "background";
+  origin: "glasses" | "keyboard" | "terminal" | "cloud" | "cowork" | "open" | "background" | "project";
   branch?: string;
   /** Where to watch a cloud session. */
   url?: string;
@@ -125,6 +125,10 @@ class Terminal {
   steps = new Map<string, { tool: string; input: Record<string, unknown> }>();
   /** Open approvals, and the step each one is about when we know. */
   approvals = new Map<string, { tool: string; step?: string }>();
+  /** Approvals Claude Code is holding on for. Undefined: it was settled somewhere else. */
+  verdicts = new Map<string, (allow?: boolean) => void>();
+  /** Said while a Project's thread was working. It hears it when it's about to stop. */
+  next: string[] = [];
 }
 
 /** A Cowork session that can answer through the connector in the Claude app. */
@@ -227,7 +231,7 @@ export class Sessions {
     const said = s.state === "done" && !old ? await this.lastSaid(s) : "";
     const note = s.state === "needs" ? needs(s) : s.state === "failed" ? "Stopped with an error" : said ? plain(said) : undefined;
     return {
-      id: s.sessionId, title: named(s) ?? known?.title ?? s.name ?? "Claude Code session", project: basename(s.cwd), cwd: s.cwd, lastModified,
+      id: s.sessionId, title: named(s) ?? known?.title ?? s.name ?? "Claude Code session", project: folder(s.cwd), cwd: s.cwd, lastModified,
       status: s.state === "needs" ? "waiting" : s.state === "working" ? "running" : "idle",
       state: old ? "earlier" : s.state === "failed" ? "done" : s.state,
       origin: s.background ? "background" : "open",
@@ -287,7 +291,7 @@ export class Sessions {
     const now = this.seats.get(s.sessionId);
     if (!now || now.state !== s.state) return;
     const title = named(s) ?? known?.title ?? s.name ?? "Claude Code session";
-    this.tap({ id: `${s.sessionId}:${kind}:${Date.now()}`, kind, sessionId: s.sessionId, title, project: basename(s.cwd), text: plain(text), at: Date.now() },
+    this.tap({ id: `${s.sessionId}:${kind}:${Date.now()}`, kind, sessionId: s.sessionId, title, project: folder(s.cwd), text: plain(text), at: Date.now() },
       false, () => this.seats.get(s.sessionId)?.state === s.state);
   }
 
@@ -347,7 +351,7 @@ export class Sessions {
     return infos.map((i) => ({
       id: i.sessionId,
       title: i.customTitle ?? clean(i.summary || i.firstPrompt || "Claude Code session"),
-      project: i.cwd ? basename(i.cwd) : "",
+      project: i.cwd ? folder(i.cwd) : "",
       cwd: i.cwd ?? "",
       lastModified: i.lastModified,
       status: "idle" as const,
@@ -360,7 +364,7 @@ export class Sessions {
   private summary(l: Live): SessionSummary {
     const state = l.status === "waiting" ? "needs" : l.status === "running" ? "working" : l.origin === "cloud" || l.origin === "keyboard" && !l.used ? "earlier" : "done";
     const note = noteFor(l, state);
-    return { id: l.id, title: l.title, project: basename(l.cwd), cwd: l.cwd, lastModified: l.lastModified, status: l.status, state, origin: l.origin,
+    return { id: l.id, title: l.title, project: folder(l.cwd), cwd: l.cwd, lastModified: l.lastModified, status: l.status, state, origin: l.origin,
       ...(note ? { note } : {}), ...(l.url ? { url: l.url } : {}) };
   }
 
@@ -707,6 +711,7 @@ export class Sessions {
   private say(l: Live, t: Terminal, text: string, auto: boolean): SessionSummary {
     if (!t.push) throw new HttpError(409, "That terminal isn't connected right now");
     const idle = l.status === "idle";
+    if (idle && l.origin === "project") throw new HttpError(409, "That thread has finished. Pick it up in the Claude app, or say “start a new session” to work on it here.");
     t.fromGlasses = true;
     t.auto = auto;
     if (idle) {
@@ -747,8 +752,8 @@ export class Sessions {
       if (allow && !t.push) throw new HttpError(409, "That terminal isn't connected right now. Try again in a moment.");
       if (!allow && match) t.steps.delete(match[0]); // it won't run, so it never finishes
       l.settled.set(p.request_id, allow);
-      this.resolved(l, t, p.request_id, allow ? "Approved" : "Denied");
       verdict(allow);
+      this.resolved(l, t, p.request_id, allow ? "Approved" : "Denied");
     });
     this.show(l, p.request_id, { type: "approval", id: p.request_id, tool: p.tool_name, action: approvalAction(p.tool_name), summary: p.description, code });
     this.notify(l, "approval", code, p.request_id, p.tool_name);
@@ -757,6 +762,7 @@ export class Sessions {
   private resolved(l: Live, t: Terminal, requestId: string, label: string) {
     if (!l.pending.delete(requestId)) return;
     t.approvals.delete(requestId);
+    t.verdicts.get(requestId)?.();
     this.clear(l.id, requestId);
     l.cards.delete(requestId);
     l.emit({ type: "resolved", id: requestId, label });
@@ -781,6 +787,7 @@ export class Sessions {
   hook(id: string, h: Record<string, unknown>): HookReply {
     const l = this.terminal(id);
     const t = l.terminal!;
+    const there = l.origin === "project" ? "Answered in the Claude app" : "Answered in the terminal";
     const event = String(h.hook_event_name ?? "");
     if (typeof h.session_id === "string") t.claudeId = h.session_id;
     if (typeof h.cwd === "string" && event === "SessionStart") l.cwd = h.cwd;
@@ -794,7 +801,7 @@ export class Sessions {
       if (event === "PostToolUse" || event === "PostToolUseFailure") {
         t.steps.delete(stepId);
         const done = [...t.approvals].find(([, a]) => a.step === stepId);
-        if (done) this.resolved(l, t, done[0], "Answered in the terminal");
+        if (done) this.resolved(l, t, done[0], there);
       }
       return {};
     }
@@ -807,9 +814,9 @@ export class Sessions {
         // Typing at the keyboard means they're back, whatever the last turn was up to.
         if (!said) {
           t.fromGlasses = t.auto = t.stopping = false;
-          this.settleTerminal(l, t, "Answered in the terminal");
+          this.settleTerminal(l, t, there);
         }
-        if (l.title === "Terminal session" && prompt.trim()) l.title = titleFor(prompt);
+        if (["Terminal session", "Project thread"].includes(l.title) && prompt.trim()) l.title = titleFor(prompt);
         if (l.status === "idle") t.turnStarted = Date.now();
         l.status = "running";
         this.clear(l.id);
@@ -828,7 +835,7 @@ export class Sessions {
         const searching = tool === "WebSearch" || tool === "WebFetch";
         l.emit({ type: "phase", phase: searching ? "searching" : "working", label: d.label });
         l.emit({ type: "step", id: stepId, status: "start", icon: d.icon, label: d.label, ...(d.detail ? { detail: d.detail } : {}) });
-        if (tool === "AskUserQuestion") {
+        if (tool === "AskUserQuestion" && l.origin !== "project") {
           const q = questionsIn(input)[0]?.question ?? "Claude has a question";
           l.emit({ type: "note", text: `Waiting at your computer: ${q}` });
           this.notify(l, "waiting", q);
@@ -841,8 +848,11 @@ export class Sessions {
         t.steps.delete(stepId);
         const alike = [...t.approvals].filter(([, a]) => a.tool === tool && !a.step);
         const answered = [...t.approvals].find(([, a]) => a.step === stepId) ?? (alike.length === 1 ? alike[0] : undefined);
-        if (answered) this.resolved(l, t, answered[0], "Answered in the terminal");
-        if (tool === "AskUserQuestion") this.clear(l.id);
+        if (answered) this.resolved(l, t, answered[0], there);
+        if (tool === "AskUserQuestion") {
+          this.clear(l.id);
+          if (l.origin === "project") for (const settle of [...l.questions.values()]) settle("");
+        }
         if (tool.startsWith("mcp__glasses__")) break;
         const failed = event === "PostToolUseFailure";
         l.emit({ type: "step", id: stepId, status: failed ? "error" : "end", icon: "check", label: failed ? "Step failed" : "Done" });
@@ -853,7 +863,7 @@ export class Sessions {
         break;
       }
       case "Stop": {
-        this.settleTerminal(l, t, "Answered in the terminal");
+        this.settleTerminal(l, t, there);
         const text = typeof h.last_assistant_message === "string" ? h.last_assistant_message : "";
         if (text) {
           l.emit({ type: "phase", phase: "writing", label: "Writing" });
@@ -884,12 +894,106 @@ export class Sessions {
     return {};
   }
 
+  // Threads of a Claude Project ---------------------------------------------------
+
+  /**
+   * A Project's thread that works on this computer, through `claude-glasses projects`. All it has are
+   * Claude Code's hooks, so an approval holds the line until there's an answer, here or in the Claude app.
+   */
+  async thread(h: Record<string, unknown>, gone: AbortSignal): Promise<HookReply> {
+    const id = String(h.session_id ?? "");
+    if (!id) throw new HttpError(400, "Which session?");
+    const event = String(h.hook_event_name ?? "");
+    if (event === "SessionEnd") { this.threadLeft(id); return {}; }
+    const l = this.threadFor(id, String(h.cwd ?? ""));
+    const t = l.terminal!;
+    clearTimeout(t.gone);
+    // If it's cut off it can't say so. A day of silence is an answer too.
+    t.gone = setTimeout(() => this.threadLeft(id), 24 * 3600_000);
+    t.gone.unref();
+
+    if (event === "PermissionRequest") return this.threadAsks(l, t, String(h.tool_name ?? ""), (h.tool_input ?? {}) as Record<string, unknown>, gone);
+    if (event === "Stop" && t.next.length && !t.stopping) {
+      const said = t.next.splice(0).join("\n\n");
+      this.settleTerminal(l, t, "Answered in the Claude app");
+      if (typeof h.last_assistant_message === "string" && h.last_assistant_message) {
+        l.emit({ type: "phase", phase: "writing", label: "Writing" });
+        l.emit({ type: "text", text: `${h.last_assistant_message}\n\n` });
+      }
+      l.emit({ type: "phase", phase: "thinking", label: "On to what you said" });
+      return { decision: "block", reason: `The user says, from their smart glasses: ${said}` };
+    }
+    if (event === "UserPromptSubmit") return this.hook(id, { ...h, prompt: String(h.prompt ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() });
+    return this.hook(id, h);
+  }
+
+  private threadFor(id: string, cwd: string): Live {
+    let l = this.live.get(id);
+    if (l?.terminal) return l;
+    if (!l) {
+      l = new Live(id, "Project thread", cwd, "project", true);
+      this.live.set(id, l);
+      l.emit({ type: "session", id, title: l.title });
+    }
+    // They may have opened it from the board before it first reported in.
+    l.origin = "project";
+    l.seat = undefined;
+    const t = l.terminal = new Terminal();
+    t.push = (m) => { if (m.type === "message") t.next.push(m.text); else if (m.type === "verdict") t.verdicts.get(m.id)?.(m.allow); };
+    return l;
+  }
+
+  private threadLeft(id: string) {
+    const l = this.live.get(id);
+    if (!l?.terminal || l.origin !== "project") return;
+    clearTimeout(l.terminal.gone);
+    this.settleTerminal(l, l.terminal, "The thread was closed");
+    if (l.terminal.next.length) l.emit({ type: "error", message: "That thread closed before it got your message", retryable: false });
+    if (l.status !== "idle") l.emit({ type: "done", stopReason: "closed", elapsedMs: Date.now() - l.terminal.turnStarted });
+    this.live.delete(id);
+  }
+
+  private async threadAsks(l: Live, t: Terminal, tool: string, input: Record<string, unknown>, gone: AbortSignal): Promise<HookReply> {
+    const decided = (decision: Record<string, unknown>) => ({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision } });
+    const no = () => {
+      if (!t.stopping) return decided({ behavior: "deny", message: "The user denied this from their glasses." });
+      // Cut short like this, Claude Code doesn't always say it stopped.
+      this.hook(l.id, { hook_event_name: "Notification", notification_type: "idle_prompt", session_id: l.id });
+      return decided({ behavior: "deny", message: "The user stopped this from their glasses.", interrupt: true });
+    };
+    if (tool === "AskUserQuestion") {
+      const answers: Record<string, string> = {};
+      for (const q of questionsIn(input)) {
+        const id = randomUUID();
+        const settle = () => l.questions.get(id)?.("");
+        const asked = this.question(l, id, q);
+        gone.addEventListener("abort", settle, { once: true });
+        if (gone.aborted) settle();
+        const answer = await asked;
+        gone.removeEventListener("abort", settle);
+        if (t.stopping) return no();
+        if (!answer) return {}; // it's still up in the Claude app, or was answered there
+        answers[q.question] = answer;
+      }
+      return decided({ behavior: "allow", updatedInput: { ...input, answers } });
+    }
+    const id = randomUUID();
+    const allow = await new Promise<boolean | undefined>((resolve) => {
+      t.verdicts.set(id, resolve);
+      gone.addEventListener("abort", () => this.resolved(l, t, id, "Answered in the Claude app"), { once: true });
+      const about = typeof input.description === "string" && input.description ? input.description : describeTool(tool, input).label;
+      this.permission(l.id, { request_id: id, tool_name: tool, description: about, input_preview: JSON.stringify(input) });
+    });
+    t.verdicts.delete(id);
+    return allow === undefined ? {} : allow ? decided({ behavior: "allow" }) : no();
+  }
+
   // Taps on the shoulder ---------------------------------------------------------
 
   private notify(l: Live, kind: Attention["kind"], text: string, requestId?: string, tool?: string) {
     const a: Attention = {
       id: requestId ? `${l.id}:${requestId}` : `${l.id}:${kind}:${Date.now()}`,
-      kind, sessionId: l.id, title: l.title, project: basename(l.cwd), text: kind === "approval" ? text : plain(text), at: Date.now(),
+      kind, sessionId: l.id, title: l.title, project: folder(l.cwd), text: kind === "approval" ? text : plain(text), at: Date.now(),
       ...(requestId ? { requestId } : {}), ...(tool ? { tool } : {}),
     };
     this.tap(a, !l.terminal || l.terminal.fromGlasses, () => !requestId || l.pending.has(requestId) || l.questions.has(requestId));
@@ -970,7 +1074,9 @@ export class Sessions {
     if (l?.terminal && l.status !== "idle") {
       l.terminal.stopping = true;
       l.emit({ type: "note", text: "Stopping at the next step" });
+      l.terminal.next = [];
       for (const settle of [...l.pending.values()]) settle(false);
+      if (l.origin === "project") for (const settle of [...l.questions.values()]) settle("");
       return;
     }
     if (l?.cowork) {
@@ -1013,6 +1119,14 @@ export class Sessions {
     const hit = project ? projects.find((p) => said(p.name) === said(project))
       : projects.filter((p) => p.name.length > 2 && said(prompt).includes(said(p.name))).sort((a, b) => b.name.length - a.name.length)[0];
     if (hit) return hit.cwd;
+    // "In the shop project": part of the name will do, when only one folder has it.
+    const part = project ? undefined : /^(?:hey )?(?:claude )?(?:in|for|on) (?:the|my) ((?:[a-z0-9]+ ){1,4}?)project\b/.exec(said(prompt).trim())?.[1];
+    if (part) {
+      const near = projects.filter((p) => part.trim().split(" ").every((w) => said(p.name).includes(` ${w} `)));
+      if (near.length === 1) return near[0]!.cwd;
+      if (near.length) throw new HttpError(409, `More than one matches: ${near.slice(0, 3).map((p) => p.name).join(", ")}. Say which.`);
+      throw new HttpError(404, `There's no ${part.trim()} project in your code folder`);
+    }
     if (project) throw new HttpError(404, `No project called ${project} on this machine`);
     const fallback = this.cfg.roots[0];
     if (!fallback) throw new HttpError(400, "Say which project, or set CODE_ROOTS on the server");
@@ -1065,6 +1179,9 @@ export class Sessions {
 }
 
 export type AttentionEvent = ({ type: "attention" } & Attention) | { type: "cleared"; id: string };
+
+/** The project a session is in. Claude Code gives some sessions their own copy of it, a few folders down. */
+const folder = (cwd: string) => basename(cwd.split("/.claude/worktrees/")[0]!);
 
 /** The name someone gave a session. Claude Code makes one up from the folder ("shop-2b"), which says nothing. */
 function named(s: Seat) {

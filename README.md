@@ -296,9 +296,16 @@ The board lists every Claude Code session on your Mac, however you started it. W
 | --- | :-: | :-: | :-: | :-: |
 | `claude-glasses` | ✅ | ✅ | ✅ | ✅ |
 | `claude --bg`, or from `claude agents` | ✅ | ✅ | ✅ | At the Mac |
+| Your [Claude Projects](https://code.claude.com/docs/en/claude-projects), working on your Mac | ✅ | ✅ | While it's working | ✅ |
 | Plain `claude` in a terminal | ✅ | ✅ | At the Mac | At the Mac |
 
 To link every new terminal, [make `claude` mean `claude-glasses`](code-server/README.md#lots-of-sessions). It's one line.
+
+**Projects, both kinds.** *"Claude, in the shop project, fix the checkout bug"* goes to whatever's working there, or starts a new
+session in that folder on your Mac. Part of the name is enough. For a Project in the Claude app, leave `claude-glasses projects`
+running in its folder and choose **Work locally** in the Project. Its threads are on your board, and their questions and approvals
+come to your glasses. Starting a new thread is still done in the Claude app, because Claude doesn't let other apps do that yet.
+[How it works](code-server/README.md#projects-in-the-claude-app).
 
 ### 🔔 It finds you
 

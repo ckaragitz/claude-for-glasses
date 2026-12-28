@@ -203,7 +203,10 @@ extension AppModel {
   private var spokenSessions: [SpokenSession] {
     var s = snapshot
     s.code?.only = nil
-    return GlassesScreens.board(s).map { SpokenSession(id: $0.id, title: $0.title, project: Self.project(of: $0.id, in: codeSessions), open: $0.state != .earlier) }
+    return GlassesScreens.board(s).map { row in
+      let session = codeSessions.first { $0.id == row.id }
+      return SpokenSession(id: row.id, title: row.title, project: session?.project ?? "", open: session?.inPlay ?? (row.state != .earlier))
+    }
   }
 
   private var voiceContext: VoiceContext {

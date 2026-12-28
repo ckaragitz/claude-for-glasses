@@ -94,7 +94,7 @@ extension AppModel {
 
   /// "shop-api · Running the tests"
   static func detail(of s: CodeSession) -> String {
-    [s.project, s.note ?? (s.state == .working ? "Working" : s.state == .done && s.origin == .terminal ? "Open in your terminal" : ago(s.lastModified))]
+    [s.project, s.note ?? (s.state == .working ? "Working" : s.state == .done && s.origin == .terminal ? "Open in your terminal" : s.state == .done && s.origin == .project ? "Finished in its Project" : ago(s.lastModified))]
       .filter { !$0.isEmpty }.joined(separator: " · ")
   }
 
