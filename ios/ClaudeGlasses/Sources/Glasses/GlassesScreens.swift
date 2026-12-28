@@ -57,6 +57,7 @@ enum GlassesScreens {
     case .run(let id): s.run(id).map { $0.detailed ? job(s, $0, act) : run($0, act, tick: s.tick, large: s.largeText, page: s.page, hint: s.hint) } ?? agents(s, act)
     case .approval(let id): s.run(id).map { approval($0, act, tick: s.tick, hint: s.hint, page: s.page) } ?? agents(s, act)
     case .question(let id): s.run(id).map { question($0, act, tick: s.tick, hint: s.hint) } ?? agents(s, act)
+    case .plan(let id): s.run(id).flatMap { r in r.planned.map { plan(s, r, $0, act) } } ?? agents(s, act)
     case .alert: alert(s, act)
     case .help: help(s, act)
     case .reminder: reminder(s, act)
@@ -122,13 +123,18 @@ enum GlassesScreens {
          style: f.isBusy && !f.needsYou ? .outline : .filled)
   }
 
+  /// The same, also for one that isn't running yet.
+  static func status(_ r: RunSummary) -> Icon { r.waits ? Icon(name: .arrowRight, style: .outline) : status(r.feed) }
+
   /// "Needs your OK", "Has a question", or what it's doing.
   static func label(_ f: Feed) -> String {
     f.approval != nil ? "Needs your OK" : f.question != nil ? "Has a question" : f.phaseLabel
   }
 
+  static func label(_ r: RunSummary) -> String { r.planned?.label ?? label(r.feed) }
+
   static func screen(for r: RunSummary) -> GlassesScreen {
-    r.feed.approval != nil ? .approval(r.id) : r.feed.question != nil ? .question(r.id) : .run(r.id)
+    r.planned != nil ? .plan(r.id) : r.feed.approval != nil ? .approval(r.id) : r.feed.question != nil ? .question(r.id) : .run(r.id)
   }
 
   /// One that's only just sent has no screen of its own yet, so the app finds the right one.
@@ -162,17 +168,21 @@ enum GlassesScreens {
     }
   }
 
-  /// What needs them first, then what's running, then what's finished.
+  /// What needs them first, then what's running, then what waits for their computer, then what's finished.
   static func sorted(_ runs: [RunSummary]) -> [RunSummary] {
-    runs.filter(\.feed.needsYou) + runs.filter { !$0.feed.needsYou && $0.feed.isBusy } + runs.filter { !$0.feed.needsYou && !$0.feed.isBusy }
+    runs.filter(\.feed.needsYou) + runs.filter { !$0.feed.needsYou && $0.feed.isBusy && !$0.waits } + runs.filter(\.waits) + runs.filter { !$0.feed.needsYou && !$0.feed.isBusy }
   }
 
   /// "1 needs you · 2 running · 1 new". What's done and seen only counts when nothing is new.
   static func tally(_ runs: [RunSummary]) -> String? {
-    let asking = runs.filter(\.feed.needsYou).count, busy = runs.filter { $0.feed.isBusy && !$0.feed.needsYou }.count, fresh = runs.filter(\.fresh).count
-    let done = runs.count - asking - busy
-    let parts = [asking > 0 ? "\(asking) need\(asking == 1 ? "s" : "") you" : nil, busy > 0 ? "\(busy) running" : nil, fresh > 0 ? "\(fresh) new" : done > 0 ? "\(done) done" : nil]
-    return runs.isEmpty ? nil : parts.compactMap { $0 }.joined(separator: " · ")
+    let asking = runs.filter(\.feed.needsYou).count, waits = runs.filter(\.waits).count, fresh = runs.filter(\.fresh).count
+    // One that's still being planned isn't running yet.
+    let busy = runs.filter { $0.feed.isBusy && !$0.feed.needsYou && $0.planned == nil }.count, planning = runs.filter { $0.planned?.task.isThinking == true }.count
+    let done = runs.count - asking - busy - waits - planning
+    // The three that matter most: there's no room for more.
+    let parts = [asking > 0 ? "\(asking) need\(asking == 1 ? "s" : "") you" : nil, busy > 0 ? "\(busy) running" : nil, fresh > 0 ? "\(fresh) new" : nil, waits > 0 ? "\(waits) queued" : nil,
+                 planning > 0 ? "\(planning) planning" : nil, fresh == 0 && done > 0 ? "\(done) done" : nil]
+    return runs.isEmpty ? nil : parts.compactMap { $0 }.prefix(3).joined(separator: " · ")
   }
 
   /// How a job that's over came out, in a word or two.
@@ -185,7 +195,7 @@ enum GlassesScreens {
 
   /// Where a job is, for a list: "Editing a file · 4:10", or "Done at 3:30 PM · 1 file".
   static func inShort(_ r: RunSummary, _ s: GlassesSnapshot) -> String {
-    if r.feed.needsYou { return label(r.feed) }
+    if r.feed.needsYou || r.planned != nil { return label(r) }
     if let new = r.starting { return new.stop ? "Stopping" : new.remote ? "Starting on Claude's servers" : "Starting on \(theirs(s))" }
     if r.feed.isBusy {
       if r.state(at: s.now) == .lost { return "Can't reach \(theirs(s))" }
@@ -284,7 +294,7 @@ enum GlassesScreens {
 
   @MainActor
   static func home(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
-    let working = s.runs.filter { $0.feed.isBusy }.count
+    let working = s.runs.filter { $0.feed.isBusy && $0.planned == nil }.count
     let title = s.greeting ?? (s.handsFree ? "“Claude, …”" : "Hi, I'm Claude")
     let line = s.hint ?? s.greetingLine ?? (s.demo ? "Demo mode · these are samples"
       : s.notSetUp ? "Not set up yet · open Claude on your iPhone"
@@ -299,9 +309,9 @@ enum GlassesScreens {
       }
       if s.waiting == nil, s.alert != nil {
         nudge(s, act)
-      } else if let r = s.waiting ?? s.runs.first(where: { $0.feed.isBusy }) ?? s.runs.first(where: \.fresh) {
+      } else if let r = s.waiting ?? s.runs.first(where: { $0.feed.isBusy && !$0.waits }) ?? s.runs.first(where: \.fresh) ?? s.runs.first(where: \.waits) {
         FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
-          status(r.feed)
+          status(r)
           FlexBox(direction: .column, spacing: 2) {
             if r.fresh, !r.feed.isBusy {
               Text(head(r.isCode ? name(r) : r.title, 34), style: .body)
@@ -311,7 +321,7 @@ enum GlassesScreens {
               Text(head(r.feed.needsYou ? label(r.feed) : r.state(at: s.now) == .lost ? "Can't reach \(theirs(s))" : r.feed.doing, 34) + (working > 1 ? " · \(working) running" : ""), style: .meta, color: .secondary)
             } else {
               Text(head(r.title, 34), style: .body)
-              Text((r.starting == nil ? label(r.feed) : inShort(r, s)) + (working > 1 ? " · \(working) running" : ""), style: .meta, color: .secondary)
+              Text((r.starting == nil ? label(r) : inShort(r, s)) + (working > (r.planned == nil ? 1 : 0) ? " · \(working) running" : ""), style: .meta, color: .secondary)
             }
           }.flexShrink(1)
         }
@@ -355,6 +365,10 @@ enum GlassesScreens {
       about = q.text
       choices = q.options.prefix(4).map { head($0, 40) }.joined(separator: " · ")
     } else if case .followUp(let id) = s.listenIntent, let r = s.run(id) { about = r.title }
+    else if case .plan(let id) = s.listenIntent, let q = s.run(id)?.planned?.task.question?.asked {
+      about = q.text
+      choices = q.options.prefix(4).map { head($0, 40) }.joined(separator: " · ")
+    }
     return FlexBox(direction: .column, spacing: 18, padding: EdgeInsets(all: 24)) {
       header("Listening", trailing: s.code != nil && s.mode == .code ? s.code?.label : nil, image: mark(for: s.mode, s.tick))
       if s.listenIntent == .look, let photo = s.photo {
@@ -376,7 +390,7 @@ enum GlassesScreens {
   /// One line for something that's waiting, so it never covers what the wearer is doing.
   @MainActor
   static func nudge(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
-    let title = s.waiting.map { label($0.feed) } ?? s.alert?.headline ?? ""
+    let title = s.waiting.map { label($0) } ?? s.alert?.headline ?? ""
     let detail = s.waiting?.title ?? s.alert?.title ?? ""
     let to = s.waiting.map(screen(for:)) ?? .alert
     return FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
@@ -767,7 +781,7 @@ enum GlassesScreens {
   @MainActor
   static func runRow(_ r: RunSummary, _ s: GlassesSnapshot, _ act: GlassesActions) -> any ViewComponent {
     FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
-      status(r.feed)
+      status(r)
       FlexBox(direction: .column, spacing: 0) {
         Text(head(r.title, 38), style: .body)
         Text(inShort(r, s), style: .meta, color: .secondary)
@@ -791,7 +805,7 @@ enum GlassesScreens {
   /// Every session on one board: the ones open here, then the rest from the computer. What needs them comes first.
   static func board(_ s: GlassesSnapshot) -> [CodeRow] {
     let mine = s.codeRuns.map { r in
-      CodeRow(id: r.id, title: r.title, detail: label(r.feed), state: r.feed.needsYou ? .needs : r.feed.isBusy ? .working : .done, cut: r.feed.error != nil || stopped(r.feed) || (r.feed.stopReason ?? "").hasPrefix("error"))
+      CodeRow(id: r.id, title: r.title, detail: label(r), state: r.feed.needsYou ? .needs : r.feed.isBusy ? .working : .done, cut: r.feed.error != nil || stopped(r.feed) || (r.feed.stopReason ?? "").hasPrefix("error"), queued: r.waits)
     }
     // Opened here, one that's waiting at the computer still counts as needing them.
     let there = s.code?.sessions ?? []
@@ -810,7 +824,8 @@ enum GlassesScreens {
   /// "2 need you · 7 working · 3 done"
   static func tally(_ rows: [CodeRow]) -> String? {
     func n(_ s: CodeSession.State) -> Int { rows.filter { $0.state == s }.count }
-    let parts = [n(.needs) > 0 ? "\(n(.needs)) need\(n(.needs) == 1 ? "s" : "") you" : nil, n(.working) > 0 ? "\(n(.working)) working" : nil, n(.done) > 0 ? "\(n(.done)) done" : nil]
+    let queued = rows.filter(\.queued).count, working = n(.working) - queued
+    let parts = [n(.needs) > 0 ? "\(n(.needs)) need\(n(.needs) == 1 ? "s" : "") you" : nil, working > 0 ? "\(working) working" : nil, queued > 0 ? "\(queued) queued" : nil, n(.done) > 0 ? "\(n(.done)) done" : nil]
     return parts.contains { $0 != nil } ? parts.compactMap { $0 }.joined(separator: " · ") : nil
   }
 
@@ -823,6 +838,7 @@ enum GlassesScreens {
     switch row.state {
     case .done where row.cut: Icon(name: .x, style: .outline)
     case .needs: Icon(name: .exclamationTriangle, style: .filled)
+    case .working where row.queued: Icon(name: .arrowRight, style: .outline)
     case .working: Icon(name: .twoArrowsClockwise, style: .outline)
     case .done: Icon(name: .checkmarkCircle, style: .filled)
     case .earlier: Icon(name: .code, style: .outline)

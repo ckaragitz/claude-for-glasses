@@ -23,6 +23,8 @@ enum GlassesScreen: Equatable, Sendable {
   case run(String)
   case approval(String)
   case question(String)
+  /// A task that isn't running yet: Claude's questions, the plan, or its place in the queue.
+  case plan(String)
   /// A longer message for Claude Code, as a short list to check before it goes.
   case check
   /// It was sent, and its session is on the way.
@@ -102,6 +104,8 @@ enum ListenIntent: Equatable, Sendable {
   case codeTask
   case codePickup(sessionId: String)
   case answer(runId: String, questionId: String)
+  /// An answer to a question about a task, a change to its plan, or a yes.
+  case plan(String)
 
   var prompt: String {
     switch self {
@@ -113,6 +117,7 @@ enum ListenIntent: Equatable, Sendable {
     case .codeTask: "What should Claude Code build or fix?"
     case .codePickup: "What should it look into?"
     case .answer: "What's your answer?"
+    case .plan: "What should be different?"
     }
   }
 
@@ -141,7 +146,7 @@ struct RunSummary: Equatable, Sendable, Identifiable {
   var isCode: Bool { mode == .code }
   /// Claude does it on their computer and says what it's doing as it goes, wherever it was asked for.
   var onComputer = false
-  var detailed: Bool { isCode || onComputer }
+  var detailed: Bool { (isCode || onComputer) && planned == nil }
   /// What they said to it last, in a few words. Nil for one that was only opened.
   var asked: String? = nil
   /// When that was, by the clock here.
@@ -159,6 +164,10 @@ struct RunSummary: Equatable, Sendable, Identifiable {
   var files: [String] = []
   /// Only just sent, and nobody has taken it on yet. It's on the list all the same.
   var starting: Sending? = nil
+  /// It isn't running: Claude and they are still working out the plan, or it's in the queue.
+  var planned: PlanPanel? = nil
+  /// It's in the queue, so nobody has to do anything.
+  var waits: Bool { planned?.waits == true }
 
   func state(at now: Date) -> JobState { feed.state(at: now, patient: patient, unreachable: unreachable) }
 
@@ -192,6 +201,8 @@ struct CodeRow: Equatable, Sendable, Identifiable {
   var watchOnly = false
   /// It was stopped, or ended with an error, so it doesn't get a tick.
   var cut = false
+  /// It waits for the computer to be back.
+  var queued = false
 }
 
 struct TargetRow: Equatable, Sendable, Identifiable {
@@ -295,6 +306,7 @@ struct GlassesSnapshot: Sendable {
     case .starting: sending?.mode ?? .code
     case .code, .destinations, .alert, .check: .code
     case .full(nil): .chat
+    case .plan(let id): run(id)?.mode ?? .agents
     case .run, .approval, .question, .desktop, .ideas, .full: screen.runId.flatMap(run)?.mode ?? .agents
     }
   }
@@ -348,4 +360,6 @@ struct GlassesActions: Sendable {
   var reach: @Sendable @MainActor (String) -> Void = { _ in }
   /// Stops what was sent before its session is there.
   var stopSending: @Sendable @MainActor () -> Void = {}
+  /// Answers, changes, starts or drops a task that's being planned.
+  var plan: @Sendable @MainActor (_ id: String, PlanPress) -> Void = { _, _ in }
 }
