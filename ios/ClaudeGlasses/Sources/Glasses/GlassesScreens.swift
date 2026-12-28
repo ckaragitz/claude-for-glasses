@@ -58,6 +58,9 @@ enum GlassesScreens {
     }
   }
 
+  // Every group of buttons has one with `.actionRole(.primary)`: it has the focus when the screen appears. Without one
+  // nothing does, and a pinch goes nowhere until they've swiped.
+
   // MARK: Pieces
 
   static func mark(_ image: UIImage?) -> any ViewComponent {
@@ -286,7 +289,7 @@ enum GlassesScreens {
       }
       if let wave = (s.partialTranscript.isEmpty ? calmWave : liveWave)[s.tick % 24] { Image(image: wave, sizePreset: .fill) }
       ButtonGroup(alignment: .start) {
-        Button(label: "Cancel", style: .outline, iconName: .x) { Task { @MainActor in act.back() } }
+        Button(label: "Cancel", style: .outline, iconName: .x) { Task { @MainActor in act.back() } }.actionRole(.primary)
       }
     }
   }
@@ -407,7 +410,7 @@ enum GlassesScreens {
       Text("Quiet", style: .body, color: .secondary)
       Text("Press the action button to talk.", style: .meta, color: .secondary)
       ButtonGroup(alignment: .start) {
-        Button(label: "Wake up", style: .outline) { Task { @MainActor in act.back() } }
+        Button(label: "Wake up", style: .outline) { Task { @MainActor in act.back() } }.actionRole(.primary)
       }
     }
   }
@@ -589,7 +592,7 @@ enum GlassesScreens {
         }
       } else if feed.isBusy {
         ButtonGroup(alignment: .start) {
-          Button(label: "Stop", style: .outline, iconName: .x) { Task { @MainActor in act.stopChat() } }
+          Button(label: "Stop", style: .outline, iconName: .x) { Task { @MainActor in act.stopChat() } }.actionRole(.primary)
         }
       }
     }
@@ -746,7 +749,7 @@ enum GlassesScreens {
       }
       if s.handsFree { Text("Or say “Claude, switch to…”", style: .meta, color: .secondary) }
       ButtonGroup(alignment: .start) {
-        Button(label: "Back", style: .secondary) { Task { @MainActor in act.show(.code) } }
+        Button(label: "Back", style: .secondary) { Task { @MainActor in act.show(.code) } }.actionRole(.primary)
       }
     }
   }
@@ -793,6 +796,7 @@ enum GlassesScreens {
     let steps = over ? [] : feed.steps.suffix(feed.text.isEmpty ? 3 : 1)
     let pages = report(feed, large: large), at = min(page, max(pages.count - 1, 0)), last = at >= pages.count - 1
     let took = feed.elapsedMs.flatMap { $0 >= 60_000 ? "\($0 / 60_000) min" : $0 >= 1000 ? "\($0 / 1000)s" : nil }
+    let leave = Button(label: r.isCode ? "Code" : "Agents", style: .secondary) { Task { @MainActor in act.show(r.isCode ? .code : .agents) } }
     return FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
       header(feed.phaseLabel, trailing: pages.count > 1 ? "\(at + 1)/\(pages.count)" : took, image: mark(for: r.mode, feed.isBusy ? tick : 0))
       if over, !pages.isEmpty { Text(head(r.title, 60), style: .meta, color: .secondary) }
@@ -825,7 +829,8 @@ enum GlassesScreens {
         }
         // Straight on to the next one that's waiting, without going through the board.
         if others > 0, last || feed.isBusy { Button(label: "Next (\(others))", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.nextSession() } } }
-        Button(label: r.isCode ? "Code" : "Agents", style: .secondary) { Task { @MainActor in act.show(r.isCode ? .code : .agents) } }
+        // While it works, a pinch goes back to the list. Stopping the job takes a swipe first.
+        if feed.isBusy, !feed.needsYou { leave.actionRole(.primary) } else { leave }
       }
     }
   }
