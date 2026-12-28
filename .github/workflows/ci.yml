@@ -1,0 +1,85 @@
+# Runs on every pull request, whichever branch it's going into, and on main after a merge.
+# It needs no secrets: the tests use stand-ins for Claude, and the iPhone app is built without signing.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A new push to a pull request stops the run it replaces. Runs on main always finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  node:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Mac helper, folder: code-server }
+          - { name: Relay, folder: relay }
+          - { name: Web app, folder: glasses-app }
+    defaults:
+      run:
+        working-directory: ${{ matrix.folder }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ${{ matrix.folder }}/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test --if-present
+      - run: npm run build --if-present
+
+  # One job for both, because GitHub has few Macs to lend and each job waits for its own.
+  iphone:
+    name: iPhone app
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Installing on your own iPhone means editing project.yml. Those edits stay on your Mac.
+      - name: project.yml has nobody's own Apple or Meta details
+        working-directory: ios/ClaudeGlasses
+        run: |
+          grep -qE '^ *DEVELOPMENT_TEAM: ""' project.yml
+          grep -qE '^ *META_APP_ID: ""' project.yml
+          grep -qE '^ *CLIENT_TOKEN: ""' project.yml
+          grep -qE '^ *PRODUCT_BUNDLE_IDENTIFIER: com\.claudeforglasses\.app$' project.yml
+      # Many of the tests talk to the stand-ins for Claude and for the Mac helper, which run in Node.
+      # Without them the tests skip themselves, so a skipped test counts as a failure here.
+      - name: Test ClaudeKit
+        run: |
+          (cd relay && npm ci)
+          (cd code-server && npm ci)
+          cd ios/ClaudeKit
+          swift test 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
+          if grep "Test skipped" "$RUNNER_TEMP/swift-test.log"; then exit 1; fi
+      - name: Build for iPhone, unsigned
+        if: ${{ !cancelled() }}
+        working-directory: ios/ClaudeGlasses
+        run: |
+          brew install xcodegen
+          xcodegen
+          xcodebuild build -project ClaudeGlasses.xcodeproj -scheme ClaudeGlasses \
+            -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO \
+            | xcbeautify --renderer github-actions
