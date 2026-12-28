@@ -39,6 +39,10 @@ struct RunRecord: Codable, Equatable, Identifiable {
   /// What the agent's copies are called, so one that never arrived is fetched after a restart.
   var fileIds: [String]?
   var ended: Date?
+  /// Given to an agent, though Claude Code does it.
+  var handed: Bool?
+  /// Finished, and not looked at yet.
+  var fresh: Bool?
 }
 
 /// Notes and memory: one encrypted file on this iPhone, left out of backups and iCloud.

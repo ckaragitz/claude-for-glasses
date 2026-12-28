@@ -138,9 +138,13 @@ struct HomeView: View {
     }
   }
 
-  /// How many things on this tab need an answer.
+  /// Everything they handed over, the same list as on the glasses.
+  private var jobs: [RunModel] { model.runs.filter { $0.mode != .code || $0.handed } }
+
+  /// How many things on this tab need an answer, or are new.
   private func waiting(_ m: Mode) -> Int {
     model.runs.filter { $0.mode == m && $0.feed.needsYou }.count + (m == .code ? model.alerts.filter { $0.attention.kind != .finished }.count : 0)
+      + (m == .agents ? jobs.filter { $0.fresh && !$0.feed.needsYou }.count : 0)
   }
 
   /// Says it to someone using VoiceOver.
@@ -446,12 +450,25 @@ struct HomeView: View {
           NavigationLink("Add an API key") { KeySetupView() }.font(.footnote.weight(.semibold)).tint(Theme.accent)
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(14).card()
-      } else if !model.runs.contains(where: { $0.mode == .agents }) {
+      } else if jobs.isEmpty {
         SwiftUI.Text("Agents work in the cloud on your Anthropic account and keep going while you do other things. Connect the ones you've built and call them by name.")
           .font(.footnote).foregroundStyle(Theme.secondary)
       }
-      runs(.agents)
+      let going = jobs.filter { $0.feed.needsYou || $0.feed.isBusy }
+      let over = jobs.filter { !$0.feed.needsYou && !$0.feed.isBusy }
+      if !going.isEmpty {
+        group("RUNNING")
+        ForEach(going) { RunCard(run: $0).transition(.opacity) }
+      }
+      if !over.isEmpty {
+        group("DONE")
+        ForEach(over) { FinishedJob(run: $0, inView: mode == .agents).transition(.opacity) }
+      }
     }
+  }
+
+  private func group(_ title: String) -> some View {
+    SwiftUI.Text(title).font(.caption2.weight(.bold)).tracking(1).foregroundStyle(Theme.secondary)
   }
 
   private func draft(_ place: String) -> Binding<String> {
@@ -614,9 +631,50 @@ struct HomeView: View {
   }
 }
 
+/// A job that's over: one line with how it came out, and the whole card behind it. A new one is open already.
+struct FinishedJob: View {
+  @Environment(AppModel.self) private var model
+  @Environment(\.scenePhase) private var phase
+  var run: RunModel
+  /// Its tab is the one on screen.
+  var inView: Bool
+  @State private var open = false
+
+  var body: some View {
+    Group {
+      if open {
+        RunCard(run: run) { open = false }
+      } else {
+        let job = model.summary(of: run)
+        Button { open = true } label: {
+          HStack(spacing: 10) {
+            ModeMark(mode: run.mode, active: false, size: 26, mood: run.feed.mood)
+            VStack(alignment: .leading, spacing: 2) {
+              SwiftUI.Text(run.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+              SwiftUI.Text(GlassesScreens.inShort(job, model.snapshot)).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
+            }
+            Spacer()
+            if run.fresh { Pill(text: "New", color: Theme.accent) }
+            SwiftUI.Image(systemName: "chevron.down").font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondary)
+          }
+          .padding(14).contentShape(Rectangle()).card()
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Shows what came out")
+      }
+    }
+    .animation(.snappy, value: open)
+    .onChange(of: open) { _, now in if now { model.saw(run.id) } }
+    // Only while they're looking: a job can finish with the iPhone in a pocket.
+    .onChange(of: run.fresh && inView && phase == .active, initial: true) { _, now in if now { open = true } }
+  }
+}
+
 struct RunCard: View {
   @Environment(AppModel.self) private var model
   var run: RunModel
+  /// Folds it up again, on a list of finished ones.
+  var close: (() -> Void)?
   /// Kept in the model, so it survives a change of mode.
   private var reply: String { get { model.drafts[run.id] ?? "" } nonmutating set { model.drafts[run.id] = newValue } }
   private var replying: Binding<String> { Binding(get: { reply }, set: { reply = $0 }) }
@@ -641,6 +699,10 @@ struct RunCard: View {
           SwiftUI.Image(systemName: "ellipsis.circle").font(.title3).foregroundStyle(Theme.secondary).hitTarget()
         }
         .accessibilityLabel("Options for \(run.title)")
+        if let close {
+          Button(action: close) { SwiftUI.Image(systemName: "chevron.up").font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondary).hitTarget() }
+            .accessibilityLabel("Close \(run.title)")
+        }
       }
       ForEach(run.feed.steps.suffix(4)) {
         StepRow(step: $0).transition(.move(edge: .bottom).combined(with: .opacity))

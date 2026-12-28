@@ -121,7 +121,7 @@ struct HudMirror: View {
       Spacer(minLength: 0)
       HStack(spacing: 10) {
         tile(.assistant, "Assistant") { if snap.assistant == nil { act.startAssistant() } else { act.show(.assistant) } }
-        tile(.agents, "Agents") { act.show(.agents) }.disabled(snap.agentsOff).opacity(snap.agentsOff ? 0.4 : 1)
+        tile(.agents, "Agents") { act.show(.agents) }.disabled(snap.agentsOff && snap.agentRuns.isEmpty).opacity(snap.agentsOff && snap.agentRuns.isEmpty ? 0.4 : 1)
         if snap.code != nil { tile(.code, "Code") { act.show(.code) } }
       }
       HStack(spacing: 10) {
@@ -399,17 +399,22 @@ struct HudMirror: View {
   }
 
   private var agents: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      header("Agents", active: snap.agentRuns.contains { $0.feed.isBusy })
+    let pages = GlassesScreens.jobPages(snap), at = min(snap.page, max(pages.count - 1, 0))
+    return VStack(alignment: .leading, spacing: 12) {
+      header("Agents", active: snap.agentRuns.contains { $0.feed.isBusy },
+             trailing: GlassesScreens.tally(snap.agentRuns).map { $0 + (pages.count > 1 ? " · \(at + 1)/\(pages.count)" : "") })
       if snap.agentRuns.isEmpty {
         HStack(spacing: 14) {
           ClawdView(mood: .sleepy, size: 48)
           SwiftUI.Text("Hand off a job and keep going.").foregroundStyle(Theme.secondary)
         }
       }
-      ForEach(GlassesScreens.sorted(snap.agentRuns).prefix(3)) { runRow($0) }
+      if pages.indices.contains(at) { ForEach(pages[at]) { runRow($0) } }
       Spacer(minLength: 0)
-      hudButton("New task", "wand.and.stars", primary: true) { act.listen(.agentTask) }
+      HStack(spacing: 10) {
+        hudButton("New task", "wand.and.stars", primary: true) { act.listen(.agentTask) }
+        if at < pages.count - 1 { hudButton("More", "arrow.right") { act.page(1) } }
+      }
     }
   }
 
@@ -419,10 +424,11 @@ struct HudMirror: View {
         ModeMark(mode: r.mode, active: r.feed.isBusy, size: 26, mood: r.feed.mood)
         VStack(alignment: .leading, spacing: 2) {
           SwiftUI.Text(r.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-          SwiftUI.Text(GlassesScreens.label(r.feed))
-            .font(.caption).foregroundStyle(r.feed.needsYou ? Theme.accent : Theme.secondary)
+          SwiftUI.Text(GlassesScreens.inShort(r, snap))
+            .font(.caption).foregroundStyle(r.feed.needsYou ? Theme.accent : Theme.secondary).lineLimit(1)
         }
         Spacer()
+        if r.fresh { SwiftUI.Text("New").font(.caption.weight(.semibold)).foregroundStyle(Theme.accent) }
       }
       .padding(10)
       .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))

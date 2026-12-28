@@ -146,6 +146,13 @@ struct RunSummary: Equatable, Sendable, Identifiable {
   var patient = false
   /// Its computer isn't answering.
   var unreachable = false
+  /// They gave it to an agent, and it went to Claude Code because it's about a project. It's on both lists.
+  var handed = false
+  /// Finished, and they haven't looked at what came out.
+  var fresh = false
+  var ended: Date? = nil
+  /// Names of what it made, once that's on the iPhone.
+  var files: [String] = []
 
   func state(at now: Date) -> JobState { feed.state(at: now, patient: patient, unreachable: unreachable) }
 }
@@ -262,7 +269,8 @@ struct GlassesSnapshot: Sendable {
   /// Something is waiting for the wearer while they're busy with something else.
   var waiting: RunSummary? { runs.first { $0.feed.needsYou } }
 
-  var agentRuns: [RunSummary] { runs.filter { $0.mode != .code } }
+  /// Everything they handed over: agents' jobs, documents, and work on a project that was given to an agent.
+  var agentRuns: [RunSummary] { runs.filter { $0.mode != .code || $0.handed } }
   var codeRuns: [RunSummary] { runs.filter(\.isCode) }
 
   func run(_ id: String) -> RunSummary? { runs.first { $0.id == id } }

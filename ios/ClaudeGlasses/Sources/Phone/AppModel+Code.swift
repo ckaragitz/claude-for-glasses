@@ -241,7 +241,10 @@ extension AppModel {
 
   /// Says something to one session, by name.
   func tellSession(_ id: String, _ text: String, titled: String? = nil) {
-    if runs.contains(where: { $0.id == id }) { return submit(text, intent: .followUp(runId: id), titled: titled) }
+    if let r = runs.first(where: { $0.id == id }) {
+      if handing { r.handed = true; handing = false }
+      return submit(text, intent: .followUp(runId: id), titled: titled)
+    }
     if let s = codeSessions.first(where: { $0.id == id }) { pickUp(s, with: text, titled: titled) }
   }
 
@@ -340,8 +343,10 @@ extension AppModel {
         let run = try await start()
         guard epoch == mine else { return }
         // Talking to a session that's already on screen continues it.
-        if let i = runs.firstIndex(where: { $0.id == run.id }) { runs.remove(at: i) }
+        let old = runs.firstIndex(where: { $0.id == run.id }).map { runs.remove(at: $0) }
         let m = RunModel(run: run, mode: .code, place: .target(target))
+        m.handed = old?.handed == true || sent != nil && handing
+        if sent != nil { handing = false }
         m.feed.contact = Date()
         m.ours = sent != nil
         m.asked = sent?.title
@@ -374,7 +379,8 @@ extension AppModel {
   }
 
   func summary(of r: RunModel) -> RunSummary {
-    var s = RunSummary(id: r.id, title: r.title, feed: r.feed, mode: r.mode, onComputer: r.detailed && !r.isCode, asked: r.asked, sent: r.sent, patient: r.patient)
+    var s = RunSummary(id: r.id, title: r.title, feed: r.feed, mode: r.mode, onComputer: r.detailed && !r.isCode, asked: r.asked, sent: r.sent, patient: r.patient,
+                       handed: r.handed, fresh: r.fresh, ended: r.ended, files: r.files.map(\.name))
     // The other line to that computer broke too, and nothing has come over this one for a bit.
     if case .target(let id)? = r.place, online[id] == false, r.feed.contact.map({ Date().timeIntervalSince($0) > 15 }) == true { s.unreachable = true }
     return s
@@ -417,7 +423,7 @@ extension AppModel {
     let every: Double? = switch screen {
     case .run(let id), .desktop(let id): runs.first { $0.id == id }.flatMap { $0.detailed && $0.feed.isBusy && !$0.feed.needsYou ? 10 : nil }
     case .starting: 10
-    case .home: runs.contains { $0.detailed && $0.feed.isBusy && !$0.feed.needsYou } ? 60 : nil
+    case .home, .agents: runs.contains { $0.detailed && $0.feed.isBusy && !$0.feed.needsYou } ? 60 : nil
     default: nil
     }
     guard every != clockEvery else { return }

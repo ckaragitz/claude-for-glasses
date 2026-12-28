@@ -321,6 +321,31 @@ write("72-agent-quiet", "Nothing new for a while", handedOff(during(.run("long")
 write("73-agent-lost", "Your Mac went to sleep", handedOff(during(.run("long"), job(research1), at: 130, silent: 90)))
 write("74-agent-done", "An agent's job is done", handedOff(during(.run("long"), job(tested + [(230, .text(answer))] + ending), at: 260)))
 write("75-agent-home", "Home, while an agent works", handedOff(during(.home, job(research1), at: 53)))
+// Everything they handed over: what's running, what's new, and what came out.
+let printers = during(.run("long"), job(tested + [(230, .text(answer))] + ending), at: 260).runs[0].feed
+@MainActor func handedOver(_ screen: GlassesScreen, page: Int = 0, running: Bool = true) -> GlassesSnapshot {
+  var s = handedOff(during(screen, job(research1), at: 53))
+  s.page = page
+  func over(_ id: String, _ title: String, _ hours: Double, _ files: [String] = [], fresh: Bool = false, stopped: Bool = false, code: Bool = false) -> RunSummary {
+    var f = printers
+    if stopped { f.stopReason = "interrupted"; f.phaseLabel = "Stopped" }
+    f.contact = s.now
+    return RunSummary(id: id, title: title, feed: f, mode: code ? .code : .agents, onComputer: true, asked: title, handed: code, fresh: fresh, ended: s.now.addingTimeInterval(-hours * 3600), files: files)
+  }
+  s.runs = (running ? s.runs : []) + [
+    over("deck", "A deck about the photo book", 0.2, ["Photo book.pptx"], fresh: true),
+    over("cover", "Photo Book: Fix the cover", 1.5, code: true),
+    over("plan", "Plan the spring print run", 2, stopped: true),
+    over("flyer", "A flyer for the book fair", 50, ["Flyer.pdf", "Flyer.png"]),
+    over("paper", "Compare paper weights", 74),
+  ]
+  return s
+}
+write("76-jobs", "Everything you handed over", handedOver(.agents))
+write("77-jobs-more", "The rest of them", handedOver(.agents, page: 1))
+write("78-job-file", "A finished job, and its file", handedOver(.run("deck")))
+write("79-home-new", "Home, when something new came out", handedOver(.home, running: false))
+write("79b-home-both", "Home, with one running and one new", handedOver(.home))
 write("65-watching", "Watching a session on your Mac", during(.run("long"), job(testing), at: 83, asked: nil, panel: there))
 there.sessions[0].state = .needs; there.sessions[0].watchOnly = false
 let asks: [(Double, HudEvent)] = [(30, .text("Two ways to fix it: wait for the clip to end, or draw only what changed. Waiting is simpler. Which one do you want?")), (30, .next(["Wait for the clip to end", "Draw only what changed"])), (31, .phase(.done, "Done")), (31, .done(stopReason: "end_turn", elapsedMs: 31_000))]
