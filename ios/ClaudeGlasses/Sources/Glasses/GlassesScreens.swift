@@ -311,7 +311,7 @@ enum GlassesScreens {
               Text(head(r.feed.needsYou ? label(r.feed) : r.state(at: s.now) == .lost ? "Can't reach \(theirs(s))" : r.feed.doing, 34) + (working > 1 ? " · \(working) running" : ""), style: .meta, color: .secondary)
             } else {
               Text(head(r.title, 34), style: .body)
-              Text(label(r.feed) + (working > 1 ? " · \(working) running" : ""), style: .meta, color: .secondary)
+              Text((r.starting == nil ? label(r.feed) : inShort(r, s)) + (working > 1 ? " · \(working) running" : ""), style: .meta, color: .secondary)
             }
           }.flexShrink(1)
         }
@@ -759,6 +759,7 @@ enum GlassesScreens {
         Button(label: "New task", iconName: .magicWand) { Task { @MainActor in act.listen(.agentTask) } }.actionRole(.primary)
         back("Home", .home, act)
         if !last { Button(label: "More", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.page(1) } } }
+        else if at > 0 { Button(label: "First page", style: .secondary) { Task { @MainActor in act.page(-at) } } }
       }
     }
   }

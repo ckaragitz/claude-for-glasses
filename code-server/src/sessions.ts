@@ -7,7 +7,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync
 import { basename, join, resolve } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { listSessions } from "@anthropic-ai/claude-agent-sdk";
+import { getSessionInfo, listSessions, type SDKSessionInfo } from "@anthropic-ai/claude-agent-sdk";
 import type { Runner } from "./runner.ts";
 import { approvalAction, describeTool, ending, exactTarget, parsePreview, Plan, questionsIn, starting, takeIdeas, titleFor, type Attention, type Question, type Wire } from "./events.ts";
 import type { Cloud } from "./cloud.ts";
@@ -417,7 +417,7 @@ export class Sessions {
    */
   async open(id: string, back = false): Promise<void> {
     if (this.live.has(id)) return;
-    const found = (await this.list()).find((s) => s.id === id);
+    const found = (await this.list()).find((s) => s.id === id) ?? await this.older(id);
     if (!found || this.live.has(id)) return;
     const seat = this.seats.get(id);
     const l = new Live(id, found.title, found.cwd, found.origin, true);
@@ -448,7 +448,18 @@ export class Sessions {
 
   private async keyboardSessions(): Promise<SessionSummary[]> {
     const infos = await listSessions({ limit: 60 }).catch(() => []);
-    return infos.filter((i) => !ownChat(i.cwd ?? "")).map((i) => ({
+    return infos.filter((i) => !ownChat(i.cwd ?? "")).map((i) => this.earlier(i));
+  }
+
+  /** One that's too long ago for the board. The phone keeps its list of jobs for longer than that. */
+  private async older(id: string): Promise<SessionSummary | undefined> {
+    if (this.cfg.listExisting) return;
+    const i = await getSessionInfo(id).catch(() => undefined);
+    return i && !ownChat(i.cwd ?? "") ? this.earlier(i) : undefined;
+  }
+
+  private earlier(i: SDKSessionInfo): SessionSummary {
+    return {
       id: i.sessionId,
       title: i.customTitle ?? clean(i.summary || i.firstPrompt || "Claude Code session"),
       project: i.cwd ? this.projectOf(i.cwd) : "",
@@ -458,7 +469,7 @@ export class Sessions {
       state: "earlier" as const,
       origin: "keyboard" as const,
       ...(i.gitBranch ? { branch: i.gitBranch } : {}),
-    }));
+    };
   }
 
   private summary(l: Live): SessionSummary {

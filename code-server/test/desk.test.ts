@@ -84,6 +84,31 @@ test("a phone that comes back after a restart still gets the files", async () =>
   assert.deepEqual(await again(false), [], "one that's only looked at doesn't send them");
 });
 
+test("a job that's too long ago for the board can still be opened", async () => {
+  const before = process.env.CLAUDE_CONFIG_DIR, home = join(root, "claude"), dir = join(home, "projects", "-tmp-photo-book");
+  process.env.CLAUDE_CONFIG_DIR = home;
+  try {
+    mkdirSync(dir, { recursive: true });
+    const name = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+    for (let n = 0; n < 62; n++) {
+      const line = { type: "user", uuid: name(1000 + n), sessionId: name(n), cwd: "/tmp/photo-book", timestamp: new Date(1e12 + n * 1000).toISOString(), message: { role: "user", content: `Job ${n}` } };
+      writeFileSync(join(dir, `${name(n)}.jsonl`), JSON.stringify(line) + "\n");
+      utimesSync(join(dir, `${name(n)}.jsonl`), 1e9 + n, 1e9 + n);
+    }
+    const next = new Sessions(runner, { roots: [], reposDir: join(root, "repos"), workDir: join(root, "work"), approvalTimeoutMs: 1000 });
+    assert.equal((await next.list()).some((s) => s.id === name(0)), false);
+    await next.open(name(0), true);
+    const events: any[] = [];
+    next.subscribe(name(0), 0, (e) => events.push(e))();
+    assert.equal(events[0].title, "Job 0");
+    assert.equal(events.at(-1).type, "done");
+    await next.open(name(99), true);
+    assert.throws(() => next.subscribe(name(99), 0, () => {}), /isn't running here/);
+  } finally {
+    if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = before;
+  }
+});
+
 test("nothing else on the computer can be fetched", async () => {
   const s = await start({ prompt: "Make a deck", title: "Safe", where: "desk" });
   await seen(s.id);

@@ -477,7 +477,7 @@ extension AppModel {
     glasses.log.notice("Pressed Stop while it was starting")
     sending?.stop = true
     show(.home)
-    hint = "I'll stop it as soon as it starts."
+    hint = Self.stopping
   }
 
   // MARK: What next?
