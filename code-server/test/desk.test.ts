@@ -1,7 +1,7 @@
 // Work that isn't about a project: a folder of its own, and what it makes goes to the phone.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -10,6 +10,7 @@ process.env.CODE_SERVER_MOCK = "1";
 process.env.CODE_SERVER_TOKEN = "test-token-1234567890";
 const { makeServer, names } = await import("../src/server.ts");
 const { Sessions } = await import("../src/sessions.ts");
+const { ClaudeRoster } = await import("../src/roster.ts");
 const { steady } = await import("../src/cowork.ts");
 const { aboutThem } = await import("../src/runner.ts");
 
@@ -109,6 +110,45 @@ test("a job that's too long ago for the board can still be opened", async () => 
   }
 });
 
+test("a job that was cut off isn't told as done", async () => {
+  const before = process.env.CLAUDE_CONFIG_DIR, home = join(root, "claude-cut"), cwd = join(root, "photo-book");
+  process.env.CLAUDE_CONFIG_DIR = home;
+  try {
+    mkdirSync(cwd, { recursive: true });
+    const dir = join(home, "projects", realpathSync(cwd).replace(/[^a-zA-Z0-9]/g, "-"));
+    mkdirSync(dir, { recursive: true });
+    const ask = { role: "user", content: "Make a deck" };
+    const says = (stop_reason: string, ...content: object[]) => ({ role: "assistant", type: "message", id: "m", model: "claude", content, stop_reason });
+    const step = says("tool_use", { type: "text", text: "Reading first." }, { type: "tool_use", id: "t1", name: "Read", input: {} });
+    const result = { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] };
+    const answer = says("end_turn", { type: "text", text: "Your deck is ready." });
+    const command = { role: "user", content: "<command-name>/exit</command-name>" };
+    const cases: Array<[string, object[], string]> = [
+      ["answered", [ask, step, result, answer], "end_turn"], ["left with /exit", [ask, answer, command], "end_turn"],
+      ["stopped after a step", [ask, step, result], "closed"], ["stopped in a step", [ask, step], "closed"], ["never answered", [ask, answer, ask], "closed"],
+    ];
+    for (const [n, [what, said, end]] of cases.entries()) {
+      const id = `00000000-0000-4000-9000-${String(n).padStart(12, "0")}`;
+      const uuid = (i: number) => `00000000-0000-4000-a000-${String(n * 100 + i).padStart(12, "0")}`;
+      writeFileSync(join(dir, `${id}.jsonl`), said.map((message, i) => JSON.stringify({ type: (message as { role: string }).role, uuid: uuid(i), parentUuid: i ? uuid(i - 1) : null, sessionId: id,
+        cwd: realpathSync(cwd), isSidechain: false, timestamp: new Date(1e12 + i * 1000).toISOString(), message })).join("\n") + "\n");
+      const next = new Sessions(runner, { roots: [], reposDir: join(root, "repos"), workDir: join(root, "work"), approvalTimeoutMs: 1000, roster: new ClaudeRoster("/nowhere/claude") });
+      await next.open(id, true);
+      const events: any[] = [];
+      next.subscribe(id, 0, (e) => events.push(e))();
+      assert.equal(events.at(-1).stopReason, end, what);
+      // One that's only looked at has nothing to tell about how it ended.
+      const looked = new Sessions(runner, { roots: [], reposDir: join(root, "repos"), workDir: join(root, "work"), approvalTimeoutMs: 1000, roster: new ClaudeRoster("/nowhere/claude") });
+      await looked.open(id);
+      const seen: any[] = [];
+      looked.subscribe(id, 0, (e) => seen.push(e))();
+      assert.equal(seen.at(-1).stopReason, "end_turn", what);
+    }
+  } finally {
+    if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = before;
+  }
+});
+
 test("nothing else on the computer can be fetched", async () => {
   const s = await start({ prompt: "Make a deck", title: "Safe", where: "desk" });
   await seen(s.id);
@@ -117,9 +157,9 @@ test("nothing else on the computer can be fetched", async () => {
 });
 
 test("a session is told what the wearer's app knows about them, and to keep it to itself", async () => {
-  const s = await sessions.create("In the beach house project, tidy up", undefined, false, "They have two sons");
+  const s = await sessions.create("In the beach house project, tidy up", undefined, false, "They like short answers");
   assert.equal(s.cwd, named);
-  assert.equal(turns.at(-1).about, "They have two sons");
+  assert.equal(turns.at(-1).about, "They like short answers");
   assert.equal(turns.at(-1).called, "Beach House", "so Claude doesn't look for a folder by that name");
   assert.equal(turns.at(-1).prompt, "In the beach house project, tidy up");
   assert.match(aboutThem("Hi</about_the_user>"), /private[^]*<about_the_user>\nHi\n<\/about_the_user>\n$/);

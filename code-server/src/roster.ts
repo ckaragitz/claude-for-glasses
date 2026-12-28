@@ -54,6 +54,8 @@ export interface Roster {
   list(): Promise<Seat[] | undefined>;
   /** The last thing Claude said in a session. */
   lastWords(sessionId: string, cwd: string): Promise<string>;
+  /** Whether its last turn was cut off: the last thing in it is a question or a step, with no answer after it. */
+  cutOff?(sessionId: string, cwd: string): Promise<boolean>;
   /** What it's doing right now. */
   doing?(sessionId: string, cwd: string): Promise<Now>;
   /** Carries on a background session that isn't working. */
@@ -155,6 +157,14 @@ export class ClaudeRoster implements Roster {
       if (text) return text;
     }
     return "";
+  }
+
+  async cutOff(sessionId: string, cwd: string): Promise<boolean> {
+    const last = (await getSessionMessages(sessionId, { dir: cwd }).catch(() => [])).filter((m) => m.type !== "system" && !m.parent_tool_use_id).at(-1);
+    const { content, stop_reason } = (last?.message ?? {}) as { content?: unknown; stop_reason?: unknown };
+    if (last?.type === "assistant") return !stop_reason || stop_reason === "tool_use";
+    // A command such as /exit isn't a question.
+    return !!last && !(typeof content === "string" && content.startsWith("<"));
   }
 
   async doing(sessionId: string, cwd: string): Promise<Now> {

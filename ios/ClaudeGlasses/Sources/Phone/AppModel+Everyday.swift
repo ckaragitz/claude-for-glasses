@@ -446,6 +446,7 @@ extension AppModel {
         m.feed.apply(.text(r.text))
         m.feed.apply(.phase(.done, "Done"))
         m.feed.apply(.done(stopReason: r.reason ?? "end_turn", elapsedMs: 0))
+        m.feed.phaseLabel = GlassesScreens.outcome(m.feed)
         m.fromNotes = !cloud
         m.notes = cloud ? "" : r.text
         m.reason = cloud || r.reason == "end_turn" ? nil : r.reason
