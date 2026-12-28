@@ -67,11 +67,17 @@ test("a phone that comes back after a restart still gets the files", async () =>
   await seen(s.id);
   const known = { id: s.id, title: "Later", project: "", cwd: s.cwd, lastModified: Date.now(), status: "idle", state: "earlier", origin: "keyboard" } as const;
   const again = async (back: boolean) => {
-    const next = new Sessions(runner, { roots: [], reposDir: join(root, "repos"), workDir: join(root, "work"), approvalTimeoutMs: 1000, listExisting: async () => [known] });
+    const next = new Sessions(runner, {
+      roots: [], reposDir: join(root, "repos"), workDir: join(root, "work"), approvalTimeoutMs: 1000, listExisting: async () => [known],
+      roster: { list: async () => [], lastWords: async () => "Your deck is ready.", doing: async () => ({ steps: [], plan: [] }), send: async () => {}, stop: async () => {} },
+    });
     await next.open(s.id, back);
     const events: any[] = [];
     next.subscribe(s.id, 0, (e) => events.push(e))();
     assert.equal(events.at(-1).type, "done");
+    assert.deepEqual(events.filter((e) => e.type === "text").map((e) => e.text), ["Your deck is ready."]);
+    // The phone may have the answer already, and shouldn't show it twice.
+    assert.equal(events.findIndex((e) => e.type === "began") >= 0, back);
     return events.filter((e) => e.type === "files").flatMap((e) => e.files.map((f: any) => f.name));
   };
   assert.deepEqual(await again(true), ["Why glasses.pptx"]);

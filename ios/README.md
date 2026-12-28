@@ -25,7 +25,8 @@ API directly with your own key. No server is needed.
 - **Files**: a deck or document an agent makes is downloaded, previewed and shared from its card, and saved to Google Drive if
   connected.
 - **Agents**: Managed Agents, built-in or your own (**Agents → Connect**), with approvals and questions on the glasses. Each job has a
-  spending limit, and so can each day. Jobs are written down, so they carry on after the app closes.
+  spending limit, and so can each day. Jobs are written down, so they carry on after the app closes, and one
+  that finished in the meantime is marked as new. The list also has documents, and tasks that went to a project of theirs.
 - **Code** (optional): any number of destinations, one active. A coding agent, your Mac or a VM through
   [`code-server`](../code-server/README.md).
 - **Alerts**: cards on the glasses and local iPhone notifications with Allow, Deny and Reply. They're made on the phone, so they

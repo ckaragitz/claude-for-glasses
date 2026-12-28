@@ -128,6 +128,12 @@ final class RunModel: Identifiable {
   @ObservationIgnored var ideasAt = ContinuousClock.now
   /// It was still going when the app closed, so its ending is news.
   var resumed = false
+  /// It's from before the app was opened. An ending later than the one that was written down is news.
+  var reopened = false
+  /// They gave it to an agent, and it went to Claude Code because it's about a project.
+  var handed = false
+  /// It finished, and they haven't looked at what came out.
+  var fresh = false
   var spent = 0.0
   @ObservationIgnored var recorded = false
   var feed: Feed
@@ -136,7 +142,7 @@ final class RunModel: Identifiable {
   /// Ones that couldn't be fetched yet. The agent's copy is kept until they are.
   var missing: [MadeFile] = []
   @ObservationIgnored var fileIds: [String] = []
-  @ObservationIgnored var ended: Date?
+  var ended: Date?
   @ObservationIgnored var saving: Task<Void, Never>?
 
   init(run: any AgentRunning, mode: Mode = .agents, title: String? = nil, place: RunRecord.Place? = nil, started: Date = Date()) {
@@ -222,6 +228,8 @@ final class AppModel {
   var listenIntent: ListenIntent = .ask
   /// When what's on the display came up.
   var screenSince = ContinuousClock.now
+  /// What's being sent was given to an agent, and turned out to be about a project.
+  @ObservationIgnored var handing = false
   /// The longer message for Claude Code they're saying, or checking before it goes.
   var draft: Draft? { didSet { if draft != oldValue { scheduleRender() } } }
   /// What was just sent, until its session is there.
@@ -786,6 +794,8 @@ final class AppModel {
   // MARK: Navigation
 
   func show(_ s: GlassesScreen) {
+    // Going to a result, or on from it, takes a press. So they've seen it.
+    for id in [screen.runId, s.runId] { if let id { saw(id) } }
     if screen == .listening { cancelListening() }
     // A task that was waiting for somewhere to run goes when they do something else.
     if s != .code, s != .destinations, waitingTask != nil { waitingTask = nil; giveBack() }
@@ -809,7 +819,7 @@ final class AppModel {
   private var hasPages: Bool {
     switch screen {
     case .run, .full: return true
-    default: return [.chat, .wrapUp, .alert, .code].contains(screen) || requestInView != nil
+    default: return [.chat, .wrapUp, .alert, .code, .agents].contains(screen) || requestInView != nil
     }
   }
 
@@ -827,6 +837,7 @@ final class AppModel {
   func pageCount(of s: GlassesScreen) -> Int {
     switch s {
     case .code: GlassesScreens.boardPages(snapshot).count
+    case .agents: GlassesScreens.jobPages(snapshot).count
     case .wrapUp: GlassesScreens.notePages(assistant ?? AssistantPanel(), large: settings.largeText).count
     // Once it's done, a long answer shows its short version, and the pages are behind that.
     case .chat: chat.done && chat.error == nil ? 1 : GlassesScreens.report(chat.text, large: settings.largeText).count
@@ -867,6 +878,7 @@ final class AppModel {
   func submit(_ raw: String, intent: ListenIntent, photo phonePhoto: UIImage? = nil, titled: String? = nil) {
     let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     if text != typed { typed = nil }
+    if case .followUp = intent {} else { handing = false }
     switch intent {
     case .command:
       guard !text.isEmpty else { screen = before; return }
@@ -890,6 +902,7 @@ final class AppModel {
       r.sent = Date()
       r.ours = true
       r.patient = false
+      r.fresh = false
       r.feed = Feed(phase: .thinking, phaseLabel: "Sending")
       screen = .run(id)
       finishing {
@@ -1159,7 +1172,10 @@ final class AppModel {
   // MARK: Agents
 
   func startAgent(_ task: String, with agent: ConnectedAgent? = nil) {
-    if agent == nil, canHandOver, VoiceRouter.belongsToCode(task, projects: codeProjects.map(\.name)) { return say(task, cloud: false) }
+    if agent == nil, canHandOver, VoiceRouter.belongsToCode(task, projects: codeProjects.map(\.name)) {
+      handing = true
+      return say(task, cloud: false)
+    }
     // Their own computer does everything but their own agents, which live in their Anthropic account.
     if agent == nil, !workers(for: .files).isEmpty { return make(.agent, task) }
     if let over = overToday { return tell(task, over) }
@@ -1242,14 +1258,20 @@ final class AppModel {
           // It may have more than one thing to ask.
           if model.feed.needsYou { self.raise(model) }
         case .done(let reason, _):
-          model.ended = Date()
+          // Its computer says when that was. It may have been while this app was closed.
+          let at = model.feed.heard ?? Date()
+          let missed = model.reopened && at.timeIntervalSince(model.ended ?? model.started) > 30
+          model.ended = max(model.ended ?? at, at)
           if [.approval(model.id), .question(model.id), .desktop(model.id)].contains(self.screen) { self.screen = .run(model.id) }
           self.suggest(model)
           // Opening an older session, or the computer starting again, replays the past all at once. That isn't news.
           let took = model.working.map { Date().timeIntervalSince($0) } ?? 0
           model.working = nil
+          let news = model.resumed || missed || took > 1
+          let watched = self.screen == .run(model.id) && self.glassesStatus == .connected
+          if news, !watched, model.ours || model.handed, !GlassesScreens.stopped(model.feed) { model.fresh = true }
           await self.record(model)
-          if reason == "end_turn", model.resumed || took > 1 {
+          if reason == "end_turn", news {
             model.resumed = false
             Self.haptic(.success)
             self.notifier.post(kind: "run", id: model.id, category: "done", title: "Done", subtitle: model.title, body: model.feed.text)

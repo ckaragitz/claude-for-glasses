@@ -118,7 +118,7 @@ enum GlassesScreens {
   }
 
   static func status(_ f: Feed) -> Icon {
-    Icon(name: f.needsYou ? .exclamationTriangle : f.isBusy ? .twoArrowsClockwise : f.error != nil ? .x : .checkmarkCircle,
+    Icon(name: f.needsYou ? .exclamationTriangle : f.isBusy ? .twoArrowsClockwise : ["Stopped", "Didn't finish"].contains(outcome(f)) ? .x : .checkmarkCircle,
          style: f.isBusy && !f.needsYou ? .outline : .filled)
   }
 
@@ -163,9 +163,46 @@ enum GlassesScreens {
     runs.filter(\.feed.needsYou) + runs.filter { !$0.feed.needsYou && $0.feed.isBusy } + runs.filter { !$0.feed.needsYou && !$0.feed.isBusy }
   }
 
+  /// "1 needs you · 2 running · 1 new". What's done and seen only counts when nothing is new.
   static func tally(_ runs: [RunSummary]) -> String? {
-    let asking = runs.filter(\.feed.needsYou).count, busy = runs.filter { $0.feed.isBusy && !$0.feed.needsYou }.count
-    return asking > 0 ? "\(asking) need\(asking == 1 ? "s" : "") you" : busy > 0 ? "\(busy) running" : nil
+    let asking = runs.filter(\.feed.needsYou).count, busy = runs.filter { $0.feed.isBusy && !$0.feed.needsYou }.count, fresh = runs.filter(\.fresh).count
+    let done = runs.count - asking - busy
+    let parts = [asking > 0 ? "\(asking) need\(asking == 1 ? "s" : "") you" : nil, busy > 0 ? "\(busy) running" : nil, fresh > 0 ? "\(fresh) new" : done > 0 ? "\(done) done" : nil]
+    return runs.isEmpty ? nil : parts.compactMap { $0 }.joined(separator: " · ")
+  }
+
+  /// How a job that's over came out, in a word or two.
+  static func outcome(_ f: Feed) -> String {
+    if stopped(f) { return "Stopped" }
+    // Without an end of its own, it's the computer or the app that has something to say about it.
+    let ended = (f.stopReason ?? "end_turn") == "end_turn" || f.stopReason == "handed_off" && f.phaseLabel == "Done"
+    return f.error != nil || !ended && f.phaseLabel == "Done" ? "Didn't finish" : ended && f.phaseLabel != "Has a question" ? "Done" : f.phaseLabel
+  }
+
+  /// Where a job is, for a list: "Editing a file · 4:10", or "Done at 3:30 PM · 1 file".
+  static func inShort(_ r: RunSummary, _ s: GlassesSnapshot) -> String {
+    if r.feed.needsYou { return label(r.feed) }
+    if r.feed.isBusy {
+      if r.state(at: s.now) == .lost { return "Can't reach \(theirs(s))" }
+      return [head(r.detailed ? r.feed.doing : r.feed.phaseLabel, 30), r.detailed ? clock(r, s) : nil].compactMap { $0 }.joined(separator: " · ")
+    }
+    let when = r.ended.map { Calendar.current.isDate($0, inSameDayAs: s.now) ? " at \($0.formatted(date: .omitted, time: .shortened))" : " \($0.formatted(.dateTime.month(.abbreviated).day()))" } ?? ""
+    return [outcome(r.feed) + when, made(r.files.count)].compactMap { $0 }.joined(separator: " · ")
+  }
+
+  static func made(_ files: Int) -> String? { files == 0 ? nil : files == 1 ? "1 file" : "\(files) files" }
+
+  /// What it made. The glasses can't open it, so this says where it is.
+  static func files(_ r: RunSummary) -> String? {
+    r.files.first.map { "On your iPhone: \(head($0, 40))" + (r.files.count > 1 ? " and \(r.files.count - 1) more" : "") }
+  }
+
+  /// The first of these there is. A chain of `??` with a condition in it can come out empty.
+  static func first(_ lines: String?...) -> String? { lines.compactMap { $0 }.first }
+
+  static func jobPages(_ s: GlassesSnapshot) -> [[RunSummary]] {
+    let rows = sorted(s.agentRuns)
+    return stride(from: 0, to: rows.count, by: 4).map { Array(rows[$0..<min($0 + 4, rows.count)]) }
   }
 
   /// An answer or a job's report, in pages.
@@ -257,11 +294,14 @@ enum GlassesScreens {
       }
       if s.waiting == nil, s.alert != nil {
         nudge(s, act)
-      } else if let r = s.waiting ?? s.runs.first(where: { $0.feed.isBusy }) {
+      } else if let r = s.waiting ?? s.runs.first(where: { $0.feed.isBusy }) ?? s.runs.first(where: \.fresh) {
         FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
           status(r.feed)
           FlexBox(direction: .column, spacing: 2) {
-            if r.detailed {
+            if r.fresh, !r.feed.isBusy {
+              Text(head(r.isCode ? name(r) : r.title, 34), style: .body)
+              Text("New: \(inShort(r, s).prefix(1).lowercased() + inShort(r, s).dropFirst())", style: .meta, color: .secondary)
+            } else if r.detailed {
               Text([head(r.isCode ? name(r) : r.title, 28), clock(r, s)].compactMap { $0 }.joined(separator: " · "), style: .body)
               Text(head(r.feed.needsYou ? label(r.feed) : r.state(at: s.now) == .lost ? "Can't reach \(theirs(s))" : r.feed.doing, 34) + (working > 1 ? " · \(working) running" : ""), style: .meta, color: .secondary)
             } else {
@@ -276,12 +316,12 @@ enum GlassesScreens {
       tile(.assistant, s.assistant == nil ? "Assistant" : "Assistant is on", s.assistant == nil ? "Think out loud, or bring me to a meeting" : "Back to your board", s.tick) {
         if s.assistant == nil { act.startAssistant() } else { act.show(.assistant) }
       }
-      if s.agentsOff, let jobs = tally(sorted(s.agentRuns)) {
+      if s.agentsOff, let jobs = tally(s.agentRuns) {
         tile(.agents, "Jobs", jobs, s.tick) { act.show(.agents) }
       } else if s.agentsOff {
         off(.agents, "Agents", "Needs Remote: an API key")
       } else {
-        tile(.agents, "Agents", s.agentNames.isEmpty ? "Hand off a job" : head(s.agentNames.prefix(3).joined(separator: " · "), 42), s.tick) { act.show(.agents) }
+        tile(.agents, "Agents", tally(s.agentRuns) ?? (s.agentNames.isEmpty ? "Hand off a job" : head(s.agentNames.prefix(3).joined(separator: " · "), 42)), s.tick) { act.show(.agents) }
       }
       if let code = s.code {
         tile(.code, "Code", code.offline ? "\(code.label) is asleep" : tally(board(s)) ?? "On \(code.label)", s.tick) { act.show(.code) }
@@ -694,20 +734,17 @@ enum GlassesScreens {
 
   @MainActor
   static func agents(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
-    let runs = sorted(s.agentRuns)
-    return FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
-      header(s.agentsOff ? "Jobs" : "Agents", trailing: tally(runs), image: clawd)
+    let runs = s.agentRuns, pages = jobPages(s), at = min(s.page, max(pages.count - 1, 0)), last = at >= pages.count - 1
+    return FlexBox(direction: .column, spacing: runs.isEmpty ? 12 : 8, padding: EdgeInsets(all: 24)) {
+      header(s.agentsOff ? "Jobs" : "Agents", trailing: tally(runs).map { $0 + (pages.count > 1 ? " · \(at + 1)/\(pages.count)" : "") }, image: clawd)
       if s.agentsOff, runs.isEmpty {
         Text("Agents need Remote", style: .heading)
         Text("Add an API key on your iPhone. Until then, ask me for slides, a document or research, and your Mac does it.", style: .body, color: .secondary)
       } else if runs.isEmpty {
         Text("What should we hand off?", style: .heading)
         Text("Give an agent a job and keep going. I'll ping you if it needs you.", style: .body, color: .secondary)
-      } else {
-        for r in runs.prefix(3) {
-          runRow(r, act)
-        }
-        if runs.count > 3 { Text("and \(runs.count - 3) more on your iPhone", style: .meta, color: .secondary) }
+      } else if pages.indices.contains(at) {
+        for r in pages[at] { runRow(r, s, act) }
       }
       for c in note(s.hint) { c }
       if s.handsFree, s.hint == nil, runs.count < 3, let first = s.agentNames.first {
@@ -716,20 +753,22 @@ enum GlassesScreens {
       ButtonGroup(alignment: .start) {
         Button(label: "New task", iconName: .magicWand) { Task { @MainActor in act.listen(.agentTask) } }.actionRole(.primary)
         back("Home", .home, act)
+        if !last { Button(label: "More", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.page(1) } } }
       }
     }
   }
 
   @MainActor
-  static func runRow(_ r: RunSummary, _ act: GlassesActions) -> any ViewComponent {
+  static func runRow(_ r: RunSummary, _ s: GlassesSnapshot, _ act: GlassesActions) -> any ViewComponent {
     FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
       status(r.feed)
-      FlexBox(direction: .column, spacing: 2) {
-        Text(head(r.title, 60), style: .body)
-        Text(label(r.feed), style: .meta, color: .secondary)
-      }.flexShrink(1)
+      FlexBox(direction: .column, spacing: 0) {
+        Text(head(r.title, 38), style: .body)
+        Text(inShort(r, s), style: .meta, color: .secondary)
+      }.flexGrow(1).flexShrink(1)
+      if r.fresh { Text("New", style: .meta) }
     }
-    .padding(12).background(.card).alignSelf(.stretch)
+    .padding(8).background(.card).alignSelf(.stretch)
     .onTap { Task { @MainActor in act.show(screen(for: r)) } }
   }
 
@@ -919,7 +958,7 @@ enum GlassesScreens {
         }
       }
       if last, let error = feed.error { warning(error) }
-      for c in note(hint ?? (last ? feed.note : nil)) { c }
+      for c in note(first(hint, last ? feed.note : nil, last && over ? files(r) : nil)) { c }
       ButtonGroup(alignment: .start) {
         if feed.isBusy {
           Button(label: "Stop", style: .outline, iconName: .x) { Task { @MainActor in act.stopRun(r.id) } }
@@ -944,7 +983,7 @@ enum GlassesScreens {
   static func asked(_ r: RunSummary) -> String { r.asked ?? (r.isCode ? splitTitle(r.title).title : r.title) }
   /// Back to the list it's on.
   @MainActor
-  static func list(_ r: RunSummary?, _ act: GlassesActions) -> Button { r?.isCode == false ? back("Agents", .agents, act) : back("Sessions", .code, act) }
+  static func list(_ r: RunSummary?, _ act: GlassesActions) -> Button { r?.isCode == false || r?.handed == true ? back("Agents", .agents, act) : back("Sessions", .code, act) }
   static func clock(_ r: RunSummary, _ s: GlassesSnapshot) -> String? { r.feed.lasted(until: s.now).map(stopwatch) }
   static func row(_ r: RunSummary, _ s: GlassesSnapshot) -> CodeRow? { s.code?.sessions.first { $0.id == r.id } }
   /// It can be told more from here. One that's open on the computer can only be watched.
@@ -1146,10 +1185,9 @@ enum GlassesScreens {
     let room = budget(large: s.largeText), short = shortVersion(feed.answer, budget: ideas.isEmpty ? room : room * 3 / 4, fit: fit)
     let more = short.pages > 1, others = needing(s, but: r.id)
     let when = waits ? (feed.ended ?? feed.heard).map { ago(s.now.timeIntervalSince($0)) } : feed.lasted(until: s.now).flatMap { $0 >= 1 ? briefly($0) : nil }
-    // Without an end of its own, it's the computer or the app that has something to say about it.
-    let ended = (feed.stopReason ?? "end_turn") == "end_turn" || feed.stopReason == "handed_off" && feed.phaseLabel == "Done"
-    let how = feed.error != nil || !ended && feed.phaseLabel == "Done" ? "Didn't finish" : ended && feed.phaseLabel != "Has a question" ? "Done" : feed.phaseLabel
-    let title = waits ? "\(name(r)) · on \(theirs(s))" : "\(how) · \(name(r))"
+    let how = outcome(feed)
+    // One from the list of jobs says which one it was.
+    let title = waits ? "\(name(r)) · on \(theirs(s))" : "\(how) · \(r.isCode ? name(r) : head(asked(r), 28))"
     let leave = list(r, act), say = Button(label: "Say it", style: ideas.isEmpty || waits ? .primary : .secondary, iconName: .speechBubble) { Task { @MainActor in act.listen(.followUp(runId: r.id)) } }
     return FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
       header(title, trailing: when, image: mark(for: r.mode))
@@ -1161,7 +1199,7 @@ enum GlassesScreens {
         warning(error)
       } else if short.blocks.isEmpty {
         promptLine(head(asked(r), 84))
-        Text(!ended ? how + "." : feed.steps.isEmpty ? "Nothing to show yet." : "Done.", style: .heading)
+        Text(how != "Done" ? how + "." : feed.steps.isEmpty ? "Nothing to show yet." : "Done.", style: .heading)
       } else {
         FlexBox(direction: .column, spacing: 10) {
           for c in blocks(short.blocks, leadWithKeyFact: true, large: s.largeText) { c }
@@ -1175,7 +1213,7 @@ enum GlassesScreens {
         .padding(14).background(.card).alignSelf(.stretch)
         .onTap { Task { @MainActor in act.idea(r.id, idea) } }
       }
-      for c in note(s.hint ?? feed.note ?? (can ? nil : row?.answerThere == true ? "Answer it on \(theirs(s))." : "It's open on \(theirs(s)), so you can only read it here.")) { c }
+      for c in note(first(s.hint, feed.note, files(r), can ? nil : row?.answerThere == true ? "Answer it on \(theirs(s))." : "It's open on \(theirs(s)), so you can only read it here.")) { c }
       ButtonGroup(alignment: .start) {
         let read = Button(label: "Full answer", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.show(.full(r.id)) } }
         if !can {
