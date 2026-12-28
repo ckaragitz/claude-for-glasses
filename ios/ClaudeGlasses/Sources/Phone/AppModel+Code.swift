@@ -271,6 +271,7 @@ extension AppModel {
     if project == nil, choosing, !names.isEmpty { return ask(task, forCode: true, titled: titled) }
     sending = Sending(title: titled ?? Self.brief(task), project: project)
     screen = .starting
+    hint = nil
     Task { @MainActor in
       if let list = try? await engine.sessions() { codeSessions = list }
       let open = project.map { p in openTerminal(for: "in the \(p) project, \(task)", in: codeSessions, projects: [p] + names) } ?? openTerminal(for: task, in: codeSessions, projects: names)
@@ -331,7 +332,7 @@ extension AppModel {
       // They pressed Stop, or went on to something else, while it was looking for the right place.
       if already.stop { sending = nil; hint = "Stopped before it began."; return }
       mark?.since = already.since
-    } else { screen = on }
+    } else { screen = on; hint = nil }
     if let mark { sending = mark }
     let mine = epoch
     finishing { [self] in

@@ -55,7 +55,8 @@ struct HomeView: View {
     }
     .onChange(of: model.unsent) { _, text in
       guard let text else { return }
-      if draft.isEmpty { draft = text }
+      // Into the field they're looking at: a task typed in Chat ends up on the Code tab.
+      if mode == .code { if (model.drafts["code"] ?? "").isEmpty { model.drafts["code"] = text } } else if draft.isEmpty { draft = text }
       model.unsent = nil
     }
     .onChange(of: model.answerLanded) { announce(plainInline(model.chat.text)) }
@@ -235,7 +236,7 @@ struct HomeView: View {
           model.startAgent($0, with: chosen)
         }
       case .code where model.codeReady:
-        TaskField(placeholder: "Build or fix something", icon: "arrow.up", tint: Theme.accent, text: draft("code")) { model.sendTask($0) }
+        TaskField(placeholder: "Build or fix something", icon: "arrow.up", tint: Theme.accent, text: draft("code")) { model.typed = $0; model.sendTask($0) }
       default: composer
       }
     }
