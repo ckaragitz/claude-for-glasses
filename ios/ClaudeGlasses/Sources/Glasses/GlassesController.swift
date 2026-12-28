@@ -60,6 +60,8 @@ final class GlassesController {
   private var voice: VoiceInvocationsStream?
   private let voiceBag = ListenerTokenBag()
   private var voiceFrom: DeviceIdentifier?
+  private var voiceRetry: Task<Void, Never>?
+  private var voiceTries = 0
   private var displayReady = false
   private let bag = ListenerTokenBag()
   private var tasks: [Task<Void, Never>] = []
@@ -360,6 +362,9 @@ final class GlassesController {
     // pinches away from the display, and then nothing moves between its buttons or presses them.
     if let i = try? s.addInputs(configuration: InputsConfiguration(sources: [.actionButton, .captureButton], consumeBack: true)) {
       inputs = i
+      i.errorPublisher.listen { [weak self] error in
+        Task { @MainActor in self?.log.notice("Inputs: \(String(describing: error), privacy: .public)") }
+      }.store(in: bag)
       tasks.append(Task { [weak self] in
         for await event in i.events {
           guard let self else { return }
@@ -374,9 +379,15 @@ final class GlassesController {
 
   private func takeVoiceLaunches(from device: DeviceIdentifier?) {
     guard let w = wearables, voiceFrom != device else { return }
+    voiceRetry?.cancel()
+    voiceTries = 0
     if voiceFrom != nil { voice?.stop() }
     voiceFrom = nil
     guard let device else { return }
+    openVoice(w, device)
+  }
+
+  private func openVoice(_ w: any WearablesInterface, _ device: DeviceIdentifier) {
     do {
       if voice == nil {
         let v = try VoiceInvocationsStream(wearables: w)
@@ -389,12 +400,33 @@ final class GlassesController {
             self?.onVoiceLaunch?()
           }
         }.store(in: voiceBag)
+        v.errorPublisher.listen { [weak self] error in
+          Task { @MainActor in self?.voiceFailed(String(describing: error), w, device) }
+        }.store(in: voiceBag)
       }
       try voice?.start(deviceIdentifier: device)
       voiceFrom = device
       log.notice("Ready for Hey Meta")
     } catch {
-      log.notice("Hey Meta can't open this app: \(String(describing: error), privacy: .public)")
+      voiceFailed(String(describing: error), w, device)
+    }
+  }
+
+  /// A dropped channel is only reported, never reopened. Without Meta's go-ahead it never opens, so this doesn't go on forever.
+  private func voiceFailed(_ why: String, _ w: any WearablesInterface, _ device: DeviceIdentifier) {
+    log.notice("Hey Meta can't open this app right now: \(why, privacy: .public)")
+    voice?.stop()
+    voice = nil
+    voiceBag.clear()
+    voiceFrom = nil
+    voiceTries += 1
+    voiceRetry?.cancel()
+    guard voiceTries < 8 else { return }
+    let wait = 5 * pow(2, Double(voiceTries - 1))
+    voiceRetry = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(wait))
+      guard let self, !Task.isCancelled, self.voiceFrom == nil, self.selector?.activeDevice == device else { return }
+      self.openVoice(w, device)
     }
   }
 
