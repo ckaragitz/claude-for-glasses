@@ -12,6 +12,8 @@ import { MockRunner } from "./mock.ts";
 import { ClaudeCloud } from "./cloud.ts";
 import { ClaudeDesktop } from "./cowork.ts";
 import { isMain } from "./main.ts";
+import { askClaudeApp, linkMemory } from "./memory-link.ts";
+import { Memory } from "./memory.ts";
 import { ClaudeRoster } from "./roster.ts";
 import { idleSeconds } from "./presence.ts";
 import { bridgeKey } from "./secrets.ts";
@@ -105,8 +107,8 @@ function send(res: ServerResponse, status: number, data: unknown) {
 
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 
-/** Routes for Claude Code sessions in a terminal. They use the bridge key, which can't approve anything. */
-async function bridge(sessions: Sessions, req: IncomingMessage, res: ServerResponse, [id, action]: string[]) {
+/** Routes for Claude on this machine. They use the bridge key, which can't approve anything. */
+async function bridge(sessions: Sessions, memory: Memory, req: IncomingMessage, res: ServerResponse, [id, action]: string[]) {
   // Terminals are always on this machine, never across the network.
   if (req.headers["x-forwarded-for"] || !/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(req.headers.host ?? "") || req.headers.origin) {
     throw new HttpError(403, "Only for terminals on this machine");
@@ -128,6 +130,12 @@ async function bridge(sessions: Sessions, req: IncomingMessage, res: ServerRespo
     else if (action === "ask") sessions.coworkAsk(code, { question: String(b.question ?? ""), options: Array.isArray(b.options) ? b.options.map(String) : [] });
     else if (action !== "wait") throw new HttpError(404, "Not found");
     return send(res, 200, { said: await sessions.heard(code, action === "update" ? 0 : undefined) });
+  }
+  if (id === "memory" && req.method === "POST") {
+    const b = await body(req, 2_000_000);
+    if (action === "recall") return send(res, 200, { known: memory.recall(str(b.about)) ?? null });
+    if (action === "remember") return send(res, 200, { sent: memory.offer(b.facts) });
+    throw new HttpError(404, "Not found");
   }
   if (!id) throw new HttpError(404, "Not found");
   if (action === "inbox" && req.method === "GET") {
@@ -163,7 +171,9 @@ function askFrom(b: Record<string, unknown>): Ask {
 
 const said = (b: Record<string, unknown>) => (Array.isArray(b.history) ? b.history : []).map((t) => ({ q: String(t?.q ?? ""), a: String(t?.a ?? "") }));
 
-export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? new MockChats() : new Chats(env.CHAT_MODEL ? { model: env.CHAT_MODEL } : {})) {
+export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? new MockChats() : new Chats(env.CHAT_MODEL ? { model: env.CHAT_MODEL } : {}),
+                           memory = new Memory(mock ? undefined : expand(env.MEMORY_FILE ?? "~/.claude-glasses-memory.json")),
+                           claude = mock ? { linkMemory: async () => ({ code: true, restart: false }), askClaudeApp: async () => "sent" as const } : { linkMemory, askClaudeApp }) {
   // A phone that lost the reply asks again with the same id, and gets the session it already started.
   const starts = new Map<string, Promise<SessionSummary>>();
   const once = (key: string | undefined, start: () => Promise<SessionSummary>) => {
@@ -181,7 +191,7 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
       const url = new URL("http://x" + (req.url ?? "/")); // in here, because a strange address throws
       const parts = url.pathname.split("/").filter(Boolean); // v1, sessions, :id, action
       if (url.pathname === "/v1/health") return send(res, 200, { ok: true, mock });
-      if (parts[0] === "v1" && parts[1] === "bridge") return await bridge(sessions, req, res, parts.slice(2));
+      if (parts[0] === "v1" && parts[1] === "bridge") return await bridge(sessions, memory, req, res, parts.slice(2));
       if (!authorized(req)) return send(res, 401, { error: "Pair the app with this server's token" });
       if (parts[0] !== "v1") throw new HttpError(404, "Not found");
 
@@ -194,7 +204,8 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
       if (parts[1] === "events" && req.method === "GET") {
         let stop = () => {};
         const write = events(req, res, () => stop());
-        stop = sessions.watch(write);
+        const hangUp = [sessions.watch(write), memory.watch(write)];
+        stop = () => hangUp.forEach((h) => h());
         return;
       }
       if (parts[1] === "chat" && parts[2] === "warm" && req.method === "POST") {
@@ -211,6 +222,24 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
         await chats.ask(ask, write, gone.signal);
         res.end();
         return;
+      }
+      if (parts[1] === "memory") {
+        // What's waiting for a yes on the phone, and whether this computer has a copy.
+        if (!parts[2] && req.method === "GET") return send(res, 200, { shared: memory.shared, waiting: memory.waiting });
+        if (!parts[2] && req.method === "PUT") {
+          const b = await body(req, 2_000_000), first = !memory.shared;
+          memory.share(b.about, b.facts);
+          return send(res, 200, { ok: true, ...(first ? await claude.linkMemory() : {}) });
+        }
+        if (!parts[2] && req.method === "DELETE") { memory.unshare(); return send(res, 200, { ok: true }); }
+        if (parts[2] === "settled" && req.method === "POST") {
+          const b = await body(req, 200_000);
+          memory.settle(Array.isArray(b.ids) ? b.ids.map(String) : undefined);
+          return send(res, 200, { ok: true });
+        }
+        // Has the Claude app here send what it remembers about them.
+        if (parts[2] === "ask" && req.method === "POST") return send(res, 200, { outcome: await claude.askClaudeApp() });
+        throw new HttpError(404, "Not found");
       }
       if (parts[1] !== "sessions") throw new HttpError(404, "Not found");
       const id = parts[2];

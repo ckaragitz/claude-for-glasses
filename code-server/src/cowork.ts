@@ -31,6 +31,9 @@ export interface Cowork {
   linked(): boolean;
 }
 
+/** Opens a new chat with the message filled in. A chat knows what Claude remembers about its user. */
+export const chatLink = (message: string) => `claude://claude.ai/new?q=${encodeURIComponent([...message].slice(0, LIMIT).join(""))}`;
+
 export function coworkLink(message: string, footer = ""): { url: string; cut: boolean } {
   const chars = [...message];
   const room = LIMIT - [...footer].length;
@@ -73,9 +76,13 @@ export class ClaudeDesktop implements Cowork {
     try { return (await this.exec("/usr/bin/osascript", ["-e", 'tell application "System Events" to return UI elements enabled'])).trim() === "true"; } catch { return false; }
   }
 
-  async open(message: string, footer = "") {
+  async open(message: string, footer = "") { return this.follow(coworkLink(message, footer).url); }
+
+  async openChat(message: string) { return this.follow(chatLink(message)); }
+
+  private async follow(url: string) {
     const running = (await this.exec("/usr/bin/lsappinfo", ["info", "-only", "pid", "-app", CLAUDE]).catch(() => "")).includes("pid");
-    await this.exec("/usr/bin/open", ["-b", CLAUDE, coworkLink(message, footer).url]);
+    await this.exec("/usr/bin/open", ["-b", CLAUDE, url]);
     return { running };
   }
 
