@@ -33,6 +33,9 @@ struct HomeView: View {
       }
     }
     .sheet(isPresented: $showSettings) { SettingsView() }
+    .sheet(isPresented: Binding(get: { model.memoryOpen }, set: { model.memoryOpen = $0 })) {
+      NavigationStack { MemoryView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.memoryOpen = false } } } }.tint(Theme.accent)
+    }
     .sheet(item: Binding(get: { model.pairing }, set: { model.pairing = $0 })) { PairingSheet(link: $0) }
     // The phone follows whatever the glasses are doing.
     // Not while they're typing: the field would go from under their fingers.
@@ -41,6 +44,7 @@ struct HomeView: View {
     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
     // A scanned code matters more than the settings it was scanned from.
     .onChange(of: model.pairing, initial: true) { _, link in if link != nil { showSettings = false } }
+    .onChange(of: model.memoryOpen) { _, open in if open { showSettings = false } }
     .onChange(of: pickedPhoto) { _, item in
       guard let item else { return }
       photoProblem = false
@@ -81,6 +85,7 @@ struct HomeView: View {
             HudMirror(snap: model.snapshot, act: model.actions).transition(.opacity.combined(with: .scale(scale: 0.97)))
           } else if m == .chat { greeting }
           if m == .chat {
+            if !model.memoryOffers.isEmpty { MemoryOffersCard() }
             if model.screen == .home, let nextUp { upNext(nextUp.item, nextUp.line) }
             ForEach(model.library.reminders.sorted { $0.at < $1.at }) { ReminderRow(reminder: $0) }
           }

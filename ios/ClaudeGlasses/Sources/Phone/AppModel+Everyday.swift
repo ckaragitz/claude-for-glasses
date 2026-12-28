@@ -30,6 +30,13 @@ extension AppModel {
     return parts.joined(separator: "\n\n")
   }
 
+  /// What a job for an agent gets to know about them: who and where they are, and what's remembered that bears on it.
+  func aboutThem(for task: String) -> String {
+    let who = settings.situation
+    let known = [who == Situation() ? nil : who.text(), settings.memory ? library.memory.context(for: task, asking: true) : nil].compactMap { $0 }
+    return known.isEmpty ? "" : "\n\n<context>\n\(known.joined(separator: "\n\n"))\n</context>"
+  }
+
   /// The meeting they're walking into, so Assistant knows what it's sitting in on.
   var meetingNow: String? {
     guard settings.calendar, let m = DayPlan.now(calendar.upcoming() ?? []) else { return nil }
@@ -509,6 +516,7 @@ extension AppModel {
     items = Array(Set(items))
     let left = if let key = KeyStore.load() { await AccountCleanup(config: ClaudeConfig(apiKey: key)).remove(items) } else { items }
     let driveLeft = await disconnectDrive() ? [] : ["Google Drive access (remove it at myaccount.google.com/permissions)"]
+    let copiesLeft = await eraseMemoryCopies()
 
     // This iPhone.
     for t in alertTasks.values { t.cancel() }
@@ -527,6 +535,7 @@ extension AppModel {
     for b in settings.brands { try? removeBrand(b.id) }
     runs = []
     alerts = []
+    memoryOffers = []
     newConversation()
     turns = []
     lastNote = nil
@@ -540,7 +549,7 @@ extension AppModel {
     if left.isEmpty { removeKey() } else { library.save() }
     watchReminders()
     show(.home)
-    return Array(Set(left.map(\.label))).sorted() + driveLeft
+    return Array(Set(left.map(\.label))).sorted() + driveLeft + copiesLeft
   }
 
   // MARK: Coming back to the app

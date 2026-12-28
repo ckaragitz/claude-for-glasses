@@ -92,6 +92,27 @@ npm run cowork
 That adds a small local connector, so Claude can send updates and questions to your glasses, and hear your changes. It works while the
 Claude app is open, and relies on Claude choosing to use it. Without it, follow along in the Claude app.
 
+## Memory
+
+What the glasses remember lives on the iPhone. The same connector gives any chat in the Claude app two more tools, and Claude Code gets them as
+`glasses-memory`:
+
+- **`recall`** looks things up in a copy of that memory. There's a copy only while **Settings → Memory → Use on my computer** is on, in
+  `~/.claude-glasses-memory.json`. Only your user can read that file, and it isn't encrypted beyond your disk's own encryption.
+- **`remember`** offers new facts or corrections. They wait here until you keep them on the iPhone, so a web page or a file can't slip something in.
+
+Turning the switch on adds both to Claude Code. You can also do it here:
+
+```bash
+npm run memory
+```
+
+Claude Code asks before it uses `recall` the first time. Pick "don't ask again" if you want it to look things up by itself.
+
+**What Claude itself remembers about you** can only be read in a chat in the Claude app or on claude.ai. No file or command has it. So *Get it from my
+Mac* opens a new chat with the question filled in, presses Return if macOS allows that, and Claude sends the facts with `remember`. That needs the
+Claude app to have loaded the connector.
+
 ## Run it on your Mac
 
 You need [Node.js](https://nodejs.org) 22 or newer, this repo cloned, and [Tailscale](https://tailscale.com/download) installed and
@@ -193,6 +214,9 @@ All calls need `Authorization: Bearer <CODE_SERVER_TOKEN>`.
 | `POST /v1/sessions/:id/decisions` `{approvalId, allow}` | Answer an Allow / Deny |
 | `POST /v1/sessions/:id/answers` `{questionId, answer}` | Answer a question |
 | `GET /v1/events` | Everything that needs you, across all sessions (SSE) |
+| `GET /v1/memory`, `PUT /v1/memory` `{about, facts}`, `DELETE /v1/memory` | What Claude here wants to add, the copy `recall` reads, and deleting that copy |
+| `POST /v1/memory/settled` `{ids?}` | Those were kept or dropped on the phone |
+| `POST /v1/memory/ask` | Have the Claude app send what it remembers |
 | `POST /v1/sessions/:id/interrupt` | Stop the current turn |
 | `DELETE /v1/sessions/:id` | Stop it and drop it from the glasses. The transcript stays. |
 
@@ -208,4 +232,4 @@ CODE_SERVER_MOCK=1 npm run dev
 
 Tested against the real Claude Code: messages into an open terminal, approvals relayed from it, its "finished" alerts, and the Agent
 SDK path with approvals and questions, and the list of open sessions. Not tested against the real thing: `claude --cloud`, messages to
-background sessions, and Cowork in the Claude app.
+background sessions, Cowork in the Claude app, and the memory tools in the Claude app.

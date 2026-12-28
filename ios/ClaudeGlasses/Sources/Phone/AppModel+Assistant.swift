@@ -360,7 +360,7 @@ extension AppModel {
     if kind == .cowork {
       throw CodeModeError(why.map { "\($0), so Cowork can't open. Ask for slides, a document or a flyer and I'll make it another way." } ?? "Cowork needs your Mac. Connect it in Settings, My Mac.")
     }
-    let task = makePrompt(kind, request: request, notes: notes, inCowork: false, brand: brand, personal: personal)
+    let task = makePrompt(kind, request: request, notes: notes, inCowork: false, brand: brand, personal: personal) + aboutThem(for: request)
     let run = if let rubric = makeRubric(kind, brand: brand) { try await agents.make(task, rubric: rubric, brand: brand?.id) } else { try await agents.start(task) }
     let note = why.map { "\($0), so \(computer(of: run) == nil ? "an agent" : "Claude Code") is doing this" }
     return (run, note, place(of: run))

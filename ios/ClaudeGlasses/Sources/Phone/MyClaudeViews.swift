@@ -85,7 +85,6 @@ struct KeySetupView: View {
 /// Who they are, where, and their calendar: what makes "what's next?" and "do I need a coat?" just work.
 struct AboutYouView: View {
   @Environment(AppModel.self) private var model
-  @State private var copied = false
   @State private var me = Situation()
 
   var body: some View {
@@ -99,14 +98,9 @@ struct AboutYouView: View {
         SwiftUI.Text("Kept on this iPhone and sent to Claude with your questions. Your city also helps web searches. The app never looks up where you are.")
       }
       Section {
-        Button(copied ? "Copied. Paste it in a chat in the Claude app" : "Copy a question for the Claude app", systemImage: copied ? "checkmark" : "doc.on.doc") {
-          UIPasteboard.general.string = "Write a short profile of me from what you remember about me: who I am, my family, my work and projects, where I live, and what I like. Plain sentences, under 300 words. Leave out anything you're not sure of."
-          copied = true
-        }
-      } header: {
-        SwiftUI.Text("Bring what Claude knows about you")
+        NavigationLink { MemoryView() } label: { Label("Bring in what Claude knows", systemImage: "point.3.connected.trianglepath.dotted") }
       } footer: {
-        SwiftUI.Text("This app can't read the Claude app's memory. Ask Claude there with this question, copy the answer, and paste it above.")
+        SwiftUI.Text("Your family, people, projects and what you like, one by one in Memory. You can change each of them there.")
       }
       Section {
         AskingToggle(title: "Use my calendar", icon: "calendar", isOn: model.settings.calendar,

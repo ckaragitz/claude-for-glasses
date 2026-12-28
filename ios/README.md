@@ -94,7 +94,8 @@ Quick questions and Assistant's live board use Claude Sonnet 5.6. Agents, code a
 | API key | iPhone Keychain, this device only (`…AfterFirstUnlockThisDeviceOnly`), never iCloud. |
 | Voice | Transcribed by the DAT speech capability. Only the text reaches the app. With hands-free on, text that doesn't start with "Claude" is dropped on the phone, unless Assistant is on. |
 | Assistant | What it hears goes to `api.anthropic.com` to keep the board. The transcript lives in memory and is dropped at the end. |
-| Notes, memory, reminders, job list, spending | One protected file on the iPhone, excluded from backups. Memory entries related to a question are sent with it. |
+| Notes, memory, reminders, job list, spending | One protected file on the iPhone, excluded from backups. Memory entries related to a question, or to a job for the built-in agent, are sent with it. A question about yourself takes up to 12,000 characters of them. |
+| Memory on your computer | Off by default. While Memory → Use on my computer is on, your computer keeps a copy for the Claude app and Claude Code there. Turning it off, disconnecting the computer or erasing everything deletes it. What Claude there wants to add is kept only after a yes on the iPhone. |
 | About you | Name, city and what you do, if filled in. Kept in the app's settings, which iPhone backups include. Sent with questions and jobs for the built-in agent. The city also goes to Anthropic's web search. |
 | Calendar | Off by default, read-only. The next week is sent with questions about your schedule. Assistant gets the current meeting's name and invitees. |
 | Camera | Closed unless Look is on *and* you ask for a photo. Opened as a small video stream for a few seconds, because that's how one photo comes through over Bluetooth, then closed. Only the photo is used. Camera permission is asked only when you turn Look on. |

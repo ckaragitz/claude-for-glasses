@@ -64,7 +64,7 @@ To correct something recall gave you, send it again with the same kind and name.
     facts: z.array(z.object({
       kind: z.enum(KINDS).optional().describe("person: someone in their life or work. project: something they work on. decision: what they decided and why. todo: what they still have to do. fact: anything else, the default"),
       name: z.string().describe("The person's or project's name, or two to five words for what it's about"),
-      note: z.string().describe("The fact in a sentence that makes sense on its own"),
+      note: z.string().describe("The fact in a sentence that makes sense on its own, the way the user would say it: my sister, not your sister"),
     })).min(1).max(500),
   },
   annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },

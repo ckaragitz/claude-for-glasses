@@ -141,6 +141,10 @@ doesn't cost you your notes.
 Notes stay on your iPhone. People, projects and decisions go into a
 **memory map** you can explore and edit, so next time it already knows who Priya is.
 
+**It can start with what Claude already knows about you.** In **Settings → Memory**, tap *Get it from my Mac*, or ask
+Claude on your iPhone and paste its answer. You see everything first, and one tap keeps it. Turn on *Use on my
+computer*, and the Claude app and Claude Code there know it too. What they learn waits on your phone for a tap.
+
 **Slides and docs happen in Cowork.** *"Turn these ideas into a slide deck."* The glasses ask
 first. Say *"send"* and a new Cowork session starts in the Claude app on your Mac, with your
 notes. Its progress and questions come to your glasses, and you just say what to change.
@@ -344,7 +348,7 @@ glasses, and an iPhone notification with **Allow**, **Deny** or **Reply** built 
 - Clawd the crab has moods (idle, busy, asking, happy, sleepy), and the starburst
   turns while Claude thinks.
 - Type instead of talking, or ask about a photo from your camera roll.
-- Your notes and your memory map.
+- Your notes and your memory map. Add to it, change it, bring in what Claude knows, or save a copy.
 - Agent cards show live steps, approvals and the final report. Confetti when they
   land.
 - Close the app and come back: running jobs pick up where they were, and finished ones are still there.
@@ -545,7 +549,7 @@ wants Claude rather than Meta's AI.
 | 💼 **Work look, work jobs** | Your work logo and template are kept on this iPhone. They're added to your own Anthropic account only when an agent makes something for work, personal jobs never get them, and removing them in the app removes them there. Notes and memory aren't split into work and personal, and it's all your personal Claude account, so check that your company is fine with that. |
 | 🌐 **Agents use the web** | On by default: they can search and open any site from Anthropic's computers. They ask before steps that Anthropic's own safety check flags as risky, unless you turn on auto mode. Your computer has a separate auto mode switch. |
 | 🎙️ **It listens for its name** | With hands-free on, the app gets the text of what the glasses hear, and throws away anything that doesn't start with "Claude", right on the phone. Assistant is the exception: while it's on, what it hears goes to Claude. You can turn hands-free off. |
-| 🧠 **Your memory stays home** | Notes and the memory map are one encrypted file on your iPhone, left out of backups. What was said is never saved, only the notes. What relates to a question goes to Claude with it, and so do your name, city and what you do, if you've filled them in (those three are part of your iPhone backup). Turning a note into slides sends that note. |
+| 🧠 **Your memory stays home** | Notes and the memory map are one encrypted file on your iPhone, left out of backups. What was said is never saved, only the notes. Your computer gets a copy of the memory map only if you turn that on, and turning it off deletes the copy. Nothing Claude there wants to add is kept until you say so on your phone. What relates to a question or an agent's job goes to Claude with it, and so do your name, city and what you do, if you've filled them in (those three are part of your iPhone backup). Turning a note into slides sends that note. |
 | 📅 **Calendar, if you say so** | Off by default and read-only. The next week goes to Claude only with a question about your schedule. Assistant gets the name of the meeting you're in and who's invited. |
 | 🔑 **Your key stays put** | It's saved in the iPhone Keychain and locked to **this phone**. It never syncs to iCloud. |
 | 📷 **Camera off unless you ask** | Look is off out of the box. When it's on, it opens for a few seconds when you ask, takes one photo, then closes. Nothing else it sees is kept or sent, and nothing runs in the background. |
@@ -587,10 +591,10 @@ and connect your Mac or add an Anthropic API key (without either, it says it isn
 
 | Checked for real | Not yet |
 | --- | --- |
-| The engine: chat, agents, Assistant, voice routing, memory, reminders, heads-ups, spending limits, saving files to Drive (102 tests against stand-ins for Claude and Google) | The iPhone app in Xcode, and anything on the glasses. Its code has been type-checked against stand-ins for Apple's frameworks. |
+| The engine: chat, agents, Assistant, voice routing, memory, reminders, heads-ups, spending limits, saving files to Drive (138 tests against stand-ins for Claude and Google) | The iPhone app in Xcode, and anything on the glasses. Its code has been type-checked against stand-ins for Apple's frameworks. |
 | Every glasses screen, rendered from the app's own code | Calls to the live Claude API and Google Drive |
 | The design kit: sample decks, a document and a flyer, built and looked at. The Office files pass a format check. | A deck made start to finish by a live agent, and the files in Microsoft Office itself |
-| The Mac link with real Claude Code: an open terminal, approvals, questions, alerts, the list of open sessions | Messages to background Claude Code sessions, Claude Code cloud sessions, and Cowork in the Claude app |
+| The Mac link with real Claude Code: an open terminal, approvals, questions, alerts, the list of open sessions | Messages to background Claude Code sessions, Claude Code cloud sessions, Cowork in the Claude app, and getting what Claude remembers from the Claude app |
 
 Meta's speech feature is experimental for now. It works for your own glasses in developer
 mode, but can't go into an app released to the public.
@@ -638,7 +642,7 @@ tailscale serve --bg 8787
 npm run pair
 ```
 
-Point the iPhone's camera at the code. To let Cowork talk to your glasses, run this too and reopen the Claude app:
+Point the iPhone's camera at the code. To let the Claude app talk to your glasses and use your memory, run this too and reopen it:
 
 ```bash
 npm run cowork

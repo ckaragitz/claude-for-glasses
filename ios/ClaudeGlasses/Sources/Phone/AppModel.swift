@@ -41,6 +41,8 @@ struct AppSettings: Codable, Equatable {
   var handsFree = true
   /// Assistant remembers people, projects and decisions (on this phone only).
   var memory = true
+  /// Claude on their own computer may look up what's remembered here. A copy is kept there while this is on.
+  var shareMemory = false
   /// The wearer's own Managed Agents, connected from their Anthropic account.
   var agents: [ConnectedAgent] = []
   /// Code mode (optional): everywhere code can run, and which one is active.
@@ -76,6 +78,7 @@ struct AppSettings: Codable, Equatable {
     stayAwake = (try? c.decodeIfPresent(Bool.self, forKey: .stayAwake)) ?? d.stayAwake
     handsFree = (try? c.decodeIfPresent(Bool.self, forKey: .handsFree)) ?? d.handsFree
     memory = (try? c.decodeIfPresent(Bool.self, forKey: .memory)) ?? d.memory
+    shareMemory = (try? c.decodeIfPresent(Bool.self, forKey: .shareMemory)) ?? d.shareMemory
     agents = (try? c.decodeIfPresent([ConnectedAgent].self, forKey: .agents)) ?? d.agents
     code = (try? c.decodeIfPresent(CodeSettings.self, forKey: .code)) ?? d.code
     googleClientId = (try? c.decodeIfPresent(String.self, forKey: .googleClientId)) ?? d.googleClientId
@@ -146,6 +149,7 @@ final class AppModel {
     didSet {
       guard settings != oldValue else { return }
       UserDefaults.standard.set(try? JSONEncoder().encode(settings), forKey: "settings")
+      if settings.situation != oldValue.situation || settings.memory != oldValue.memory { memoryChanged() }
       if settings.simulatedGlasses != oldValue.simulatedGlasses {
         if settings.simulatedGlasses { glasses.useSimulatedGlasses() } else { microphoneAllowed = false; glasses.stopSimulating() }
       }
@@ -268,7 +272,12 @@ final class AppModel {
   /// When Assistant last heard anyone, and when it asks if it's still needed.
   var lastHeard = Date()
   var checkInAt = 60
-  var library = Library.load()
+  var library = Library.load() { didSet { if library.memory != oldValue.memory { memoryChanged() } } }
+  /// Facts Claude on their computer sent, waiting for a yes.
+  var memoryOffers: [MemoryOffer] = []
+  /// They tapped the notification about those.
+  var memoryOpen = false
+  @ObservationIgnored var memorySync: Task<Void, Never>?
   /// What a new document or deck should be based on, once Assistant is done.
   var lastNote: SavedNote?
   /// The document or deck Claude is working on with the wearer.
@@ -1067,9 +1076,8 @@ final class AppModel {
     screen = .agents
     finishing { [self] in
       do {
-        // The built-in agent gets who they are and where. Their own agents get exactly what was said.
-        let s = settings.situation
-        let told = agent != nil || s == Situation() ? task : "\(task)\n\n<context>\n\(s.text())\n</context>"
+        // The built-in agent gets who they are and what they've saved that bears on it. Their own agents get exactly what was said.
+        let told = agent != nil ? task : task + aboutThem(for: task)
         let run = try await engine.start(told, with: agent)
         guard epoch == mine else { _ = await run.dismiss(); return }
         let model = RunModel(run: run, title: agent.map { "\($0.name): \(titleFor(task))" }, place: .agent)

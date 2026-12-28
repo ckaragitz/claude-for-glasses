@@ -25,6 +25,11 @@ public struct Situation: Codable, Sendable, Equatable {
     away = try c.decodeIfPresent(String.self, forKey: .away) ?? ""
   }
 
+  /// Who they are, without the time or where they are right now.
+  public var known: String {
+    [name.isEmpty ? nil : "Their name is \(name).", about.isEmpty ? nil : "About them: \(about)", city.isEmpty ? nil : "They live in \(city)."].compactMap { $0 }.joined(separator: "\n")
+  }
+
   public func text(at now: Date = Date(), zone: TimeZone = .current) -> String {
     let f = DateFormatter()
     f.locale = Locale(identifier: "en_US_POSIX")

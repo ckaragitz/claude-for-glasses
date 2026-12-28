@@ -132,6 +132,7 @@ extension AppModel {
   }
 
   func removeTarget(_ id: String) {
+    dropMemoryCopy(on: id)
     KeyStore.delete(.codeServer(id))
     // What this app made for it in the account goes too: the agent, its workspace, and the vault with the GitHub token.
     clean(madeFor(target: id))
@@ -360,11 +361,12 @@ extension AppModel {
     switch a {
     case .online(let on):
       if online[target] != on { online[target] = on }
-      if on { refreshCodeSessions() }
+      if on { refreshCodeSessions(); syncMemory(with: target) }
       if on, waitingTask != nil, let t = settings.code.targets.first(where: { $0.id == target }), t.id == settings.code.active?.id {
         hint = "\(t.name) is back. Say the task again to send it."
         waitingTask = nil
       }
+    case .memory: syncMemory(with: target)
     case .cleared(let id):
       refreshCodeSessions()
       guard alerts.contains(where: { $0.id == id }) else { return }
@@ -441,6 +443,7 @@ extension AppModel {
       case "reminder": self.answerReminder(id, reply)
       case "assistant": self.show(self.assisting == nil ? .home : .assistant)
       case "answer": self.showLast()
+      case "memory": self.memoryOpen = true
       case "alert":
         if let item = self.alerts.first(where: { $0.id == id }) { self.reply(reply, to: item) } else { await self.hold(reply, for: id) }
       case "run":

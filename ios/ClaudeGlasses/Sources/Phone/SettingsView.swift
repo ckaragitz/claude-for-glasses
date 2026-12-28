@@ -27,7 +27,7 @@ struct SettingsView: View {
             setupRow(.agents, "My agents", model.settings.agents.isEmpty ? "Connect the ones you've built" : model.settings.agents.map(\.name).joined(separator: ", "))
           }
           NavigationLink { MemoryView() } label: {
-            setupRow(.assistant, "Memory", model.library.memory.nodes.isEmpty ? "Nothing yet" : "\(model.library.memory.nodes.count) things, on this iPhone")
+            setupRow(.assistant, "Memory", !model.memoryOffers.isEmpty ? "\(model.memoryOffers.count) new from your computer" : model.library.memory.nodes.isEmpty ? "Bring in what Claude knows about you" : "\(model.library.memory.nodes.count) things, on this iPhone" + (model.settings.shareMemory ? " and your computer" : ""))
           }
           Toggle(isOn: $model.settings.memory) { Label("Remember people and projects", systemImage: "point.3.connected.trianglepath.dotted") }
           NavigationLink { CodeSetupView() } label: { setupRow(.code, "Code", codeStatus) }
@@ -119,7 +119,7 @@ struct SettingsView: View {
           PrivacyRow(icon: "waveform", title: "Your voice",
                      detail: "Turned into text by Meta's speech feature on the glasses side. This app only gets the text. What you say to Claude goes to Claude, and so does what Assistant hears while it's on. Everything else is thrown away on this phone.")
           PrivacyRow(icon: "note.text", title: "Notes and memory",
-                     detail: "Saved only on this iPhone, encrypted, and left out of backups. What relates to a question goes to Claude with it. Asking for slides or a document from a note sends that note.")
+                     detail: "Saved on this iPhone, encrypted, and left out of backups. What relates to a question or an agent's job goes to Claude with it. If you turn on Use on my computer in Memory, your computer keeps a copy that Claude there can look things up in. Asking for slides or a document from a note sends that note.")
           PrivacyRow(icon: "person.crop.circle", title: "About you and your calendar",
                      detail: "Your name, city and what you do go to Claude with your questions. If you turn the calendar on, the next week goes with questions about your schedule, and Assistant gets the name of the meeting you're in. The app only reads it. What you type in About you is part of your iPhone backup.")
           PrivacyRow(icon: "laptopcomputer", title: "Your own computer",
