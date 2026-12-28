@@ -60,7 +60,7 @@ export function makeSessions(extra: Partial<Config> = {}) {
     reposDir: expand(env.REPOS_DIR ?? join(homedir(), "glasses-repos")),
     workDir: expand(env.WORK_DIR ?? join(mock ? tmpdir() : homedir(), "glasses-work")),
     ...(githubToken ? { githubToken } : {}),
-    approvalTimeoutMs: Number(env.APPROVAL_TIMEOUT_S ?? 180) * 1000,
+    approvalTimeoutMs: Number(env.APPROVAL_TIMEOUT_S ?? 1800) * 1000,
     awayAfterS: Number(env.AWAY_AFTER_S ?? 45),
     ...(mock ? {
       listExisting: async () => demoSessions,

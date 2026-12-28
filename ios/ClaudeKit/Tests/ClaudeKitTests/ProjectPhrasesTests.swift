@@ -100,6 +100,16 @@ final class ProjectPhrasesTests: XCTestCase {
     }
   }
 
+  func testAnAgentsTaskAboutAProject() {
+    let mine = ["Photo Book", "Shop API"]
+    for t in ["In the photo book project, find three things that could be better", "in photo book, find three things that could be better", "what's in the shop API folder", "Look through the photo-book repo for dead code"] {
+      XCTAssertTrue(VoiceRouter.belongsToCode(t, projects: mine), t)
+    }
+    for t in ["Research the best carry-on bag", "Make a slide deck about the photo book project", "Compare three photo book printers", "Plan a trip in the Alps for the family"] {
+      XCTAssertFalse(VoiceRouter.belongsToCode(t, projects: mine), t)
+    }
+  }
+
   func testWhatChatIsToldAboutTheComputer() {
     let s = [CodeSession(id: "a", title: "Fix the lights", project: "Beach House", lastModified: Date(), origin: .glasses, busy: true),
              CodeSession(id: "b", title: "New cover", project: "PhotoBook", lastModified: Date(), origin: .terminal, busy: false),

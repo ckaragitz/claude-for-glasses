@@ -612,7 +612,7 @@ public enum VoiceRouter {
   /// However speech recognition spells it.
   private static let cowork = #"\bco[- ]?work\b"#
 
-  private static func making(_ t: String) -> Handoff? {
+  static func making(_ t: String) -> Handoff? {
     // "Open this in Cowork", "make a slide deck in Cowork". A question about Cowork is just a question.
     if t.range(of: #"^(let's |lets |i want to |i need to |help me )?(open|start|make|turn|create|build|draft|write|do(?! (i|you|we|they)\b)|put|send|take|move|continue|finish|work on|spin up|use)\b.*"# + cowork,
                options: .regularExpression) != nil { return .cowork }

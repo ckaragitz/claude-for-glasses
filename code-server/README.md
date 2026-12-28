@@ -193,7 +193,7 @@ sudo -u claude bash -c 'cd ~/claude-for-glasses/code-server && npm run pair'
 | `PROJECT_NAMES` | `~/.claude-glasses-names.json` | What you call your folders, when it isn't their name: `{"~/code/api2": "Shop"}`. Read again each time. |
 | `GITHUB_TOKEN` | none | Lets it clone private repos. Sent as a header, never written to `.git/config`, and Claude Code doesn't get it. |
 | `CLAUDE_MODEL` | Claude Code's default | Model override. |
-| `APPROVAL_TIMEOUT_S` | `180` | Seconds to wait for Allow / Deny before it's skipped. Claude is told you didn't answer, not that you said no. |
+| `APPROVAL_TIMEOUT_S` | `1800` | Seconds to wait for Allow / Deny before it's skipped. Half an hour, since they may have put the glasses down. Claude is told you didn't answer, not that you said no. |
 | `HOST`, `PORT` | `127.0.0.1`, `8787` | Where it listens. Keep it on localhost and expose it with Tailscale. |
 | `CODE_SERVER_MOCK` | off | `1` runs a scripted Claude Code for demos and tests. |
 

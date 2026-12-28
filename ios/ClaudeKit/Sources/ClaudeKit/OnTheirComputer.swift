@@ -59,6 +59,12 @@ extension VoiceRouter {
     if has(#"\b(on|from) my (mac|macbook|laptop|computer)\b"#), !has(#"^(how (do|can|would|should) (i|you|we)|how to)\b"#), has(#"\b(files?|folders?|desktop|downloads|documents|projects?|repos?|code|run|open|find|list|disk)\b"#) { return true }
     return project(in: request, projects) != nil
   }
+
+  /// Whether a task given to an agent is about one of their projects or folders, which only Claude Code can see. An agent
+  /// would start in an empty folder. A deck or a document is the agent's, whatever it's about.
+  public static func belongsToCode(_ task: String, projects: [String]) -> Bool {
+    making(normalize(task)) == nil && needsComputer(task, projects: projects)
+  }
 }
 
 /// A folder Claude Code can work in on their computer, by the name the wearer uses.

@@ -1149,6 +1149,7 @@ final class AppModel {
   // MARK: Agents
 
   func startAgent(_ task: String, with agent: ConnectedAgent? = nil) {
+    if agent == nil, canHandOver, VoiceRouter.belongsToCode(task, projects: codeProjects.map(\.name)) { return say(task, cloud: false) }
     // Their own computer does everything but their own agents, which live in their Anthropic account.
     if agent == nil, !workers(for: .files).isEmpty { return make(.agent, task) }
     if let over = overToday { return tell(task, over) }
