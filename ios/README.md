@@ -159,4 +159,8 @@ ClaudeKit, the glasses screens and the app's logic (`AppModel*.swift`) compile o
 type-checked there too, against stand-ins for Apple's frameworks and Meta's real 1.2.0 interfaces.
 
 The toolkit's speech runs for about a minute at a time and then goes silent while its state stays `started`
-([Meta's issue 360](https://github.com/facebook/meta-wearables-dat-ios/issues/360)). `GlassesController` starts it again every 45 seconds, and when Talk is pressed.
+([Meta's issue 360](https://github.com/facebook/meta-wearables-dat-ios/issues/360)). `GlassesController` starts it again every 45 seconds, and when Talk is pressed late in a run.
+
+iOS pauses the app when the phone is locked or another app is open, even with the Bluetooth background modes Meta asks for. The glasses keep
+showing the last screen, but a press on it goes nowhere. So while the glasses are connected the app plays silence (`StayAwake`), mixed with
+other sound. It costs battery, it can be turned off in Settings, and Apple's review wouldn't accept it in the App Store.

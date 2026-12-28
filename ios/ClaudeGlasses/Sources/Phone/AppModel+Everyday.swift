@@ -554,6 +554,8 @@ extension AppModel {
       watchReminders()
     }
     if glassesStatus != .connected { glasses.reconnect() }
+    // It can only start from here, if it couldn't while the phone was locked.
+    updateAwake()
     watchCalendar()
     // It may have stopped trying over something that's been fixed since, like credit.
     if let assisting, assistant?.problem != nil, assistant?.checkingIn == false { Task { await assisting.pause(false) } }

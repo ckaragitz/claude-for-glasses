@@ -58,6 +58,8 @@
 		<string>bluetooth-central</string>
 		<string>bluetooth-peripheral</string>
 		<string>processing</string>
+		<!-- Silence, so iOS doesn't pause the app while the glasses are connected (StayAwake). -->
+		<string>audio</string>
 	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Claude connects to your glasses over Bluetooth to show answers on the display.</string>

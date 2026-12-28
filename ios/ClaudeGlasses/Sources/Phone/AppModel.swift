@@ -34,6 +34,8 @@ struct AppSettings: Codable, Equatable {
   var simulatedGlasses = false
   /// Full-screen intro and celebration animations on the glasses.
   var glassesAnimations = true
+  /// Keeps running while the glasses are connected and the iPhone is locked, so their buttons always work.
+  var stayAwake = true
   /// Saying "Claude, …" works without pressing anything while the glasses are connected.
   /// Anything not said to Claude is dropped on the phone.
   var handsFree = true
@@ -71,6 +73,7 @@ struct AppSettings: Codable, Equatable {
     deleteAgentSessions = (try? c.decodeIfPresent(Bool.self, forKey: .deleteAgentSessions)) ?? d.deleteAgentSessions
     simulatedGlasses = (try? c.decodeIfPresent(Bool.self, forKey: .simulatedGlasses)) ?? d.simulatedGlasses
     glassesAnimations = (try? c.decodeIfPresent(Bool.self, forKey: .glassesAnimations)) ?? d.glassesAnimations
+    stayAwake = (try? c.decodeIfPresent(Bool.self, forKey: .stayAwake)) ?? d.stayAwake
     handsFree = (try? c.decodeIfPresent(Bool.self, forKey: .handsFree)) ?? d.handsFree
     memory = (try? c.decodeIfPresent(Bool.self, forKey: .memory)) ?? d.memory
     agents = (try? c.decodeIfPresent([ConnectedAgent].self, forKey: .agents)) ?? d.agents
@@ -153,6 +156,7 @@ final class AppModel {
           || settings.chatRoute != oldValue.chatRoute || settings.brands != oldValue.brands || settings.code != oldValue.code { rebuildEngines() }
       if settings.code.targets != oldValue.code.targets { followAlerts() }
       if settings.calendar != oldValue.calendar || settings.headsUps != oldValue.headsUps || settings.memory != oldValue.memory { watchCalendar() }
+      if settings.stayAwake != oldValue.stayAwake { updateAwake() }
       updateMicrophone()
       scheduleRender()
     }
@@ -214,6 +218,7 @@ final class AppModel {
   var waitingQuestion: (text: String, photo: UIImage?, at: Date)?
   let signal = SignalWatcher()
   let calls = CallWatcher()
+  let awake = StayAwake()
   /// Goes up when everything is erased, so work that was already under way doesn't bring any of it back.
   var epoch = 0
   /// What "undo that" takes back.
@@ -407,6 +412,7 @@ final class AppModel {
       guard let self else { return }
       let was = self.glassesStatus
       self.glassesStatus = s
+      self.updateAwake()
       guard s == .connected else {
         if was == .connected { self.glassesLeft() }
         return
@@ -435,6 +441,11 @@ final class AppModel {
     glasses.onInput = { [weak self] input in self?.handle(input) }
     glasses.start()
     if settings.simulatedGlasses { glasses.useSimulatedGlasses() }
+  }
+
+  func updateAwake() {
+    if !settings.stayAwake || settings.simulatedGlasses || glassesStatus == .closed || glassesStatus == .needsRegistration { awake.stop() }
+    else if glassesStatus == .connected { awake.start() } else { awake.stopLater() }
   }
 
   func handleURL(_ url: URL) {

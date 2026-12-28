@@ -75,9 +75,12 @@ struct SettingsView: View {
           if model.glassesStatus != .connected, model.glassesStatus != .needsRegistration { Button(model.glassesStatus == .closed ? "Open on the glasses" : "Try to connect again") { model.glasses.reopen() } }
           Toggle("Bigger text in answers", isOn: $model.settings.largeText)
           Toggle("Intro and celebration animations", isOn: $model.settings.glassesAnimations)
+          Toggle("Keep working when the iPhone is locked", isOn: $model.settings.stayAwake)
           NavigationLink("Try it without glasses") { SimulatedGlassesView() }
         } header: {
           SwiftUI.Text("Glasses")
+        } footer: {
+          SwiftUI.Text("iOS pauses this app when the iPhone is locked, and then buttons on the glasses don't respond. Keeping it working uses more battery.")
         }
 
         if model.hasComputer {

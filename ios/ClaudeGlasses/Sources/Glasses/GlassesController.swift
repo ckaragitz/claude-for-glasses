@@ -556,9 +556,9 @@ final class GlassesController {
     speech.start()
   }
 
-  /// A full minute to talk, for when they've just pressed Talk.
+  /// Enough time to talk, for when they've just pressed Talk. Starting again takes a moment, so only when it's needed.
   func listenAfresh() {
-    if ContinuousClock.now - listeningSince > .seconds(10) { restartSpeech() }
+    if ContinuousClock.now - listeningSince > .seconds(30) { restartSpeech() }
   }
 
   private func renewSpeechInTime() {
