@@ -60,6 +60,8 @@ public struct MacAgents: AgentStarting {
 
   /// When the day's spending limit is reached, the plan can still work but the key can't.
   public var planOnly: MacAgents { MacAgents(computers: computers, key: nil, autoApprove: autoApprove) }
+  /// For a job that has to run in the cloud, because they said so. Nil without a key.
+  public var keyOnly: (any AgentStarting)? { key }
   private var other: (any AgentStarting)? { standIn ? key : nil }
 
   public func start(_ task: String, with agent: ConnectedAgent?) async throws -> any AgentRunning {

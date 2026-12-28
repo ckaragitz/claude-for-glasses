@@ -7,6 +7,7 @@ import { createReadStream, readFileSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { Chats, MockChats, type Ask, type Chatting } from "./chat.ts";
+import { MockPlanner, ProjectPlanner, type Planning } from "./plan.ts";
 import { ClaudeCodeRunner } from "./runner.ts";
 import { MockRunner } from "./mock.ts";
 import { ideas, outline } from "./aside.ts";
@@ -179,7 +180,8 @@ const said = (b: Record<string, unknown>) => (Array.isArray(b.history) ? b.histo
 
 export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? new MockChats() : new Chats(env.CHAT_MODEL ? { model: env.CHAT_MODEL } : {}),
                            memory = new Memory(mock ? undefined : expand(env.MEMORY_FILE ?? "~/.claude-glasses-memory.json")),
-                           claude = mock ? { linkMemory: async () => ({ code: true, restart: false }), askClaudeApp: async () => "sent" as const } : { linkMemory, askClaudeApp }) {
+                           claude = mock ? { linkMemory: async () => ({ code: true, restart: false }), askClaudeApp: async () => "sent" as const } : { linkMemory, askClaudeApp },
+                           planner: Planning = mock ? new MockPlanner() : new ProjectPlanner(env.PLAN_MODEL ? { model: env.PLAN_MODEL } : {})) {
   // A phone that lost the reply asks again with the same id, and gets the session it already started.
   const starts = new Map<string, Promise<SessionSummary>>();
   const once = (key: string | undefined, start: () => Promise<SessionSummary>) => {
@@ -226,6 +228,18 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
         res.on("close", () => gone.abort());
         const write = events(req, res, () => {}, res);
         await chats.ask(ask, write, gone.signal);
+        res.end();
+        return;
+      }
+      // The plan for a task, from a look at its project. Nothing is started or changed.
+      if (parts[1] === "plan" && req.method === "POST") {
+        const b = await body(req, 200_000), question = str(b.question), system = str(b.system), project = str(b.project);
+        if (!question || !system || !project || !b.schema || typeof b.schema !== "object" || Array.isArray(b.schema)) throw new HttpError(400, "Missing question, system, project or schema");
+        const cwd = await sessions.resolveProject(project, "");
+        const gone = new AbortController();
+        res.on("close", () => gone.abort());
+        const write = events(req, res, () => {}, res);
+        await planner.plan({ question, system, schema: b.schema as Record<string, unknown> }, cwd, write, gone.signal);
         res.end();
         return;
       }

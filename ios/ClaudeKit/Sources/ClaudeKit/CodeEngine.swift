@@ -168,6 +168,8 @@ public protocol CodeStarting: Sendable {
   func follow(_ sessionId: String, title: String) async throws -> any AgentRunning
   /// Starts work somewhere other than a project folder.
   func start(_ task: String, at place: WorkPlace) async throws -> any AgentRunning
+  /// The same, for a project that's already known.
+  func start(_ task: String, at place: WorkPlace, project: String?) async throws -> any AgentRunning
   /// Picks a job up again after the app was closed.
   func reopen(_ past: PastRun) -> (any AgentRunning)?
 }
@@ -182,6 +184,7 @@ public enum WorkPlace: String, Sendable, Equatable {
 
 extension CodeStarting {
   public func start(_ task: String, project: String?, title: String?) async throws -> any AgentRunning { try await start(task, project: project) }
+  public func start(_ task: String, at place: WorkPlace, project: String?) async throws -> any AgentRunning { try await start(task, at: place) }
   public func reopen(_ past: PastRun) -> (any AgentRunning)? { nil }
   public func follow(_ sessionId: String, title: String) async throws -> any AgentRunning {
     throw CodeModeError("There's no live session to follow here.")
@@ -484,6 +487,9 @@ public struct CodeServerClient: Sendable {
   /// Asks the Claude Code there one question for chat, and streams its answer.
   func chat(_ body: JSON) throws -> AsyncThrowingStream<JSON, Error> { try open(request("POST", "/v1/chat", body: body)) }
 
+  /// The same for something else that's answered bit by bit. The computer says something every 15 seconds, so a long silence means it's gone.
+  func stream(posting path: String, _ body: JSON) throws -> AsyncThrowingStream<JSON, Error> { try open(request("POST", path, body: body), silence: 40) }
+
   /// Everything that needs the wearer, across every session on this machine. Reconnects until cancelled.
   /// The server repeats what's still open on each connection.
   public func alerts() -> AsyncStream<CodeAlert> {
@@ -655,8 +661,12 @@ public actor CodeServerEngine: CodeStarting {
     return try run(for: s)
   }
 
-  public func start(_ task: String, at place: WorkPlace) async throws -> any AgentRunning {
-    let s = try await client.send("POST", "/v1/sessions", body: ["prompt": .string(task), "auto": .bool(autoApprove), "where": .string(place.rawValue), "request": number(for: place.rawValue + task)], timeout: 120)
+  public func start(_ task: String, at place: WorkPlace) async throws -> any AgentRunning { try await start(task, at: place, project: nil) }
+
+  public func start(_ task: String, at place: WorkPlace, project: String?) async throws -> any AgentRunning {
+    var body: [String: JSON] = ["prompt": .string(task), "auto": .bool(autoApprove), "where": .string(place.rawValue), "request": number(for: place.rawValue + task)]
+    if let project { body["project"] = .string(project) }
+    let s = try await client.send("POST", "/v1/sessions", body: .object(body), timeout: 120)
     asking = nil
     return try run(for: s)
   }

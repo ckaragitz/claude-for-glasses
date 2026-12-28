@@ -132,12 +132,12 @@ class Live {
 /** How many conversations stay warm at once: one a phone, and a spare. */
 const WARM = 3;
 /** Where Claude Code says it got a key that's billed by use. A plan sign-in isn't a key. */
-const KEYED = ["/login managed key", "ANTHROPIC_API_KEY", "apiKeyHelper"];
+export const KEYED = ["/login managed key", "ANTHROPIC_API_KEY", "apiKeyHelper"];
 
 const keyOf = (a: Pick<Ask, "web" | "system">) => JSON.stringify([a.web, a.system]);
 
 /** Something the wearer can be told in these words. */
-class Reason extends Error {}
+export class Reason extends Error {}
 
 export class Chats implements Chatting {
   /** By conversation, least recently used first. */
@@ -270,7 +270,7 @@ export class Chats implements Chatting {
   }
 }
 
-function reason(error: string): string {
+export function reason(error: string): string {
   switch (error) {
     case "authentication_failed":
     case "oauth_org_not_allowed": return "Claude Code isn't signed in on your computer. Run `claude` there and sign in.";

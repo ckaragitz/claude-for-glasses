@@ -1,0 +1,142 @@
+// "Plan first": before a task from the glasses starts, Claude Code reads the project it's about, so the plan the wearer
+// says yes to fits what's really there. It can only read, and only in that project: it can't write, run or send anything.
+import { existsSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { query, type Options, type Query } from "@anthropic-ai/claude-agent-sdk";
+import { KEYED, planEnv, Reason, reason, type ChatWire } from "./chat.ts";
+import { TurnMapper } from "./runner.ts";
+
+export interface PlanAsk {
+  /** How to write a plan, and the task with what they answered and changed. The app has the words for both. */
+  system: string;
+  question: string;
+  schema: Record<string, unknown>;
+}
+
+export interface Planning {
+  plan(a: PlanAsk, cwd: string, emit: (e: ChatWire) => void, signal: AbortSignal): Promise<void>;
+}
+
+const TOOLS = ["Read", "Glob", "Grep"];
+
+/** Files that hold keys and passwords. A plan never needs one, and it ends up on a display. */
+const SECRET = /^(\.env(\..+)?|\.netrc|\.npmrc|\.pypirc|id_(rsa|dsa|ecdsa|ed25519)|.*\.(pem|key|p12|pfx|keystore|mobileprovision)|.*(secrets?|credentials?)\.(json|ya?ml|toml|env|txt|plist))$/i;
+/** The same for a search through everything, which Claude Code itself leaves these out of. */
+const UNREAD = [".env", ".env.*", "*.pem", "*.key", "*.p12", "id_rsa*", "id_ed25519*"].map((f) => `Read(**/${f})`);
+const HARMLESS = /\.(example|sample|template|dist)$/i;
+
+/** Where a path really leads, also when the end of it isn't there. */
+function real(path: string): string {
+  if (existsSync(path)) return realpathSync(path);
+  const up = dirname(path);
+  return up === path ? path : join(real(up), basename(path));
+}
+
+/** Why a step isn't allowed, or undefined when it only looks inside the project. */
+export function refused(tool: string, input: Record<string, unknown>, cwd: string): string | undefined {
+  if (!TOOLS.includes(tool)) return "You can only read here.";
+  const home = real(resolve(cwd));
+  const outside = (p: string) => { const r = relative(home, real(resolve(cwd, p))); return r === ".." || r.startsWith("../") || isAbsolute(r); };
+  const at = tool === "Read" ? input.file_path : input.path;
+  if (at !== undefined && (typeof at !== "string" || at.startsWith("~") || outside(at))) return "Stay inside the project.";
+  // A pattern can leave the project too.
+  const pattern = tool === "Glob" ? input.pattern : tool === "Grep" ? input.glob : undefined;
+  if (typeof pattern === "string" && (/(^|[/{,])\.\.([/},]|$)/.test(pattern) || /^[~/]/.test(pattern))) return "Stay inside the project.";
+  const names = [at, pattern].filter((p): p is string => typeof p === "string").map((p) => basename(p));
+  if (typeof at === "string" && existsSync(resolve(cwd, at))) names.push(basename(real(resolve(cwd, at))));
+  if (names.some((n) => SECRET.test(n) && !HARMLESS.test(n))) return "That file may hold keys. Leave it alone.";
+  return undefined;
+}
+
+export function planOptions(a: PlanAsk, model: string, cwd: string): Options {
+  return {
+    cwd, model, tools: TOOLS, disallowedTools: UNREAD,
+    systemPrompt: a.system,
+    effort: "medium",
+    maxTurns: 40,
+    outputFormat: { type: "json_schema", schema: a.schema },
+    // Reading in this folder needs no permission. Everything else would, and is refused.
+    permissionMode: "dontAsk",
+    // Not the project's own settings: those can run commands. Its CLAUDE.md is a file it can read.
+    settingSources: [],
+    strictMcpConfig: true,
+    persistSession: false,
+    includePartialMessages: true,
+    env: planEnv(),
+    hooks: {
+      PreToolUse: [{
+        matcher: TOOLS.join("|"),
+        hooks: [async (h) => {
+          if (h.hook_event_name !== "PreToolUse") return {};
+          const why = refused(h.tool_name, (h.tool_input ?? {}) as Record<string, unknown>, cwd);
+          return why ? { hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "deny" as const, permissionDecisionReason: why } } : {};
+        }],
+      }],
+    },
+  };
+}
+
+type Start = (prompt: AsyncIterable<never>, options: Options) => Query;
+
+/** Reads the project with the Claude Code that's signed in here, on your Claude plan, and writes the plan. */
+export class ProjectPlanner implements Planning {
+  constructor(private opts: { model?: string; timeoutMs?: number; start?: Start } = {}) {}
+
+  async plan(a: PlanAsk, cwd: string, emit: (e: ChatWire) => void, signal: AbortSignal): Promise<void> {
+    const began = Date.now();
+    const until = AbortSignal.any([signal, AbortSignal.timeout(this.opts.timeoutMs ?? 150_000)]);
+    // Claude Code opens files named with @ and runs /commands in the last thing said. That must never be the task.
+    async function* said() {
+      yield { type: "user", parent_tool_use_id: null, message: { role: "user", content: [{ type: "text", text: a.question }, { type: "text", text: "(Look at the project you're in, then write the plan for the task above.)" }] } } as never;
+      await new Promise<void>((r) => { if (until.aborted) r(); else until.addEventListener("abort", () => r(), { once: true }); });
+    }
+    const q = (this.opts.start ?? ((prompt, options) => query({ prompt, options })))(said(), planOptions(a, this.opts.model ?? "sonnet", cwd));
+    const stop = () => { try { q.close(); } catch { /* already gone */ } };
+    if (until.aborted) stop();
+    until.addEventListener("abort", stop, { once: true });
+    // What it says on the way isn't the plan. What it reads is worth showing.
+    let plain = "";
+    const map = new TurnMapper((e) => { if (e.type === "text") plain += e.text; else emit(e); });
+    try {
+      for await (const m of q) {
+        if (m.type === "system" && m.subtype === "init" && KEYED.includes(m.apiKeySource)) {
+          throw new Reason("Claude Code on your computer is signed in with an API account, not a Claude plan.");
+        }
+        if (m.type === "assistant" && m.error) throw new Reason(reason(m.error));
+        if (m.type === "result") {
+          if (m.subtype !== "success" || m.is_error || m.stop_reason === "refusal") throw new Reason("Claude Code couldn't write a plan for that.");
+          const text = m.structured_output ? JSON.stringify(m.structured_output) : plain.trim();
+          if (!text) throw new Reason("Claude Code couldn't write a plan for that.");
+          emit({ type: "text", text });
+          return emit({ type: "done", stopReason: "end_turn", elapsedMs: Date.now() - began });
+        }
+        map.handle(m);
+      }
+      throw new Error("Claude Code stopped before it finished.");
+    } catch (err) {
+      if (signal.aborted) return;
+      if (until.aborted) return emit({ type: "failed", message: "Reading the project took too long." });
+      if (!(err instanceof Reason)) console.error("plan:", err);
+      emit({ type: "failed", message: err instanceof Reason ? err.message : "Claude Code couldn't write a plan for that." });
+    } finally {
+      until.removeEventListener("abort", stop);
+      stop();
+    }
+  }
+}
+
+/** A scripted planner for demos and tests. */
+export class MockPlanner implements Planning {
+  async plan(a: PlanAsk, cwd: string, emit: (e: ChatWire) => void): Promise<void> {
+    if (/no plan/.test(a.question)) return emit({ type: "failed", message: "Claude Code couldn't write a plan for that." });
+    emit({ type: "phase", phase: "thinking", label: "Thinking" });
+    emit({ type: "step", id: "p1", status: "start", icon: "file", label: "Reading a file", detail: "dates.ts", now: "Reading dates.ts" });
+    emit({ type: "step", id: "p1", status: "end", icon: "check", label: "Done", past: "Read dates.ts" });
+    const again = /<change>/.test(a.question);
+    emit({ type: "text", text: JSON.stringify({
+      title: "Fix the date bug", steps: ["Find where midnight goes wrong in dates.ts", again ? "Fix it without touching the calendar" : "Fix it there", "Run the date tests"],
+      result: "Dates near midnight show the right day", note: again ? "" : `Read in ${basename(cwd)}. The calendar uses the same code`,
+    }) });
+    emit({ type: "done", stopReason: "end_turn", elapsedMs: 5 });
+  }
+}
