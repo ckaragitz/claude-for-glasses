@@ -380,6 +380,9 @@ final class ThreadArtTests: XCTestCase {
     XCTAssertEqual(withoutLinks("Merge \(pr)?", pulls: true), "Merge pull request 12?")
     XCTAssertEqual(withoutLinks("Answered here: \(pr)#issuecomment-345."), "Answered here.")
     XCTAssertEqual(withoutLinks("See \(pr)/files/abc123, please", pulls: true), "See pull request 12, please")
+    XCTAssertEqual(withoutLinks("See \(pr)/files—does it look right?", pulls: true), "See pull request 12—does it look right?")
+    XCTAssertEqual(withoutLinks("\(pr)/files,\(pr.replacing("12", with: "13"))", pulls: true), "pull request 12,pull request 13")
+    XCTAssertEqual(withoutLinks("Is https://example.com/a—or b—it?"), "Is example.com/a—or b—it?")
     XCTAssertEqual(withoutLinks("Keep http://localhost:3000 or http://localhost:4000/?"), "Keep localhost:3000 or localhost:4000?")
     XCTAssertEqual(withoutLinks("Is https://example.com/find?q=map#top it?"), "Is example.com/find?… it?")
   }

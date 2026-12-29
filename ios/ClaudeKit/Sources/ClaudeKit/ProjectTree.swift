@@ -186,13 +186,13 @@ public func withoutLinks(_ s: String, pulls: Bool = false) -> String {
   var t = plainInline(s.replacing(/!?\[([^\]]*)\]\([^)]*\)/) { String($0.1) })
   guard t.contains("://") else { return t }
   // With what comes after it, such as a comment on it, but not the end of the sentence.
-  let pull = /https:\/\/github\.com\/[\w.\-]+\/[\w.\-]+\/pull\/(\d+)(?:[\/?#][^\s)>\]]*[^\s)>\].,;:!?]|\/)?/
+  let pull = /https:\/\/github\.com\/[\w.\-]+\/[\w.\-]+\/pull\/(\d+)(?:[\/?#][\w\-.\/=&%#?+~]*[\w\-\/=&%#+~]|\/)?/
   if pulls { t = t.replacing(pull) { "pull request \($0.1)" } } else {
-    let gone = t.replacing(/\s*[(<]?https:\/\/github\.com\/[\w.\-]+\/[\w.\-]+\/pull\/\d+(?:[\/?#][^\s)>\]]*[^\s)>\].,;:!?]|\/)?[)>]?/, with: "")
+    let gone = t.replacing(/\s*[(<]?https:\/\/github\.com\/[\w.\-]+\/[\w.\-]+\/pull\/\d+(?:[\/?#][\w\-.\/=&%#?+~]*[\w\-\/=&%#+~]|\/)?[)>]?/, with: "")
     // "Have a look: " with nothing after it.
     if gone != t { t = gone.replacing(/\s*[:,]\s*(?=$|\n)/, with: ".").replacing(/:\s*(?=[.!?])/, with: "") }
   }
-  t = t.replacing(/https?:\/\/[^\s)>\]]*[^\s)>\].,;:!?]/) { m in
+  t = t.replacing(/https?:\/\/[^\s)>\]—–“”]*[^\s)>\].,;:!?—–“”]/) { m in
     let url = String(m.0), all = URLComponents(string: url), parts = (all?.path ?? "").split(separator: "/")
     guard let name = domainOf(url) else { return "a link" }
     let host = name + (all?.port.map { ":\($0)" } ?? ""), more = all?.query != nil ? "?…" : all?.fragment != nil ? "#…" : ""

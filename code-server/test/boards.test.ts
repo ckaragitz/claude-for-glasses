@@ -593,6 +593,13 @@ test("a request that was answered in the Claude app is gone from the glasses", a
   now += 1600;
   settled(1000);
   assert.deepEqual([await quick, thread().ask], [undefined, undefined], "also when it was answered at once");
+  const soon = ask("npm run check");
+  now += 700;
+  settled(1000);
+  assert.equal(thread().ask?.detail, "npm run check", "that was about the one before it");
+  now += 1300;
+  settled(1400);
+  assert.equal(await soon, undefined);
   const one = ask("npm run lint", "a-1"), two = ask("npm run build", "a-2");
   now += 10_000;
   settled(9500, "a-1");

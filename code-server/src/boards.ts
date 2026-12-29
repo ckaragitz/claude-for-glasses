@@ -435,9 +435,9 @@ export class Boards {
       t.permits = t.permits.filter((a) => a.helper && !a.late);
     }
     // It was answered in the Claude app. Both kinds of news take a moment to get here, so what it asked for next may be here already.
-    // That's never less than a second younger, because Claude thinks in between.
+    // That's a second younger at least, because Claude thinks in between.
     if (r.settled) {
-      const { helper, ago } = r.settled, over = t.permits.filter((a) => a.helper === helper && a.at <= this.now() - ago / 2 + 500);
+      const { helper, ago } = r.settled, over = t.permits.filter((a) => a.helper === helper && a.at <= this.now() - Math.max(1000, ago / 2 - 500));
       for (const a of over) this.waiting.get(a.id)?.();
       t.permits = t.permits.filter((a) => !over.includes(a));
       if (over.length && !helper) t.running = true;

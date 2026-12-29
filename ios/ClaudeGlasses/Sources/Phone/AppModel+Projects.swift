@@ -97,7 +97,7 @@ extension AppModel {
 
   private func take(_ all: [ProjectBoard], from target: String) {
     let old = boards, asked = askInView
-    var said: ProjectSpot?
+    var says: (spot: ProjectSpot, text: String)?
     guard boardsOn[target] != all else { return }
     let seen = GlassesScreens.visible(screen, old), answer = toldProject?.answer
     boardsOn[target] = all
@@ -108,10 +108,7 @@ extension AppModel {
         let first = told.answer?.says == nil && new.says != nil
         told.answer = new
         toldProject = told
-        if first, toldAloud, let says = new.says {
-          sayAll(says)
-          said = told.spot
-        }
+        if first, toldAloud { says = new.says.map { (told.spot, $0) } }
       }
     }
     // It was settled in the Claude app, or on the iPhone.
@@ -122,18 +119,20 @@ extension AppModel {
     // Only what they can see is a reason to draw: every new picture takes the focus away from what they're about to press.
     let answered = toldProject.map { screen == .projects(.told($0.spot)) && $0.answer != answer } ?? false
     if answered || GlassesScreens.visible(screen, now) != seen { scheduleRender() }
-    projectNews(said: said)
+    projectNews(answer: says)
   }
 
-  /// Says what's new, once, and again when something has waited for ten minutes. `said` was just read out, as the answer to their words.
-  func projectNews(said: ProjectSpot? = nil) {
+  /// Says what's new, once, and again when something has waited for ten minutes. `answer` is what a thread says to the
+  /// words they just spoke, so it's read out. When that's a question, the news of it reads all of it, and once is enough.
+  func projectNews(answer: (spot: ProjectSpot, text: String)? = nil) {
     let all = boards, looking = lookingAt
     let news = projectWatch.take(all, looking: looking, wearing: wearing, wants: settings.projectAlerts)
     UserDefaults.standard.set(try? JSONEncoder().encode(projectWatch), forKey: "projectWatch")
     // What nobody waits for any more leaves the lock screen.
     let waits = Set(all.flatMap { b in b.waiting.map { "\(b.id)|\($0.id)" } })
     for id in projectRung where !waits.contains(id) { notifier.clear(kind: "project", id: id); projectRung.remove(id) }
-    for n in news { say(n, aloud: n.kind != .question || said != ProjectSpot(n.project, n.thread)) }
+    if let a = answer, !news.contains(where: { $0.kind == .question && ProjectSpot($0.project, $0.thread) == a.spot && plainInline(a.text).hasPrefix($0.text.prefix(80)) }) { sayAll(a.text) }
+    for n in news { say(n) }
     projectClock?.cancel()
     guard let next = projectWatch.next(all, looking: looking, wants: settings.projectAlerts) else { return }
     projectClock = Task { @MainActor [weak self] in
@@ -143,7 +142,7 @@ extension AppModel {
     }
   }
 
-  private func say(_ n: ProjectNews, aloud: Bool) {
+  private func say(_ n: ProjectNews) {
     let spot = ProjectSpot(n.project, n.thread), key = "\(n.project)|\(n.thread)", ask = thread(spot)?.ask
     let notice = n.kind == .approval ? approvalNotice(ask?.detail) : n.text
     let category = switch n.kind {
@@ -157,7 +156,6 @@ extension AppModel {
     let name = spot.isLead ? n.projectName : n.title
     switch n.kind {
     case .approval: announce(Spoken.needsOK(name)) { [weak self] in self?.thread(spot)?.ask?.id == ask?.id }
-    case .question where !aloud: break
     case .question: announce(Spoken.question(name, n.text, choices: ask?.options.isEmpty == false)) { [weak self] in self?.thread(spot)?.ask?.id == ask?.id }
     case .stopped: announce(["\(name) stopped, and needs you."]) { [weak self] in self?.thread(spot)?.stopped != nil }
     case .review, .message, .turn: break
@@ -279,9 +277,11 @@ extension AppModel {
   /// like after an answer on the lock screen.
   private func unsent(_ spot: ProjectSpot, _ words: String?, _ why: String, away: Bool = true) {
     if let words {
-      // What they've typed since stays, after it.
+      // In the order they said it: what they've typed since comes after it, and what came back before it comes first.
       let key = "project/\(spot.project)/\(spot.thread)", typed = drafts[key]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-      drafts[key] = typed.isEmpty || typed == words ? words : "\(words)\n\(typed)"
+      let all = typed.isEmpty || typed == words ? words : typed == putBack[key] ? "\(typed)\n\(words)" : "\(words)\n\(typed)"
+      drafts[key] = all
+      putBack[key] = all
     }
     projectProblem = (spot, why)
     hint = why
