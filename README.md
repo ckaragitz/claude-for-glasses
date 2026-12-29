@@ -801,10 +801,15 @@ python3 docs/media/make-diagram.py        # redraw the architecture diagram
 
 ### Changing it
 
-Every change goes to `main` through a pull request, also the owner's and Claude's own. GitHub then runs the first three tests above and
+**Found a bug, or have an idea?** Open an [issue](https://github.com/ckaragitz/claude-for-glasses/issues/new/choose). The
+[issues](https://github.com/ckaragitz/claude-for-glasses/issues) are the queue for all work here, for people and for Claude. One labeled `claimed` is
+being worked on. Everyone can read them, so leave out keys, private names and anything about a security hole.
+
+Every change goes to `main` through a pull request, also the owner's and Claude's own. It says `Closes #12` for the issue it settles. GitHub then runs the first three tests above and
 builds the iPhone app and the web app ([`ci.yml`](.github/workflows/ci.yml)). None of it needs keys or secrets.
 
-- [`CLAUDE.md`](CLAUDE.md) has the rules and what to run before you push. Claude Code reads it by itself.
+- [`CLAUDE.md`](CLAUDE.md) says how to claim an issue, what's in which folder and what to run before you push. Claude Code reads it by itself, so you
+  can also ask it to look through the issues.
 - Setting the app up changes `ios/ClaudeGlasses/project.yml` for your own Apple team. Keep that change on your Mac. The checks fail if it
   gets in.
 - The checks have no iPhone and no glasses, so say in the pull request what you tried on real ones.
