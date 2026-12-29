@@ -767,6 +767,9 @@ func hudEvents(fromServer e: JSON) -> [HudEvent] {
 
 /// Follows one session on the Claude Code server, reconnecting from the last event it saw.
 public final class CodeServerRun: AgentRunning, @unchecked Sendable {
+  /// What it says when its computer doesn't have the session any more, so nothing else will come.
+  public static let gone = "This session isn't running on your server anymore."
+
   public let id: String
   public let title: String
   public let events: AsyncStream<HudEvent>
@@ -850,7 +853,7 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
           try? await Task.sleep(nanoseconds: 1_500_000_000)
           continue
         } catch let error as ClaudeAPIError where error.status == 404 || error.status == 401 {
-          self.emit(.error(error.status == 401 ? "Your Claude Code server didn't accept the pairing token." : "This session isn't running on your server anymore.", retryable: false))
+          self.emit(.error(error.status == 401 ? "Your Claude Code server didn't accept the pairing token." : Self.gone, retryable: false))
           return
         } catch {
           // Dropped connection (phone slept, network changed): reconnect and catch up.

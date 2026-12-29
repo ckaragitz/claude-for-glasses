@@ -136,6 +136,13 @@ export function latest(lines: string, most = 14): Now {
   return { steps: steps.slice(-most), plan: plan.items, ...(since ? { since } : {}) };
 }
 
+/** Something typed at Claude Code itself, or what came out of it. It has tags of its own for those. */
+function isCommand(m: { type: string; message: unknown }): boolean {
+  const content = (m.message as { content?: unknown } | undefined)?.content;
+  const text = Array.isArray(content) ? content.find((c) => c?.type === "text")?.text : content;
+  return m.type === "user" && typeof text === "string" && /^\s*<(command-(name|message|args)|local-command-\w+|bash-(input|stdout|stderr))>/.test(text);
+}
+
 export class ClaudeRoster implements Roster {
   constructor(private bin = "claude") {}
 
@@ -160,11 +167,12 @@ export class ClaudeRoster implements Roster {
   }
 
   async cutOff(sessionId: string, cwd: string): Promise<boolean> {
-    const last = (await getSessionMessages(sessionId, { dir: cwd }).catch(() => [])).filter((m) => m.type !== "system" && !m.parent_tool_use_id).at(-1);
-    const { content, stop_reason } = (last?.message ?? {}) as { content?: unknown; stop_reason?: unknown };
-    if (last?.type === "assistant") return !stop_reason || stop_reason === "tool_use";
-    // A command such as /exit isn't a question.
-    return !!last && !(typeof content === "string" && content.startsWith("<"));
+    // A command such as /exit isn't a question, so what counts is what came before it.
+    const last = (await getSessionMessages(sessionId, { dir: cwd }).catch(() => [])).filter((m) => m.type !== "system" && !m.parent_tool_use_id && !isCommand(m)).at(-1);
+    if (last?.type !== "assistant") return !!last;
+    const { model, stop_reason } = (last.message ?? {}) as { model?: unknown; stop_reason?: unknown };
+    // Claude Code writes down its own errors ("API Error: …") as if Claude had said them.
+    return model === "<synthetic>" || !stop_reason || stop_reason === "tool_use";
   }
 
   async doing(sessionId: string, cwd: string): Promise<Now> {
