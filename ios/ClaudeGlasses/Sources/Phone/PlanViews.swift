@@ -40,17 +40,13 @@ struct PlanBody: View {
       SwiftUI.Text(t.isParked ? "It's offline, so I'll ask my questions when it's back." : "This starts when it's back.").font(.subheadline)
       SwiftUI.Text("Keep Claude open on your iPhone, or open it once your Mac is on.").font(.footnote).foregroundStyle(Theme.secondary)
       if let problem = t.problem { SwiftUI.Text(problem).font(.footnote).foregroundStyle(.orange) }
+      // What they said yes to.
+      steps(t)
     } else if t.isThinking {
       SwiftUI.Text(t.stage == .thinking ? "A question or two first, then a plan." : panel.doing ?? "Nothing starts until you say so.").font(.footnote).foregroundStyle(Theme.secondary)
     } else {
       if t.plan == nil { SwiftUI.Text("“\(t.words)”").font(.subheadline).foregroundStyle(Theme.secondary) }
-      ForEach(Array((t.plan?.steps ?? []).enumerated()), id: \.offset) { n, step in
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-          SwiftUI.Text("\(n + 1).").foregroundStyle(Theme.secondary)
-          SwiftUI.Text(step)
-        }
-        .font(.subheadline)
-      }
+      steps(t)
       if let result = t.plan?.result { SwiftUI.Text("You get: \(result)").font(.footnote).foregroundStyle(Theme.secondary) }
       if let note = t.plan?.note { SwiftUI.Text(note).font(.footnote).foregroundStyle(Theme.secondary) }
       if let problem = t.problem { Label(problem, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.orange) }
@@ -60,6 +56,16 @@ struct PlanBody: View {
       }
     }
   }
+
+  private func steps(_ t: PlannedTask) -> some View {
+    ForEach(Array((t.plan?.steps ?? []).enumerated()), id: \.offset) { n, step in
+      HStack(alignment: .firstTextBaseline, spacing: 8) {
+        SwiftUI.Text("\(n + 1).").foregroundStyle(Theme.secondary)
+        SwiftUI.Text(step)
+      }
+      .font(.subheadline)
+    }
+  }
 }
 
 /// Its card on the Agents and Code tabs.
@@ -67,6 +73,7 @@ struct PlanCard: View {
   @Environment(AppModel.self) private var model
   var task: PlannedTask
   /// Kept in the model, so it survives a change of tab.
+  @FocusState private var typing: Bool
   private var reply: Binding<String> { Binding(get: { model.drafts[task.id] ?? "" }, set: { model.drafts[task.id] = $0 }) }
 
   var body: some View {
@@ -100,7 +107,7 @@ struct PlanCard: View {
       }
       if task.question != nil || task.stage == .ready || task.stage == .queued {
         HStack {
-          TextField(task.question != nil ? "Or type an answer…" : "What should be different?", text: reply).submitLabel(.send).onSubmit(send)
+          TextField(task.question != nil ? "Or type an answer…" : "What should be different?", text: reply).focused($typing).submitLabel(.send).onSubmit(send)
           Button(action: send) { SwiftUI.Image(systemName: "arrow.up.circle.fill").font(.title2).hitTarget() }
             .accessibilityLabel("Send").tint(Theme.accent).disabled(reply.wrappedValue.isEmpty)
         }
@@ -115,6 +122,8 @@ struct PlanCard: View {
   private func send() {
     let text = reply.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
     reply.wrappedValue = ""
+    // The keyboard would cover the new plan.
+    typing = false
     guard !text.isEmpty else { return }
     model.typed(text, about: task)
   }

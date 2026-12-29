@@ -16,21 +16,22 @@ const screen = (frag) => `<!doctype html><html><head><meta charset="utf-8"><styl
 const CSS = `
 * { box-sizing: border-box; }
 html, body { margin: 0; width: 600px; height: 600px; background: #000; color: #fff; overflow: hidden;
-  font-family: "Optimistic Display", "SF Pro Display", "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
-body > .fb { width: 600px; height: 600px; }
-.t { line-height: 1.28; overflow-wrap: anywhere; }
-.t.heading { font-size: 31px; font-weight: 650; letter-spacing: -0.2px; }
-.t.body { font-size: 24px; font-weight: 450; }
-.t.meta { font-size: 19px; font-weight: 500; }
+  font-family: "Optimistic Display", "SF Pro Display", system-ui, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+/* Sizes and the way it grows upwards are measured in Meta's own preview. What sticks out at the top is cut off. */
+body > .fb { width: 600px; height: 600px; justify-content: flex-end !important; }
+.t { overflow-wrap: anywhere; }
+.t.heading { font-size: 40px; line-height: 48px; font-weight: 700; }
+.t.body { font-size: 28px; line-height: 36px; font-weight: 400; }
+.t.meta { font-size: 22px; line-height: 28px; font-weight: 400; }
 .t.secondary { color: rgba(255,255,255,0.62); }
 .card { background: rgba(255,255,255,0.13); border-radius: 22px; }
 .icon svg { display: block; width: 32px; height: 32px; } .icon { flex: none; }
 .btn svg { display: block; width: 24px; height: 24px; }
-.img.icon { width: 48px; height: 48px; flex: none; object-fit: contain; border-radius: 0; }
+.img.icon { width: 32px; height: 32px; flex: none; object-fit: contain; border-radius: 0; }
 .img.fill { width: 100%; min-height: 0; max-height: 300px; object-fit: cover; }
 .r-medium { border-radius: 18px; } .r-small { border-radius: 10px; }
-.bg { display: flex; gap: 12px; margin-top: auto; }
-.btn { display: flex; align-items: center; gap: 8px; height: 54px; padding: 0 24px; border-radius: 27px; font-size: 21px; font-weight: 600; }
+.bg { display: flex; gap: 12px; height: 96px; flex: none; align-items: center; }
+.btn { display: flex; align-items: center; gap: 8px; height: 72px; padding: 0 26px; border-radius: 36px; font-size: 20px; font-weight: 500; }
 .btn.primary { background: #fff; color: #000; }
 .btn.secondary { background: rgba(255,255,255,0.16); }
 .btn.outline { border: 2px solid rgba(255,255,255,0.55); }

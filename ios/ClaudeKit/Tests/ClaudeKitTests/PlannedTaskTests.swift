@@ -395,7 +395,7 @@ final class PlannedTaskTests: XCTestCase {
       {"title":"**Fix** the cover","place":"cloud","only_asking":false,"questions":[
        {"question":"Which cover is it?","answers":["The front","the front","Both","Other","The back","The spine"]},
        {"question":"Which cover is it?","answers":[]},{"question":"  ","answers":["x"]},
-       {"question":"B?","answers":["You decide","I'll tell you","I’ll paste it in"]},{"question":"C?","answers":[]},{"question":"D?","answers":[]}]}
+       {"question":"B?","answers":["You decide","I'll tell you","I’ll paste it in","Yes, I'll describe them"]},{"question":"C?","answers":[]},{"question":"D?","answers":[]}]}
       """#))
     XCTAssertEqual(look.title, "Fix the cover")
     XCTAssertEqual(look.place, .remote)

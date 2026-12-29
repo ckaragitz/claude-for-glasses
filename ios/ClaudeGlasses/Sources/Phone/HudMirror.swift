@@ -226,7 +226,7 @@ struct HudMirror: View {
             SwiftUI.Text(q.text).font(.footnote).foregroundStyle(Theme.secondary)
             if !q.options.isEmpty { SwiftUI.Text(q.options.joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.secondary) }
           } else if snap.listenIntent != .command { SwiftUI.Text(snap.listenIntent.prompt).font(.footnote).foregroundStyle(Theme.secondary) }
-          SwiftUI.Text(snap.partialTranscript.isEmpty ? "Go ahead…" : "“\(GlassesScreens.tail(snap.partialTranscript, 140))”")
+          SwiftUI.Text(snap.partialTranscript.isEmpty ? "I'm listening…" : "“\(GlassesScreens.tail(snap.partialTranscript, 140))”")
             .font(Theme.title(22))
         }
       }
@@ -512,7 +512,7 @@ struct HudMirror: View {
         } else if t.stage == .ready {
           if t.plan == nil { hudButton("Try again", "arrow.clockwise", primary: true) { act.plan(t.id, .retry) } }
           ForEach(p.spots.prefix(2)) { s in
-            hudButton(PlanBody.label(s), PlanBody.symbol(s), primary: t.plan != nil && s == p.spots.first) { act.plan(t.id, .go(s, turn: t.turn)) }
+            hudButton(GlassesScreens.goLabel(s, alone: t.plan != nil && s == p.spots.first), PlanBody.symbol(s), primary: t.plan != nil && s == p.spots.first) { act.plan(t.id, .go(s, turn: t.turn)) }
           }
           hudButton("Change", "pencil") { act.listen(.plan(t.id)) }
         } else { hudButton(p.waits ? "Remove" : "Cancel", "xmark") { act.plan(t.id, .drop) } }

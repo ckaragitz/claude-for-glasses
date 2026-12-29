@@ -384,6 +384,8 @@ let coverPlan = TaskPlan(title: "Fix the date on the cover", steps: ["Read the d
   s.runs = [.planned(PlanPanel(task: t, spots: spots, only: spots.count == 1 ? mac.onlyThere(t) : nil, doing: doing, since: s.now.addingTimeInterval(-7), waitsFor: t.waitsFor == nil ? nil : "My Mac"))]
   return s
 }
+/// Where it runs is on the last one.
+func onLastPage(_ s: GlassesSnapshot) -> GlassesSnapshot { var s = s; s.page = 9; return s }
 func answered(_ t: inout PlannedTask) { t.ask(asked2, for: t.turn); t.answer("The front cover", to: asked2[0].text); t.answer("Only the day", to: asked2[1].text) }
 func planned(_ t: inout PlannedTask) { answered(&t); t.planned(coverPlan, for: t.turn) }
 write("80-plan-thinking", "Claude thinks of what to ask", planning { _ in })
@@ -393,13 +395,13 @@ write("83-plan-ready", "The plan, and where it runs", planning { planned(&$0) })
 var ear = planning(.listening) { planned(&$0) }
 ear.listenIntent = .plan("p"); ear.partialTranscript = "leave the calendar page alone"
 write("84-plan-change", "“Leave the calendar page alone”", ear)
-write("85-plan-offline", "Your Mac is off: queue it, or use the cloud", planning(kind: .job(.agent), words: "find an e-bike under 2000", title: "Find an e-bike for the commute", project: nil, spots: [whenBack, byKey]) {
-  $0.skip(); $0.planned(TaskPlan(title: "Find an e-bike for the commute", steps: ["Compare tests of e-bikes under 2,000 euros", "Keep the ones that go 60 kilometers on a charge", "Check prices at shops near Leiden", "Write a page with the best three"], note: "Prices are from today and may change."), for: $0.turn) })
-write("86-plan-only-mac", "Only your Mac has the project", planning(spots: [whenBack]) { planned(&$0) })
+write("85-plan-offline", "Your Mac is off: queue it, or use the cloud", onLastPage(planning(kind: .job(.agent), words: "find an e-bike under 2000", title: "Find an e-bike for the commute", project: nil, spots: [whenBack, byKey]) {
+  $0.skip(); $0.planned(TaskPlan(title: "Find an e-bike for the commute", steps: ["Compare tests of e-bikes under 2,000 euros", "Keep the ones that go 60 kilometers on a charge", "Check prices at shops near Leiden", "Write a page with the best three"], note: "Prices are from today and may change."), for: $0.turn) }))
+write("86-plan-only-mac", "Only your Mac has the project", onLastPage(planning(spots: [whenBack]) { planned(&$0) }))
 write("87-plan-queued", "It starts when your Mac is back", planning { planned(&$0); _ = $0.approve(turn: $0.turn, whenBack) })
 write("87b-plan-parked", "No key and no Mac, so it asks later", planning { $0.park(until: "m", for: $0.turn) })
 write("88-plan-failed", "No plan this time", planning { answered(&$0); $0.couldntPlan("You've reached your Claude plan's limit for now.", for: $0.turn) })
-write("88b-plan-didnt-start", "It didn't start, and nothing is lost", planning { planned(&$0); _ = $0.approve(turn: $0.turn, onMac); $0.couldntStart("There's no project called Photo Book on this machine.") })
+write("88b-plan-didnt-start", "It didn't start, and nothing is lost", onLastPage(planning { planned(&$0); _ = $0.approve(turn: $0.turn, onMac); $0.couldntStart("There's no project called Photo Book on this machine.") }))
 let longSteps = ["Read the day in the wearer's own time zone, wherever the photo was taken", "Show that day on the front and the back cover, in the language of the book", "Leave the calendar page and the index exactly as they are now", "Add tests for photos taken around midnight in three time zones", "Run all the tests and print one cover to check"]
 write("89-plan-long", "A long plan has two pages", planning { answered(&$0); $0.planned(TaskPlan(title: "Fix the date on the front and back cover", steps: longSteps, note: coverPlan.note), for: $0.turn) })
 var long2 = planning { answered(&$0); $0.planned(TaskPlan(title: "Fix the date on the front and back cover", steps: longSteps, note: coverPlan.note), for: $0.turn) }

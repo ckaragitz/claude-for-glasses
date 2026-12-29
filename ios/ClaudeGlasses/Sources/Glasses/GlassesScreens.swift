@@ -299,17 +299,26 @@ enum GlassesScreens {
     let line = s.hint ?? s.greetingLine ?? (s.demo ? "Demo mode · these are samples"
       : s.notSetUp ? "Not set up yet · open Claude on your iPhone"
       : s.handsFree ? "Just say it, or press the action button" : "Press the action button to talk")
-    return FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
+    let top = s.waiting ?? s.runs.first { $0.feed.isBusy && !$0.waits } ?? s.runs.first(where: \.fresh) ?? s.runs.first(where: \.waits)
+    // With a job up there and three tiles, there's no room for a big title: the display cuts off what doesn't fit, from the top.
+    let full = (top != nil || s.alert != nil) && s.code != nil
+    return FlexBox(direction: .column, spacing: full ? 8 : 12, padding: EdgeInsets(all: 24)) {
       FlexBox(direction: .row, spacing: 14, crossAlignment: .center) {
         mark(starburst)
-        FlexBox(direction: .column, spacing: 2) {
-          Text(title, style: .heading)
-          Text(head(line, s.greeting == nil || s.hint != nil ? 90 : 60), style: s.greeting == nil || s.hint != nil ? .meta : .body, color: .secondary)
-        }.flexShrink(1)
+        if full {
+          if s.hint != nil { Text(head(line, 90), style: .meta, color: .secondary).flexShrink(1) }
+          else if let hello = s.greeting { Text(head([hello, s.greetingLine].compactMap { $0 }.joined(separator: " · "), 90), style: .meta).flexShrink(1) }
+          else { Text(title, style: .body) }
+        } else {
+          FlexBox(direction: .column, spacing: 2) {
+            Text(title, style: .heading)
+            Text(head(line, s.greeting == nil || s.hint != nil ? 90 : 60), style: s.greeting == nil || s.hint != nil ? .meta : .body, color: .secondary)
+          }.flexShrink(1)
+        }
       }
       if s.waiting == nil, s.alert != nil {
         nudge(s, act)
-      } else if let r = s.waiting ?? s.runs.first(where: { $0.feed.isBusy && !$0.waits }) ?? s.runs.first(where: \.fresh) ?? s.runs.first(where: \.waits) {
+      } else if let r = top {
         FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
           status(r)
           FlexBox(direction: .column, spacing: 2) {
@@ -358,7 +367,7 @@ enum GlassesScreens {
     if s.draft != nil { return dictating(s, act) }
     let looking = s.listenIntent == .look && s.photo != nil
     // Only the end of a long one, so the wave and the way out stay in view.
-    let said = s.partialTranscript.isEmpty ? (looking ? s.listenIntent.prompt : "Go ahead…") : "“\(tail(s.partialTranscript, looking ? 54 : 110))”"
+    let said = s.partialTranscript.isEmpty ? (looking ? s.listenIntent.prompt : "I'm listening…") : "“\(tail(s.partialTranscript, looking ? 54 : 110))”"
     // What they're answering stays up while they answer it.
     var about = s.listenIntent == .command ? "" : s.listenIntent.prompt, choices = ""
     if case .answer(let id, _) = s.listenIntent, let q = s.run(id)?.feed.question {
@@ -783,8 +792,9 @@ enum GlassesScreens {
     FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
       status(r)
       FlexBox(direction: .column, spacing: 0) {
-        Text(head(r.title, 38), style: .body)
-        Text(inShort(r, s), style: .meta, color: .secondary)
+        // On one line each, or the page gets too high and loses its top.
+        Text(head(r.title, r.fresh ? 27 : 32), style: .body)
+        Text(head(inShort(r, s), r.fresh ? 34 : 42), style: .meta, color: .secondary)
       }.flexGrow(1).flexShrink(1)
       if r.fresh { Text("New", style: .meta) }
     }
@@ -866,11 +876,11 @@ enum GlassesScreens {
           FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
             status(row)
             FlexBox(direction: .column, spacing: 0) {
-              Text(head(row.title, 38), style: .body)
-              Text(head(row.detail, 46), style: .meta, color: .secondary)
+              Text(head(row.title, 32), style: .body)
+              Text(head(row.detail, 42), style: .meta, color: .secondary)
             }.flexShrink(1)
           }
-          .padding(8).background(.card).alignSelf(.stretch)
+          .padding(6).background(.card).alignSelf(.stretch)
           .onTap { Task { @MainActor in act.openSession(row.id) } }
         }
       }

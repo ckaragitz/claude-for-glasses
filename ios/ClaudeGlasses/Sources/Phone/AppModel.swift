@@ -897,7 +897,7 @@ final class AppModel {
     case .full(let id): GlassesScreens.report(id.map { id in runs.first { $0.id == id }?.feed.answer ?? "" } ?? chat.text, large: settings.largeText).count
     case .run(let id): runs.first { $0.id == id }.map { $0.detailed ? 1 : GlassesScreens.report($0.feed.text, large: settings.largeText).count } ?? 1
     case .approval(let id): runs.first { $0.id == id }?.feed.approval.map { approvalPages($0.code, lang: codeLang(tool: $0.tool)).count } ?? 1
-    case .plan(let id): task(id).flatMap { $0.stage == .ready ? GlassesScreens.planPages(panel(for: $0), large: settings.largeText).count : nil } ?? 1
+    case .plan(let id): task(id).flatMap { $0.stage == .ready ? GlassesScreens.planPages(panel(for: $0), large: settings.largeText).steps.count : nil } ?? 1
     case .alert: alerts.first.flatMap { $0.attention.kind == .approval ? approvalPages($0.attention.text, lang: codeLang(tool: $0.attention.tool)).count : nil } ?? 1
     default: 1
     }
