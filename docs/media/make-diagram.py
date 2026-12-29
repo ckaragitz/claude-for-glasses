@@ -23,7 +23,7 @@ def link(d, color, both=True):
     m = {ORANGE: "o", SKY: "s", GREEN: "g", ICE: "i"}[color]
     add(f'<path d="{d}" fill="none" stroke="{color}" stroke-width="2.5" marker-end="url(#{m})"{f" marker-start=\"url(#{m})\"" if both else ""}/>')
 
-add(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" role="img" aria-label="Architecture: the glasses talk to the iPhone over Bluetooth. The iPhone calls Anthropic directly, and optionally your own computer over a private network.">')
+add(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" role="img" aria-label="Architecture: the glasses talk to the iPhone over Bluetooth. The iPhone calls Anthropic directly, and optionally your own computer over a private network, Google Drive and ElevenLabs.">')
 add("<defs>" + "".join(f'<marker id="{i}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="{c}"/></marker>' for i, c in (("o", ORANGE), ("s", SKY), ("g", GREEN), ("i", ICE))) + "</defs>")
 add(f'<rect width="{W}" height="{H}" rx="28" fill="#110E0C"/>')
 
@@ -56,17 +56,19 @@ card(910, 206, 280, "Managed Agents", "/v1/agents, /v1/sessions, live events", "
 card(910, 294, 280, "Vaults and git proxy", "GitHub access the sandbox never sees")
 
 # Computer
-box(890, 440, 320, 368, GREEN, "Your Mac or cloud VM", "optional, on your own Claude plan", dash=True)
-card(910, 518, 280, "code-server", "small API, listens on localhost only", color=GREEN)
-card(910, 586, 280, "Your open terminal", "claude-glasses, through channels", color=GREEN)
-card(910, 654, 280, "Claude Agent SDK", "new coding sessions")
-card(910, 722, 280, "Claude app", "slides and docs in Cowork")
+box(890, 440, 320, 380, GREEN, "Your Mac or cloud VM", "optional, on your own Claude plan", dash=True)
+card(910, 512, 280, "code-server", "small API, listens on localhost only", "chat, Look, Assistant, plans, email", color=GREEN)
+card(910, 600, 280, "Your open terminal", "claude-glasses, through channels", color=GREEN)
+card(910, 668, 280, "Claude Agent SDK", "new coding sessions")
+card(910, 736, 280, "Claude app", "slides and docs in Cowork")
 
 # Outside services
 box(890, 858, 320, 70, SKY, "GitHub")
 text(914, 915, "code and pull requests", 13, op=.65)
-box(410, 890, 330, 70, ICE, "Google Drive", dash=True)
-text(434, 947, "optional, files your agents make", 13, op=.65)
+box(410, 890, 168, 70, ICE, "Google Drive", dash=True)
+text(434, 947, "optional, your files", 13, op=.65)
+box(588, 890, 152, 70, ICE, "ElevenLabs", dash=True)
+text(612, 947, "optional, voice", 13, op=.65)
 
 # Links
 link("M264 420H402", ICE); text(333, 404, "Bluetooth", 14, ICE, 650, "middle"); text(333, 444, "Meta’s toolkit", 12.5, anchor="middle", op=.65)
@@ -74,8 +76,9 @@ link("M744 165H882", ORANGE); text(813, 149, "HTTPS", 14, ORANGE, 650, "middle")
 link("M744 265H882", SKY); text(813, 249, "HTTPS", 14, SKY, 650, "middle"); text(813, 289, "agents, code", 12.5, anchor="middle", op=.65)
 link("M744 560H882", GREEN); text(813, 544, "Tailscale", 14, GREEN, 650, "middle"); text(813, 584, "private network", 12.5, anchor="middle", op=.65); text(813, 602, "+ pairing token", 12.5, anchor="middle", op=.65)
 link("M1050 436V378", GREEN); text(1066, 412, "your Claude sign-in", 12.5, op=.65)
-link("M1050 812V850", GREEN, False)
-link("M575 864V882", ICE, False)
+link("M1050 824V850", GREEN, False)
+link("M494 864V882", ICE, False)
+link("M664 864V882", ICE, False)
 link("M1214 250C1236 250 1236 270 1232 300V858C1232 890 1226 894 1216 894", SKY, False)
 add("</svg>")
 Path(__file__).with_name("architecture.svg").write_text("\n".join(out) + "\n")

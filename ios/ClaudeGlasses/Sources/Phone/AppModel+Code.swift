@@ -180,6 +180,8 @@ extension AppModel {
   func refreshCodeSessions() {
     guard let engine = codeEngine else { codeSessions = []; return }
     let target = settings.code.active?.id
+    // A sleeping computer won't answer, and requests that wait for it would keep the check whether it's back from getting out.
+    if let target, online[target] == false { return }
     Task { @MainActor in
       // A dropped connection isn't an empty board.
       guard let list = try? await engine.sessions(), settings.code.active?.id == target, codeSessions != list else { return }
@@ -232,11 +234,17 @@ extension AppModel {
 
   /// The next one that needs them, after the one they're on.
   func nextSession() {
-    let on = screen == .listening ? before : screen, here = on.runId ?? on.planId
-    let rows = GlassesScreens.board(snapshot), needing = rows.filter { $0.state == .needs }
-    let after = needing.firstIndex { $0.id == here }.map { $0 + 1 } ?? 0
-    if let next = (needing[after...] + needing[..<after]).first(where: { $0.id != here }) { return openSession(next.id) }
-    show(.code)
+    let on = screen == .listening ? before : screen, spot = on.projectView?.spot
+    let sessions = GlassesScreens.board(snapshot).filter { $0.state == .needs }.map(\.id)
+    // A Project's thread that works on this computer can be both.
+    let threads = boards.flatMap { b in b.waiting.filter { t in t.session.map { !sessions.contains($0) } ?? true }.map { ProjectSpot(b.id, $0.id) } }
+    let needing: [(id: String, spot: ProjectSpot?)] = sessions.map { ($0, nil) } + threads.map { ("\($0.project)/\($0.thread)", $0) }
+    let here = on.runId ?? on.planId ?? spot.map { "\($0.project)/\($0.thread)" }, after = needing.firstIndex { $0.id == here }.map { $0 + 1 } ?? 0
+    if let next = (needing[after...] + needing[..<after]).first(where: { $0.id != here }) {
+      if let s = next.spot { openThread(s) } else { openSession(next.id) }
+      return
+    }
+    show(spot == nil ? .code : .projects(.all))
     hint = needing.isEmpty ? "Nothing needs you right now." : "That's the only one that needs you."
   }
 

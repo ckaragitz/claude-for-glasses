@@ -48,6 +48,9 @@ final class ReadmePhrasesTests: XCTestCase {
     XCTAssertEqual(try route("Claude, I found a bug"), .feedback(.bug, nil, sure: true))
     XCTAssertEqual(try route("Claude, I have an idea"), .feedback(.idea, nil, sure: true))
     XCTAssertEqual(try route("Claude, what can I say?"), .help)
+    XCTAssertEqual(try route("Claude, how are my jobs doing?"), .showAgents)
+    XCTAssertEqual(try route("Claude, any new emails from Sam?"), .ask("any new emails from Sam?"))
+    XCTAssertTrue(Work.isMail("any new emails from Sam?"))
     XCTAssertEqual(try route("Claude, prep me for my next meeting"), .ask("prep me for my next meeting"))
     XCTAssertTrue(DayPlan.isAbout("prep me for my next meeting"))
     XCTAssertEqual(try route("Claude, what did I promise Priya?"), .ask("what did I promise Priya?"))
@@ -89,6 +92,14 @@ final class ReadmePhrasesTests: XCTestCase {
     XCTAssertEqual(VoiceRouter.plan("go ahead", question: nil), .go(nil))
     XCTAssertEqual(VoiceRouter.plan("run it in the cloud", question: nil), .go(.cloud))
     XCTAssertTrue(VoiceRouter.onlyAsks("what's left to do in the shop project?"))
+  }
+
+  func testProjectPhrases() throws {
+    let book = ProjectBoard(id: "book", name: "Photo Book", threads: [ProjectThread(id: "p", title: "Print preview", state: .working)]), lead = ProjectSpot("book")
+    XCTAssertEqual(try route("Claude, tell Photo Book to add page numbers") { $0.boards = [book] }, .project(.tell(lead, "add page numbers")))
+    XCTAssertEqual(try route("Claude, what needs me?") { $0.boards = [book] }, .nextSession)
+    XCTAssertEqual(try route("Claude, does Print preview need me?") { $0.boards = [book] }, .project(.needMe(ProjectSpot("book", "p"))))
+    XCTAssertEqual(try route("Claude, start all of them") { $0.boards = [book]; $0.projectUp = lead; $0.ideasUp = true }, .project(.startAll))
   }
 
   func testSpokenCodeFindsTheOpenTerminal() {

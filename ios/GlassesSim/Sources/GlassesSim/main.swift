@@ -181,7 +181,7 @@ var paused = feed(agentEvents) { if case .step(_, .start, _, "Editing a file", _
 paused.apply(.question(Question(id: "budget:500", text: "This has used its $5 limit. Spend up to $5 more?", options: ["Add $5", "Stop here"])))
 write("30-budget", "It stops at your limit", snap(.question("r1"), runs: [RunSummary(id: "r1", title: "Compare e-bikes under $2,000", feed: paused)]))
 write("31-help", "“Claude, what can I say?”", snap(.help, code: panel))
-var ring = snap(.reminder); ring.ringing = Reminder(text: "Call Sam about the security review", at: Date())
+var ring = snap(.reminder); ring.ringing = Reminder(text: "Call Sam about the security review", at: at(17))
 write("32-reminder", "A reminder", ring)
 write("33-remind-set", "Set by voice", told("Remind me at five to call Sam about the security review", "I'll remind you at 5:00 PM: call Sam about the security review"))
 write("34-brief", "“Claude, brief me”", told("Brief me on my day", "**Acme renewal at 2:00 with Priya.**\n\n- You owe her the pricing sheet\n- She wants to sign by October 14\n- Dentist at 4:30, so leave by 4:10"))
@@ -559,6 +559,6 @@ movie("everyday", saying("brief me", snap(.listening)) + show("34-brief", "35-pr
 movie("ahead", show("40-morning", "41-heads-up", "42-offer", "43-on-a-call", "45-quiet", for: 2.8))
 movie("away", show("23-alert", "23b-alert-long", "23c-alert-end", "18c-code-offline", "18b-code-switch", for: 2.5))
 // Only these, to look at one part quickly.
-if let only = ProcessInfo.processInfo.environment["ONLY"] { scenes = scenes.filter { $0.0.range(of: only, options: .regularExpression) != nil } }
+if let only = ProcessInfo.processInfo.environment["ONLY"], !only.isEmpty { scenes = scenes.filter { $0.0.range(of: only, options: .regularExpression) != nil } }
 try! scenes.map { "\($0.0)\t\($0.1)" }.joined(separator: "\n").write(toFile: "\(out)/scenes.tsv", atomically: true, encoding: .utf8)
 print("wrote \(scenes.count) scenes")

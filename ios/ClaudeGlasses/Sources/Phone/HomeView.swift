@@ -626,9 +626,9 @@ struct HomeView: View {
         sessions("EARLIER", rows, .earlier, most: 5)
       }
       .animation(.snappy, value: model.codeSessions)
-      // True for as long as they're looking at it.
-      .task {
-        while !Task.isCancelled {
+      // True for as long as they're looking at it. In a pocket the app goes on running, and asking all the time would cost battery.
+      .task(id: phase) {
+        while phase == .active, !Task.isCancelled {
           model.refreshCodeSessions()
           try? await Task.sleep(for: .seconds(5))
         }
