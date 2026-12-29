@@ -244,6 +244,12 @@ public func clock(_ d: Date, now: Date = Date(), zone: TimeZone = .current) -> S
   return f.string(from: d)
 }
 
+/// The same in a sentence: "at 3 PM", or "on Mon at 3 PM".
+public func atClock(_ d: Date, now: Date = Date(), zone: TimeZone = .current) -> String {
+  let c = clock(d, now: now, zone: zone), day = c.prefix { $0 != " " }
+  return day.contains { $0.isNumber } ? "at \(c)" : "on \(day) at \(c.dropFirst(day.count + 1))"
+}
+
 extension ProjectThread {
   /// Under its name in a list: its group, and what's most useful to know about that.
   public func status(now: Date = Date(), zone: TimeZone = .current) -> String {

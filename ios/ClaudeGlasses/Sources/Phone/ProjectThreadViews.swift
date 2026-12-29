@@ -58,8 +58,8 @@ struct NeedCard: View {
   }
 
   @ViewBuilder private func question(_ a: ProjectThread.Ask) -> some View {
-    // A whole message can be the question.
-    if a.text.count > 160 { MarkdownText(text: a.text, size: 16) } else { SwiftUI.Text(plainInline(a.text)).font(.title3.weight(.semibold)) }
+    // A whole message can be the question, and an address in it can be opened.
+    if a.text.count > 160 || a.text.contains("://") { MarkdownText(text: a.text, size: 16) } else { SwiftUI.Text(plainInline(a.text)).font(.title3.weight(.semibold)) }
     if a.late { inClaude } else if a.options.isEmpty {
       if opens, !spot.isLead {
         NavigationLink(value: ProjectPlace.thread(spot)) { SwiftUI.Text("Answer").font(.headline).foregroundStyle(.black).padding(.horizontal, 22).padding(.vertical, 11).background(Theme.accent, in: Capsule()) }.buttonStyle(.plain)
@@ -213,7 +213,7 @@ struct ThreadPage: View {
           .padding(.leading, 6)
           if t.state == .needs { NeedCard(board: b, thread: t) }
           if t.state == .resting {
-            Label { SwiftUI.Text("Your plan's limit is reached. It goes on by itself\(t.until.map { " at \(clock($0))" } ?? " when your plan resets").") } icon: { SwiftUI.Image(systemName: "moon.zzz") }
+            Label { SwiftUI.Text("Your plan's limit is reached. It goes on by itself\(t.until.map { " \(atClock($0))" } ?? " when your plan resets").") } icon: { SwiftUI.Image(systemName: "moon.zzz") }
               .font(.subheadline).padding(16).frame(maxWidth: .infinity, alignment: .leading).card(22)
           }
           if let p = t.pull { pull(p, of: t) }
@@ -227,6 +227,7 @@ struct ThreadPage: View {
       .onChange(of: mine) { old, new in if new > old { withAnimation(.easeOut(duration: 0.3)) { to.scrollTo("end", anchor: .bottom) } } }
     }
     .scrollDismissesKeyboard(.interactively)
+    .hidesUnderTheTop()
     .refreshable { model.loadProjects(); try? await Task.sleep(for: .seconds(0.6)) }
     .safeAreaInset(edge: .bottom) {
       VStack(spacing: 8) {
@@ -397,6 +398,7 @@ struct ProjectField<Lead: View>: View {
   var spot: ProjectSpot
   var placeholder: String
   @ViewBuilder var lead: Lead
+  @FocusState private var typing: Bool
 
   private var text: Binding<String> {
     let key = "project/\(spot.project)/\(spot.thread)"
@@ -413,7 +415,7 @@ struct ProjectField<Lead: View>: View {
         HStack(spacing: 6) {
           lead
           TextField(placeholder, text: text, prompt: SwiftUI.Text(placeholder).foregroundStyle(Theme.secondary), axis: .vertical)
-            .lineLimit(1...5).submitLabel(.send).onSubmit(send).sends(text, send)
+            .lineLimit(1...5).submitLabel(.send).onSubmit(send).sends(text, send).focused($typing)
           if text.wrappedValue.isEmpty, !model.deaf {
             Button { model.speakTo(spot) } label: { SwiftUI.Image(systemName: "waveform").font(.title3.weight(.semibold)).foregroundStyle(.black).frame(width: 44, height: 44).background(Theme.accent, in: Circle()) }
               .accessibilityLabel("Say it on the glasses")
@@ -468,6 +470,8 @@ struct ProjectField<Lead: View>: View {
     let words = text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !words.isEmpty else { return }
     text.wrappedValue = ""
+    // What comes back shows up on the page behind the keyboard.
+    typing = false
     model.tellProject(spot, words, quietly: true)
   }
 }

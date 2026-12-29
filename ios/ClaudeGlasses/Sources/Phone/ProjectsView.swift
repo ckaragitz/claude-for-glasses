@@ -221,6 +221,7 @@ struct ProjectList: View {
 
   /// The glasses show something about projects right now.
   private var onGlasses: Bool {
+    guard !model.deaf else { return false }
     let s = model.snapshot
     return switch s.screen {
     case .projects: true
@@ -388,8 +389,11 @@ struct ProjectPage: View {
           .contentShape(Capsule())
         }
         .buttonStyle(.plain).accessibilityAddTraits(part == p ? .isSelected : [])
+        .accessibilityShowsLargeContentViewer { SwiftUI.Text(p.rawValue) }
       }
     }
+    // All four in one line, so they don't grow with the text, like the system's own.
+    .dynamicTypeSize(...DynamicTypeSize.large)
     .padding(3).background(Theme.surface, in: Capsule())
   }
 
@@ -397,7 +401,7 @@ struct ProjectPage: View {
 
   @ViewBuilder private func conversation(_ b: ProjectBoard) -> some View {
     let story = b.story(ProjectBoard.lead)
-    if story.isEmpty { SwiftUI.Text("Nothing was said since this project was connected. What came before is in the Claude app.").font(.subheadline).foregroundStyle(Theme.secondary) }
+    if story.isEmpty, b.lead.state != .needs { SwiftUI.Text("Nothing was said since this project was connected. What came before is in the Claude app.").font(.subheadline).foregroundStyle(Theme.secondary) }
     Story(board: b, thread: ProjectBoard.lead, lines: story)
     if b.lead.state == .needs { NeedCard(board: b, thread: b.lead) }
     if !b.ideas.isEmpty { Ideas(board: b) }

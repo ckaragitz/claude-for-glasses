@@ -152,9 +152,10 @@ extension AppModel {
     default: "done"
     }
     if n.waits { projectRung.insert(key) }
-    // What can't come up now needs its banner in the open app too, or only a number on a tab changes.
+    // What can't come up now needs its banner in the open app too, or only a number on a tab changes. Without glasses that's everything:
+    // the iPhone stays where it is while they type, and on another project's page.
     let free = canInterrupt && screen != .quiet && (screen != .chat || chat.done)
-    notifier.post(kind: "project", id: key, request: ask?.id ?? "", category: category, urgent: n.waits, banner: n.waits && !free, title: n.headline, subtitle: spot.isLead ? "" : n.projectName, body: notice)
+    notifier.post(kind: "project", id: key, request: ask?.id ?? "", category: category, urgent: n.waits, banner: n.waits && (deaf || !free), title: n.headline, subtitle: spot.isLead ? "" : n.projectName, body: notice)
     let name = spot.isLead ? n.projectName : n.title
     switch n.kind {
     case .approval: announce(Spoken.needsOK(name)) { [weak self] in self?.thread(spot)?.ask?.id == ask?.id }

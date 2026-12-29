@@ -369,6 +369,33 @@ final class ThreadArtTests: XCTestCase {
     XCTAssertEqual(b.story("a"), [.told(b.told[0]), .told(b.told[2])])
   }
 
+  func testAnOpenQuestionIsOnlyOnItsCard() {
+    let t0 = Date(timeIntervalSince1970: 1_000_000)
+    var t = ProjectThread(id: "a", title: "Path", state: .needs)
+    t.said = [.init(you: false, text: "Gravel or wood?", at: t0), .init(you: true, text: "Gravel or wood?", at: t0 + 1), .init(you: false, text: "Gravel or wood?", at: t0 + 2)]
+    t.ask = .init(id: "q", text: "Gravel or wood?", options: [], at: t0 + 2, tool: nil)
+    var b = ProjectBoard(id: "b", name: "Garden", threads: [t])
+    XCTAssertEqual(b.story("a"), [.said(t.said[0]), .said(t.said[1])], "only the one that's still open")
+    b.threads[0].ask = nil
+    XCTAssertEqual(b.story("a").count, 3, "once it's answered, it's a part of what was said")
+    b.threads[0].ask = .init(id: "ok", text: "Gravel or wood?", options: [], at: t0 + 2, tool: "Bash")
+    XCTAssertEqual(b.story("a").count, 3, "a request isn't something it said")
+  }
+
+  func testNoCheckMarkOnAFailedCheck() {
+    var t = ProjectThread(id: "a", title: "Path", state: .review)
+    XCTAssertEqual(ThreadLook(t).mark, .ready)
+    t.pull = .init(url: "https://github.com/example/garden/pull/7", number: 7, checks: .failed)
+    XCTAssertNil(ThreadLook(t).mark)
+  }
+
+  func testTheTimeInASentence() throws {
+    let zone = try XCTUnwrap(TimeZone(identifier: "America/New_York")), now = Date(timeIntervalSince1970: 1_798_480_000)
+    let soon = atClock(now + 600, now: now, zone: zone), later = atClock(now + 3 * 86400, now: now, zone: zone)
+    XCTAssertTrue(soon.hasPrefix("at ") && !soon.hasPrefix("at at"), soon)
+    XCTAssertNotNil(later.wholeMatch(of: /on [A-Z][a-z]+ at \d.*/), later)
+  }
+
   func testWordsWithoutAddresses() {
     let pr = "https://github.com/example/photo-book/pull/12"
     XCTAssertEqual(withoutLinks("It's ready for you to look at: \(pr)"), "It's ready for you to look at.")

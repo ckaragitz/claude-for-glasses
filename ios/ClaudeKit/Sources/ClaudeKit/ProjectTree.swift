@@ -109,8 +109,10 @@ extension ProjectBoard {
   }
 
   /// All that was said in a thread, and between it and the others, in order. For the orchestrator that's the project's own conversation.
+  /// A question that's still open has a card of its own next to it, so it isn't in here a second time.
   public func story(_ thread: String) -> [Line] {
-    let all = (self.thread(thread)?.said ?? []).map(Line.said) + told.filter { $0.from == thread || $0.to == thread }.map(Line.told)
+    let t = self.thread(thread), asks = t?.ask.flatMap { $0.tool == nil ? $0.text : nil }, open = t?.said.lastIndex { !$0.you && $0.text == asks }
+    let all = (t?.said ?? []).enumerated().filter { $0.offset != open }.map { Line.said($0.element) } + told.filter { $0.from == thread || $0.to == thread }.map(Line.told)
     let lines = all.enumerated().sorted { $0.element.at != $1.element.at ? $0.element.at < $1.element.at : $0.offset < $1.offset }.map(\.element)
     guard thread == Self.lead else { return lines }
     // The first thing it told a thread, right when that began, is what started it.

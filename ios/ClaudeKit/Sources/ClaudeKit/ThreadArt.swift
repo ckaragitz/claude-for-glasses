@@ -47,7 +47,8 @@ public struct ThreadLook: Sendable, Hashable {
     topic = t.id == ProjectBoard.lead ? nil : ThreadTopic.of(t.title)
     switch t.state {
     case .needs: style = t.stopped != nil ? .stopped : .needs; mark = t.stopped != nil ? .stopped : .ask
-    case .review: style = .review; mark = .ready
+    // A check mark beside "a check failed" says two things at once.
+    case .review: style = .review; mark = t.pull?.checks == .failed ? nil : .ready
     case .working: style = .working; progress = t.progress; mark = t.onTheMac ? .mac : nil
     case .landing: style = .landing
     case .resting: style = .resting

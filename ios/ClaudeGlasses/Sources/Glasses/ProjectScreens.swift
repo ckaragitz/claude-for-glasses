@@ -363,7 +363,7 @@ extension GlassesScreens {
         line(.doing, t.pull?.checks == .passed ? "Checks passed" : t.pull?.checks == .failed ? "A check failed, it's on it" : "Checks are running")
         line(.todo, "Then it merges")
       case .resting:
-        Text("Your plan's limit. It goes on by itself\(t.until.map { " at \(ClaudeKit.clock($0, now: s.now))" } ?? " when your plan resets").", style: .body)
+        Text("Your plan's limit. It goes on by itself\(t.until.map { " \(atClock($0, now: s.now))" } ?? " when your plan resets").", style: .body)
       case .working, .idle, .done:
         for st in steps where t.state == .working { line(st.state, st.now ?? st.text) }
         if let word, t.state == .working {
@@ -473,7 +473,9 @@ extension GlassesScreens {
         codeCard(pages[at], label: toolName(a.tool), trailing: pages.count > 1 ? "\(at + 1) of \(pages.count)" : nil, shell: isShell(lang))
       }
       // What just happened doesn't take the place of what they should know about this one.
-      Text([s.hint, missing(a.detail) ?? head(plainInline(a.text), s.hint == nil ? 90 : 60)].compactMap { $0 }.joined(separator: " "), style: .meta, color: .secondary)
+      // A long one has no big title that says where it waits.
+      let place = a.late && long ? "Answer it in the Claude app." : nil
+      Text([s.hint, place, missing(a.detail) ?? head(plainInline(a.text), s.hint == nil && place == nil ? 90 : 60)].compactMap { $0 }.joined(separator: " "), style: .meta, color: .secondary)
       ButtonGroup(alignment: .start) {
         if !last { Button(label: "More", iconName: .arrowRight) { Task { @MainActor in act.page(1) } }.actionRole(.primary) }
         else if a.late { Button(label: "OK", iconName: .checkmark) { Task { @MainActor in act.later() } }.actionRole(.primary) }

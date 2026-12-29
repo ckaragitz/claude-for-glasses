@@ -133,8 +133,8 @@ struct HomeView: View {
     }
     stays = false
     behind = false
-    // Not while they're typing: the field would go from under their fingers.
-    if moved, now.screen != .home, !keyboardUp {
+    // Not while they're typing: the field would go from under their fingers. The keyboard may still be on its way, or not be on the screen at all.
+    if moved, now.screen != .home, !keyboardUp, !typing {
       mode = now.mode
       onProjects = now.projects
     }

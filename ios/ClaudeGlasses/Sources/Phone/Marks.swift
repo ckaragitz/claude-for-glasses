@@ -35,9 +35,21 @@ extension View {
   /// What floats at the bottom stands on the page's own color, so the words that scroll under it don't shine through.
   func bottomBar() -> some View {
     background {
-      LinearGradient(stops: [.init(color: Theme.background.opacity(0), location: 0), .init(color: Theme.background.opacity(0.92), location: 0.3), .init(color: Theme.background, location: 1)], startPoint: .top, endPoint: .bottom)
-        .padding(.top, -18).ignoresSafeArea().allowsHitTesting(false)
+      VStack(spacing: 0) {
+        LinearGradient(colors: [Theme.background.opacity(0), Theme.background], startPoint: .top, endPoint: .bottom).frame(height: 22)
+        Theme.background
+      }
+      .padding(.top, -22).ignoresSafeArea().allowsHitTesting(false)
     }
+  }
+
+  /// What scrolls up goes behind a plain top edge, not between the buttons there.
+  @ViewBuilder func hidesUnderTheTop() -> some View {
+    #if compiler(>=6.2)
+    if #available(iOS 26, *) { scrollEdgeEffectStyle(.hard, for: .top) } else { self }
+    #else
+    self
+    #endif
   }
 
   /// For controls that float over the page. Liquid Glass where the iPhone has it, and a system material where it doesn't.
