@@ -230,7 +230,7 @@ extension AppModel {
 
   /// The next one that needs them, after the one they're on.
   func nextSession() {
-    let here = (screen == .listening ? before : screen).runId
+    let on = screen == .listening ? before : screen, here = on.runId ?? on.planId
     let rows = GlassesScreens.board(snapshot), needing = rows.filter { $0.state == .needs }
     let after = needing.firstIndex { $0.id == here }.map { $0 + 1 } ?? 0
     if let next = (needing[after...] + needing[..<after]).first(where: { $0.id != here }) { return openSession(next.id) }
@@ -283,6 +283,8 @@ extension AppModel {
     Task { @MainActor in
       if let list = try? await engine.sessions() { codeSessions = list }
       let open = project.map { p in openTerminal(for: "in the \(p) project, \(task)", in: codeSessions, projects: [p] + names) } ?? openTerminal(for: task, in: codeSessions, projects: names)
+      // One that's working hears it right away. For one that's finished it's a new task.
+      if let open, open.state == .working || open.state == .needs { return pickUp(open, with: task, titled: titled) }
       startCode(task, project: project, session: open, titled: titled)
     }
   }
@@ -339,7 +341,12 @@ extension AppModel {
     var mark = sent
     if let sent, let already = starting.first(where: { $0.title == sent.title }) {
       // They pressed Stop, or went on to something else, while it was looking for the right place.
-      if already.stop { settle(already); hint = "Stopped before it began."; return }
+      if already.stop {
+        let inView = settle(already).inView
+        if let plan { return didntStart(plan, CancellationError(), inView: inView, stopped: true) }
+        hint = "Stopped before it began."
+        return
+      }
       mark?.since = already.since
       mark?.handed = already.handed || handing
       if sending?.since == already.since { sending = mark } else if let mark, let i = behind.firstIndex(where: { $0.since == mark.since }) { behind[i] = mark }
@@ -376,8 +383,8 @@ extension AppModel {
         refreshCodeSessions()
       } catch {
         guard epoch == mine else { return }
-        let inView = settle(mark).inView
-        if let plan { return didntStart(plan, error, inView: inView) }
+        let was = settle(mark), inView = was.inView
+        if let plan { return didntStart(plan, error, inView: inView, stopped: was.stop) }
         couldnt(task, "Couldn't start Claude Code: \((error as? ClaudeAPIError)?.description ?? String(describing: error))", askedFrom: mark == nil || inView ? on : nil) { [weak self] in self?.open(task, on: target, sending: sent.map { Sending(title: $0.title, project: $0.project, handed: handed) }, start) }
       }
     }
@@ -564,6 +571,7 @@ extension AppModel {
       // One that's being read keeps its place, so an answer never lands on a newer one.
       let reading = screen == .alert || screen == .listening && before == .alert
       urgent ? alerts.insert(item, at: reading ? min(1, alerts.count) : 0) : alerts.append(item)
+      raised = nil
       approvalsRaised += 1
       Self.haptic(urgent ? .warning : .success)
       if let early = pendingReplies.removeValue(forKey: x.id), Date().timeIntervalSince(early.at) < 120 { return reply(early.reply, to: item) }
@@ -642,7 +650,8 @@ extension AppModel {
         self.show(.plan(id))
         // Only for what the notification was about.
         self.planWhenAsked = Int(request).map { (id: id, turn: $0) }
-        if case .say(let text) = reply, String(t.turn) == request { self.submit(text, intent: .plan(id)) }
+        guard case .say(let text) = reply else { return }
+        if String(t.turn) == request { self.submit(text, intent: .plan(id)) } else { self.hint = "That changed since you were asked, so I didn't use your answer. Have a look." }
       case "alert":
         if let item = self.alerts.first(where: { $0.id == id }) { self.reply(reply, to: item) } else { await self.hold(reply, for: id) }
       case "run":

@@ -48,7 +48,7 @@ struct PlanBody: View {
       if t.plan == nil { SwiftUI.Text("“\(t.words)”").font(.subheadline).foregroundStyle(Theme.secondary) }
       steps(t)
       if let result = t.plan?.result { SwiftUI.Text("You get: \(result)").font(.footnote).foregroundStyle(Theme.secondary) }
-      if let note = t.plan?.note { SwiftUI.Text(note).font(.footnote).foregroundStyle(Theme.secondary) }
+      if let note = t.plan?.worthKnowing { SwiftUI.Text(note).font(.footnote).foregroundStyle(Theme.secondary) }
       if let problem = t.problem { Label(problem, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.orange) }
       VStack(alignment: .leading, spacing: 2) {
         SwiftUI.Text(place.0).font(.subheadline.weight(.semibold))

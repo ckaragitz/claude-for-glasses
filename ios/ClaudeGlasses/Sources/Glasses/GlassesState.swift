@@ -56,6 +56,9 @@ extension GlassesScreen {
     default: nil
     }
   }
+
+  /// The task it's about, when that isn't running yet.
+  var planId: String? { if case .plan(let id) = self { id } else { nil } }
 }
 
 /// A longer message for Claude Code. Pausing doesn't send it: they do.
@@ -291,8 +294,13 @@ struct GlassesSnapshot: Sendable {
   var greeting: String? = nil
   var greetingLine: String? = nil
 
-  /// Something is waiting for the wearer while they're busy with something else.
-  var waiting: RunSummary? { runs.first { $0.feed.needsYou } }
+  /// Something is waiting for the wearer while they're busy with something else. Work that's stuck without them goes first.
+  /// A plan can wait, and they may have put it off on purpose.
+  var waiting: RunSummary? {
+    let all = runs.filter(\.feed.needsYou)
+    if let stuck = all.first(where: { $0.planned == nil }) { return stuck }
+    return alert.map { $0.kind != .finished } == true ? nil : all.first
+  }
 
   /// Everything they handed over: agents' jobs, documents, and work on a project that was given to an agent.
   var agentRuns: [RunSummary] { runs.filter { $0.mode != .code || $0.handed } }

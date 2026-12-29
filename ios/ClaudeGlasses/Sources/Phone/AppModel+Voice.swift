@@ -263,7 +263,8 @@ extension AppModel {
 
   /// Whether what they're saying goes to Claude Code.
   private func isForCode(_ said: String) -> Bool {
-    guard codeReady else { return false }
+    // With a plan up it's a change to that, however long it is.
+    guard codeReady, before.planId == nil else { return false }
     switch VoiceRouter.route(said, voiceContext) {
     case .code, .tellSession: return true
     case .followUp: return runInView.map { id in runs.first { $0.id == id }?.isCode == true } ?? false
@@ -454,8 +455,14 @@ extension AppModel {
     let run = runInView.flatMap { id in runs.first { $0.id == id } }
     if let c = choosing, let id = VoiceRouter.choose(text, from: spokenSessions.filter { c.ids.contains($0.id) }) { return openSession(id) }
     // With a plan or its question up, what they say is about that. Except "set a timer", and things like that.
-    if case .plan(let id) = screen, let t = task(id), let c = VoiceRouter.plan(text, question: t.question?.asked.options),
-       !VoiceRouter.means(VoiceRouter.route(text, voiceContext), ratherThan: c) { return follow(c, id) }
+    // What they type in Chat is for Chat: a plan has a field of its own on the iPhone.
+    if bySpeech, case .plan(let id) = screen, let t = task(id) {
+      // Claude was reading it out, so this is about the voice. The task stays.
+      if cutOff, VoiceRouter.onlyHushes(text) { hint = "It's still here. Say “Claude, drop it” if you don't want it."; return }
+      let options = t.question?.asked.options
+      if let c = VoiceRouter.plan(text, question: options),
+         options.flatMap({ VoiceRouter.picked(text, from: $0) }) != nil || !VoiceRouter.means(VoiceRouter.route(text, voiceContext), ratherThan: c) { return follow(c, id) }
+    }
     switch VoiceRouter.route(text, voiceContext) {
     case .approve(let yes):
       guard let asked = requestWhenAsked else { return }

@@ -197,6 +197,7 @@ final class AppModel {
       if settings.code.targets != oldValue.code.targets { followAlerts() }
       if settings.calendar != oldValue.calendar || settings.headsUps != oldValue.headsUps || settings.memory != oldValue.memory { watchCalendar() }
       if settings.stayAwake != oldValue.stayAwake { updateAwake() }
+      if settings.dailyCents != oldValue.dailyCents { thinkWithKey() }
       if settings.speech == .off, oldValue.speech != .off { hush() }
       updateMicrophone()
       scheduleRender()
@@ -393,6 +394,8 @@ final class AppModel {
   // Moments the phone UI animates on (each bump triggers its animation once).
   var answerLanded = 0
   var approvalsRaised = 0
+  /// The job or the task that did that last, by its id. Nil for something from a session that isn't open here.
+  @ObservationIgnored var raised: String?
 
   /// Animation frame for the glasses, advanced only while something is in progress.
   var tick = 0
@@ -446,6 +449,7 @@ final class AppModel {
     if let problem, problem.contains("didn't accept") { return problem }
     guard KeyStore.save(k) else { return "Couldn't save the key on this iPhone." }
     rebuildEngines()
+    thinkWithKey()
     scheduleRender()
     return problem.map { "Saved. \($0)" }
   }
@@ -1427,6 +1431,7 @@ final class AppModel {
       if let asked, let early = pendingReplies.removeValue(forKey: asked), Date().timeIntervalSince(early.at) < 120 {
         return reply(early.reply, to: model, request: asked)
       }
+      raised = model.id
       approvalsRaised += 1
       Self.haptic(.warning)
       let free = canInterrupt && screen != .quiet || screen == .run(model.id)

@@ -27,11 +27,20 @@ public struct TaskPlan: Codable, Sendable, Equatable {
   public var result: String?
   /// The one thing to know before saying yes.
   public var note: String?
-  public init(title: String, steps: [String], result: String? = nil, note: String? = nil) {
+  /// Set when it was written without a look at their project, although it's about one.
+  public var unread: String?
+  public init(title: String, steps: [String], result: String? = nil, note: String? = nil, unread: String? = nil) {
     self.title = title
     self.steps = steps
     self.result = result
     self.note = note
+    self.unread = unread
+  }
+
+  /// What goes under the steps. That nobody looked at the project comes first.
+  public var worthKnowing: String? {
+    let all = [unread, note].compactMap { $0 }.filter { !$0.isEmpty }
+    return all.isEmpty ? nil : all.joined(separator: " ")
   }
 }
 
@@ -189,6 +198,18 @@ public struct PlannedTask: Codable, Sendable, Equatable, Identifiable {
     turn += 1
   }
 
+  /// Somewhere else, which isn't a yes yet. One that was in the queue leaves it, or it would still start where it was going.
+  public mutating func move(to place: Place) {
+    self.place = place
+    guard stage == .queued else { return }
+    stage = .ready
+    waitsFor = nil
+    turn += 1
+  }
+
+  /// The session it was for is gone, so from here on it would start a new one.
+  public mutating func loseSession() { session = nil }
+
   /// Their yes to the plan of this `turn`. It's the only way anything starts. False when it was for another plan, or there's none up.
   /// One that's in the queue already has their yes, and can still go somewhere that doesn't make them wait.
   public mutating func approve(turn seen: Int, _ spot: Spot) -> Bool {
@@ -218,12 +239,12 @@ public struct PlannedTask: Codable, Sendable, Equatable, Identifiable {
   }
 
   /// The app was closed. What Claude was thinking about it thinks about again, but nothing starts twice.
+  /// A question or a plan that was up is still the same one, so an answer from its notification counts.
   public mutating func reopened() {
-    if stage == .starting {
-      problem = "Claude closed while this was starting. Check your jobs before you start it again."
-      stage = .ready
-      waitsFor = nil
-    }
+    guard stage == .starting else { return }
+    problem = "Claude closed while this was starting. Check your jobs before you start it again."
+    stage = .ready
+    waitsFor = nil
     turn += 1
   }
 
@@ -269,12 +290,15 @@ public struct Spot: Codable, Sendable, Equatable, Identifiable {
   public var name: String
   /// Who pays, and what's different there.
   public var detail: String
+  /// The GitHub repo it works in there, for a coding agent.
+  public var repo: String?
   public var id: String { "\(kind.rawValue):\(target ?? "")" }
-  public init(_ kind: Kind, target: String? = nil, name: String, detail: String) {
+  public init(_ kind: Kind, target: String? = nil, name: String, detail: String, repo: String? = nil) {
     self.kind = kind
     self.target = target
     self.name = name
     self.detail = detail
+    self.repo = repo
   }
 }
 
@@ -318,8 +342,10 @@ extension Around {
     case .job:
       if key { away.append(Spot(.cloud, name: "Cloud", detail: up == nil && !computers.isEmpty ? "Now, with your API key" : "With your API key")) }
     case .code:
-      if let coder = coder(for: task), up == nil || remoteFirst {
-        away.append(Spot(.cloud, target: coder.id, name: coder.name, detail: up == nil && !computers.isEmpty ? "Now, with your API key" : "With your API key"))
+      if let (coder, repo) = coder(for: task), up == nil || remoteFirst {
+        // They didn't name one, so they have to be able to see which it is.
+        let which = task.project == nil ? repo.map { ", in \(shortName($0))" } ?? "" : ""
+        away.append(Spot(.cloud, target: coder.id, name: coder.name, detail: (up == nil && !computers.isEmpty ? "Now, with your API key" : "With your API key") + which, repo: repo))
       }
       // Claude Code's own cloud is started from the computer. It takes the project from GitHub, and stays on the plan.
       else if let up { away.append(Spot(.cloud, target: up.id, name: "Cloud", detail: "Keeps going when \(up.name) sleeps")) }
@@ -330,11 +356,15 @@ extension Around {
     return cloudFirst ? away + here : here + away
   }
 
-  /// The coding agent that has this project.
-  private func coder(for task: PlannedTask) -> Coder? {
+  /// The coding agent that has this project, and what the project is called there.
+  private func coder(for task: PlannedTask) -> (Coder, repo: String?)? {
     guard key else { return nil }
-    guard let project = task.project else { return computers.isEmpty || remoteFirst ? coders.first : coders.first { namedProject(task.words, from: $0.repos) != nil } }
-    return coders.first { c in c.repos.contains { VoiceRouter.spoken(shortName($0)).joined() == VoiceRouter.spoken(shortName(project)).joined() } }
+    for c in coders {
+      let repo = if let project = task.project { sameProject(project, in: c.repos) } else { namedProject(task.words, from: c.repos) }
+      if let repo { return (c, repo) }
+    }
+    guard task.project == nil, computers.isEmpty || remoteFirst else { return nil }
+    return coders.first.map { ($0, $0.repos.first) }
   }
 
   /// Why there's no choice, when that isn't plain: only their computer has the project.
@@ -392,10 +422,11 @@ extension VoiceRouter {
     let text = said.trimmingCharacters(in: .whitespacesAndNewlines), t = normalize(text), whole = plain(text)
     func has(_ p: String) -> Bool { whole.range(of: "^(\(p))$", options: .regularExpression) != nil }
     let please = "( please| now| then| claude)*"
+    // One of the answers that are up is an answer, also when it's "Later" or "Stop".
+    if let options, let exact = picked(said, from: options) { return .answer(exact) }
     if has("(no )?(never mind|nevermind|forget (it|this|that|about it)|cancel( it| this| that| the (task|plan|whole thing))?|drop (it|this|that|the (task|plan))|scrap (it|this|that|the plan)|throw it away|delete (it|this|the plan)|stop)\(please)") { return .drop }
     if has("(not now|later|not yet|maybe later|hold on|wait|keep it for later|save it for later)\(please)") { return .later }
     if let options {
-      if let exact = options.first(where: { normalize($0) == t || plain($0) == whole }) { return .answer(exact) }
       if has("(skip|skip (it|this|that|this one|that one)|next( question)?|pass|you decide|you choose|you pick|up to you|your call|(it )?doesn't matter|i don't (care|know|mind)|no idea|no preference|either( one)?|whatever( you think)?|not sure)\(please)") { return .skip(all: false) }
       if has("(skip (the|all( the| of the)?|your) questions|no( more)? questions|stop asking( questions)?|skip them( all)?|just (do it|start|go|make a plan|plan it|write the plan)|(go )?straight to the plan|that's enough questions)\(please)") { return .skip(all: true) }
       if isNewQuestion(t), text.hasSuffix("?") { return nil }
@@ -421,6 +452,17 @@ extension VoiceRouter {
     return .change(text)
   }
 
+  /// The answer they said, word for word.
+  public static func picked(_ said: String, from options: [String]) -> String? {
+    let text = said.trimmingCharacters(in: .whitespacesAndNewlines), t = normalize(text), whole = plain(text)
+    return options.first { normalize($0) == t || plain($0) == whole }
+  }
+
+  /// "Claude, stop", said while Claude is talking: that's about the voice. It says nothing about the task Claude was reading out.
+  public static func onlyHushes(_ said: String) -> Bool {
+    plain(said).range(of: "^((ok|okay|no|oh) )*(stop|wait|pause|hold on|hang on|hush|shush|shh|enough|that's enough|stop (it|that|talking|reading|speaking))( (please|now|claude|there|a (second|moment|minute)))*$", options: .regularExpression) != nil
+  }
+
   /// Anything can be a change to a plan, or an answer. But "set a timer" and "go home" mean the same as always.
   public static func means(_ route: VoiceCommand, ratherThan c: PlanCommand) -> Bool {
     switch c {
@@ -434,12 +476,13 @@ extension VoiceRouter {
     }
   }
 
-  /// "Do it on my Mac", as part of a task: where they want it, if they said.
+  /// "Do it on my Mac", as part of a task: where they want it, if they said. "Make slides about working remotely" doesn't say,
+  /// and what's less plain is for Claude to read.
   public static func place(in task: String) -> Place? {
     let t = " " + plain(task) + " "
     func has(_ p: String) -> Bool { t.range(of: p, options: .regularExpression) != nil }
-    if has(#"(^| )(do|run|start|make|build|keep|have) (this|it|that) (on|in|with) (my|the) (mac|macbook|laptop|computer) "#) || has(#" (locally|on my (mac|macbook|laptop) please) $"#) { return .local }
-    if has(#"(^| )(do|run|start|make|build|have) (this|it|that) (in|on) the (cloud|cloth) "#) || has(#" (remotely|in the cloud( please)?) $"#) { return .remote }
+    if has(#"(^| )(do|run|start|make|build) (this|it|that) ((on|in|with) (my|the) (mac|macbook|laptop|computer)|locally) "#) { return .local }
+    if has(#"(^| )(do|run|start|make|build) (this|it|that) ((in|on) the (cloud|cloth)|remotely) "#) { return .remote }
     return nil
   }
 

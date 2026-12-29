@@ -593,6 +593,8 @@ extension AppModel {
     if glassesStatus != .connected { glasses.reconnect() }
     // It can only start from here, if it couldn't while the phone was locked.
     updateAwake()
+    // It may be another day, with its own limit for the key.
+    thinkWithKey()
     watchCalendar()
     // It may have stopped trying over something that's been fixed since, like credit.
     if let assisting, assistant?.problem != nil, assistant?.checkingIn == false { Task { await assisting.pause(false) } }

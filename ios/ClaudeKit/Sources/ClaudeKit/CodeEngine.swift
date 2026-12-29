@@ -160,6 +160,8 @@ public protocol CodeStarting: Sendable {
   func start(_ task: String, project: String?) async throws -> any AgentRunning
   /// The same, with a title that was already settled.
   func start(_ task: String, project: String?, title: String?) async throws -> any AgentRunning
+  /// The same, for a task that has more in it than their own words, such as a plan. Only `said` can name the project then.
+  func start(_ task: String, project: String?, title: String?, said: String) async throws -> any AgentRunning
   /// Recent sessions that can be picked up (only the Claude Code server has these).
   func sessions() async throws -> [CodeSession]
   /// Sends a message to an existing session and follows it.
@@ -170,6 +172,7 @@ public protocol CodeStarting: Sendable {
   func start(_ task: String, at place: WorkPlace) async throws -> any AgentRunning
   /// The same, for a project that's already known.
   func start(_ task: String, at place: WorkPlace, project: String?) async throws -> any AgentRunning
+  func start(_ task: String, at place: WorkPlace, project: String?, said: String) async throws -> any AgentRunning
   /// Picks a job up again after the app was closed.
   func reopen(_ past: PastRun) -> (any AgentRunning)?
 }
@@ -184,7 +187,9 @@ public enum WorkPlace: String, Sendable, Equatable {
 
 extension CodeStarting {
   public func start(_ task: String, project: String?, title: String?) async throws -> any AgentRunning { try await start(task, project: project) }
+  public func start(_ task: String, project: String?, title: String?, said: String) async throws -> any AgentRunning { try await start(task, project: project, title: title) }
   public func start(_ task: String, at place: WorkPlace, project: String?) async throws -> any AgentRunning { try await start(task, at: place) }
+  public func start(_ task: String, at place: WorkPlace, project: String?, said: String) async throws -> any AgentRunning { try await start(task, at: place, project: project) }
   public func reopen(_ past: PastRun) -> (any AgentRunning)? { nil }
   public func follow(_ sessionId: String, title: String) async throws -> any AgentRunning {
     throw CodeModeError("There's no live session to follow here.")
@@ -201,13 +206,18 @@ public struct CodeModeError: Error, Sendable, CustomStringConvertible {
   public init(status: Int? = nil, _ d: String) { description = d; self.status = status }
 }
 
-/// Picks the project a task is about: an exact `project`, a project whose name
-/// appears in the task (longest match), or the first one.
+/// Picks the project a task is about: the `explicit` one, a project whose name appears in the task (longest match),
+/// or the first one. Nil when the explicit one isn't there: work never goes into another project than they said.
 public func pickProject(_ task: String, from projects: [String], explicit: String? = nil) -> String? {
-  if let explicit, let hit = projects.first(where: { $0.caseInsensitiveCompare(explicit) == .orderedSame || shortName($0).caseInsensitiveCompare(explicit) == .orderedSame }) {
-    return hit
-  }
+  if let explicit { return sameProject(explicit, in: projects) }
   return namedProject(task, from: projects) ?? projects.first
+}
+
+/// The one that's called this, also when it's written another way there: PhotoBook is "sam/photo-book".
+func sameProject(_ name: String, in projects: [String]) -> String? {
+  func said(_ s: String) -> String { VoiceRouter.spoken(shortName(s)).joined() }
+  return projects.first { $0.caseInsensitiveCompare(name) == .orderedSame } ?? projects.first { shortName($0).caseInsensitiveCompare(name) == .orderedSame }
+    ?? (name.contains("/") ? nil : projects.first { said($0) == said(name) })
 }
 
 /// The project whose name appears in the task (longest match), or nil when none is named.
@@ -375,6 +385,7 @@ public actor CodeAgentEngine: CodeStarting {
 
   public func start(_ task: String, project: String?) async throws -> any AgentRunning {
     guard let repo = pickProject(task, from: code.repos, explicit: project) else {
+      if let project, !code.repos.isEmpty { throw CodeModeError("\(shortName(project)) isn't one of the GitHub repos in Settings → Code mode.") }
       throw CodeModeError("Add a GitHub repo in Settings → Code mode first.")
     }
     let s: CodeSetup
@@ -649,9 +660,11 @@ public actor CodeServerEngine: CodeStarting {
 
   public func start(_ task: String, project: String?) async throws -> any AgentRunning { try await start(task, project: project, title: nil) }
 
-  public func start(_ task: String, project: String?, title: String?) async throws -> any AgentRunning {
+  public func start(_ task: String, project: String?, title: String?) async throws -> any AgentRunning { try await start(task, project: project, title: title, said: task) }
+
+  public func start(_ task: String, project: String?, title: String?, said: String) async throws -> any AgentRunning {
     var body: [String: JSON] = ["prompt": .string(task), "auto": .bool(autoApprove)]
-    if let project { body["project"] = .string(project) }
+    if let project { body["project"] = .string(project) } else if said != task { body["said"] = .string(said) }
     if let title { body["title"] = .string(title) }
     if let about = knows(task) { body["about"] = .string(about) }
     body["request"] = number(for: task)
@@ -663,9 +676,11 @@ public actor CodeServerEngine: CodeStarting {
 
   public func start(_ task: String, at place: WorkPlace) async throws -> any AgentRunning { try await start(task, at: place, project: nil) }
 
-  public func start(_ task: String, at place: WorkPlace, project: String?) async throws -> any AgentRunning {
+  public func start(_ task: String, at place: WorkPlace, project: String?) async throws -> any AgentRunning { try await start(task, at: place, project: project, said: task) }
+
+  public func start(_ task: String, at place: WorkPlace, project: String?, said: String) async throws -> any AgentRunning {
     var body: [String: JSON] = ["prompt": .string(task), "auto": .bool(autoApprove), "where": .string(place.rawValue), "request": number(for: place.rawValue + task)]
-    if let project { body["project"] = .string(project) }
+    if let project { body["project"] = .string(project) } else if said != task { body["said"] = .string(said) }
     let s = try await client.send("POST", "/v1/sessions", body: .object(body), timeout: 120)
     asking = nil
     return try run(for: s)

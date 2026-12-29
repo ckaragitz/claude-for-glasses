@@ -19,10 +19,16 @@ export interface Planning {
 
 const TOOLS = ["Read", "Glob", "Grep"];
 
-/** Files that hold keys and passwords. A plan never needs one, and it ends up on a display. */
-const SECRET = /^(\.env(\..+)?|\.netrc|\.npmrc|\.pypirc|id_(rsa|dsa|ecdsa|ed25519)|.*\.(pem|key|p12|pfx|keystore|mobileprovision)|.*(secrets?|credentials?)\.(json|ya?ml|toml|env|txt|plist))$/i;
-/** The same for a search through everything, which Claude Code itself leaves these out of. */
-const UNREAD = [".env", ".env.*", "*.pem", "*.key", "*.p12", "id_rsa*", "id_ed25519*"].map((f) => `Read(**/${f})`);
+/** Files that hold keys and passwords. A plan never needs one, and it ends up on a display. One list for both ways in. */
+const KEYS = [
+  ".env", ".env.*", "*.env", "*.tfvars", ".netrc", ".npmrc", ".pypirc", ".pgpass", ".git-credentials", ".htpasswd", "credentials", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
+  "*.pem", "*.key", "*.p8", "*.p12", "*.pfx", "*.jks", "*.keystore", "*.mobileprovision",
+  ...["secret", "secrets", "credential", "credentials"].flatMap((n) => ["json", "yml", "yaml", "toml", "ini", "env", "txt", "plist", "xml", "properties"].map((e) => `*${n}.${e}`)),
+];
+/** By name, for a step that says which file it wants. */
+const SECRET = new RegExp(`^(${KEYS.map((k) => k.replaceAll(".", "\\.").replaceAll("*", ".*")).join("|")})$`, "i");
+/** For a search through everything, which Claude Code itself leaves these out of. Capitals count there, so each letter goes in as both. */
+export const UNREAD = KEYS.map((k) => `Read(**/${k.replace(/[a-z]/g, (c) => `[${c}${c.toUpperCase()}]`)})`);
 const HARMLESS = /\.(example|sample|template|dist)$/i;
 
 /** Where a path really leads, also when the end of it isn't there. */

@@ -136,7 +136,7 @@ extension GlassesScreens {
       }
       if last {
         if fit.result, let result = t.plan?.result { Text("You get: \(result)", style: .meta, color: .secondary) }
-        if let problem = t.problem { warning(head(problem, 120)) } else if let worth = t.plan?.note { Text(worth, style: .meta, color: .secondary) }
+        if let problem = t.problem { warning(head(problem, 120)) } else if let worth = t.plan?.worthKnowing { Text(worth, style: .meta, color: .secondary) }
         if fit.brief { placeInOneLine(p) } else { place(p) }
       }
       for c in note(s.hint) { c }
@@ -231,7 +231,7 @@ extension GlassesScreens {
     let t = p.task, steps = t.plan?.steps ?? []
     guard !steps.isEmpty else { return PlanPages() }
     let later = 600 - 192 - 48, first = later - 48 * (lines(planTitle(t), 26) - 1)
-    let worth = t.problem.map { 8 + 36 * lines(head($0, 120), 34) } ?? small(t.plan?.note)
+    let worth = t.problem.map { 8 + 36 * lines(head($0, 120), 34) } ?? small(t.plan?.worthKnowing)
     let place = 8 + 20 + 36 + 28 * lines(whereItRuns(p).1, 42)
     let high = steps.map { 8 + (large ? 48 * lines($0, 24) : 36 * lines($0, 37)) }, all = high.reduce(0, +) + worth
     let result = t.problem == nil ? small(t.plan?.result.map { "You get: \($0)" }) : 0

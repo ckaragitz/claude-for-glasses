@@ -135,7 +135,7 @@ final class PlannedTaskTests: XCTestCase {
       var said = false
       for _ in 0..<14 {
         let before = t
-        switch Int.random(in: 0..<14, using: &dice) {
+        switch Int.random(in: 0..<15, using: &dice) {
         case 0: t.ask([Asked("A?"), Asked("B?")], for: t.turn - Int.random(in: 0...1, using: &dice))
         case 1: t.ask([], for: t.turn)
         case 2: t.answer("x", to: "A?")
@@ -149,6 +149,7 @@ final class PlannedTaskTests: XCTestCase {
         case 10: t.reopened(); if t.stage != .queued { said = false }
         case 11: if t.release() { XCTAssertTrue(said) }
         case 12: t.park(until: "m", for: t.turn)
+        case 13: t.move(to: .remote); if t.stage == .ready { said = false }
         default:
           let old = Bool.random(using: &dice)
           let spot = Bool.random(using: &dice) ? mac : queue
@@ -191,6 +192,38 @@ final class PlannedTaskTests: XCTestCase {
     t.change("also the spine")
     XCTAssertEqual(t.stage, .planning)
     XCTAssertFalse(t.release(), "it needs a new yes first")
+  }
+
+  func testMovingAQueuedTaskTakesItOutOfTheQueue() {
+    var t = PlannedTask("research bikes", kind: .job(.agent))
+    t.skip()
+    t.planned(plan, for: t.turn)
+    XCTAssertTrue(t.approve(turn: t.turn, queue))
+    t.move(to: .remote)
+    XCTAssertEqual(t.stage, .ready)
+    XCTAssertNil(t.waitsFor)
+    XCTAssertFalse(t.release(), "it isn't for the Mac any more")
+    let spots = around(awake: false).spots(for: t)
+    XCTAssertEqual(spots.pick(nil).spot?.kind, .cloud, "a plain yes is enough now")
+    var up = ready()
+    let turn = up.turn
+    up.move(to: .remote)
+    XCTAssertEqual(up.turn, turn, "it's still the same plan")
+  }
+
+  func testAnAnswerFromItsNotificationStillCountsAfterTheAppWasClosed() {
+    var t = PlannedTask("fix the cover", kind: .code)
+    t.ask([Asked("Which cover is it?")], for: t.turn)
+    let turn = t.turn
+    t.reopened()
+    XCTAssertEqual(t.turn, turn)
+    var p = ready()
+    let shown = p.turn
+    p.reopened()
+    XCTAssertTrue(p.approve(turn: shown, mac))
+    p.reopened()
+    XCTAssertNotEqual(p.turn, shown)
+    XCTAssertFalse(p.approve(turn: shown, mac), "that yes was used")
   }
 
   func testWithNobodyToThinkItWaitsAndThenGoesOn() {
@@ -286,6 +319,21 @@ final class PlannedTaskTests: XCTestCase {
     XCTAssertEqual(around(awake: true, coders: [coder]).spots(for: t).map(\.id), ["computer:m", "cloud:m"])
   }
 
+  func testACodingAgentWorksInTheRepoThatWasOnTheButton() throws {
+    let coder = Around.Coder(id: "c", name: "Coding agent", repos: ["sam/shop-api", "sam/photo-book"])
+    func cloud(_ words: String, _ project: String?) -> Spot? { around(awake: nil, coders: [coder]).spots(for: PlannedTask(words, kind: .code, project: project)).first }
+    let named = try XCTUnwrap(cloud("fix the cover", "PhotoBook"))
+    XCTAssertEqual(named.repo, "sam/photo-book")
+    XCTAssertEqual(named.detail, "With your API key")
+    // That's the one it's started with, whatever else is in the text.
+    XCTAssertEqual(pickProject("the shop-api does it too", from: coder.repos, explicit: named.repo), "sam/photo-book")
+    XCTAssertEqual(cloud("fix the cover in photo book", nil)?.repo, "sam/photo-book")
+    let loose = try XCTUnwrap(cloud("fix the cover", nil))
+    XCTAssertEqual(loose.repo, "sam/shop-api")
+    XCTAssertEqual(loose.detail, "With your API key, in shop-api", "they didn't say which, so they can see it")
+    XCTAssertNil(cloud("fix the cover", "zebra"), "it doesn't have that one")
+  }
+
   func testMovingItIsNotAYes() {
     XCTAssertEqual(VoiceRouter.plan("switch it to the cloud", question: nil), .move(.remote))
     XCTAssertEqual(VoiceRouter.plan("change to my Mac", question: nil), .move(.local))
@@ -366,9 +414,18 @@ final class PlannedTaskTests: XCTestCase {
     XCTAssertEqual(said("later"), .later)
     XCTAssertNil(said("what's the weather later?"))
     // One of the answers wins over what it might mean otherwise.
-    XCTAssertEqual(VoiceRouter.plan("later", question: ["Now", "Later"]), .later)
+    XCTAssertEqual(VoiceRouter.plan("later", question: ["Now", "Later"]), .answer("Later"))
+    XCTAssertEqual(VoiceRouter.plan("Not yet.", question: ["Yes", "Not yet"]), .answer("Not yet"))
+    XCTAssertEqual(VoiceRouter.plan("stop", question: ["Stop", "Keep going"]), .answer("Stop"))
+    XCTAssertEqual(VoiceRouter.picked("not yet", from: ["Yes", "Not yet"]), "Not yet")
+    XCTAssertNil(VoiceRouter.picked("not", from: ["Yes", "Not yet"]))
     XCTAssertEqual(VoiceRouter.plan("either one", question: ["Red", "Blue"]), .skip(all: false))
     XCTAssertEqual(VoiceRouter.plan("next", question: ["This week", "Next"]), .answer("Next"))
+  }
+
+  func testStopWhileClaudeTalksIsAboutTheVoice() {
+    for said in ["stop", "Stop.", "ok stop", "stop talking", "stop it please", "hold on", "wait a second", "that’s enough"] { XCTAssertTrue(VoiceRouter.onlyHushes(said), said) }
+    for said in ["never mind", "drop it", "cancel it", "stop using the old API", "stop the plan", "wait for my Mac", "be quiet", ""] { XCTAssertFalse(VoiceRouter.onlyHushes(said), said) }
   }
 
   func testOnlyAskingNeedsNoPlan() {
@@ -386,6 +443,12 @@ final class PlannedTaskTests: XCTestCase {
     XCTAssertEqual(VoiceRouter.place(in: "make a deck about bees and run it on my Mac"), .local)
     XCTAssertNil(VoiceRouter.place(in: "write a page about the cloud"))
     XCTAssertNil(VoiceRouter.place(in: "find what's new on my Mac"))
+    XCTAssertEqual(VoiceRouter.place(in: "research e-bikes and do it remotely"), .remote)
+    XCTAssertEqual(VoiceRouter.place(in: "fix the login, run it locally please"), .local)
+    // What it's about isn't where it runs.
+    for said in ["make slides about working remotely", "write a page about storing photos in the cloud", "find out what it costs to have it in the cloud", "explain how to test locally"] {
+      XCTAssertNil(VoiceRouter.place(in: said), said)
+    }
   }
 
   // MARK: What Claude comes up with
@@ -474,11 +537,44 @@ final class PlannedTaskTests: XCTestCase {
     let third = try await planner.plan(gone, known: nil)
     XCTAssertFalse(third.looked)
     XCTAssertEqual(third.plan.steps, ["Guess"])
-    XCTAssertEqual(third.plan.note, "I couldn't read zebra crossing 9 first, so this may need a change.")
+    XCTAssertEqual(third.plan.worthKnowing, "I couldn't read zebra crossing 9 first, so this may need a change.")
     // Nobody can: then the computer's reason is the one to hear.
     do {
       _ = try await planner.plan(gone, known: nil)
       XCTFail("there's no plan")
     } catch { XCTAssertTrue("\(error)".contains("zebra"), "\(error)") }
+  }
+
+  func testAlwaysSaysThatNobodyReadTheProject() async throws {
+    let client = try XCTUnwrap(CodeServerClient(url: CodeServer.url().absoluteString, token: CodeServer.token))
+    func written(_ project: String?, kind: PlannedTask.Kind = .code, reader: CodeServerClient?, away: Bool = false) async throws -> TaskPlan {
+      let brain = ScriptedBrain([.success(#"{"title":"T","steps":["Guess"],"result":"","note":"The calendar may change too."}"#)])
+      var t = PlannedTask("the date is wrong", kind: kind, project: project)
+      t.skip()
+      return try await TaskPlanner(brain: brain, reader: reader, away: away).plan(t, known: nil).plan
+    }
+    // Claude had something else to say, and that doesn't take its place.
+    let warned = "I couldn't read zebra crossing 9 first, so this may need a change. The calendar may change too."
+    let failed = try await written("zebra crossing 9", reader: client)
+    XCTAssertEqual(failed.worthKnowing, warned)
+    let asleep = try await written("zebra crossing 9", reader: nil, away: true)
+    XCTAssertEqual(asleep.worthKnowing, warned)
+    // There was nothing to read.
+    let none = try await written(nil, reader: nil, away: true)
+    XCTAssertEqual(none.worthKnowing, "The calendar may change too.")
+    let coder = try await written("zebra crossing 9", reader: nil)
+    XCTAssertEqual(coder.worthKnowing, "The calendar may change too.")
+  }
+
+  func testOnlyTheirOwnWordsNameTheProject() async throws {
+    let engine = CodeServerEngine(client: try XCTUnwrap(CodeServerClient(url: CodeServer.url().absoluteString, token: CodeServer.token)), autoApprove: true)
+    let told = "write a script that renames files\n\nI've agreed to this plan:\n1. Save how to run it in the photo-book style"
+    for named in [false, true] {
+      let words = named ? "write a script for photo-book" : "write a script that renames files"
+      let run = try await engine.start(told + (named ? " " : ""), project: nil, title: named ? "In the project" : "In no project", said: words)
+      let list = try await engine.sessions()
+      XCTAssertEqual(list.first { $0.id == run.id }?.project == CodeServer.project, named)
+      await run.interrupt()
+    }
   }
 }

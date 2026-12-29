@@ -58,6 +58,11 @@ final class CodeModeTests: XCTestCase {
     XCTAssertEqual(pickProject("speed up family-photos uploads", from: repos), "ckaragitz/family-photos")
     XCTAssertEqual(pickProject("refactor something", from: repos), "ckaragitz/family-photos")
     XCTAssertEqual(pickProject("x", from: repos, explicit: "claude-for-glasses"), "ckaragitz/claude-for-glasses")
+    XCTAssertEqual(pickProject("x", from: repos, explicit: "FamilyPhotos"), "ckaragitz/family-photos")
+    XCTAssertEqual(pickProject("x", from: ["sam/familyphotos", "sam/family-photos"], explicit: "family-photos"), "sam/family-photos")
+    // Never into another project than the one they said.
+    XCTAssertNil(pickProject("fix the intro in claude for glasses", from: repos, explicit: "shop-api"))
+    XCTAssertNil(pickProject("x", from: repos, explicit: "someone-else/family-photos"))
     XCTAssertNil(pickProject("x", from: []))
   }
 

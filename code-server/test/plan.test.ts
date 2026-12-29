@@ -9,7 +9,7 @@ import type { Server } from "node:http";
 process.env.CODE_SERVER_MOCK = "1";
 process.env.CODE_SERVER_TOKEN = "test-token-1234567890";
 const { makeServer, makeSessions } = await import("../src/server.ts");
-const { planOptions, ProjectPlanner, refused } = await import("../src/plan.ts");
+const { planOptions, ProjectPlanner, refused, UNREAD } = await import("../src/plan.ts");
 
 const root = mkdtempSync(join(tmpdir(), "plan-"));
 const book = join(root, "PhotoBook");
@@ -88,6 +88,20 @@ test("it can only read, only in the project, and never keys", () => {
   no("Grep", { pattern: "x", glob: "{../*,*.ts}" });
   for (const f of [".env", ".env.local", "server.pem", "id_ed25519", "config/secrets.yml", "google-credentials.json"]) no("Read", { file_path: join(book, f) });
   no("Grep", { pattern: "KEY", glob: ".env" });
+});
+
+// A search through the whole project names no file, so Claude Code itself has to leave these out.
+test("a search through everything leaves out the same files", () => {
+  const left = UNREAD.map((r) => new RegExp(`^${r.slice("Read(**/".length, -1).replaceAll(".", "\\.").replaceAll("*", ".*")}$`));
+  for (const f of [".env", ".env.local", "prod.env", ".npmrc", ".netrc", ".pypirc", "secrets.yml", "Secrets.plist", "google-credentials.json", "CREDENTIALS.JSON", "credentials", "server.pem", "a.pfx", "b.keystore", "id_ecdsa", "AuthKey_1.p8", "prod.tfvars"]) {
+    assert.ok(refused("Read", { file_path: join(book, f) }, book), f);
+    assert.ok(left.some((r) => r.test(f)), f);
+  }
+  for (const f of ["dates.ts", "secretary.ts", "app.yml", "keys.ts", "environment.md"]) {
+    assert.equal(refused("Read", { file_path: join(book, f) }, book), undefined, f);
+    assert.ok(!left.some((r) => r.test(f)), f);
+  }
+  assert.deepEqual(planOptions({ system: "S", question: "q", schema }, "sonnet", book).disallowedTools, UNREAD);
 });
 
 test("starts Claude Code on the plan, with nothing but reading", async () => {
