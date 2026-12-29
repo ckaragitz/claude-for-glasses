@@ -496,18 +496,43 @@ extension VoiceRouter {
 
   /// Only asking about a project ("what's left to do in Photo Book?"), so there's nothing to plan. When in doubt it's a task.
   public static func onlyAsks(_ task: String) -> Bool {
-    let t = normalize(task)
-    let asks = t.range(of: #"^(what|what's|who|who's|when|where|where's|why|how|how's|which|whose|is|are|was|were|does|do|did|has|have|tell me|show me|explain|describe|summarize|give me (a|an|the) (summary|overview|status|list|update))\b"#, options: .regularExpression) != nil
+    let place = afterPlace(task), t = normalize(place?.rest ?? task)
+    // After a place, "show me" may be what the app should do: "on launch, show me a welcome message".
+    let say = switch place?.surely {
+    case nil: "|tell me|show me|explain|describe|summarize|give me (a|an|the) (summary|overview|status|list|update)"
+    case true?: "|(tell|show) me (what|what's|who|where|when|why|how|which|if|whether)|explain"
+    case false?: ""
+    }
+    // "When I tap the logo nothing happens" and "have new users sign in first" aren't questions.
+    let asks = t.range(of: "^(what|what's|who|who's|(when|where) (is|are|was|were|does|do|did|will|has|have|can|should)|when's|where's|why|how|how's|which|whose|is|are|was|were|does|do|did|has|have (you|we|they|i|there)\(say))\\b", options: .regularExpression) != nil
     // "How about adding a search?" asks for it.
-    let wants = t.range(of: #"^(how about|what about|what if|why don't (you|we)|why not|do (it|this|that|the|a|some|my)\b|have (claude|an?|the|it)\b)"#, options: .regularExpression) != nil
-    return asks && !wants && !changes(task)
+    let wants = t.range(of: #"^(how about|what about|what if|what (i|we) (want|need)|why don't (you|we)|why not|do (it|this|that|the|a|some|my)\b|have (claude|an?|the|it)\b)"#, options: .regularExpression) != nil
+    // So does "is it possible to add a search?"
+    let able = t.replacingOccurrences(of: "^(is it possible|would it be possible|is there (a|any) way|are you able)( for (you|me|us))? to ", with: "", options: .regularExpression)
+    // "Where it says Sign up it should say Join" tells what should be different. "What should we do next" asks.
+    let should = t.range(of: #"\b(should|must|ought to|has to|needs? (to|work))\b"#, options: .regularExpression) != nil
+      && t.range(of: #"^((what|which|who|when|where|why|how)( \w+)? (should|must|has to|needs? to)|does)\b"#, options: .regularExpression) == nil
+    return asks && !wants && !should && !changes(task) && !changes(able)
+  }
+
+  /// What comes after "in the photo book project" or "in Photo Book," at the start, and whether it's surely a project. Nil without
+  /// that, or when what looks like a name has something to do in it: "in the shop project add dark mode, is that possible?"
+  private static func afterPlace(_ task: String) -> (rest: String, surely: Bool)? {
+    let start = #"^\s*((um|uh|er|okay|ok|so|well|oh|hey|actually)\W+)*(in|for|on|inside) "#, name = #"([\w'’-]+ ){0,6}?[\w'’-]+"#
+    for (end, surely) in [(#" (project|folder|repo|repository|directory|codebase|app)\b"#, true), ("[,;:]", false)] {
+      guard let r = task.range(of: start + name + end, options: [.regularExpression, .caseInsensitive]) else { continue }
+      // The last word is the name's own: "photo book".
+      let words = task[r].split(separator: " ").dropLast(surely ? 2 : 1)
+      return words.contains { changes(String($0)) } ? nil : (String(task[r.upperBound...]), surely)
+    }
+    return nil
   }
 
   /// Something would be made, changed or sent: "fix the login", or "tell me what's wrong and fix it". "Why does the build fail?" isn't.
   public static func changes(_ task: String) -> Bool {
     let does = "(fix|add|change|make|update|upgrade|remove|delete|build|write|create|refactor|rewrite|rename|move|install|commit|push|merge|deploy|publish|release|send|email|post|run|start|stop|restart|set|clean|replace|repair|resolve|improve|implement|convert|migrate|turn|test|do|clone|download|upload|copy|edit|revert|undo|reset|format|open|file|submit|book|order|buy|pay|put|save|draft|get rid of|let's)"
     // A pause starts something new, as "and" does.
-    let t = normalize(task.replacingOccurrences(of: #"[,.;:]\s"#, with: " and ", options: .regularExpression))
+    let t = normalize(task.replacingOccurrences(of: #"[,.;:?!]\s"#, with: " and ", options: .regularExpression))
     return t.range(of: "(^|\\b(and|then|also|so|or|but|please|you|just) )(please |just |then |also |maybe )*\(does)\\b(?! (you|i|we|they)\\b)", options: .regularExpression) != nil
   }
 }
