@@ -746,5 +746,7 @@ docs/media/make-media.sh                  # rebuild the README GIFs from the cli
 python3 docs/media/make-diagram.py        # redraw the architecture diagram
 ```
 
+The first three also run on GitHub for every pull request, along with a build of the iPhone app and the web app ([`ci.yml`](.github/workflows/ci.yml)).
+
 Brand assets and their sources are listed in
 `glasses-app/src/assets/brand/README.md`.
