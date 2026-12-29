@@ -1,0 +1,125 @@
+import Foundation
+
+// "Tell Photo Book to add a back cover", "open the print preview thread", "do you need me?"
+// Only names that are really there count. Everything else goes on to the rest of VoiceRouter.
+
+/// A project, or one of its threads.
+public struct ProjectSpot: Sendable, Equatable, Hashable {
+  public var project: String
+  /// `ProjectBoard.lead` is the orchestrator, and so the project itself.
+  public var thread: String
+  public init(_ project: String, _ thread: String = ProjectBoard.lead) { self.project = project; self.thread = thread }
+  public var isLead: Bool { thread == ProjectBoard.lead }
+}
+
+public enum ProjectCommand: Sendable, Equatable {
+  /// All projects, or the threads of the one that's up.
+  case list, threads
+  case open(ProjectSpot)
+  case tell(ProjectSpot, String)
+  case stop(ProjectSpot)
+  /// Whether it needs anything from them.
+  case needMe(ProjectSpot)
+  /// Everything that waits for them, one after the other.
+  case catchUp
+  /// Starts the threads the orchestrator suggested.
+  case startAll
+  case merge
+  /// More than one goes by that name.
+  case which(String, [ProjectSpot])
+}
+
+extension VoiceRouter {
+  static func aboutProjects(_ t: String, _ text: String, _ ctx: VoiceContext) -> ProjectCommand? {
+    if ["projects", "my projects", "all projects", "show projects", "show my projects", "show me my projects", "show all my projects", "open projects", "open my projects", "claude projects",
+        "how are my projects", "how are my projects doing", "how are the projects going", "how are my projects going"].contains(t) { return ctx.boards.isEmpty && !ctx.codeReady ? nil : .list }
+    guard !ctx.boards.isEmpty else { return nil }
+    if ["what do my projects need", "what do my threads need", "do my projects need me", "do my projects need anything", "do my threads need me", "do any threads need me", "catch me up on my projects", "catch me up on my threads",
+        "what's new in my projects", "go through my projects", "go through them", "catch up"].contains(t) { return .catchUp }
+    if let here = ctx.projectUp {
+      if ["threads", "the threads", "show threads", "show the threads", "show me the threads", "show all threads", "all threads", "show me all the threads", "list the threads"].contains(t) { return .threads }
+      if ["do you need me", "need me", "do you need anything", "do you need anything from me", "does it need me", "does it need anything", "does it need anything from me", "are you waiting for me", "are you waiting on me"].contains(t) { return .needMe(here) }
+      if ctx.ideasUp, ["start all", "start them all", "start all of them", "start them", "start both", "yes start all", "yes start them", "yes start them all", "yes", "yes please", "go ahead", "do it", "do them all"].contains(t) { return .startAll }
+      if ctx.mergeUp, ["merge", "merge it", "merge that", "merge this", "yes merge", "yes merge it", "merge the pull request", "go ahead and merge", "go ahead and merge it", "ship it", "land it"].contains(t) { return .merge }
+    }
+
+    let said = text.replacingOccurrences(of: "’", with: "'")
+    // "In the photo book project, add a back cover". "For photo book, …" too, when that's all of its name.
+    if let m = said.wholeMatch(of: /(?i)(?:in|for|on) ((?:the |my )?[^,:]+?)(?: project)?[,:] (.+)/) ?? said.wholeMatch(of: /(?i)(?:in|for|on) ((?:the|my) .+?) project (.+)/) {
+      if let c = one(String(m.1), sure: true, ctx, { .tell($0, String(m.2)) }) { return c }
+    }
+    if let r = rest(t, ["stop"]), let c = one(r, ctx, { .stop($0) }) { return c }
+    if let m = t.wholeMatch(of: /(?:how's|how is|what's|what is) (.+?) (?:doing|going|coming along|up to|at)/), let c = one(String(m.1), ctx, { .open($0) }) { return c }
+    if let m = t.wholeMatch(of: /(?:does|is) (.+?) (?:need me|need anything|need anything from me|need something|waiting for me|waiting on me)/), let c = one(String(m.1), ctx, { .needMe($0) }) { return c }
+    if let r = rest(t, ["show me", "show", "open", "go to", "pull up", "check on", "take me to"]), let c = one(r, ctx, { .open($0) }) { return c }
+
+    // "Tell Photo Book to…". An agent by that name comes first.
+    guard let r = rest(t, ["tell", "ask", "have", "get"]), !ctx.agents.contains(where: { a in ["", "the ", "my "].contains { (r + " ").hasPrefix($0 + normalize(a) + " ") } }) else { return nil }
+    let words = r.split(separator: " ").map(String.init)
+    guard words.count > 1 else { return nil }
+    if let here = ctx.projectUp, let task = rest(r, ["the project", "this project", "the orchestrator"]) { return tell(ProjectSpot(here.project), task, text) }
+    if let here = ctx.projectUp, !here.isLead, let task = rest(r, ["the thread", "this thread", "it"]) { return tell(here, task, text) }
+    // The longest name that's really there. A word of the request never helps to choose.
+    for n in stride(from: min(words.count - 1, 10), through: 1, by: -1) {
+      let hits = spots(called: words[..<n].joined(separator: " "), sure: false, ctx)
+      if hits.isEmpty { continue }
+      let task = words[n...].joined(separator: " ")
+      return hits.count == 1 ? tell(hits[0], task, text) : .which(words[..<n].joined(separator: " "), hits)
+    }
+    return nil
+  }
+
+  private static func tell(_ spot: ProjectSpot, _ task: String, _ text: String) -> ProjectCommand? {
+    let task = ["to ", "that "].first(where: task.hasPrefix).map { String(task.dropFirst($0.count)) } ?? task
+    if task.isEmpty { return nil }
+    if ["stop", "stop it", "stop working", "wait", "pause", "hold on"].contains(task) { return .stop(spot) }
+    // Their own words and capitals.
+    let all = text.split(separator: " "), n = task.split(separator: " ").count
+    return .tell(spot, n <= all.count ? all.suffix(n).joined(separator: " ") : task)
+  }
+
+  private static func one(_ name: String, sure: Bool = false, _ ctx: VoiceContext, _ found: (ProjectSpot) -> ProjectCommand) -> ProjectCommand? {
+    let hits = spots(called: name, sure: sure, ctx)
+    return hits.isEmpty ? nil : hits.count == 1 ? found(hits[0]) : .which(name, hits)
+  }
+
+  private static func rest(_ t: String, _ phrases: [String]) -> String? {
+    phrases.sorted { $0.count > $1.count }.first { t.hasPrefix($0 + " ") }.map { String(t.dropFirst($0.count + 1)) }
+  }
+
+  /// The projects and threads a name could mean. Said on its own it has to be the whole name, or most of a long one. With "thread" or
+  /// "project" after it, a part is enough. `sure` when the sentence already says that a project's name comes there.
+  static func spots(called name: String, sure: Bool, _ ctx: VoiceContext) -> [ProjectSpot] {
+    var said = plain(name.replacingOccurrences(of: "-", with: " ")).split(separator: " ").map(String.init)
+    if let f = said.first, ["the", "my"].contains(f) { said.removeFirst() }
+    var kind = ""
+    if let l = said.last, ["project", "thread", "one"].contains(l), said.count > 1 { kind = l; said.removeLast() }
+    guard !said.isEmpty, said.contains(where: { $0.count > 1 }) else { return [] }
+    let key = said.joined(separator: " ")
+    func words(_ s: String) -> [String] { plain(s.replacingOccurrences(of: "([a-z0-9])([A-Z])", with: "$1 $2", options: .regularExpression).replacingOccurrences(of: "-", with: " ")).split(separator: " ").map(String.init) }
+
+    if kind != "thread" {
+      let same = ctx.boards.filter { words($0.name).joined(separator: " ") == key }
+      if !same.isEmpty { return same.map { ProjectSpot($0.id) } }
+      if kind == "project" {
+        let part = ctx.boards.filter { b in Set(said).isSubset(of: words(b.name)) }
+        return part.map { ProjectSpot($0.id) }
+      }
+      if sure { return [] }
+    }
+    // The threads of the project that's up come before those of another one.
+    let boards = ctx.boards.sorted { a, _ in a.id == ctx.projectUp?.project }
+    let filler: Set<String> = ["the", "a", "an", "my", "of", "for", "to", "and", "with", "in", "on"]
+    let content = said.filter { !filler.contains($0) }
+    var same: [ProjectSpot] = [], part: [ProjectSpot] = []
+    for b in boards {
+      for t in b.threads where t.state != .done || b.id == ctx.projectUp?.project {
+        let title = words(t.title), main = Set(title.filter { !filler.contains($0) })
+        if title.joined(separator: " ") == key { same.append(ProjectSpot(b.id, t.id)) }
+        else if !content.isEmpty, Set(content).isSubset(of: main), !kind.isEmpty || content.count > 1 && content.count * 2 >= main.count { part.append(ProjectSpot(b.id, t.id)) }
+      }
+      if b.id == ctx.projectUp?.project, let hits = [same, part].first(where: { !$0.isEmpty }) { return hits }
+    }
+    return same.isEmpty ? part : same
+  }
+}

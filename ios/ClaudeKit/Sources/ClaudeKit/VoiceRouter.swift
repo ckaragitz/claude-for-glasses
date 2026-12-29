@@ -86,6 +86,8 @@ public enum VoiceCommand: Sendable, Equatable {
   /// A bug or an idea to log, with everything they said when there's more than "I found a bug".
   /// Not `sure` when it could also be about the work that's going on.
   case feedback(FeedbackKind, String?, sure: Bool)
+  /// A Claude Project or one of its threads.
+  case project(ProjectCommand)
 }
 
 /// The views of one job, and what they can do from there.
@@ -172,6 +174,12 @@ public struct VoiceContext: Sendable {
   public var needsAnswer: Bool { approvalUp || approvalChanged || options != nil }
   /// The project of the session on the display.
   public var runProject: String?
+  /// The Claude Projects they have, and which one is up, or which of its threads.
+  public var boards: [ProjectBoard] = []
+  public var projectUp: ProjectSpot?
+  /// Its suggested threads are up, or a pull request that can be merged.
+  public var ideasUp = false
+  public var mergeUp = false
   public init() {}
 }
 
@@ -299,6 +307,7 @@ public enum VoiceRouter {
     if ["stop", "stop it", "cancel", "never mind", "nevermind", "forget it", "forget about it", "never mind that", "stop talking", "stop that", "stop working", "stop doing that", "no stop", "never mind stop", "cancel that", "hold on", "pause", "that's enough"].contains(t) {
       return t == "pause" && (!ctx.runUp || ctx.runDone) ? .quiet : .stop
     }
+    if !ctx.assistantOn, let c = aboutProjects(t, text, ctx) { return .project(c) }
     // "Ask Claude Code to…" comes off first, so what's left can name a session or a project.
     let forCode = ctx.codeReady ? askedOfCode(text) : nil
     if ctx.codeReady, !ctx.assistantOn, let c = aboutSession(forCode.map(normalize) ?? t, forCode ?? text, ctx) { return c }
@@ -455,19 +464,21 @@ public enum VoiceRouter {
         return .code(original(strip(r, ["to "]), in: spoken), cloud: cloud)
       }
       if cloud || ctx.onCode && !ctx.runUp { return .code(spoken, cloud: cloud) }
-      if !ctx.runUp, needsComputer(spoken, projects: ctx.projects) { return .code(spoken, cloud: false) }
+      let free = !ctx.runUp && ctx.projectUp == nil
+      if free, needsComputer(spoken, projects: ctx.projects) { return .code(spoken, cloud: false) }
       // Another project than the one on the display.
       if ctx.runUp, !ctx.approvalUp, !ctx.approvalChanged, let named = project(in: spoken, ctx.projects) ?? mayName(spoken, ctx.projects), VoiceRouter.spoken(named) != ctx.runProject.map(VoiceRouter.spoken) {
         return .code(spoken, cloud: false)
       }
       // "In the shop project, fix the checkout bug", with no session there yet.
       let task = c.firstMatch(of: /^(?:in|for|on) (?:the|my) .+? project,? (?:(?:can|could|would|will) you )?(?:please )?(.+)$/).map { String($0.1) }
-      if !ctx.runUp, looksLikeCode(task ?? c) { return .code(spoken, cloud: false) }
+      if free, looksLikeCode(task ?? c) { return .code(spoken, cloud: false) }
     }
 
     // A message can't reach a job that's waiting for a yes or no, and sending one would take the card away.
     if ctx.approvalUp || ctx.approvalChanged { return .ask(text) }
     if ctx.runUp { return ctx.runDone && isNewQuestion(t) ? .ask(text) : .followUp(text) }
+    if let here = ctx.projectUp { return isNewQuestion(t) ? .ask(text) : .project(.tell(here, text)) }
     if ctx.onAgents { return .agent(task: text, name: nil) }
     return .ask(text)
   }

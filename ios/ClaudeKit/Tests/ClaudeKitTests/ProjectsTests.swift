@@ -1,0 +1,237 @@
+import XCTest
+@testable import ClaudeKit
+
+/// Claude Projects: what the helper sends, what's said about it and when, and what people say to it.
+final class ProjectsTests: XCTestCase {
+  let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+  func thread(_ id: String, _ title: String, _ state: ProjectThread.State, ask: ProjectThread.Ask? = nil, last: String? = nil, ago: Double = 60) -> ProjectThread {
+    var t = ProjectThread(id: id, title: title, state: state)
+    t.at = now - ago
+    t.ask = ask
+    if let last { t.said = [.init(you: false, text: last, at: now - ago)] }
+    return t
+  }
+  func question(_ id: String = "q1", tool: String? = nil) -> ProjectThread.Ask { .init(id: id, text: "Which **day**?", options: tool == nil ? ["The photos", "The order"] : [], at: now - 60, tool: tool) }
+  var book: ProjectBoard {
+    ProjectBoard(id: "chan_book", name: "Photo book", threads: [
+      thread("cmsg_1", "Cover shows the wrong day", .needs, ask: question()), thread("cmsg_2", "Faster photo upload", .review, last: "Done."), thread("cmsg_3", "Print preview", .working),
+    ])
+  }
+  var shop: ProjectBoard { ProjectBoard(id: "chan_shop", name: "Shop Checkout", threads: [thread("cmsg_4", "Remember cards", .working), thread("cmsg_5", "Print receipts", .idle, last: "Stopped here.")]) }
+
+  // MARK: The helper
+
+  func testReadsProjectsFromTheHelperAndAnswersThem() async throws {
+    let c = CodeServerClient(url: try CodeServer.url().absoluteString, token: CodeServer.token)!
+    let (all, setup) = try await c.boards()
+    XCTAssertFalse(setup.open)
+    let b = try XCTUnwrap(all.first { $0.id == "chan_demo" }), blurry = try XCTUnwrap(b.thread("cmsg_blurry"))
+    XCTAssertEqual(b.name, "Photo book")
+    XCTAssertEqual(blurry.state, .needs)
+    XCTAssertEqual(blurry.ask?.options, ["Sharpen them", "Leave them out"])
+    XCTAssertEqual(b.sorted.first?.id, "cmsg_blurry")
+    XCTAssertEqual(b.thread("cmsg_share")?.pull?.number, 12)
+    XCTAssertFalse(b.thread("cmsg_share")!.made.isEmpty)
+    XCTAssertEqual(b.ideas.count, 2)
+    XCTAssertEqual(b.thread(ProjectBoard.lead)?.id, ProjectBoard.lead)
+
+    let alerts = c.alerts()
+    let heard = Task { for await a in alerts { if case .board(let id) = a { return id } }; return "" }
+    try await Task.sleep(nanoseconds: 500_000_000)
+    let told = try await c.tell("chan_demo", "cmsg_blurry", "Sharpen them")
+    XCTAssertEqual(told.board.thread("cmsg_blurry")?.state, .working)
+    let id = await heard.value
+    XCTAssertEqual(id, "chan_demo")
+
+    let store = try await c.board("chan_shop"), keys = try XCTUnwrap(store.thread("cmsg_keys")), ask = try XCTUnwrap(keys.ask)
+    XCTAssertEqual(ask.tool, "Bash")
+    XCTAssertEqual(ask.detail, "npm run db:migrate -- --env test")
+    XCTAssertEqual(store.thread("cmsg_cards")?.stopped == nil, false)
+    let after = try await c.decide("chan_shop", "cmsg_keys", ask: ask.id, allow: true)
+    XCTAssertEqual(after.thread("cmsg_keys")?.state, .working)
+    do { _ = try await c.decide("chan_shop", "cmsg_keys", ask: ask.id, allow: false); XCTFail("answered twice") } catch {}
+    try await c.rename("chan_shop", to: "The shop")
+    let renamed = try await c.board("chan_shop").name
+    XCTAssertEqual(renamed, "The shop")
+    try await c.rename("chan_shop", to: "Shop checkout")
+  }
+
+  func testSomethingNewFromTheHelperIsNoError() {
+    XCTAssertEqual(ProjectThread(["id": "a", "title": "A", "state": "sleeping"])?.state, .idle)
+    XCTAssertNil(ProjectBoard(["id": "a", "name": "A"]))
+    XCTAssertEqual(codeAlert(["type": "board", "id": "chan_1"]), .board("chan_1"))
+  }
+
+  // MARK: In a few words
+
+  func testStatusUsesTheClaudeAppsWords() {
+    let utc = TimeZone(identifier: "UTC")!
+    XCTAssertEqual(book.threads[0].status(now: now), "Waiting on you · Which day?")
+    XCTAssertEqual(thread("a", "A", .needs, ask: question(tool: "Bash")).status(now: now), "Waiting on you · Yes or no?")
+    var t = thread("a", "A", .review)
+    t.pull = .init(url: "https://github.com/a/b/pull/48", number: 48, checks: .passed)
+    XCTAssertEqual(t.status(now: now), "Ready for review · #48, checks passed")
+    t.state = .landing; t.pull?.checks = .running
+    XCTAssertEqual(t.status(now: now), "Landing · Merges when checks pass")
+    t = thread("a", "A", .working)
+    t.steps = [PlanItem("x", .done), PlanItem("y", .doing)]; t.session = "s"
+    XCTAssertEqual(t.status(now: now), "Working on your Mac · 1 of 2 steps")
+    t = thread("a", "A", .resting)
+    t.until = now + 3600   // 2027-01-15, 9:00 in UTC
+    XCTAssertEqual(t.status(now: now, zone: utc), "Resting until 9 AM")
+    t.until = now + 3 * 86400 + 900
+    XCTAssertEqual(t.status(now: now, zone: utc), "Resting until Mon 8:15 AM")
+    t = thread("a", "A", .needs)
+    t.stopped = "No access"
+    XCTAssertEqual(t.status(now: now), "Stopped · No access")
+
+    XCTAssertEqual(book.status(now: now), "Has a question")
+    XCTAssertEqual(shop.status(now: now), "1 working")
+    var b = book
+    b.threads += [t, thread("c", "C", .needs, ask: question(tool: "Bash"))]
+    XCTAssertEqual(b.status(now: now), "Has a question, wants a yes or no, 1 stopped")
+    b.threads = [thread("a", "A", .resting), thread("b", "B", .done)]
+    XCTAssertNotNil(b.resting)
+    b.threads.append(thread("c", "C", .working))
+    XCTAssertNil(b.resting, "one of them can still work")
+  }
+
+  func testEveryThreadGetsAnIconThatFits() {
+    let want: [String: ThreadTopic] = ["Cover shows the wrong day": .calendar, "Faster photo upload": .upload, "Print preview": .page, "Share a book by link": .page, "Sign in with passkeys": .key, "Fix the blurry photos": .image,
+                                       "Remember cards": .money, "Dark mode": .paint, "Build the thing": .tool, "Zzz": .code, "Fix the crash": .bug]
+    for (title, topic) in want { XCTAssertEqual(ThreadTopic.of(title), topic, title) }
+    XCTAssertEqual(Set(ThreadTopic.allCases.map(\.symbol)).count, ThreadTopic.allCases.count)
+  }
+
+  // MARK: What to say, and when
+
+  func testEachThingIsSaidOnceAndAgainAfterTenMinutes() {
+    var w = ProjectWatch()
+    let first = w.take([book, shop], now: now)
+    XCTAssertEqual(first.map(\.headline), ["Cover shows the wrong day needs you", "Faster photo upload is ready for review"])
+    XCTAssertEqual(first[0].text, "Which day?")
+    XCTAssertEqual(w.take([book, shop], now: now + 300), [])
+    XCTAssertEqual(w.next([book, shop]), now + 600)
+    XCTAssertEqual(w.take([book, shop], now: now + 601).map(\.headline), ["Cover shows the wrong day still needs you"], "only what waits for them")
+    XCTAssertNil(w.next([book, shop]))
+    XCTAssertEqual(w.take([book, shop], now: now + 2000), [], "twice is enough")
+
+    var b = book
+    b.threads[0].ask = question("q2")
+    XCTAssertEqual(w.take([b, shop], now: now + 2100).map(\.kind), [.question], "a new question is news")
+    b.threads[0].ask = nil
+    b.threads[0].stopped = "No access"
+    XCTAssertEqual(w.take([b], now: now + 2200).map(\.kind), [.stopped])
+    // It comes back from the app's own storage.
+    let kept = try? JSONDecoder().decode(ProjectWatch.self, from: JSONEncoder().encode(w))
+    XCTAssertEqual(kept, w)
+  }
+
+  func testNoAlertForWhatTheyLookAtOrDontWant() {
+    var w = ProjectWatch(), quiet = ProjectAlerts()
+    XCTAssertEqual(w.take([book], now: now, looking: "chan_book"), [])
+    XCTAssertEqual(w.take([book], now: now + 5), [], "they saw it")
+    w = ProjectWatch()
+    quiet.review = false
+    XCTAssertEqual(w.take([book], now: now, wants: quiet).map(\.kind), [.question])
+    // Nothing at a plan's limit, and nothing old, like after a night with the app closed.
+    w = ProjectWatch()
+    let old = ProjectBoard(id: "c", name: "C", threads: [thread("a", "A", .resting), thread("b", "B", .review, last: "x", ago: 9000), thread("d", "D", .needs, ask: .init(id: "q", text: "?", at: now - 9000), ago: 9000)])
+    XCTAssertEqual(w.take([old], now: now).map(\.kind), [.question], "a question still waits")
+    // A turn is only news for those who want it.
+    w = ProjectWatch()
+    XCTAssertEqual(w.take([shop], now: now), [])
+    quiet.turns = true
+    w = ProjectWatch()
+    XCTAssertEqual(w.take([shop], now: now, wants: quiet).map(\.headline), ["Print receipts finished a turn"])
+    // The orchestrator writes to them.
+    var b = shop
+    b.lead.said = [.init(you: false, text: "All done", at: now)]
+    XCTAssertEqual(w.take([b], now: now).map(\.headline), ["Shop Checkout wrote to you"])
+    XCTAssertEqual((try? JSONDecoder().decode(ProjectAlerts.self, from: Data("{}".utf8))), ProjectAlerts())
+  }
+
+  func testWhatTheProjectMadeOfYourWords() {
+    var after = book
+    after.threads.append(thread("cmsg_9", "Photo on the back cover", .working))
+    after.told = [.init(from: ProjectBoard.lead, to: "cmsg_3", text: "Bigger numbers", at: now), .init(from: "cmsg_2", to: "lead", text: "Done", at: now)]
+    let a = ProjectAnswer(from: book, to: after, since: now - 5)
+    XCTAssertEqual(a.headline, "1 new thread, 1 told")
+    XCTAssertEqual(a.told.map(\.title), ["Print preview"])
+    XCTAssertNil(ProjectAnswer(from: book, to: book, since: now - 5).headline)
+  }
+
+  // MARK: Out loud
+
+  private func ctx(_ up: ProjectSpot? = nil) -> VoiceContext {
+    var c = VoiceContext()
+    c.boards = [book, shop]
+    c.codeReady = true
+    c.projects = ["photo-book"]
+    c.projectUp = up
+    return c
+  }
+
+  func testProjectsAndThreadsByName() {
+    let lead = ProjectSpot("chan_book"), preview = ProjectSpot("chan_book", "cmsg_3"), cover = ProjectSpot("chan_book", "cmsg_1")
+    let want: [(String, ProjectCommand)] = [
+      ("Show my projects", .list), ("projects", .list),
+      ("Open Photo Book", .open(lead)), ("open the photo book project", .open(lead)), ("How's Photo Book doing?", .open(lead)),
+      ("Tell Photo Book to add a photo on the back cover", .tell(lead, "add a photo on the back cover")),
+      ("Tell the Photo Book project that the page size is 8 by 10", .tell(lead, "the page size is 8 by 10")),
+      ("Ask Photo Book how far the cover is", .tell(lead, "how far the cover is")),
+      ("In the photo book project, make the numbers bigger", .tell(lead, "make the numbers bigger")),
+      ("For Photo Book: use the new Logo", .tell(lead, "use the new Logo")),
+      ("Tell Print preview to show two pages", .tell(preview, "show two pages")),
+      ("tell the preview thread to use A4", .tell(preview, "use A4")),
+      ("open the cover thread", .open(cover)), ("Show me the wrong day one", .open(cover)),
+      ("Stop print preview", .stop(preview)), ("Tell Print Preview to stop", .stop(preview)),
+      ("Does print preview need me?", .needMe(preview)),
+      ("Catch me up on my projects", .catchUp),
+    ]
+    for (said, c) in want { XCTAssertEqual(VoiceRouter.route(said, ctx()), .project(c), said) }
+    // Two threads start with "Print".
+    guard case .project(.which(_, let which)) = VoiceRouter.route("tell the print thread to hurry", ctx()) else { return XCTFail() }
+    XCTAssertEqual(which.count, 2)
+    XCTAssertEqual(VoiceRouter.route("tell the print thread to hurry", ctx(lead)), .project(.tell(preview, "hurry")), "the project that's up comes first")
+  }
+
+  func testWithAProjectUp() {
+    let lead = ProjectSpot("chan_book"), preview = ProjectSpot("chan_book", "cmsg_3")
+    XCTAssertEqual(VoiceRouter.route("Make the page numbers bigger", ctx(preview)), .project(.tell(preview, "Make the page numbers bigger")))
+    XCTAssertEqual(VoiceRouter.route("fix the bug in the login code", ctx(lead)), .project(.tell(lead, "fix the bug in the login code")), "not a job on the Mac")
+    XCTAssertEqual(VoiceRouter.route("tell the project I'm done", ctx(preview)), .project(.tell(lead, "I'm done")))
+    XCTAssertEqual(VoiceRouter.route("tell it to wait", ctx(preview)), .project(.stop(preview)))
+    XCTAssertEqual(VoiceRouter.route("show the threads", ctx(lead)), .project(.threads))
+    XCTAssertEqual(VoiceRouter.route("Do you need me?", ctx(preview)), .project(.needMe(preview)))
+    XCTAssertEqual(VoiceRouter.route("What's the weather in Rome?", ctx(lead)), .ask("What's the weather in Rome?"))
+    XCTAssertEqual(VoiceRouter.route("go home", ctx(lead)), .home)
+    XCTAssertEqual(VoiceRouter.route("set a timer for 5 minutes", ctx(lead)).step, "set a timer")
+    var c = ctx(lead)
+    c.ideasUp = true
+    XCTAssertEqual(VoiceRouter.route("start them all", c), .project(.startAll))
+    c.ideasUp = false; c.mergeUp = true
+    XCTAssertEqual(VoiceRouter.route("merge it", c), .project(.merge))
+    c.mergeUp = false
+    XCTAssertEqual(VoiceRouter.route("merge it", c), .project(.tell(lead, "merge it")))
+    // Its question, and its approval, go the same way as a job's.
+    c.options = ["The photos", "The order"]
+    XCTAssertEqual(VoiceRouter.route("the first one", c), .answer("The photos"))
+    c.options = nil; c.approvalUp = true
+    XCTAssertEqual(VoiceRouter.route("allow it", c), .approve(true))
+  }
+
+  func testEverythingElseGoesWhereItAlwaysWent() {
+    for said in ["What's the weather?", "Tell me about photo books", "Remind me to print receipts at five", "Open the garage", "show me the preview", "Stop", "ask Research to compare photo printers", "tell me a joke",
+                 "remember that the cover is blue", "What's on my list?", "go back", "next"] {
+      var none = ctx(), agents = ctx()
+      none.boards = []
+      none.agents = ["Research"]; agents.agents = ["Research"]
+      XCTAssertEqual(VoiceRouter.route(said, agents), VoiceRouter.route(said, none), said)
+    }
+    var c = ctx()
+    c.assistantOn = true
+    XCTAssertEqual(VoiceRouter.route("tell Photo Book to add a page", c), .ask("tell Photo Book to add a page"), "in a meeting it's the talk's")
+  }
+}
