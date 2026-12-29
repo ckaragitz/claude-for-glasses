@@ -7,7 +7,7 @@ struct HomeView: View {
   @Environment(AppModel.self) private var model
   @State private var draft = ""
   @State private var mode: Mode = .chat
-  /// They picked this tab while something they sent was still starting.
+  /// They picked this tab while what they sent was still being answered, or starting.
   @State private var stays = false
   @State private var showSettings = false
   @State private var pickedPhoto: PhotosPickerItem?
@@ -54,8 +54,8 @@ struct HomeView: View {
         pickedPhoto = nil
       }
     }
-    .onChange(of: model.answerLanded) { announce(plainInline(model.chat.text)) }
-    .onChange(of: model.chat.error) { _, e in if let e { announce(e) } }
+    .onChange(of: model.answerLanded) { answered(plainInline(model.chat.text)) }
+    .onChange(of: model.chat.error) { _, e in if let e { answered(e) } }
     .onChange(of: model.approvalsRaised) {
       // The one that came up just now. Others may have been waiting for longer.
       guard let id = model.raised else { return }
@@ -79,30 +79,49 @@ struct HomeView: View {
   private struct Shown: Equatable {
     var screen: GlassesScreen
     var mode: Mode
+    /// The question, plan or approval it shows, when that waits for them.
+    var asks: String?
+    /// It's one from Agents that runs in Claude Code, so both tabs show it.
+    var handed = false
   }
 
-  private var shown: Shown { Shown(screen: model.screen, mode: model.snapshot.mode) }
+  private var shown: Shown {
+    let snap = model.snapshot
+    let run: RunSummary? = switch snap.screen {
+    case .approval(let id), .question(let id), .plan(let id): snap.run(id)
+    default: nil
+    }
+    return Shown(screen: snap.screen, mode: snap.mode, asks: run?.feed.approval?.id ?? run?.feed.question?.id, handed: run?.handed == true)
+  }
 
   private var tab: Binding<Mode> {
     Binding {
       mode
     } set: { picked in
       mode = picked
-      stays = model.screen == .starting
+      stays = model.screen == .starting || model.screen == .chat && model.chat.isBusy
     }
   }
 
   private func follow(_ old: Shown, _ now: Shown) {
-    let kept = stays
-    if now.screen != .starting { stays = false }
-    // Not while they're typing: the field would go from under their fingers.
-    guard old.mode != now.mode, now.screen != .home, !keyboardUp else { return }
-    // It only began, so it doesn't take them off the tab they've picked since. A question or a problem does.
-    if kept, old.screen == .starting {
-      if now.screen == .starting { return }
-      if case .run = now.screen { return }
+    // The tab they picked is kept while it only begins. A question or a problem ends that, and so does anything else.
+    let begins = switch now.screen {
+    case .chat: model.chat.isBusy
+    case .starting, .plan, .run: now.asks == nil
+    default: false
     }
-    mode = now.mode
+    if !begins { stays = false }
+    // Not while they're typing: the field would go from under their fingers.
+    guard now.screen != .home, !keyboardUp else { return }
+    // Something new that waits for them comes up, whatever tab they're on. Unless it's there already.
+    let needsThem = now.asks != nil && now.asks != old.asks && !(now.handed && mode == .agents)
+    if needsThem || old.mode != now.mode && !stays { mode = now.mode }
+  }
+
+  /// Chat is done with it, so nothing's going to start any more. What they open next comes up on its own tab again.
+  private func answered(_ words: String) {
+    stays = false
+    announce(words)
   }
 
   /// One tab: what the glasses show when it's about this, then what belongs here, and a field in thumb's reach.
