@@ -192,6 +192,7 @@ extension AppModel {
       self.ringing = next
       self.screen = .reminder
       Self.haptic(.warning)
+      self.announce(Spoken.reminder(next)) { [weak self] in self?.ringing?.id == next.id }
       self.watchReminders()
     }
   }
@@ -228,6 +229,7 @@ extension AppModel {
 
   /// The glasses went away: noted for "what did I miss?". If they don't come back soon, Assistant stops.
   func glassesLeft() {
+    hush()
     library.awaySince = Date()
     library.save()
     disconnectClock?.cancel()
@@ -314,16 +316,17 @@ extension AppModel {
     offer = Offer(text: "Take notes?", yes: "Take notes")
     offered = { [weak self] in self?.startAssistant(about: "\(h.title), with \(h.with)") }
     screen = .headsUp
+    announce(Spoken.headsUp(h)) { [weak self] in self?.headsUp == h }
     UIImpactFeedbackGenerator(style: .soft).impactOccurred()
     Task { @MainActor [weak self] in
       try? await Task.sleep(for: .seconds(25))
-      if let self, self.screen == .headsUp, self.headsUp == h { self.endHeadsUp() }
+      if let self, self.screen == .headsUp, self.headsUp == h { self.endHeadsUp(byItself: true) }
     }
   }
 
-  func endHeadsUp() {
+  func endHeadsUp(byItself: Bool = false) {
     headsUp = nil
-    later()
+    later(byItself: byItself)
   }
 
   func settleOffer(_ yes: Bool) {
@@ -538,6 +541,7 @@ extension AppModel {
     for t in alertTasks.values { t.cancel() }
     for t in settings.code.targets { KeyStore.delete(.codeServer(t.id)); UserDefaults.standard.removeObject(forKey: Self.setupKey(t.id)) }
     KeyStore.delete(.github)
+    removeVoiceKey()
     notifier.clearAll()
     emptyWebCache()
     rung = [:]

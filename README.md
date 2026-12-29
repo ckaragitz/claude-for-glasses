@@ -35,6 +35,7 @@ That's the whole interface. While the glasses are connected to the app, say
 | *"Claude, remind me at five to call Sam"* | It taps you at five, even with the app closed |
 | *"Claude, what did I miss?"* | Whatever came in while you were busy |
 | *"Claude, save that"* | The answer goes in your notes, on your iPhone |
+| *"Claude, read it to me"* | You hear the whole answer, once Claude has [its own voice](#-it-talks-if-you-like) |
 | *"Claude, go quiet"* | The view clears and the microphone goes off |
 | *"Claude, what can I say?"* | Ideas, right in your view |
 
@@ -72,6 +73,16 @@ answers fit you. The calendar is off until you turn it on, and the app only read
 </td>
 </tr>
 </table>
+
+## 🔊 It talks, if you like
+
+Add an [ElevenLabs](https://elevenlabs.io) key in **Settings → Claude's voice** and Claude
+answers out loud, in a British voice you pick. You need one of their paid plans.
+
+- Ask out loud and you hear one short line. The rest is in your view. Or have it read whole answers.
+- It tells you when a job is done or needs you, and about reminders and heads-ups.
+- *"Claude, stop"* or the action button ends it. *"Claude, voice off"* turns it off.
+- It never reads code or commands out loud, and never uses the iPhone's own speaker.
 
 ## ✨ It's a step ahead
 
@@ -436,6 +447,7 @@ They start out Local, and the other place fills in when the first can't answer. 
 plain questions, web questions and photos from your iPhone, and makes the quicker place the default for each. To put everything in one place, press the
 **Defaults** button on the glasses until it says **Local** or **Remote**, or say "Claude, switch to Remote". The
 conversation carries over. Chat on your Mac can only answer and search the web: it can't open your files or run anything.
+It can also read your Gmail, if you [turn that on](code-server/README.md#your-email): *"Claude, any new emails from Sam?"*
 
 Work you send to your own Mac doesn't touch these credits. It runs in Claude Code and Cowork, signed in as
 you, and counts toward your plan's usual limits. The app itself can't sign in with a Claude account: Anthropic
@@ -570,13 +582,14 @@ wants Claude rather than Meta's AI.
 
 | | The promise |
 | --- | --- |
-| 🔒 **Straight to Claude** | Questions, answers and photos go from your iPhone to Anthropic, encrypted, with no server of ours in between. The only other places are ones you connect: your Google Drive, your GitHub (through Anthropic), and your own computer. An agent can also visit websites for a job. This app sends nothing to us or to Meta. |
+| 🔒 **Straight to Claude** | Questions, answers and photos go from your iPhone to Anthropic, encrypted, with no server of ours in between. The only other places are ones you connect: your Google Drive, your GitHub (through Anthropic), your own computer, and ElevenLabs if you give Claude a voice. An agent can also visit websites for a job. This app sends nothing to us or to Meta. |
 | 📁 **Files are yours** | What agents make is saved on your iPhone. It goes to your Google Drive only if you connect it, straight from the phone, and the app can only see files it put there. |
 | 💼 **Work look, work jobs** | Your work logo and template are kept on this iPhone. They're added to your own Anthropic account only when an agent makes something for work, personal jobs never get them, and removing them in the app removes them there. Notes and memory aren't split into work and personal, and it's all your personal Claude account, so check that your company is fine with that. |
 | 🌐 **Agents use the web** | On by default: they can search and open any site from Anthropic's computers. They ask before steps that Anthropic's own safety check flags as risky, unless you turn on auto mode. Your computer has a separate auto mode switch. |
 | 🎙️ **It listens for its name** | With hands-free on, the app gets the text of what the glasses hear, and throws away anything that doesn't start with "Claude", right on the phone. Assistant is the exception: while it's on, what it hears goes to Claude. You can turn hands-free off. |
 | 🧠 **Your memory stays home** | Notes and the memory map are one encrypted file on your iPhone, left out of backups. What was said is never saved, only the notes. Your computer gets a copy of the memory map only if you turn that on, and turning it off deletes the copy. Nothing Claude there wants to add is kept until you say so on your phone. What relates to a question or an agent's job goes to Claude with it, and so do your name, city and what you do, if you've filled them in (those three are part of your iPhone backup). Turning a note into slides sends that note. |
 | 📅 **Calendar, if you say so** | Off by default and read-only. The next week goes to Claude only with a question about your schedule. Assistant gets the name of the meeting you're in and who's invited. |
+| ✉️ **Email, if you say so** | Off by default, read-only, and only on your own Mac, through the Gmail connector of your Claude account. Claude looks when you ask about your email. The Claude that reads it can't search the web, send anything or start work on your Mac, so an email can't talk it into that. |
 | 🔑 **Your key stays put** | It's saved in the iPhone Keychain and locked to **this phone**. It never syncs to iCloud. |
 | 📷 **Camera off unless you ask** | Look is off out of the box. When it's on, it opens for a few seconds when you ask, takes one photo, then closes. Nothing else it sees is kept or sent, and nothing runs in the background. |
 | 🚫 **Toolkit analytics off** | The app opts out of the Meta developer toolkit's analytics and crash reports. |
@@ -732,6 +745,8 @@ ios/GlassesSim/simulate.sh                # render the native glasses screens to
 docs/media/make-media.sh                  # rebuild the README GIFs from the clips and renders
 python3 docs/media/make-diagram.py        # redraw the architecture diagram
 ```
+
+The first three also run on GitHub for every pull request, along with a build of the iPhone app and the web app ([`ci.yml`](.github/workflows/ci.yml)).
 
 Brand assets and their sources are listed in
 `glasses-app/src/assets/brand/README.md`.

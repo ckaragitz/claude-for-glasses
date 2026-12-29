@@ -29,6 +29,18 @@ public enum Work: String, Codable, Sendable, CaseIterable {
   }
 }
 
+extension Work {
+  /// Probably about reading their own email, so it's asked on their computer first. Getting it wrong costs little, because that can
+  /// answer everything else too. The helper there is stricter about what it looks up (`asksMail` in code-server/src/mail.ts).
+  public static func isMail(_ question: String) -> Bool {
+    let reads = #"\b(my|any|new|unread|latest|last|recent) (\w+ )?(e-?mails?|mails?|inbox|gmail)\b|\b(in|on|check|search|open|read) (my )?(gmail|inbox)\b|\be-?mails? from\b|\b(e-?mailed|mailed) me\b"#
+    // "Did Sam reply to my email" is about reading. "Reply to Sam's last email" isn't.
+    let writes = #"^\W*((please|can you|could you|claude)\W+)*(write|draft|compose|send|reply|forward|delete|archive)\b"#
+    let has = { (words: String) in question.range(of: words, options: [.regularExpression, .caseInsensitive]) != nil }
+    return has(reads) && !has(writes)
+  }
+}
+
 /// Where each kind of work goes.
 public struct Places: Codable, Equatable, Sendable {
   /// Everything in one place, and nowhere else. Nil goes by each one's own.

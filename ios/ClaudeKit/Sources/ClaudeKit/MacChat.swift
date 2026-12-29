@@ -10,7 +10,8 @@ public actor MacChat: ChatAnswering {
   private let patience: Double
   private let probe: Double
 
-  private var said: [(q: String, a: String)] = []
+  private struct Said { let q: String, a: String, mail: Bool }
+  private var said: [Said] = []
   /// How many of those the key's engine was part of, or has been told about.
   private var keyKnows = 0
   private var keyAsked = Date.distantPast
@@ -57,7 +58,7 @@ public actor MacChat: ChatAnswering {
     guard computers.indices.contains(lastGood), route(.chat).first == .local || route(.web).first == .local else { return }
     lastAsk = Date()
     let body: JSON = ["chat": .string(chat), "system": .string(glassesSystemPrompt), "web": .bool(web),
-                      "history": .array(said.map { ["q": .string($0.q), "a": .string($0.a)] })]
+                      "history": Self.history(said)]
     _ = try? await computers[lastGood].send("POST", "/v1/chat/warm", body: body, timeout: 5)
   }
 
@@ -72,7 +73,8 @@ public actor MacChat: ChatAnswering {
   }
 
   private enum Outcome: Sendable {
-    case answered(String, stop: String)
+    /// `mail` when it came from their email.
+    case answered(String, stop: String, mail: Bool)
     /// Nothing was shown, so someone else can still answer.
     case unanswered(String)
     /// It broke off after the wearer saw part of it.
@@ -88,7 +90,9 @@ public actor MacChat: ChatAnswering {
     emit(.phase(.thinking, photo == nil ? "Thinking" : "Looking"))
 
     var why: String?, capped = false
-    let places = route(Work.of(text, photo: photo != nil, web: web))
+    var places = route(Work.of(text, photo: photo != nil, web: web))
+    // Only their computer can read their email, so that goes first even when the other is quicker. "What else did it say" goes there too.
+    if Work.isMail(text) || said.last?.mail == true, let at = places.firstIndex(of: .local) { places.insert(places.remove(at: at), at: 0) }
     for (n, place) in places.enumerated() {
       if Task.isCancelled { return }
       switch place {
@@ -117,10 +121,10 @@ public actor MacChat: ChatAnswering {
       let mac = computers[i]
       let body = question(text, photo: photo, context: context, system: glassesSystemPrompt, history: said, chat: chat, once: false)
       switch await stream(mac, body, photo: photo, emit: emit) {
-      case .answered(let a, let stop):
+      case .answered(let a, let stop, let mail):
         lastGood = i
         // A declined question stays out of the conversation, as it does with the key.
-        if stop != "refusal", mine == chat { said.append((text, a)) }
+        if stop != "refusal", mine == chat { said.append(Said(q: text, a: a, mail: mail)) }
         emit(.note("Answered on your Claude plan"))
         emit(.phase(.done, "Done"))
         emit(.done(stopReason: stop, elapsedMs: Int(Date().timeIntervalSince(started) * 1000)))
@@ -139,7 +143,8 @@ public actor MacChat: ChatAnswering {
   private func askKey(_ key: any ChatAnswering, _ text: String, photo: Data?, context: String?, chat mine: String, elseTry: Bool, emit: @escaping @Sendable (HudEvent) -> Void) async -> String? {
     // The key's engine forgets after a pause too, counted from the last thing it was asked.
     if Date().timeIntervalSince(keyAsked) >= idleReset - 5 { keyKnows = 0 }
-    let missed = said.dropFirst(keyKnows).map { "Wearer: \($0.q)\nYou: \($0.a)" }
+    // It searches the web, so it isn't told what an email said.
+    let missed = said.dropFirst(keyKnows).map { "Wearer: \($0.q)\nYou: \($0.mail ? "(answered from their email, which you can't see)" : $0.a)" }
     let earlier = missed.isEmpty ? nil : "Said since then in this conversation, answered by you:\n\n" + missed.joined(separator: "\n\n")
     let all = [earlier, context].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
     keyAsked = Date()
@@ -149,7 +154,7 @@ public actor MacChat: ChatAnswering {
       emit(e)
       if case .text(let t) = e { answer += t }
       if case .done(let stop, _) = e, stop != "refusal", mine == chat {
-        said.append((text, answer))
+        said.append(Said(q: text, a: answer, mail: false))
         keyKnows = said.count
       }
     }
@@ -185,8 +190,8 @@ public actor MacChat: ChatAnswering {
     for i in order where await up[i].value {
       let body = question("Remember \(about.isEmpty ? "this" : about).", photo: photo, context: nil, system: describePrompt, history: [], chat: UUID().uuidString, once: true)
       switch await stream(computers[i], body, photo: photo, emit: { _ in }) {
-      case .answered(_, stop: "refusal"): throw Declined()
-      case .answered(let a, _):
+      case .answered(_, stop: "refusal", _): throw Declined()
+      case .answered(let a, _, _):
         lastGood = i
         return a.trimmingCharacters(in: .whitespacesAndNewlines)
       case .unanswered(let reason): why = why ?? reason
@@ -197,14 +202,18 @@ public actor MacChat: ChatAnswering {
     throw CodeModeError(why ?? Self.asleep)
   }
 
-  private func question(_ text: String, photo: Data?, context: String?, system: String, history: [(q: String, a: String)], chat: String, once: Bool) -> JSON {
+  private func question(_ text: String, photo: Data?, context: String?, system: String, history: [Said], chat: String, once: Bool) -> JSON {
     var b: [String: JSON] = [
       "chat": .string(chat), "question": .string(text), "system": .string(system), "web": .bool(web && !once), "once": .bool(once),
-      "history": .array(history.map { ["q": .string($0.q), "a": .string($0.a)] }),
+      "history": Self.history(history),
     ]
     if let context, !context.isEmpty { b["context"] = .string(context) }
     if let photo { b["photo"] = .string(photo.base64EncodedString()) }
     return .object(b)
+  }
+
+  private static func history(_ all: [Said]) -> JSON {
+    .array(all.map { $0.mail ? ["q": .string($0.q), "a": .string($0.a), "mail": true] : ["q": .string($0.q), "a": .string($0.a)] })
   }
 
   private var order: [Int] { computers.indices.sorted { ($0 == lastGood ? -1 : $0) < ($1 == lastGood ? -1 : $1) } }
@@ -224,7 +233,7 @@ public actor MacChat: ChatAnswering {
         for try await e in try mac.chat(body) {
           switch e["type"]?.string {
           case "failed": failure = e["message"]?.string ?? "Your computer couldn't answer that."
-          case "done": return .answered(answer, stop: e["stopReason"]?.string ?? "end_turn")
+          case "done": return .answered(answer, stop: e["stopReason"]?.string ?? "end_turn", mail: e["mail"]?.bool == true)
           default:
             guard let hud = hudEvent(fromServer: e) else { continue }
             // The first word is only that the question arrived.

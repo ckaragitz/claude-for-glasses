@@ -14,6 +14,10 @@ public enum VoiceCommand: Sendable, Equatable {
   case help
   /// The last answer again.
   case showLast
+  /// Reads all of what's up out loud.
+  case readAloud
+  /// Turns Claude's own voice on or off.
+  case voice(Bool)
   case textSize(bigger: Bool)
   /// They asked about what's in front of them, but Look is off.
   case lookIsOff
@@ -136,6 +140,8 @@ public struct VoiceContext: Sendable {
   public var onCode = false
   public var onAgents = false
   public var lookOn = false
+  /// Claude has a voice, and it's on.
+  public var talks = false
   public var agents: [String] = []
   public var targets: [String] = []
   /// Every Claude Code session on the board.
@@ -184,6 +190,19 @@ public enum VoiceRouter {
     if ["keep waiting", "just wait", "give it time", "it's fine"].contains(t) { return .keepWaiting }
     if ["what next", "what's next", "what now", "other ideas", "ideas", "suggestions", "what do you suggest", "what should i say", "what should i do next"].contains(said) { return ctx.runDone ? .ideas : nil }
     if ctx.ideaUp, ["do it", "do that", "yes do it", "yes do that", "yes", "yes please", "go ahead", "sounds good do it", "ok do it", "okay do it"].contains(t) { return .doIt }
+    return nil
+  }
+
+  /// "Read it to me". Without "out loud" or "to me", only when there's something up that it can be about.
+  private static func readAloud(_ t: String, _ ctx: VoiceContext) -> Bool {
+    let what = #"(it|that|(all of |the rest of )?(it|that)|(the |your )?(full |whole |last |rest of the )?(answer|thing|rest|reply))"#
+    if t.range(of: "^(read|say) (me )?\(what)( all)?( out| back)?( loud| aloud| to me)$|^read (aloud|out loud|to me)$", options: .regularExpression) != nil { return true }
+    return (ctx.answerUp || ctx.runDone) && t.range(of: "^read (me )?\(what)( all)?( out)?$", options: .regularExpression) != nil
+  }
+
+  private static func voiceSwitch(_ t: String) -> Bool? {
+    if t.range(of: #"^((turn|switch) )?(your |the )?voice on$|^(turn|switch) on (your |the )?voice$|^(talk|speak) to me$|^(start )?(read|reading|say|saying|speak|speaking) (your |the )?answers( out loud| aloud| to me)?$"#, options: .regularExpression) != nil { return true }
+    if t.range(of: #"^((turn|switch) )?(your |the )?voice off$|^(turn|switch) off (your |the )?voice$|^mute your voice$|^(don't|do not|stop) (talk|talking|speak|speaking) (to me|out loud)$|^(don't|do not|stop) (read|reading|say|saying|speak|speaking) (your |the )?answers( out loud| aloud| to me)?$"#, options: .regularExpression) != nil { return false }
     return nil
   }
 
@@ -244,7 +263,11 @@ public enum VoiceRouter {
     if let options = ctx.options, let exact = options.first(where: { normalize($0) == t }) { return ctx.assistantOn ? .confirmByTap : .answer(exact) }
     if ctx.codeReady, !ctx.assistantOn, ["new task", "a new task", "new code task", "new coding task", "start a new task", "i have a new task", "give claude code a task", "i have a long one", "this is a long one",
         "this will be long", "this will take a while", "take your time", "let me explain", "let me explain it"].contains(t) { return .dictate }
+    if let on = voiceSwitch(t) { return .voice(on) }
+    let aloud = !ctx.assistantOn && !ctx.needsAnswer && readAloud(t, ctx)
+    if aloud, ctx.talks { return .readAloud }
     if ctx.runUp && !ctx.needsAnswer || ctx.answerUp, let v = progressView(t, ctx) { return .view(v) }
+    if aloud { return .readAloud }
     if ["help", "what can i say", "what can i ask", "what can you do", "what can i ask you", "what do i say", "how does this work"].contains(t), !(ctx.assistantOn && t == "what do i say") { return .help }
     if ["show that again", "show me that again", "say that again", "repeat that", "what did you say", "what was that", "last answer", "show the last answer",
         "show me the last answer", "what was the answer", "bring that back"].contains(t) { return .showLast }

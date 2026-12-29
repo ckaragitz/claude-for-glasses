@@ -1,0 +1,224 @@
+import Foundation
+
+/// How much Claude says out loud.
+public enum SpeechMode: String, Codable, Sendable, CaseIterable {
+  case off
+  /// One short line. The rest is on the display.
+  case short
+  /// Whole answers.
+  case everything
+}
+
+/// An answer as it's said out loud, while it's still being written.
+public struct SpokenAnswer: Sendable {
+  public let mode: SpeechMode
+  private var said = 0, letters = 0
+  private var lines: [String] = []
+  public private(set) var finished = false
+  /// About a minute and a half. Nobody can skim a voice.
+  static let most = 1500
+
+  public init(_ mode: SpeechMode) { self.mode = mode }
+
+  /// It goes and does something first, so what it said until now wasn't the answer, and the one line is still to come.
+  public mutating func goesOn() {
+    if mode == .short { finished = false }
+  }
+
+  /// What to say next, now that this much is there. `done` when nothing more is coming.
+  public mutating func next(_ text: String, done: Bool) -> [String] {
+    guard !finished, mode != .off else { return [] }
+    let all = Spoken.sentences(text, done: done, headings: mode == .everything)
+    if done { finished = true }
+    if mode == .short {
+      guard let line = Spoken.short(all, done: done) else { return done && !text.isEmpty ? [Spoken.onDisplay] : [] }
+      finished = true
+      // Nothing came after what it did, so this is what it said before.
+      if lines.contains(line) { return [] }
+      lines.append(line)
+      return [line]
+    }
+    var out: [String] = []
+    for s in all.dropFirst(said) {
+      if letters > 0, letters + s.count > Self.most {
+        finished = true
+        return out + ["The rest is on your display."]
+      }
+      said += 1
+      letters += s.count
+      out.append(s)
+    }
+    return done && said == 0 && !text.isEmpty ? [Spoken.onDisplay] : out
+  }
+}
+
+/// What Claude says out loud. Never code, commands, links or file paths: those are for reading.
+public enum Spoken {
+  static let onDisplay = "It's on your display."
+
+  // MARK: Answers
+
+  /// The sentences of an answer, without what only makes sense on a screen. Until it's `done`, only the ones that have surely ended.
+  static func sentences(_ markdown: String, done: Bool, headings: Bool = false) -> [String] {
+    let blocks = parseMarkdown(markdown)
+    var out: [String] = []
+    for (i, b) in blocks.enumerated() {
+      let text: String
+      switch b {
+      case .code: continue
+      case .heading(let t): if headings { text = t } else { continue }
+      // A table is for reading.
+      case .paragraph(let t): if t.hasPrefix("|") { continue } else { text = t }
+      case .bullet(let t): text = t
+      case .numbered(let n, let t): text = "\(n). \(t)"
+      }
+      var parts = split(text)
+      // More of the last one may still be on its way.
+      if !done, i == blocks.count - 1, !parts.isEmpty { parts.removeLast() }
+      out += parts.map(aloud).filter { $0.contains(where: \.isLetter) || $0.contains(where: \.isNumber) }
+    }
+    return out
+  }
+
+  /// The one line that says it: the first sentence, and the next one too when the first is only "Yes."
+  static func short(_ sentences: [String], done: Bool) -> String? {
+    guard var line = sentences.first else { return nil }
+    if line.count < 15 {
+      guard sentences.count > 1 || done else { return nil }
+      if sentences.count > 1 { line += " " + sentences[1] }
+    }
+    // What it leads into is a list, and that's on the display.
+    if line.hasSuffix(":") { return String(line.dropLast()) + ". " + onDisplay }
+    return clipped(line)
+  }
+
+  /// A long sentence ends early, at a pause.
+  static func clipped(_ s: String, _ most: Int = 240) -> String {
+    guard s.count > most else { return s }
+    let head = s.prefix(most)
+    let at = head.lastIndex { ",;:".contains($0) }.flatMap { head.distance(from: head.startIndex, to: $0) > most / 2 ? $0 : nil } ?? head.lastIndex(of: " ") ?? head.endIndex
+    return head[..<at] + "."
+  }
+
+  /// Where one sentence ends and another begins. "Dr. Lee", "3.5" and "e.g. this" stay whole.
+  static func split(_ s: String) -> [String] {
+    let c = Array(s)
+    var out: [String] = [], from = 0, i = 0
+    func add(upTo end: Int) {
+      let t = String(c[from..<end]).trimmingCharacters(in: .whitespaces)
+      if !t.isEmpty { out.append(t) }
+      from = end
+    }
+    while i < c.count {
+      if "。！？".contains(c[i]) { add(upTo: i + 1) } else if ".!?".contains(c[i]) {
+        var end = i + 1
+        while end < c.count, ".!?\"”’)*_".contains(c[end]) { end += 1 }
+        if end < c.count, c[end] == " " {
+          let word = String(c[from..<i]).split(separator: " ").last.map { $0.lowercased().trimmingCharacters(in: .punctuationCharacters) } ?? ""
+          let next = c[end...].first { $0.isLetter || $0.isNumber }
+          // The number of a list item is the start of what's in it.
+          let short = c[i] == "." && (abbreviations.contains(word) || word == "no" && next?.isNumber == true || word.count == 1 && word != "i" && word.first?.isLetter == true || String(c[from..<i]).allSatisfy { $0.isNumber || $0 == " " })
+          if !short, c[i] != "." || next?.isLowercase != true { add(upTo: end) }
+        }
+        i = end
+        continue
+      }
+      i += 1
+    }
+    add(upTo: c.count)
+    return out
+  }
+
+  private static let abbreviations: Set = ["mr", "mrs", "ms", "dr", "prof", "st", "vs", "e.g", "i.e", "etc", "approx", "u.s", "u.k", "jr", "sr", "inc", "ltd"]
+
+  /// A sentence without its Markdown, and without what nobody says out loud.
+  static func aloud(_ sentence: String) -> String {
+    var t = sentence
+    t = t.replacing(/!?\[([^\]]*)\]\([^)]*\)/) { String($0.1) }
+    // A name in code, like `total`, can be said. A command can't.
+    t = t.replacing(/`+([^`]+)`+/) { $0.1.count <= 24 && $0.1.split(separator: " ").count <= 2 ? String($0.1) : "the code on your display" }
+    t = plainInline(t)
+    t = t.replacing(/https?:\/\/[^\s)>\]]+/) { m in
+      let end = String(m.0.reversed().prefix { ".,;:!?".contains($0) }.reversed())
+      return (domainOf(String(m.0)) ?? "a link") + end
+    }
+    // Only the last part of a path: "src/app/Main.swift" is "Main.swift". "And/or" and "24/7" aren't paths.
+    let start = #"(^|[\s("])(?:~|\.{1,2})?"#
+    t = t.replacingOccurrences(of: start + #"/?(?:[\w.@-]+/)+([\w-]+\.[A-Za-z]\w{0,5})\b"#, with: "$1$2", options: .regularExpression)
+    t = t.replacingOccurrences(of: start + #"/(?:[\w.@-]+/)+([\w.-]*\w)"#, with: "$1$2", options: .regularExpression)
+    t = t.replacingOccurrences(of: #"(\w)_(?=\w)"#, with: "$1 ", options: .regularExpression)
+    t = t.replacingOccurrences(of: #"~(?=\d)"#, with: "about ", options: .regularExpression)
+    t = t.replacingOccurrences(of: "→", with: " to ").replacingOccurrences(of: #"\s*—\s*"#, with: ", ", options: .regularExpression)
+    t = String(t.filter { c in !"*`#|_~".contains(c) && !c.unicodeScalars.contains { $0.properties.isEmojiPresentation || $0.value == 0xFE0F } })
+    t = t.replacing(/\s+/, with: " ").trimmingCharacters(in: .whitespaces)
+    // Without an end, the voice runs on into what's next.
+    if let last = t.last, last.isLetter || last.isNumber || ")\"”%".contains(last) { t += "." }
+    return t
+  }
+
+  // MARK: News
+
+  /// A job that's done, and the first thing it says about it.
+  public static func done(_ name: String, _ answer: String, _ mode: SpeechMode) -> [String] {
+    var a = SpokenAnswer(mode)
+    return ["\(called(name)) is done."] + a.next(answer, done: true).filter { $0 != onDisplay }
+  }
+
+  /// Only what kind of step it is. The command itself has to be read before it's allowed.
+  public static func needsOK(_ name: String, _ action: String = "") -> [String] {
+    let what = aloud(action.prefix(1).lowercased() + action.dropFirst()).trimmingCharacters(in: CharacterSet(charactersIn: ".?"))
+    return ["\(called(name)) needs your OK\(what.isEmpty ? "" : " to \(what)")."]
+  }
+
+  public static func question(_ name: String, _ text: String, choices: Bool) -> [String] {
+    ["\(called(name)) has a question."] + sentences(text, done: true).prefix(3).map { clipped($0) } + (choices ? ["The choices are on your display."] : [])
+  }
+
+  public static func waiting(_ name: String) -> [String] { ["\(called(name)) is waiting for you."] }
+
+  public static func reminder(_ r: Reminder) -> [String] { [aloud(r.isTimer ? r.title : "Reminder: \(r.title)")] }
+
+  public static func headsUp(_ h: DayPlan.HeadsUp, at now: Date = Date()) -> [String] {
+    let minutes = Int((h.start.timeIntervalSince(now) / 60).rounded())
+    let when = minutes < 1 ? "now" : minutes == 1 ? "in a minute" : "in \(minutes) minutes"
+    return [aloud("\(h.title) starts \(when)\(h.with.isEmpty ? "" : ", with \(h.with)")")] + h.lines.prefix(1).map(aloud)
+  }
+
+  /// "family-photos" is said as "family photos".
+  private static func called(_ name: String) -> String {
+    let t = aloud(name.replacingOccurrences(of: "-", with: " ").replacingOccurrences(of: "_", with: " ")).trimmingCharacters(in: CharacterSet(charactersIn: "….: "))
+    return t.isEmpty ? "Your job" : clipped(t, 60).trimmingCharacters(in: CharacterSet(charactersIn: "."))
+  }
+
+  // MARK: Hearing itself
+
+  /// The glasses' microphone hears their own speakers. This is what the wearer said, out of what was heard while `said`
+  /// was being spoken. Nil when it was only Claude.
+  public static func wearer(_ heard: String, over said: String) -> String? {
+    let own = words(said)
+    /// How much of it is in what Claude's saying.
+    func echo(_ s: String) -> Bool {
+      let w = words(s)
+      return w.isEmpty || Double(w.filter { own.contains($0) }.count) >= 0.6 * Double(w.count)
+    }
+    /// "Claude, stop" is never an echo, unless that's really what Claude is saying.
+    func meant(_ s: String) -> Bool {
+      guard let rest = VoiceRouter.addressed(s) ?? (VoiceRouter.soundsLikeName(s) ? "" : nil) else { return false }
+      return !own.contains(name) || !echo(rest) && !rest.isEmpty
+    }
+    if meant(heard) { return heard }
+    // They talked over it, so its words come first: "…sunny with a high of Claude, stop".
+    let marks = heard.ranges(of: /(?i)\b(?:(?:hey|ok|okay)[,.]? )?(?:claude|claud|cloud|clawed|clod)\b/)
+    // The first one is where they came in: "Claude, run it in the cloud". Unless Claude says its own name, then it's the last.
+    for r in own.contains(name) ? marks.reversed() : marks where r.lowerBound > heard.startIndex {
+      let mine = String(heard[r.lowerBound...])
+      if echo(String(heard[..<r.lowerBound])), meant(mine) { return mine }
+    }
+    return echo(heard) ? nil : heard
+  }
+
+  private static let name = "claude"
+  private static func words(_ s: String) -> Set<String> {
+    Set(VoiceRouter.plain(s).split(separator: " ").map { VoiceRouter.soundsLikeName(String($0)) ? name : String($0) })
+  }
+}
