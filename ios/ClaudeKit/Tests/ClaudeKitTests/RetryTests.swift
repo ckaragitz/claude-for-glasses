@@ -72,22 +72,9 @@ final class RetryTests: XCTestCase {
 
   /// A Mac that's asleep doesn't refuse, it says nothing. That may not hold up the next try for a minute.
   func testAComputerThatSaysNothingIsGivenUpOnSoon() async throws {
-    #if canImport(Glibc)
-      let mute = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
-    #else
-      let mute = socket(AF_INET, SOCK_STREAM, 0)
-    #endif
+    let (mute, port) = try XCTUnwrap(silentComputer())
     defer { close(mute) }
-    var address = sockaddr_in(), size = socklen_t(MemoryLayout<sockaddr_in>.size)
-    address.sin_family = sa_family_t(AF_INET)
-    address.sin_addr.s_addr = inet_addr("127.0.0.1")
-    // It takes the connection and never answers. The system picks a free port.
-    let port: UInt16? = withUnsafeMutablePointer(to: &address) {
-      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-        bind(mute, $0, size) == 0 && listen(mute, 8) == 0 && getsockname(mute, $0, &size) == 0
-      } ? UInt16(bigEndian: $0.pointee.sin_port) : nil
-    }
-    let client = try XCTUnwrap(CodeServerClient(url: "http://127.0.0.1:\(try XCTUnwrap(port))", token: "test"))
+    let client = try XCTUnwrap(CodeServerClient(url: "http://127.0.0.1:\(port)", token: "test"))
     // The first check begins in a pocket, where it may take long. Opening the app starts it over.
     async let opened: Void = {
       try? await Task.sleep(for: .milliseconds(500))
@@ -103,4 +90,22 @@ final class RetryTests: XCTestCase {
     XCTAssertLessThan(ContinuousClock.now - began, .seconds(15))
     await opened
   }
+}
+
+/// A port here that takes a connection and never answers. The system picks a free one. Not in the class above: on a Mac, `bind` means
+/// something else there.
+private func silentComputer() -> (socket: Int32, port: UInt16)? {
+  #if canImport(Glibc)
+    let mute = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+  #else
+    let mute = socket(AF_INET, SOCK_STREAM, 0)
+  #endif
+  var address = sockaddr_in(), size = socklen_t(MemoryLayout<sockaddr_in>.size)
+  address.sin_family = sa_family_t(AF_INET)
+  address.sin_addr.s_addr = inet_addr("127.0.0.1")
+  let ready = withUnsafeMutablePointer(to: &address) {
+    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(mute, $0, size) == 0 && listen(mute, 8) == 0 && getsockname(mute, $0, &size) == 0 }
+  }
+  guard ready else { close(mute); return nil }
+  return (mute, UInt16(bigEndian: address.sin_port))
 }
