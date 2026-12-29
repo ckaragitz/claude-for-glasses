@@ -1418,9 +1418,9 @@ final class AppModel {
           if case .spent(let d) = e { self.library.spend.add(d); self.library.save() }
           continue
         }
-        // It had finished or was stopped, and what it said is here. That its computer doesn't have it any more changes nothing about that.
-        // For one that was cut off it's the reason, so that one says it.
-        if model.feed.done, ["Done", "Stopped"].contains(GlassesScreens.outcome(model.feed)), case .error(CodeServerRun.gone, _) = e { continue }
+        // It had finished, was stopped or went on somewhere else, and what it said is here. That its computer doesn't have it any more
+        // changes nothing about that. For one that was cut off it's the reason, so that one says it.
+        if case .error(CodeServerRun.gone, _) = e, model.feed.done, GlassesScreens.stopped(model.feed) || ["end_turn", "handed_off"].contains(model.feed.stopReason ?? "end_turn") { continue }
         if model.fromNotes {
           // It's too old for its computer to have it, but how it ended is known.
           if case .error = e { continue }
