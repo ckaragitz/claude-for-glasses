@@ -116,11 +116,11 @@ struct SettingsView: View {
 
         Section("What leaves this phone") {
           PrivacyRow(icon: "lock.shield", title: "Your questions and Look photos",
-                     detail: "Go straight from this iPhone to Anthropic with your key. Anthropic doesn't train on API data by default. If you connect your own computer, chat goes through it while it's awake, on your Claude account, and that account's privacy settings apply. You can change that under Local or Remote.")
+                     detail: "Go straight from this iPhone to Anthropic with your key. Anthropic doesn't train on API data by default. If you connect your own computer, they go through it while it's awake, on your Claude account, and that account's privacy settings apply. You can change that under Local or Remote.")
           PrivacyRow(icon: "waveform", title: "Your voice",
                      detail: "Turned into text by Meta's speech feature on the glasses side. This app only gets the text. What you say to Claude goes to Claude, and so does what Assistant hears while it's on. Everything else is thrown away on this phone.")
           PrivacyRow(icon: "speaker.wave.2", title: "Claude's voice",
-                     detail: "Off until you add an ElevenLabs key. Then what Claude says out loud goes to ElevenLabs to become sound: answers or their first line, and names of jobs, reminders and meetings. Never code or commands. ElevenLabs keeps it, under your account's settings there.")
+                     detail: "Off until you add an ElevenLabs key. Then what Claude says out loud goes to ElevenLabs to become sound: answers or their first line, what it asks and plans for a job, its question about a report, the report if you have it read out, heads-ups, and names of jobs, reminders and meetings. Never code or commands. ElevenLabs keeps it, under your account's settings there.")
           PrivacyRow(icon: "note.text", title: "Notes and memory",
                      detail: "Saved on this iPhone, encrypted, and left out of backups. What relates to a question or an agent's job goes to Claude with it. If you turn on Use on my computer in Memory, your computer keeps a copy that Claude there can look things up in. Asking for slides or a document from a note sends that note.")
           PrivacyRow(icon: "person.crop.circle", title: "About you and your calendar",

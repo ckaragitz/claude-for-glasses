@@ -79,5 +79,5 @@ for (const [i, [name, caption]] of scenes.entries()) {
   layers.push({ input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${tile}" height="${label}"><text x="2" y="26" font-family="sans-serif" font-size="16" fill="#e8e8e8">${i + 1}. ${caption.replace(/&/g, "&amp;")}</text></svg>`), left: x, top: y + tile });
 }
 await sharp({ create: { width: cols * tile + (cols + 1) * gap, height: rows * (tile + label) + (rows + 1) * gap, channels: 4, background: "#141414" } })
-  .composite(layers).png().toFile(join(dir, "sheet.png"));
+  .composite(layers).png({ palette: true, quality: 90 }).toFile(join(dir, "sheet.png"));
 console.log(`rendered ${scenes.length} scenes`);
