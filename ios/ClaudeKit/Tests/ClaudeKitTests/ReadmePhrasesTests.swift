@@ -46,6 +46,9 @@ final class ReadmePhrasesTests: XCTestCase {
   func testEverydayPhrases() throws {
     XCTAssertEqual(try route("Claude, brief me"), .brief)
     XCTAssertEqual(try route("Claude, what can I say?"), .help)
+    XCTAssertEqual(try route("Claude, how are my jobs doing?"), .showAgents)
+    XCTAssertEqual(try route("Claude, any new emails from Sam?"), .ask("any new emails from Sam?"))
+    XCTAssertTrue(Work.isMail("any new emails from Sam?"))
     XCTAssertEqual(try route("Claude, prep me for my next meeting"), .ask("prep me for my next meeting"))
     XCTAssertTrue(DayPlan.isAbout("prep me for my next meeting"))
     XCTAssertEqual(try route("Claude, what did I promise Priya?"), .ask("what did I promise Priya?"))
