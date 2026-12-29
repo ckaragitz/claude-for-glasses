@@ -538,6 +538,7 @@ between.
 | **Code** | Whichever you pick: a Managed Agent, your Mac, or a VM | A GitHub token, or scan a QR code |
 | **Email** | Chat on your Mac, with the Gmail connector of your Claude account | [One setting on your Mac](code-server/README.md#your-email) |
 | **Claude's voice** | ElevenLabs, called from the iPhone | An ElevenLabs key, on a paid plan |
+| **Feedback** | Claude writes the report, in either place. Your Mac logs it on GitHub, or the iPhone opens GitHub with it filled in. | Nothing. For your Mac to do it, [GitHub's `gh`](code-server/README.md#your-feedback) |
 
 ### What happens when you say "Claude, …"
 
@@ -605,7 +606,7 @@ another place to run code means writing one adapter.
 | "Hey Siri, open Claude on my glasses" | The same, from the iPhone in your pocket |
 | Swipe or D-pad | Move between buttons. **More** turns the page of a long answer. |
 | Pinch **Allow** / **Deny** | Answer Claude |
-| Back | Go back, or cancel listening. On the home screen it closes Claude, until you open it again. Every screen also has a button with a back arrow. |
+| Back | Go back, or cancel listening. On the home screen it closes Claude, until you open it again. If the iPhone app restarts, it still stays closed for up to 8 hours. Every screen also has a button with a back arrow. |
 
 ---
 
@@ -650,9 +651,9 @@ wants Claude rather than Meta's AI.
 
 | | The promise |
 | --- | --- |
-| 🔒 **Straight to Claude** | Questions, answers and photos go from your iPhone to Anthropic, encrypted, with no server of ours in between. If you connect your Mac, they can go through it, over your private network. The only other places are ones you connect: your Google Drive, your GitHub (through Anthropic), your own computer, and ElevenLabs if you give Claude a voice. An agent can also visit websites for a job. This app sends nothing to us or to Meta. |
+| 🔒 **Straight to Claude** | Questions, answers and photos go from your iPhone to Anthropic, encrypted, with no server of ours in between. If you connect your Mac, they can go through it, over your private network. The only other places are ones you connect: your Google Drive, your GitHub (through Anthropic), your own computer, and ElevenLabs if you give Claude a voice. An agent can also visit websites for a job. This app sends nothing to Meta, and nothing to us except a bug report or idea you've approved. |
 | 📁 **Files are yours** | What agents make is saved on your iPhone. It goes to your Google Drive only if you connect it, straight from the phone, and the app can only see files it put there. |
-| 💼 **Work look, work jobs** | Your work logo and template are kept on this iPhone. They're added to your own Anthropic account only when an agent makes something for work, personal jobs never get them, and removing them in the app removes them there. Notes and memory aren't split into work and personal, and it's all your personal Claude account, so check that your company is fine with that. |
+| 💼 **Brand kits stay apart** | Each kit's logo and template are kept on this iPhone. They're added to your own Anthropic account only when an agent makes something with that kit, other jobs never get them, and removing them in the app removes them there. Notes and memory aren't split into work and personal, and it's all your personal Claude account, so check that your company is fine with that. |
 | 🌐 **Agents use the web** | On by default: they can search and open any site from Anthropic's computers. They ask before steps that Anthropic's own safety check flags as risky, unless you turn on auto mode. Your computer has a separate auto mode switch. |
 | 🎙️ **It listens for its name** | With hands-free on, the app gets the text of what the glasses hear, and throws away anything that doesn't start with "Claude", right on the phone. Assistant is the exception: while it's on, what it hears goes to Claude. You can turn hands-free off. |
 | 🧠 **Your memory stays home** | Notes and the memory map are one encrypted file on your iPhone, left out of backups. What was said is never saved, only the notes. Your computer gets a copy of the memory map only if you turn that on, and turning it off deletes the copy. Nothing Claude there wants to add is kept until you say so on your phone. What relates to a question or an agent's job goes to Claude with it, and so do your name, city and what you do, if you've filled them in (those three are part of your iPhone backup). Turning a note into slides sends that note. |
@@ -660,7 +661,8 @@ wants Claude rather than Meta's AI.
 | ✉️ **Email, if you say so** | Off by default, read-only, and only on your own Mac, through the Gmail connector of your Claude account. Claude looks when you ask about your email. The Claude that reads it can't search the web, send anything or start work on your Mac, so an email can't talk it into that. |
 | 🔑 **Your key stays put** | It's saved in the iPhone Keychain and locked to **this phone**. It never syncs to iCloud. |
 | 📷 **Camera off unless you ask** | Look is off out of the box. When it's on, it opens for a few seconds when you ask, takes one photo, then closes. Nothing else it sees is kept or sent, and the camera never runs in the background. |
-| 🔊 **Its voice, if you say so** | Off until you add an ElevenLabs key. Then what Claude says out loud goes to ElevenLabs to become sound: answers or their first line, also about your email, what it asks and plans for a job, heads-ups, and the names of jobs, reminders and meetings. Never code or commands. ElevenLabs keeps it under your account's settings there. |
+| 🔊 **Its voice, if you say so** | Off until you add an ElevenLabs key. Then what Claude says out loud goes to ElevenLabs to become sound: answers or their first line, also about your email, what it asks and plans for a job, its question about a bug report, the report itself if you have it read out, heads-ups, and the names of jobs, reminders and meetings. Never code or commands. ElevenLabs keeps it under your account's settings there. |
+| 🐞 **Feedback, if you log it** | A report goes on GitHub, where everyone can read it, with your account's name on it. You read the exact text first, and nothing is posted before you say so. What you said in your own words only goes to Claude, and is deleted from your iPhone once the report is logged. |
 | 🚫 **Toolkit analytics off** | The app opts out of the Meta developer toolkit's analytics and crash reports. |
 | 🧹 **Nothing piles up** | Chats are never saved: they're gone when the app closes, and Claude starts fresh after 15 quiet minutes. Agent jobs stay on your iPhone until you dismiss them, which also deletes them from your Anthropic account. If that can't be done right then, it tries again later. |
 | 🗑️ **Erase everything** | One button clears the iPhone (notes, memory, keys, sign-ins) and deletes what this app made in your Anthropic account. If anything couldn't be deleted, it says exactly what. Files you saved and Anthropic's own short-term records aren't covered. |
@@ -698,12 +700,12 @@ on a Mac. The newest parts haven't been on the glasses yet, so here's what has b
 
 | | Works | Not tried yet |
 | --- | --- | --- |
-| **On real glasses** | Connecting and leaving, moving between buttons and pinching them, spoken questions, Look, switching between Local and Remote, finding the right project by name, asking about new email | Assistant, plans, the job list and progress screens, long requests, Claude's voice, the action and capture buttons, "Hey Meta" |
+| **On real glasses** | Connecting and leaving, moving between buttons and pinching them, spoken questions, Look, switching between Local and Remote, finding the right project by name, asking about new email | Assistant, plans, the job list and progress screens, long requests, Claude's voice, reporting a bug by voice, staying closed when the iPhone app restarts, the action and capture buttons, "Hey Meta" |
 | **In the iPhone simulator, with Meta's simulated glasses** | The job list. A job from the first question to the plan, the yes and the result, and one that waited in the queue. Claude's side was scripted. | |
-| **With real Claude** | Chat and Look, on a Mac and with an API key. An open terminal, approvals, questions, alerts and the list of sessions. Questions and plans for a task | An agent's job in the cloud, such as a deck from start to finish. Cowork in the Claude app, messages to background sessions, Claude Code cloud sessions, sharing memory with the Claude app |
-| **With other services** | Reading Gmail, from the Mac | Google Drive, ElevenLabs, and the agent's files in Microsoft Office itself |
+| **With real Claude** | Chat and Look, on a Mac and with an API key. An open terminal, approvals, questions, alerts and the list of sessions. Questions and plans for a task | An agent's job in the cloud, such as a deck from start to finish. Cowork in the Claude app, messages to background sessions, Claude Code cloud sessions, sharing memory with the Claude app, writing a bug report |
+| **With other services** | Reading Gmail, from the Mac | Google Drive, ElevenLabs, logging a report on GitHub, and the agent's files in Microsoft Office itself |
 
-The tests use stand-ins for Claude, Google and ElevenLabs, and run on [every pull request](#changing-it). The design kit's sample files were
+The tests use stand-ins for Claude, Google, GitHub and ElevenLabs, and run on [every pull request](#changing-it). The design kit's sample files were
 built, looked at and pass a format check. Have the glasses? The [open questions](https://github.com/ckaragitz/claude-for-glasses/issues?q=is%3Aissue+is%3Aopen+label%3Aspike)
 say what to try.
 
@@ -762,7 +764,7 @@ npm run cowork
 ```
 
 After an update, run `./deploy/mac/install.sh` again and put the new app on the iPhone too. The two belong together: planning a job, for
-example, needs both.
+example, or logging a bug needs both.
 
 To ask about your Gmail, [turn it on](code-server/README.md#your-email) on the Mac. It's one line in the helper's settings.
 
@@ -818,7 +820,7 @@ a pinch. To render every screen, run `cd glasses-app && npm run build && npm run
 ```bash
 cd relay && npm test                      # relay: mock flows + live mapping vs a fake Claude API
 cd ios/ClaudeKit && swift test            # iPhone engine: chat, vision, agents, plans, Code mode, voice (first: npm ci in relay/ and code-server/)
-cd code-server && npm test                # Mac helper: auth, approvals, plans, email, picking up keyboard sessions
+cd code-server && npm test                # Mac helper: auth, approvals, plans, email, feedback, picking up keyboard sessions
 node ios/Eval/run.mjs --variant mine      # ask Claude the test questions and grade the answers (uses your Claude plan)
 ios/GlassesSim/simulate.sh                # render the native glasses screens to docs/simulation/native
 docs/media/make-media.sh                  # rebuild the README GIFs from the clips and renders
@@ -827,7 +829,7 @@ python3 docs/media/make-diagram.py        # redraw the architecture diagram
 
 ### Changing it
 
-**Found a bug, or have an idea?** Open an [issue](https://github.com/ckaragitz/claude-for-glasses/issues/new/choose). The
+**Found a bug, or have an idea?** [Tell your glasses](#-found-a-bug-tell-it), or open an [issue](https://github.com/ckaragitz/claude-for-glasses/issues/new/choose). The
 [issues](https://github.com/ckaragitz/claude-for-glasses/issues) are the queue for all work here, for people and for Claude. One labeled `claimed` is
 being worked on. Everyone can read them, so leave out keys, private names and anything about a security hole.
 

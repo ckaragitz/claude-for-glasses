@@ -100,11 +100,11 @@ Quick questions and Assistant's live board use Claude Sonnet 5.6. Agents, code a
 
 | Data | Where it goes |
 | --- | --- |
-| Questions, answers, Look photos | iPhone → `api.anthropic.com` with your key. |
+| Questions, answers, Look photos | iPhone → `api.anthropic.com` with your key. With a computer connected and awake, they go to Claude Code there first, over Tailscale, on your Claude account, and that account's privacy settings apply. **Local or Remote** in Settings changes that. |
 | API key | iPhone Keychain, this device only (`…AfterFirstUnlockThisDeviceOnly`), never iCloud. |
 | Voice | Transcribed by the DAT speech capability. Only the text reaches the app. With hands-free on, text that doesn't start with "Claude" is dropped on the phone, unless Assistant is on. |
-| Claude's voice (optional) | What Claude says out loud goes iPhone → `api.elevenlabs.io` with your ElevenLabs key, which is kept in the Keychain like the API key. That's answers or their first line, what it asks and plans for a job, heads-ups, and the names of jobs, reminders and meetings, never code or commands. ElevenLabs keeps the text and the sound under your account's settings there. |
-| Assistant | What it hears goes to `api.anthropic.com` to keep the board. The transcript lives in memory and is dropped at the end. |
+| Claude's voice (optional) | What Claude says out loud goes iPhone → `api.elevenlabs.io` with your ElevenLabs key, which is kept in the Keychain like the API key. That's answers or their first line, what it asks and plans for a job, its question about a report, the report if you have it read out, heads-ups, and the names of jobs, reminders and meetings, never code or commands. ElevenLabs keeps the text and the sound under your account's settings there. |
+| Assistant | What it hears goes the same way as questions, to keep the board. The transcript lives in memory and is dropped at the end. |
 | Notes, memory, reminders, job list, spending | One protected file on the iPhone, excluded from backups. Memory entries related to a question, or to a job for the built-in agent, are sent with it. A question about yourself takes up to 12,000 characters of them. |
 | Memory on your computer | Off by default. While Memory → Use on my computer is on, your computer keeps a copy for the Claude app and Claude Code there. Turning it off, disconnecting the computer or erasing everything deletes it. What Claude there wants to add is kept only after a yes on the iPhone. |
 | Feedback you log | A public GitHub issue, from your own computer with the `gh` signed in there, or from GitHub's own page on the iPhone. Only the text you've read and said yes to. What you said goes to Claude to write it, stays in the protected file, and is deleted once the report is logged. The last few steps in it are only kinds of screens and requests, kept in memory. |
@@ -121,7 +121,7 @@ Quick questions and Assistant's live board use Claude Sonnet 5.6. Agents, code a
 | GitHub token (Code mode, coding agent) | iPhone Keychain, this device only. Stored in an Anthropic vault for GitHub's MCP server and passed to Anthropic's git proxy for the repo mount. The agent's sandbox doesn't see it. Removed when you turn Code mode off. |
 | Code server pairing token (Code mode, your Claude Code) | iPhone Keychain, this device only. Sent only to your own server. Your Claude sign-in stays on that machine. |
 
-Anthropic doesn't train on API inputs or outputs by default under its commercial terms.
+Anthropic doesn't train on API inputs or outputs by default under its commercial terms. What goes through your own computer uses your Claude account instead.
 
 The glasses and the Meta AI app are Meta software, and this app can't change what
 they do on their own. Review the Meta AI app's privacy settings. If you want Claude
@@ -167,7 +167,7 @@ preview in the app.
 **On real hardware:** the app runs on an iPhone 16 Pro Max (iOS 27.3.1) with Meta Ray-Ban Display glasses, built in Xcode 27.3
 against DAT 1.2.0. Connecting, leaving, moving between buttons, pinching them, asking a question by voice, Look, switching between Local and Remote,
 finding the right project by name and asking about new email work there. Assistant, plans, the job list and progress screens, long requests, Claude's voice,
-the action and capture buttons and "Hey Meta, open Claude" haven't been tried on them yet. The [main README](../README.md#%EF%B8%8F-for-builders) has the whole list.
+reporting a bug by voice, staying closed after the app restarts, the action and capture buttons and "Hey Meta, open Claude" haven't been tried on them yet. The [main README](../README.md#%EF%B8%8F-for-builders) has the whole list.
 
 ClaudeKit, the glasses screens and the app's logic (`AppModel*.swift`) compile on Linux with Swift 6. The SwiftUI views have been
 type-checked there too, against stand-ins for Apple's frameworks and Meta's real 1.2.0 interfaces.
