@@ -51,11 +51,13 @@ extension VoiceRouter {
     }.max { $0.count < $1.count }
   }
 
-  /// "In recipes, fix the date bug": a project whose name is one word, and something to do. That word can mean something else too
-  /// ("on mobile the menu is cut off"), so nothing goes there by this alone. It's only a reason not to take the request for the job
-  /// on the display, and to let Chat work out where it belongs.
+  /// "In recipes, fix the date bug": a project whose name is one word. That word can mean something else too, so nothing goes there
+  /// by this alone. It's only a reason not to take the request for the job on the display, and to let Chat work out where it belongs.
+  /// "On mobile the menu is cut off" only says how something is, so that stays with the job.
   static func mayName(_ request: String, _ projects: [String]) -> String? {
-    guard let m = spoken(request).joined(separator: " ").firstMatch(of: /^(?:in|for|on) ([a-z0-9']+) (.+)$/), !kinds.contains(String(m.1)), changes(String(m.2)) else { return nil }
+    guard let m = spoken(request).joined(separator: " ").firstMatch(of: /^(?:in|for|on) ([a-z0-9']+) (.+)$/), !kinds.contains(String(m.1)) else { return nil }
+    let tells = m.2.prefixMatch(of: /(?:the|a|an|its|it's|this|that|these|those|there|there's|what|what's|who|when|where|why|how|which|is|are|was|were|does|did|has|have)\b/) != nil
+    guard !tells || changes(request) else { return nil }
     return projects.first { spoken($0) == [String(m.1)] }
   }
 

@@ -980,29 +980,25 @@ final class AppModel {
     }
   }
 
-  /// More to do for a job that's here. `then` hears whether it got there. If it didn't, the job is as it was.
-  func send(_ text: String, to r: RunModel, titled: String? = nil, then: (@MainActor (Error?) -> Void)? = nil) {
-    let was = (feed: r.feed, asked: r.asked, sent: r.sent, reason: r.reason)
-    r.asked = titled ?? Self.brief(text)
+  /// More to do for a job that's here.
+  func send(_ text: String, to r: RunModel, titled: String? = nil) {
+    r.feed = Feed(phase: .thinking, phaseLabel: "Sending")
+    given(r, titled ?? Self.brief(text))
+    finishing {
+      // Written down first, so it's picked up again if the app closes now.
+      await self.record(r)
+      await r.run.send(text)
+    }
+  }
+
+  /// It got something new to do, and what came out before isn't news any more.
+  func given(_ r: RunModel, _ asked: String) {
+    r.asked = asked
     r.sent = Date()
     r.ours = true
     r.patient = false
     r.fresh = false
     r.reason = nil
-    r.feed = Feed(phase: .thinking, phaseLabel: "Sending")
-    finishing {
-      // Written down first, so it's picked up again if the app closes now.
-      await self.record(r)
-      guard let then else { return await r.run.send(text) }
-      do {
-        try await r.run.tell(text)
-        then(nil)
-      } catch {
-        (r.feed, r.asked, r.sent, r.reason) = (was.feed, was.asked, was.sent, was.reason)
-        await self.record(r)
-        then(error)
-      }
-    }
   }
 
   // MARK: Chat

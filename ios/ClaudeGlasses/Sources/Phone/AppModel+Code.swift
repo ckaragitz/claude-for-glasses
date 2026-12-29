@@ -248,7 +248,8 @@ extension AppModel {
     let run = runs.first { $0.id == id }, listed = codeSessions.first { $0.id == id }
     // It has finished, so this is a new task. That's planned first, and then goes on in the same session.
     if !isDemo, let row = onBoard.first(where: { $0.id == id }), [.done, .earlier].contains(row.state) {
-      if let s = listed, s.takesTasks { return startCode(text, project: s.project.isEmpty ? nil : s.project, session: s, titled: titled) }
+      // One in Cowork that began here can still be told something. Any other says that it goes on in the Claude app.
+      if let s = listed, s.takesTasks || s.origin == .cowork && run != nil { return startCode(text, project: s.project.isEmpty ? nil : s.project, session: s, titled: titled) }
       // It's somewhere else than where code goes now, or its place has no list.
       if listed == nil, let run, case .target(let on)? = run.place, !VoiceRouter.onlyAsks(text) {
         if let over = overToday, usesKey(run) { return tell(text, over) }

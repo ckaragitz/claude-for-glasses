@@ -56,7 +56,8 @@ final class ProjectPhrasesTests: XCTestCase {
     var c = ctx([]); c.projects = ["recipes", "App", "shop-api"]; c.runUp = true; c.runProject = "shop-api"
     for done in [false, true] {
       c.runDone = done
-      for s in ["in recipes, fix the date bug", "In Recipes fix the date bug", "for recipes add a search box"] { XCTAssertEqual(VoiceRouter.route(s, c), .code(s, cloud: false), s) }
+      for s in ["in recipes, fix the date bug", "In Recipes fix the date bug", "for recipes add a search box", "in recipes, translate the menu", "in recipes I want to add a search box",
+                "in recipes, the date is wrong, fix it"] { XCTAssertEqual(VoiceRouter.route(s, c), .code(s, cloud: false), s) }
       for s in ["in the recipes, fix the dates too", "in general, make it shorter", "in recipe cards, use a bigger font", "in recipes", "in app fix the header", "add recipes to the menu", "on recipes the menu is cut off", "in recipes what's left to do?"] {
         XCTAssertEqual(VoiceRouter.route(s, c), .followUp(s), s)
       }

@@ -97,7 +97,7 @@ public protocol AgentRunning: AnyObject, Sendable {
   func answer(_ questionId: String, with text: String) async
   func interrupt() async
   func send(_ text: String) async
-  /// The same, but it says so when it didn't get there, instead of the job ending with an error.
+  /// The same, but it throws when it didn't get there, instead of the job ending with an error. Without any answer, nobody knows.
   func tell(_ text: String) async throws
   /// Puts it away. False if its copy on Anthropic's side couldn't be deleted yet.
   @discardableResult func dismiss() async -> Bool

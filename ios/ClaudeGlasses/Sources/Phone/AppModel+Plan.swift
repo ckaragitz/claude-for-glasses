@@ -22,6 +22,9 @@ private struct Asleep: Error {
 /// The session a task was planned for isn't there any more.
 private struct SessionGone: Error {}
 
+/// It was sent, and nothing came back.
+private struct NoAnswer: Error {}
+
 extension AppModel {
   func task(_ id: String) -> PlannedTask? { plans.first { $0.id == id } }
 
@@ -82,11 +85,12 @@ extension AppModel {
 
   // MARK: Where it can run
 
+  /// Where its session is, or else where code goes now.
+  private func home(of t: PlannedTask) -> CodeTarget? { settings.code.targets.first { t.session(on: $0.id) != nil } ?? settings.code.active }
+
   /// Everything there is to run it on right now.
   private func around(_ t: PlannedTask) -> Around {
-    let all = settings.code.targets
-    // What goes on in a session goes where that is.
-    let at = all.first { t.session(on: $0.id) != nil } ?? settings.code.active
+    let all = settings.code.targets, at = home(of: t)
     let first = all.filter { $0.id == at?.id } + all.filter { $0.id != at?.id }
     let macs = first.filter { $0.backend == .server && $0.serverURL != "demo" }.map { Around.Computer(id: $0.id, name: $0.name, awake: online[$0.id] != false) }
     let coders = first.filter { $0.backend == .agent && ($0.ownAgent != nil || !$0.repos.isEmpty) }.map { Around.Coder(id: $0.id, name: $0.name, repos: $0.repos) }
@@ -128,8 +132,8 @@ extension AppModel {
   private func planner(for t: PlannedTask) async -> TaskPlanner? {
     let up = await firstAwake(computers), key = overToday == nil ? KeyStore.load().map { ClaudeConfig(apiKey: $0) } : nil
     guard !up.isEmpty || key != nil else { return nil }
-    // The projects are the ones on the computer that's in use, or where the session is that it goes on in.
-    let at = settings.code.targets.first { t.session(on: $0.id) != nil } ?? settings.code.active, mine = at.flatMap(client(for:))
+    // The projects are the ones on the computer that's in use, or where its session is.
+    let mine = home(of: t).flatMap(client(for:))
     let reader = up.first { $0.identity == mine?.identity }
     return TaskPlanner(computers: up, key: key, remoteFirst: order(for: .chat).first == .remote, reader: reader, away: mine != nil && reader == nil)
   }
@@ -158,14 +162,16 @@ extension AppModel {
     guard still(t) else { return }
     if let found { spent(found.cost) }
     let look = found?.look ?? FirstLook()
+    // Its job may be here without being on the list of where code goes now.
+    let session = codeSessions.first { $0.id == t.session }, job = session == nil ? runs.first { $0.id == t.session } : nil
+    let hears = job.map { !$0.feed.needsYou && !(overToday != nil && usesKey($0)) } ?? true
     // They only want to be told something, and there's a computer to tell them.
-    if t.kind == .code, look.onlyAsking, !VoiceRouter.changes(t.words), t.place != .remote, settings.code.active.map({ online[$0.id] != false }) == true {
-      let inView = screen == .plan(t.id), session = codeSessions.first { $0.id == t.session }
+    if t.kind == .code, look.onlyAsking, !VoiceRouter.changes(t.words), t.place != .remote, hears, home(of: t).map({ online[$0.id] != false }) == true {
+      let inView = screen == .plan(t.id)
       putAwayPlan(t.id)
-      // Its job is here, only not on the list of where code goes now.
-      if session == nil, let r = runs.first(where: { $0.id == t.session }) {
-        send(t.words, to: r, titled: t.title)
-        if inView { screen = .run(r.id) }
+      if let job {
+        send(t.words, to: job, titled: t.title)
+        if inView { screen = .run(job.id) }
         return
       }
       handing = t.handed
@@ -428,14 +434,7 @@ extension AppModel {
       if target.backend == .agent, let session = t.session(on: target.id) {
         guard let r = runs.first(where: { $0.id == session }) else { return didntStart(id, SessionGone(), inView: !quietly) }
         guard !r.feed.needsYou else { return didntStart(id, CodeModeError("That job is waiting for you. Answer it first."), inView: !quietly) }
-        r.handed = r.handed || t.handed
-        let mine = epoch
-        send(t.told, to: r, titled: t.title) { [weak self] error in
-          guard let self, self.epoch == mine else { return }
-          if let error { self.didntStart(id, error, inView: self.screen == .run(r.id)) } else { self.putAwayPlan(id) }
-        }
-        if !quietly { screen = .run(r.id) }
-        return
+        return tell(r, t, quietly: quietly)
       }
       // Only their own words can name the project. The plan has other names in it.
       let mac = client(for: target), told = t.told, words = t.words, project = spot.repo ?? t.project, title = t.title
@@ -451,6 +450,33 @@ extension AppModel {
         }
         return try await engine.start(told, project: project, title: title, said: words)
       }
+    }
+  }
+
+  /// The job stays as it is until this got there.
+  private func tell(_ r: RunModel, _ t: PlannedTask, quietly: Bool) {
+    let mark = Sending(title: t.title, project: t.project, remote: true, handed: t.handed), mine = epoch
+    if quietly { behind.append(mark) } else {
+      sending = mark
+      screen = .starting
+      hint = nil
+    }
+    finishing { [self] in
+      do { try await r.run.tell(t.told) } catch {
+        guard epoch == mine else { return }
+        let was = settle(mark), unknown = (error as? ClaudeAPIError)?.status ?? 0 == 0
+        return didntStart(t.id, unknown ? NoAnswer() : error, inView: was.inView, stopped: was.stop)
+      }
+      guard epoch == mine else { return }
+      putAwayPlan(t.id)
+      // It may have said something already.
+      if !r.feed.isBusy { r.feed = Feed(phase: .thinking, phaseLabel: "Sending") }
+      given(r, t.title)
+      r.handed = r.handed || t.handed
+      let was = settle(mark)
+      if was.stop { await r.run.interrupt() }
+      if was.inView { screen = .run(r.id) }
+      await record(r)
     }
   }
 
@@ -500,9 +526,9 @@ extension AppModel {
   /// Back to the plan, with the reason. One that was in the queue stays there when the computer only fell asleep again.
   /// One they stopped doesn't start later by itself either.
   func didntStart(_ id: String, _ error: Error, inView: Bool, stopped: Bool = false) {
-    let off = error as? Asleep, gone = error is SessionGone
+    let off = error as? Asleep, gone = error is SessionGone, unknown = error is NoAnswer
     if gone { change(id) { $0.loseSession() } }
-    let why = stopped ? "You stopped this before it began." : gone ? "The session this was for is gone. It can start in a new one." : off.map { "\($0.name) fell asleep before this could start." } ?? Self.why(error, "Couldn't start")
+    let why = unknown ? "There was no answer, so this may have started. Look at the job before you start it again." : stopped ? "You stopped this before it began." : gone ? "The session this was for is gone. It can start in a new one." : off.map { "\($0.name) fell asleep before this could start." } ?? Self.why(error, "Couldn't start")
     change(id) { $0.couldntStart(why, wait: off != nil && !stopped) }
     if let off { asleep(off.target) }
     if inView { screen = .plan(id) }
