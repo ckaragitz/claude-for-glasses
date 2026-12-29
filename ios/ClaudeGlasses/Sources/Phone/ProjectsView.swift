@@ -154,7 +154,7 @@ struct ProjectList: View {
       VStack(alignment: .leading, spacing: 12) {
         if onGlasses { mirror }
         HStack {
-          SwiftUI.Text("Projects").font(.largeTitle.bold())
+          SwiftUI.Text("Projects").font(.largeTitle.bold()).lineLimit(1).minimumScaleFactor(0.5)
           Spacer()
           Link(destination: Self.newProject) {
             Label("New project", systemImage: "arrow.up.forward.square").labelStyle(.titleAndIcon).font(.subheadline.weight(.semibold))

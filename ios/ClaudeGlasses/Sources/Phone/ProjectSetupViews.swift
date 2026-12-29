@@ -56,7 +56,7 @@ struct CloudThreadsView: View {
     let help = model.projectHelp, open = help?.open == true, heard = open && help?.heard != nil, connected = heard || open && help?.connected == true
     Form {
       Section {
-        step(1, done: open, "Open a locked address on your Mac", "Only reports from your threads can come in. In Terminal on your Mac, in the folder that Claude for Glasses is in:") {
+        step(1, done: open, "Open a locked address on your Mac", "Only reports from your threads can come in." + (open ? "" : " In Terminal on your Mac, in the folder that Claude for Glasses is in:")) {
           SwiftUI.Text("cd code-server && npm run projects").font(.system(.subheadline, design: .monospaced)).textSelection(.enabled)
         }
         step(2, done: connected, "Add the Glasses connector", help?.link != nil ? "The form is filled in. Press Add, then Connect if it asks. Keep its name, because the plugin looks for it." : "Its form opens from here, filled in, once the address is open.") {
