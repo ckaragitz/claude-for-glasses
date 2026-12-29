@@ -274,7 +274,7 @@ extension AppModel {
     let since = library.awaySince ?? .distantPast
     var out = runs.filter(\.feed.needsYou).map { "**Needs you:** \($0.title)" }
     out += alerts.filter { $0.attention.kind != .finished }.map { "**\($0.attention.headline):** \($0.attention.title)" }
-    out += runs.filter { ($0.ended ?? .distantPast) > since && !$0.feed.needsYou }.map { "**\($0.feed.error == nil ? "Done" : "Stopped"):** \($0.title)" }
+    out += runs.filter { ($0.ended ?? .distantPast) > since && !$0.feed.needsYou }.map { "**\(GlassesScreens.outcome($0.feed)):** \($0.title)" }
     out += rung.values.filter { $0.at > since }.sorted { $0.at < $1.at }.map { "**Went off:** \($0.title), \($0.at.formatted(date: .omitted, time: .shortened))" }
     return out
   }
@@ -445,9 +445,10 @@ extension AppModel {
         m.feed.apply(.text(r.text))
         m.feed.apply(.phase(.done, "Done"))
         m.feed.apply(.done(stopReason: r.reason ?? "end_turn", elapsedMs: 0))
+        m.feed.phaseLabel = GlassesScreens.outcome(m.feed)
         m.fromNotes = !cloud
         m.notes = cloud ? "" : r.text
-        m.reason = cloud || r.reason == "end_turn" ? nil : r.reason
+        m.reason = !cloud && GlassesScreens.stopped(m.feed) ? r.reason : nil
       }
       runs.append(m)
       follow(m)
