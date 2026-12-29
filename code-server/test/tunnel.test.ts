@@ -33,7 +33,7 @@ test("the tunnel leads to the helper by this computer's name, both ways", async 
   socket.write("again");
   assert.equal(await more, "you said again");
   socket.destroy();
-  for (let i = 0; i < 200 && !gone; i++) await new Promise((r) => setTimeout(r, 5));
+  for (let i = 0; i < 400 && !(gone && open.length > 1); i++) await new Promise((r) => setTimeout(r, 5));
   assert.equal(gone, 1, "hanging up reaches the other end");
   assert.deepEqual(open, [1, 0]);
 });

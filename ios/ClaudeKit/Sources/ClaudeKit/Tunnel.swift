@@ -54,6 +54,11 @@ enum Ways {
 
   private static let lock = NSLock()
   nonisolated(unsafe) private static var open: [Tunnel: URLSession] = [:]
+  nonisolated(unsafe) private static var silent: Set<Tunnel> = []
+
+  /// The way to take right now. When the last look at the computer only found it by its name, that's by its name.
+  static func now(_ tunnel: Tunnel?) -> Tunnel? { tunnel.flatMap { t in lock.withLock { silent.contains(t) } ? nil : t } }
+  static func found(_ tunnel: Tunnel, works: Bool) { lock.withLock { if works { silent.remove(tunnel) } else { silent.insert(tunnel) } } }
 
   /// One for each, because it keeps its connections for the next request.
   static func quiet(_ tunnel: Tunnel?) -> URLSession {

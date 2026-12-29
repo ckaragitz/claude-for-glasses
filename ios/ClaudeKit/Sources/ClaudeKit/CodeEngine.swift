@@ -490,7 +490,7 @@ public struct CodeServerClient: Sendable {
     req.timeoutInterval = timeout
     req.setValue("Bearer \(token)", forHTTPHeaderField: "authorization")
     // So the computer knows that this iPhone won't miss its name (code-server/src/open-projects.ts).
-    if tunnel != nil { req.setValue("tunnel", forHTTPHeaderField: "x-glasses-way") }
+    if Ways.now(tunnel) != nil { req.setValue("tunnel", forHTTPHeaderField: "x-glasses-way") }
     if let body {
       req.setValue("application/json", forHTTPHeaderField: "content-type")
       req.httpBody = try body.encoded()
@@ -508,7 +508,7 @@ public struct CodeServerClient: Sendable {
   public func send(_ method: String, _ path: String, body: JSON? = nil, timeout: Double = 60) async throws -> JSON {
     let req = try request(method, path, body: body, timeout: timeout)
     let (data, status): (Data, Int) = try await withCheckedThrowingContinuation { cont in
-      Ways.quiet(tunnel).dataTask(with: req) { data, response, error in
+      Ways.quiet(Ways.now(tunnel)).dataTask(with: req) { data, response, error in
         if let error { cont.resume(throwing: CodeModeError("Can't reach your computer: \(error.localizedDescription)")); return }
         cont.resume(returning: (data ?? Data(), (response as? HTTPURLResponse)?.statusCode ?? 0))
       }.resume()
@@ -525,7 +525,7 @@ public struct CodeServerClient: Sendable {
   func data(_ path: String) async throws -> Data {
     let req = try request("GET", path, timeout: 120)
     return try await withCheckedThrowingContinuation { cont in
-      Ways.quiet(tunnel).dataTask(with: req) { data, response, error in
+      Ways.quiet(Ways.now(tunnel)).dataTask(with: req) { data, response, error in
         guard error == nil, (response as? HTTPURLResponse)?.statusCode == 200, let data else { return cont.resume(throwing: CodeModeError("Can't get that file from your computer right now.")) }
         cont.resume(returning: data)
       }.resume()
@@ -582,7 +582,7 @@ public struct CodeServerClient: Sendable {
       let delegate = SSEDelegate(continuation: continuation)
       let queue = OperationQueue()
       queue.maxConcurrentOperationCount = 1
-      let session = URLSession(configuration: Ways.settings(tunnel), delegate: delegate, delegateQueue: queue)
+      let session = URLSession(configuration: Ways.settings(Ways.now(tunnel)), delegate: delegate, delegateQueue: queue)
       let task = session.dataTask(with: request)
       continuation.onTermination = { _ in
         task.cancel()
@@ -597,13 +597,18 @@ public struct CodeServerClient: Sendable {
     guard let tunnel else { return await answers(quietSession, "/v1/health", within: seconds) }
     // The computer can have another address by now. Its name may still do then, and it says where it is.
     let pause = min(1.5, seconds / 2)
-    return await withTaskGroup(of: Bool.self) { g in
-      g.addTask { await answers(Ways.quiet(tunnel), "/v1/health", within: seconds) }
+    return await withTaskGroup(of: (there: Bool, through: Bool).self) { g in
+      g.addTask { (await answers(Ways.quiet(tunnel), "/v1/health", within: seconds), true) }
       g.addTask {
-        guard (try? await Task.sleep(for: .seconds(pause))) != nil else { return false }
-        return await answers(quietSession, "/v1/health", within: seconds - pause)
+        guard (try? await Task.sleep(for: .seconds(pause))) != nil else { return (false, false) }
+        return (await answers(quietSession, "/v1/health", within: seconds - pause), false)
       }
-      for await there in g where there { g.cancelAll(); return true }
+      for await one in g where one.there {
+        g.cancelAll()
+        // What comes next shouldn't wait for a tunnel that doesn't answer.
+        Ways.found(tunnel, works: one.through)
+        return true
+      }
       return false
     }
   }
@@ -613,7 +618,9 @@ public struct CodeServerClient: Sendable {
     guard let tunnel else { return await answers(quietSession, "/v1/projects", within: seconds) }
     let session = URLSession(configuration: quietly(Ways.settings(tunnel, alone: true)))
     defer { session.finishTasksAndInvalidate() }
-    return await answers(session, "/v1/projects", within: seconds)
+    let works = await answers(session, "/v1/projects", within: seconds)
+    if works { Ways.found(tunnel, works: true) }
+    return works
   }
 
   private func answers(_ session: URLSession, _ path: String, within seconds: Double) async -> Bool {

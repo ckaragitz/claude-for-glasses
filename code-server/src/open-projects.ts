@@ -129,6 +129,7 @@ if (isMain(import.meta.url)) {
   const say = (s: string) => console.log(s);
   const helper = (path: string) => fetch(`http://127.0.0.1:${HELPER_PORT}/v1/bridge/${path}`, { method: "POST", headers: { authorization: `Bearer ${bridgeKey(token ?? "")}` } })
     .then(async (r) => (r.ok ? await r.json() : {}) as { ok?: boolean; moved?: boolean; blind?: boolean }).catch(() => ({} as { ok?: boolean; moved?: boolean; blind?: boolean }));
+  let renewed = false;
   try {
     if (!token) throw new Stopped("No pairing token yet. Set up the server first (deploy/mac/install.sh).");
     if (process.argv[2] === "off") {
@@ -154,7 +155,9 @@ if (isMain(import.meta.url)) {
     // Before anything changes.
     await standing();
     // Whoever has the old key is out from here on, whatever comes next.
+    renewed = process.argv[2] === "new-key" && !!reportsKey();
     const key = (process.argv[2] === "new-key" ? "" : reportsKey()) || newReportsKey();
+    if (renewed) await helper("opened");
     const led = await fetch(`http://127.0.0.1:${TUNNEL_PORT}/`, { signal: AbortSignal.timeout(3000) }).then((r) => r.headers.get("x-glasses") === "tunnel", () => false);
     if (!led) throw new Stopped(`The helper can't use port ${TUNNEL_PORT}, which your iPhone needs to find this computer. Something else may have it: lsof -i :${TUNNEL_PORT}. Close that, restart the helper with deploy/mac/install.sh, then run this again.`);
     const s = await prepare();
@@ -197,6 +200,7 @@ if (isMain(import.meta.url)) {
     process.exit(0);
   } catch (e) {
     console.error(e instanceof Stopped ? e.message : `Tailscale said no: ${e instanceof Error ? e.message : e}`);
+    if (renewed) console.error("The old key is gone, so the plugin you have doesn't report anymore. Once that's fixed, `npm run projects` makes the new one.");
     process.exit(1);
   }
 }

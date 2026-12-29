@@ -56,7 +56,7 @@ if (isMain(import.meta.url)) {
     process.exit(1);
   }
   const s = await shares().catch(() => undefined);
-  if (s?.reports && !s.tunnel) {
+  if (s?.reports && !s.tunnel && s.private.includes(url)) {
     console.error("Your Projects can report to this computer, and while they can, your iPhone may not find it by its name.\nRun this instead, it shows a code that works: npm run projects");
     process.exit(1);
   }

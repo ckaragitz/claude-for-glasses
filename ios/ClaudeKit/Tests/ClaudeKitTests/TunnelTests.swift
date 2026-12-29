@@ -46,6 +46,15 @@ final class TunnelTests: XCTestCase {
     XCTAssertFalse(no)
   }
 
+  func testWhatComesNextGoesTheWayThatAnswered() {
+    let one = Tunnel(host: "100.64.0.7", port: 1), other = Tunnel(host: "100.64.0.8", port: 1)
+    XCTAssertEqual(Ways.now(one), one)
+    Ways.found(one, works: false)
+    XCTAssertEqual([Ways.now(one), Ways.now(other), Ways.now(nil)], [nil, other, nil])
+    Ways.found(one, works: true)
+    XCTAssertEqual(Ways.now(one), one)
+  }
+
   // Only Apple's own networking knows ways like this, so the rest runs on a Mac.
   #if canImport(Network)
     /// The helper's own tunnel (code-server/src/tunnel.ts), to a port here.

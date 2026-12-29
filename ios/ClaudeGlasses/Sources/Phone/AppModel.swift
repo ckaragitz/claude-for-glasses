@@ -454,6 +454,8 @@ final class AppModel {
   /// What they've been told already.
   @ObservationIgnored var projectWatch = UserDefaults.standard.data(forKey: "projectWatch").flatMap { try? JSONDecoder().decode(ProjectWatch.self, from: $0) } ?? ProjectWatch()
   @ObservationIgnored var projectLoads: [String: Task<Void, Never>] = [:]
+  /// Computers whose new way in is being tried right now.
+  @ObservationIgnored var moving: Set<String> = []
   @ObservationIgnored var projectClock: Task<Void, Never>?
   /// Notifications about something that waits for them.
   @ObservationIgnored var projectRung: Set<String> = []

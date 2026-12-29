@@ -79,7 +79,8 @@ extension AppModel {
         guard let (all, setup) = try? await client.boards(), settings.code.targets.contains(where: { $0.id == t.id }) else { return }
         projectSetup[t.id] = setup
         take(all, from: t.id)
-        if setup.address != nil || setup.tunnel != nil { await move(t.id, to: setup.address ?? t.serverURL, through: setup.tunnel ?? t.tunnel) }
+        // An answer from a notification waits for the projects, and not for this.
+        if setup.address != nil || setup.tunnel != nil { Task { await move(t.id, to: setup.address ?? t.serverURL, through: setup.tunnel ?? t.tunnel) } }
       }
     }
   }
@@ -437,14 +438,17 @@ extension AppModel {
     guard let t = settings.code.targets.first(where: { $0.id == target }), t.serverURL != address || t.tunnel != tunnel, t.isAt(address), let token = KeyStore.load(.codeServer(target)),
           // One that's only starting doesn't know its place yet. The computer says it again in a moment. This comes before the first word
           // to the new address, because that's when the computer lets go of the old one.
-          starting.isEmpty,
-          let there = CodeServerClient(url: address, token: token, tunnel: tunnel), await there.works(),
-          let i = settings.code.targets.firstIndex(where: { $0.id == target && $0.serverURL == t.serverURL && $0.tunnel == t.tunnel }) else { return }
+          starting.isEmpty, moving.insert(target).inserted else { return }
+    defer { moving.remove(target) }
+    // Without the tunnel, the address alone is better than nothing.
+    var way = tunnel, found = await CodeServerClient(url: address, token: token, tunnel: tunnel)?.works() == true
+    if !found, tunnel != nil, address != t.serverURL { (way, found) = (nil, await CodeServerClient(url: address, token: token)?.works() == true) }
+    guard found, let i = settings.code.targets.firstIndex(where: { $0.id == target && $0.serverURL == t.serverURL && $0.tunnel == t.tunnel }) else { return }
     glasses.log.notice("There's a new way to the computer")
     // Both at once, because everything that talks to it starts over when it changes.
     var moved = settings.code.targets[i]
     moved.serverURL = address
-    moved.tunnel = tunnel
+    moved.tunnel = way
     settings.code.targets[i] = moved
     for r in runs where r.place == .target(target) { findComputer(r) }
     followAlerts(restart: target)

@@ -1122,7 +1122,12 @@ test("it stops before anything that would put the helper or something else at ri
   assert.deepEqual(plain.exposed, [{ address: "https://mac.example.ts.net", to: ["127.0.0.1:8787"], off: "tailscale funnel --tcp=443 off" }], "the helper is open without a web page too");
   assert.deepEqual(readShares(JSON.stringify({ AllowFunnel: { "mac.example.ts.net:443": true } })).exposed, [], "Tailscale keeps this for one that's closed");
   const window = { Foreground: { a1: { TCP: { 8443: { HTTPS: true } }, Web: { "mac.example.ts.net:8443": { Handlers: { "/": { Proxy: "http://127.0.0.1:8787" } } } }, AllowFunnel: { "mac.example.ts.net:8443": true } } } };
-  await assert.rejects(prepare(async () => JSON.stringify(window)), /whole helper is open/, "also when it's only open as long as a Terminal window");
+  await assert.rejects(prepare(async () => JSON.stringify(window)), /whole helper is open[\s\S]*Ctrl\+C/, "also when it's only open as long as a Terminal window");
+  const at = (to: string, more = {}) => ({ Web: { "mac.example.ts.net:443": { Handlers: { "/": { Proxy: `http://127.0.0.1:${to}` } } } }, ...more }), on = { AllowFunnel: { "mac.example.ts.net:443": true } };
+  const look = (c: object) => { const s = readShares(JSON.stringify(c)); return [s.reports, s.private.length, s.exposed.length, s.taken.length]; };
+  assert.deepEqual(look({ Foreground: { a1: at("8788", on) } }), [undefined, 0, 1, 0], "that window closes some day, and the reports would stop");
+  assert.deepEqual(look({ Foreground: { a1: at("8787") } }), [undefined, 0, 0, 1]);
+  assert.deepEqual(look({ ...on, Foreground: { a1: at("8787") } }), [undefined, 0, 1, 0], "left open from before");
   const around = async () => JSON.stringify({ TCP: { 10000: { TCPForward: "127.0.0.1:8786", TerminateTLS: "mac.example.ts.net" } }, AllowFunnel: { "mac.example.ts.net:10000": true } });
   await assert.rejects(prepare(around), /whole helper is open[\s\S]*funnel --tls-terminated-tcp=10000 off/, "the iPhone's way in leads there as well");
   const no = fakeTailscale({ 443: { to: "http://127.0.0.1:8787" }, 8443: { to: "http://127.0.0.1:8787" } }, true);
