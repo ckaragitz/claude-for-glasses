@@ -89,11 +89,12 @@ if (isMain(import.meta.url)) {
     const s = await prepare();
     if (!s.connector) {
       // The iPhone moves by itself, the next time its app talks to this computer.
-      const moved = () => fetch(`http://127.0.0.1:${HELPER_PORT}/v1/bridge/moved`, { method: "POST", headers: { authorization: `Bearer ${bridgeKey(token)}` } }).then(async (r) => ((await r.json()) as { moved?: boolean }).moved === true, () => false);
+      const moved = () => fetch(`http://127.0.0.1:${HELPER_PORT}/v1/bridge/moved`, { method: "POST", headers: { authorization: `Bearer ${bridgeKey(token)}` } }).then((r) => r.json() as Promise<{ moved?: boolean; blind?: boolean }>).catch(() => ({ moved: false, blind: false }));
       if (process.argv[2] !== "now") {
         say("Open the Claude app for the glasses on your iPhone, so it can pick up this computer's new private address…");
         const until = Date.now() + 5 * 60_000;
-        while (!(await moved())) {
+        for (let now = await moved(); !now.moved; now = await moved()) {
+          if (now.blind) throw new Stopped("The helper gets no answer from Tailscale, so it can't give your iPhone the new address. Nothing was opened. Its log says why: ~/Library/Logs/claude-code-server.log");
           if (Date.now() > until) throw new Stopped("Your iPhone hasn't picked it up yet, so nothing was opened. Run this again with the app open, or `npm run projects now` and then pair again with `npm run pair`.");
           await new Promise((r) => setTimeout(r, 2000));
         }

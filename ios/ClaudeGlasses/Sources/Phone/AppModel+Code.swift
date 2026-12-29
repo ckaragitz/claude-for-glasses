@@ -161,10 +161,11 @@ extension AppModel {
   /// Connects the computer from a scanned QR code, after the wearer said yes. Returns what went wrong, if anything.
   func acceptPairing(_ link: PairingLink) async -> String? {
     // Pairing the same computer again updates it.
-    let known = settings.code.targets.first { $0.backend == .server && $0.serverURL == link.url }
+    let known = settings.code.targets.first { $0.backend == .server && $0.isAt(link.url) }
     let t = CodeTarget(id: known?.id ?? UUID().uuidString, name: link.name, backend: .server, serverURL: link.url)
     if let problem = await testCodeServer(t, token: link.token) { return problem }
     saveTarget(t, serverToken: link.token)
+    if let there = client(for: t) { moveJobs(on: t.id, to: there) }
     pairing = nil
     return nil
   }

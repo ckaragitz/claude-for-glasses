@@ -108,6 +108,8 @@ extension Optional where Wrapped == any AgentStarting {
 
 /// Which computer a job runs on. Nil for one in their Anthropic account.
 public func computer(of run: any AgentRunning) -> String? { (run as? CodeServerRun)?.computer }
+/// That computer has another address now. The job goes on.
+public func move(_ run: any AgentRunning, to client: CodeServerClient) { (run as? CodeServerRun)?.move(to: client) }
 
 // MARK: - Assistant
 

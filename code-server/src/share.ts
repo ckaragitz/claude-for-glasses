@@ -15,8 +15,10 @@ export type Tailscale = (...args: string[]) => Promise<string>;
 const run = promisify(execFile);
 export const tailscale: Tailscale = async (...args) => {
   let why: unknown;
+  // The Mac app only acts as a command when it's told to, or sees a terminal. The helper has none: it starts with the login.
+  const env = { ...process.env, TAILSCALE_BE_CLI: "1" };
   for (const bin of ["tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale"]) {
-    try { return (await run(bin, args, { timeout: 20_000, maxBuffer: 20_000_000 })).stdout; } catch (e) {
+    try { return (await run(bin, args, { timeout: 20_000, maxBuffer: 20_000_000, env })).stdout; } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
       why ??= e;
     }

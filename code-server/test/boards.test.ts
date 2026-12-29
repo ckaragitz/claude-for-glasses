@@ -19,7 +19,7 @@ const { demoBoards } = await import("../src/demo-boards.ts");
 const { makeServer, makeSessions } = await import("../src/server.ts");
 const { connectorKey, bridgeKey } = await import("../src/secrets.ts");
 const { readPull } = await import("../src/pulls.ts");
-const { connectorLink, readShares } = await import("../src/share.ts");
+const { connectorLink, readShares, tailscale } = await import("../src/share.ts");
 const { close, open, pack, prepare, Stopped } = await import("../src/open-projects.ts");
 
 const servers: Server[] = [];
@@ -847,6 +847,23 @@ test("the phone is told its new address, and the connector's link holds the secr
   boards.watch((e) => heard.push(e.type));
   const moved = () => fetch(`${other}/v1/bridge/moved`, { method: "POST", headers: { authorization: `Bearer ${bridgeKey("test-token-1234567890")}` } }).then((r) => r.json());
   assert.deepEqual([await moved(), await moved(), heard], [{ moved: false }, { moved: false }, ["boards"]]);
+});
+
+test("the helper gets its answer from Tailscale without a terminal, and says so when it gets none", async (t) => {
+  // The Mac app takes itself for a windowed app when it's called without a terminal, unless it's told.
+  const bin = mkdtempSync(join(tmpdir(), "tailscale-")), path = process.env.PATH, term = process.env.TERM;
+  writeFileSync(join(bin, "tailscale"), `#!/bin/sh\n[ "$TAILSCALE_BE_CLI" = 1 ] || { echo "The Tailscale GUI failed to start" >&2; exit 1; }\necho "$*"\n`, { mode: 0o755 });
+  process.env.PATH = `${bin}:${path}`;
+  delete process.env.TERM;
+  t.after(() => { process.env.PATH = path; if (term) process.env.TERM = term; });
+  assert.equal((await tailscale("serve", "status", "--json")).trim(), "serve status --json");
+
+  const log = t.mock.method(console, "error", () => {});
+  const none = async () => { throw new Error("The Tailscale GUI failed to start\nmore of it"); };
+  const base = await listen(makeServer(makeSessions(), undefined, undefined, undefined, undefined, undefined, new Boards(), none));
+  const moved = () => fetch(`${base}/v1/bridge/moved`, { method: "POST", headers: { authorization: `Bearer ${bridgeKey("test-token-1234567890")}` } }).then((r) => r.json());
+  assert.deepEqual([await moved(), await moved()], [{ moved: false, blind: true }, { moved: false, blind: true }]);
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments[0]), ["Tailscale doesn't answer the helper: The Tailscale GUI failed to start"], "once, not every time");
 });
 
 // Opening it ----------------------------------------------------------------------

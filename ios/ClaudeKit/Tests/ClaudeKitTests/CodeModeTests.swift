@@ -155,6 +155,34 @@ final class CodeModeTests: XCTestCase {
     await run.dismiss()
   }
 
+  func testAJobGoesOnWhenItsComputerGetsAnotherAddress() async throws {
+    let here = try XCTUnwrap(CodeServerClient(url: try CodeServer.url().absoluteString, token: CodeServer.token))
+    let started = try await CodeServerEngine(client: here, autoApprove: false).start("fix the date bug", project: nil), id = await started.sessionId()
+    // Nobody answers at the old one.
+    let old = try XCTUnwrap(CodeServerClient(url: "http://127.0.0.1:9", token: CodeServer.token))
+    let run = try XCTUnwrap(CodeServerEngine(client: old, autoApprove: false).reopen(PastRun(id: "a", sessionId: try XCTUnwrap(id), title: "Date", finished: false, started: Date(), spent: 0, files: [])))
+    XCTAssertEqual(computer(of: run), old.identity)
+    try await Task.sleep(for: .milliseconds(300))
+    move(run, to: here)
+    XCTAssertEqual(computer(of: run), here.identity)
+    var feed = Feed()
+    for await e in run.events {
+      feed.apply(e)
+      if case .approval(let a) = e { await run.decide(a.id, allow: true) }
+      if case .done = e { break }
+    }
+    XCTAssertTrue(feed.text.contains("Fixed it"))
+    await run.dismiss()
+  }
+
+  func testTheSameComputerOnItsOtherPort() {
+    let mac = CodeTarget(name: "Mac", backend: .server, serverURL: "https://mac.example.ts.net")
+    for same in ["https://mac.example.ts.net", "https://mac.example.ts.net:8443", "https://mac.example.ts.net:443/"] { XCTAssertTrue(mac.isAt(same), same) }
+    for other in ["https://other.example.ts.net:8443", "http://mac.example.ts.net:8443", "https://mac.example.ts.net:9000", "https://me@mac.example.ts.net:8443", "https://mac.example.ts.net/else", ""] { XCTAssertFalse(mac.isAt(other), other) }
+    XCTAssertTrue(CodeTarget(name: "Mac", backend: .server, serverURL: "https://mac.example.ts.net:8443").isAt("https://mac.example.ts.net"))
+    XCTAssertTrue(CodeTarget(name: "Here", backend: .server, serverURL: "http://localhost:8787").isAt("http://localhost:8787"))
+  }
+
   func testClaudeCodeServerLogsAReportOnce() async throws {
     let client = try XCTUnwrap(CodeServerClient(url: try CodeServer.url().absoluteString, token: CodeServer.token))
     var r = FeedbackReport(.bug, said: "the timer doesn't ring", scene: FeedbackScene(screen: "Home", setup: "App 1.0 (1)"))

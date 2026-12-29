@@ -434,17 +434,21 @@ extension AppModel {
   /// Their iPhone's own way to the computer has another door now, because the first one is for Claude's threads. Only the same computer
   /// counts, and only once it answers there.
   private func move(_ target: String, to address: String) async {
-    guard let t = settings.code.targets.first(where: { $0.id == target }), t.serverURL != address, let token = KeyStore.load(.codeServer(target)),
-          let from = URL(string: t.serverURL), let to = URL(string: address), to.scheme == "https", to.host == from.host, to.user == nil,
-          // Jobs that are going on keep their line until they're done.
-          !runs.contains(where: { $0.place == .target(target) && $0.feed.isBusy }),
+    guard let t = settings.code.targets.first(where: { $0.id == target }), t.serverURL != address, t.isAt(address), let token = KeyStore.load(.codeServer(target)),
+          // One that's only starting doesn't know its place yet. The computer says it again in a moment. This comes before the first word
+          // to the new address, because that's when the computer lets go of the old one.
+          starting.isEmpty,
           let there = CodeServerClient(url: address, token: token), (try? await there.boards()) != nil,
           let i = settings.code.targets.firstIndex(where: { $0.id == target && $0.serverURL == t.serverURL }) else { return }
     glasses.log.notice("The computer has a new address")
     settings.code.targets[i].serverURL = address
+    moveJobs(on: target, to: there)
     followAlerts(restart: target)
-    runs.removeAll { $0.place == .target(target) }
-    reopenRuns()
+  }
+
+  /// What's going on there stays as it is, and finds the computer at its new address.
+  func moveJobs(on target: String, to client: CodeServerClient) {
+    for r in runs where r.place == .target(target) { ClaudeKit.move(r.run, to: client) }
   }
 
   /// Whether anything in the cloud can report to a computer of theirs, and how to make it so.
