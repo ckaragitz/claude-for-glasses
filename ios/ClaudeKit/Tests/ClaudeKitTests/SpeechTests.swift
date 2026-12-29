@@ -32,6 +32,23 @@ final class SpokenWordsOutLoudTests: XCTestCase {
     XCTAssertEqual(a.next("It's going to rain until about 3. Then it clears up. ", done: true), [])
   }
 
+  func testTheLineIsWhatItSaysAfterLookingItUp() {
+    var a = SpokenAnswer(.short)
+    XCTAssertEqual(a.next("I'll check your calendar. One", done: false), ["I'll check your calendar."])
+    a.goesOn()
+    XCTAssertEqual(a.next("You're free at 3 today.", done: true), ["You're free at 3 today."])
+    // Nothing came after the last step, so what it said before is the answer, and they've heard that.
+    var b = SpokenAnswer(.short)
+    XCTAssertEqual(b.next("You're free at 3 today. I'll double-check.", done: false), ["You're free at 3 today."])
+    b.goesOn()
+    XCTAssertEqual(b.next("You're free at 3 today. I'll double-check.", done: true), [])
+    // All of it is read straight through, whatever it does in between.
+    var c = SpokenAnswer(.everything)
+    XCTAssertEqual(c.next("The museum is open today. It closes at 5.", done: false), ["The museum is open today."])
+    c.goesOn()
+    XCTAssertEqual(c.next("The museum is open today. It closes at 5. Tickets are $12.", done: true).count, 2)
+  }
+
   func testEverythingSaysEachSentenceOnce() {
     let text = "# Soup\n\nIt's easy. You need **three** things:\n\n1. Onions\n2. Stock, e.g. chicken\n\n```\nmake soup\n```\n\nEnjoy!"
     for step in [1, 4, 1000] {
@@ -89,7 +106,11 @@ final class SpokenWordsOutLoudTests: XCTestCase {
     XCTAssertEqual(Spoken.wearer("Claude, stop", over: said), "Claude, stop")
     XCTAssertEqual(Spoken.wearer("tomorrow will be sunny with Claude, stop", over: said), "Claude, stop")
     XCTAssertEqual(Spoken.wearer("tomorrow will be sunny hey Claude what about Sunday?", over: said), "hey Claude what about Sunday?")
+    // The name, or a word like it, may come up again in what they want.
+    XCTAssertEqual(Spoken.wearer("tomorrow will be sunny with a high of Claude, run it in the cloud", over: said), "Claude, run it in the cloud")
+    XCTAssertEqual(Spoken.wearer("tomorrow will be sunny with Claude, ask Claude Code to fix the login", over: said), "Claude, ask Claude Code to fix the login")
     XCTAssertEqual(Spoken.wearer("Claude, stop", over: "Claude can do that for you."), "Claude, stop")
+    XCTAssertEqual(Spoken.wearer("ask Claude about it Claude, stop", over: "You can ask Claude about it."), "Claude, stop")
     XCTAssertEqual(Spoken.wearer("could you pass me the salt please", over: said), "could you pass me the salt please", "someone else, so it goes where it always does")
   }
 }

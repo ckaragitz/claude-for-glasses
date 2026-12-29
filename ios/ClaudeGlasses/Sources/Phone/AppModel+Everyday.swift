@@ -321,13 +321,13 @@ extension AppModel {
     UIImpactFeedbackGenerator(style: .soft).impactOccurred()
     Task { @MainActor [weak self] in
       try? await Task.sleep(for: .seconds(25))
-      if let self, self.screen == .headsUp, self.headsUp == h { self.endHeadsUp() }
+      if let self, self.screen == .headsUp, self.headsUp == h { self.endHeadsUp(byItself: true) }
     }
   }
 
-  func endHeadsUp() {
+  func endHeadsUp(byItself: Bool = false) {
     headsUp = nil
-    later()
+    later(byItself: byItself)
   }
 
   func settleOffer(_ yes: Bool) {

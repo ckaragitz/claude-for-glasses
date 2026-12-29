@@ -111,7 +111,7 @@ extension AppModel {
     }
     if ![.listening, .check].contains(screen) { before = screen }
     // Claude lets them talk. "Stop" is about its voice then, not about the work that's going on.
-    let over = speaker.speaking
+    let over = speaker.speaking, heardItself = speaker.echo != nil
     cutOff = over && already
     hush()
     if talks { voice?.getReady() }
@@ -140,8 +140,9 @@ extension AppModel {
     if let macChat { Task { await macChat.prepare() } }
     updateMicrophone()
     if !already {
-      if over { speaker.forgetEcho(soon: true) }
-      glasses.listenAfresh(now: over)
+      speaker.forgetEcho(soon: true)
+      // What it's in the middle of hearing may still have Claude's own words in it.
+      glasses.listenAfresh(now: over || heardItself)
     }
     if draft != nil { armDraftDeadline() } else { armListenDeadline(seconds: 12) }
   }
@@ -203,6 +204,7 @@ extension AppModel {
       if listenIntent == .command, partial.split(separator: " ").count > Self.long, isForCode(partial) {
         draft = Draft(intent: .command)
         calledByName = false
+        cutOff = false
         if isFinal { draft?.words = partial; partial = "" }
         return armDraftDeadline()
       }
@@ -229,13 +231,15 @@ extension AppModel {
 
   func cancelListening() {
     listenDeadline?.cancel()
+    cutOff = false
     if screen == .listening { screen = before }
     updateMicrophone()
   }
 
   func finishListening(_ text: String) {
-    let intent = listenIntent
+    let intent = listenIntent, over = cutOff
     cancelListening()
+    cutOff = over
     asSpoken(true) { submit(text, intent: intent) }
     cutOff = false
   }
@@ -523,8 +527,7 @@ extension AppModel {
       hint = "A few match “\(words)”. Say which, or tap it."
     case .help: show(.help)
     case .showLast:
-      showLast()
-      if chat.done { sayAll(chat.text) }
+      if showLast(), chat.done, bySpeech { sayAll(chat.text) }
     case .readAloud: readAloud(text)
     case .voice(let on): switchVoice(text, on)
     case .textSize(let bigger):
