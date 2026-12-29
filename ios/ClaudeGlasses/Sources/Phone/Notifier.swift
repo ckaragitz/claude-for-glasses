@@ -71,7 +71,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: Self.ids("reminder", id))
   }
 
-  func post(kind: String, id: String, request: String = "", category: String, urgent: Bool? = nil, title: String, subtitle: String = "", body: String) {
+  func post(kind: String, id: String, request: String = "", category: String, urgent: Bool? = nil, banner: Bool = false, title: String, subtitle: String = "", body: String) {
     let c = UNMutableNotificationContent()
     c.title = title
     c.subtitle = subtitle
@@ -80,7 +80,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     c.threadIdentifier = id
     c.sound = .default
     if urgent ?? (category != "done") { c.interruptionLevel = .timeSensitive }
-    c.userInfo = ["kind": kind, "id": id, "request": request]
+    c.userInfo = ["kind": kind, "id": id, "request": request, "banner": banner]
     UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "\(kind).\(id)", content: c, trigger: nil))
   }
 
@@ -119,9 +119,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
   }
 
-  // With the app open, the card on the glasses and in the app is enough. A reminder still makes its sound.
+  // With the app open, the card on the glasses and in the app is enough. A reminder still makes its sound, and `banner` says when there's
+  // no card, so it's kept in the list too.
   nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                           withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
-    done(notification.request.content.categoryIdentifier == "reminder" ? [.banner, .sound] : [])
+    let c = notification.request.content
+    done(c.categoryIdentifier == "reminder" ? [.banner, .sound] : c.userInfo["banner"] as? Bool == true ? [.banner, .sound, .list] : [])
   }
 }

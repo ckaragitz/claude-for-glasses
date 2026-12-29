@@ -152,7 +152,9 @@ extension AppModel {
     default: "done"
     }
     if n.waits { projectRung.insert(key) }
-    notifier.post(kind: "project", id: key, request: ask?.id ?? "", category: category, urgent: n.waits, title: n.headline, subtitle: spot.isLead ? "" : n.projectName, body: notice)
+    // What can't come up now needs its banner in the open app too, or only a number on a tab changes.
+    let free = canInterrupt && screen != .quiet && (screen != .chat || chat.done)
+    notifier.post(kind: "project", id: key, request: ask?.id ?? "", category: category, urgent: n.waits, banner: n.waits && !free, title: n.headline, subtitle: spot.isLead ? "" : n.projectName, body: notice)
     let name = spot.isLead ? n.projectName : n.title
     switch n.kind {
     case .approval: announce(Spoken.needsOK(name)) { [weak self] in self?.thread(spot)?.ask?.id == ask?.id }
@@ -164,7 +166,7 @@ extension AppModel {
     raised = nil
     approvalsRaised += 1
     Self.haptic(.warning)
-    guard canInterrupt, screen != .quiet, screen != .chat || chat.done else { return }
+    guard free else { return }
     beforeCard = screen
     let up = GlassesScreen.projects(.moment(spot))
     screen = up

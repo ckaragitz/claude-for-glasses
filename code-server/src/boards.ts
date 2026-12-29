@@ -135,6 +135,8 @@ const DONE = DAY, OLD = 14 * DAY;
 const IDEAS = 2 * DAY;
 /** How long a session that isn't in a Project, as far as we know, stays in memory. It's never written down. */
 const STRANGER = HOUR / 6;
+/** Claude Code runs these one after the other, so it only asks for the next one when this one is over. */
+const ALONE = /^(Bash|PowerShell|Edit|MultiEdit|Write|NotebookEdit)$/;
 const MOST = { projects: 30, threads: 60, said: 20, told: 40, seats: 500, next: 20, made: 12, permits: 5, ideas: 8, passed: 200, closed: 30, strangers: 100 };
 
 /** Ids come from outside, and in here "constructor" is a key like any other. */
@@ -434,10 +436,10 @@ export class Boards {
       for (const a of t.permits) if (!a.helper) this.waiting.get(a.id)?.();
       t.permits = t.permits.filter((a) => a.helper && !a.late);
     }
-    // It was answered in the Claude app. Both kinds of news take a moment to get here, so what it asked for next may be here already.
-    // That's a second younger at least, because Claude thinks in between.
+    // It was answered in the Claude app. What it asked for next may be here already, so only what came in before then is meant. This news
+    // takes half a second longer than the request did, because Claude Code waits that long with a file that changed.
     if (r.settled) {
-      const { helper, ago } = r.settled, over = t.permits.filter((a) => a.helper === helper && a.at <= this.now() - Math.max(1000, ago / 2 - 500));
+      const { helper, ago } = r.settled, over = t.permits.filter((a) => a.helper === helper && a.at <= this.now() - ago);
       for (const a of over) this.waiting.get(a.id)?.();
       t.permits = t.permits.filter((a) => !over.includes(a));
       if (over.length && !helper) t.running = true;
@@ -469,8 +471,11 @@ export class Boards {
     // All of it, so nothing gets a yes unseen. When we can't tell what it is, a yes has to come in the Claude app.
     const detail = w.input && exactTarget(w.tool, w.input), about = w.tool === "Bash" ? flat(str(w.input?.description)) : "";
     const ask: BoardAsk = { id: `ok-${randomUUID()}`, text: cut(about || toolWants(w.tool), 300), options: [], tool: cut(w.tool, 80), at: this.now(), ...(detail ? { detail } : {}), ...(w.input ? {} : { late: true }), ...(w.helper ? { helper: cut(w.helper, 80) } : {}) };
-    // It got to the next one, so the last one was answered in the Claude app. Unless it asks for several at once.
-    t.permits = [...t.permits.filter((a) => !a.late || a.at > this.now() - 5000), ask].slice(-MOST.permits);
+    // It got to the next one, so the last one was answered in the Claude app. Unless it asks for several at once, which come in together.
+    // Two commands in one step run one after the other, and there's no news until both are done.
+    const over = t.permits.filter((a) => a.helper === ask.helper && a.at < ask.at - 1000 && (ALONE.test(a.tool ?? "") || ALONE.test(w.tool)));
+    for (const a of over) this.waiting.get(a.id)?.();
+    t.permits = [...t.permits.filter((a) => !over.includes(a) && (!a.late || a.at > ask.at - 5000)), ask].slice(-MOST.permits);
     t.at = t.own = this.now();
     this.changed(p);
     if (ask.late) return Promise.resolve(undefined);

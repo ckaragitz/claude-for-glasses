@@ -593,6 +593,15 @@ test("a request that was answered in the Claude app is gone from the glasses", a
   now += 1600;
   settled(1000);
   assert.deepEqual([await quick, thread().ask], [undefined, undefined], "also when it was answered at once");
+  const first = ask("npm run check"), helper = ask("npm run docs", "a-3");
+  now += 3000;
+  const second = ask("npm run test:all");
+  assert.deepEqual([await first, thread().ask?.detail], [undefined, "npm run docs"], "two commands in one step run one after the other");
+  boards.decide("chan_1", "cmsg_A", thread().ask!.id, true);
+  assert.equal(await helper, true, "a helper's own request isn't over with it");
+  assert.equal(thread().ask?.detail, "npm run test:all");
+  boards.decide("chan_1", "cmsg_A", thread().ask!.id, true);
+  assert.equal(await second, true);
   const soon = ask("npm run check");
   now += 700;
   settled(1000);
