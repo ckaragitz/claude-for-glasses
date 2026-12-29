@@ -597,7 +597,7 @@ test("the plugin says which project and thread it's in, from the first prompt th
 test("the plugin says when a request was answered in the Claude app, and nothing else about it", () => {
   const dir = mkdtempSync(join(tmpdir(), "place-")), at = join(dir, "claude-glasses/cse_01A");
   const run = (mode: string, more: Record<string, unknown> = {}, id = "cse_01A") => execFileSync("sh", [join(import.meta.dirname, "../projects-plugin/scripts/place.sh"), mode],
-    { input: JSON.stringify({ session_id: "s", ...more, tool_name: "Bash", tool_input: { command: "echo secret", agent_id: "a-9" } }), encoding: "utf8", env: { ...process.env, TMPDIR: dir, CLAUDE_CODE_REMOTE_SESSION_ID: id, CLAUDE_PROJECT_DIR: dir } });
+    { input: JSON.stringify({ session_id: "s", ...more, tool_name: "Bash", tool_input: { command: "echo secret", agent_id: "a-9" }, tool_response: "x".repeat(300_000) }), encoding: "utf8", env: { ...process.env, TMPDIR: dir, CLAUDE_CODE_REMOTE_SESSION_ID: id, CLAUDE_PROJECT_DIR: dir } });
   const said = () => readdirSync(`${at}.asks/done`).sort().map((f) => readSettled(`${at}.asks/done/${f}`)?.helper ?? "self");
   assert.deepEqual(JSON.parse(run("watch")).hookSpecificOutput.watchPaths, [at, `${at}.asks/done`]);
   run("settled");
@@ -818,6 +818,7 @@ test("a request nobody waits for anymore stays up, for the Claude app", async ()
 
 test("the plugin's script sends a hook, and stops trying when it can't get through", async () => {
   const dir = mkdtempSync(join(tmpdir(), "send-")), scripts = join(import.meta.dirname, "../projects-plugin/scripts"), got: { cloud: unknown; body: string }[] = [];
+  const said = JSON.stringify({ prompt: 'Say "hi"', long: "x".repeat(300_000) }) + "\n";
   let answer = [200, "  {\"ok\":true}"] as [number, string];
   const mac = await listen(createServer(async (q, r) => { let b = ""; for await (const c of q) b += c; got.push({ cloud: q.headers["x-glasses-cloud"], body: b }); if (answer[0]) r.writeHead(answer[0]).end(answer[1]); else r.destroy(); }));
   // Like the network of a cloud thread that doesn't allow the address.
@@ -825,16 +826,14 @@ test("the plugin's script sends a hook, and stops trying when it can't get throu
   execFileSync("cp", [join(scripts, "send.sh"), dir]);
   const run = (id = "cse_01A", more: Record<string, string> = {}, most = "4") => new Promise<string>((resolve, fail) => {
     const env = { PATH: process.env.PATH!, TMPDIR: dir, CLAUDE_CODE_REMOTE_SESSION_ID: id, ...more };
-    execFile("sh", [join(dir, "send.sh"), most], { env }, (e, out) => (e ? fail(e) : resolve(out)))
-      // It may be done before it has read this.
-      .stdin!.on("error", () => {}).end('{"prompt":"Say \\"hi\\""}\n');
+    execFile("sh", [join(dir, "send.sh"), most], { env }, (e, out) => (e ? fail(e) : resolve(out))).stdin!.on("error", fail).end(said);
   });
   const marks = (id: string) => readdirSync(join(dir, "claude-glasses")).filter((f) => f.startsWith(id));
   assert.equal(await run(), "", "without an address it does nothing");
   writeFileSync(join(dir, "address"), `url = "${mac}/key/hook"\n`);
   assert.equal(await run(""), "", "nor outside the cloud");
   assert.deepEqual(JSON.parse(await run()), { ok: true });
-  assert.deepEqual(got, [{ cloud: "cse_01A", body: '{"prompt":"Say \\"hi\\""}\n' }]);
+  assert.deepEqual(got, [{ cloud: "cse_01A", body: said }]);
   answer = [500, "{}"];
   assert.deepEqual([await run(), await run(), got.length], ["", "", 3], "a no to one of them says nothing about the next");
   answer = [0, ""];

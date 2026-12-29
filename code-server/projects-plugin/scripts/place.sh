@@ -3,6 +3,8 @@
 # no id for the thread in the cloud, and no word when you answered in the Claude app. So both become the name of a file,
 # and Claude Code passes that name on when the file changes. Nothing else about the thread leaves it this way. Outside the
 # cloud this does nothing.
+# Claude Code takes it for an error when a hook is done before it has read everything, and a long answer from a tool takes a while.
+trap 'cat > /dev/null' EXIT
 id="$CLAUDE_CODE_REMOTE_SESSION_ID"
 case "$id" in *[!A-Za-z0-9_]*) exit 0 ;; cse_*|session_*) ;; *) exit 0 ;; esac
 
