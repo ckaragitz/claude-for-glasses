@@ -181,7 +181,7 @@ var paused = feed(agentEvents) { if case .step(_, .start, _, "Editing a file", _
 paused.apply(.question(Question(id: "budget:500", text: "This has used its $5 limit. Spend up to $5 more?", options: ["Add $5", "Stop here"])))
 write("30-budget", "It stops at your limit", snap(.question("r1"), runs: [RunSummary(id: "r1", title: "Compare e-bikes under $2,000", feed: paused)]))
 write("31-help", "“Claude, what can I say?”", snap(.help, code: panel))
-var ring = snap(.reminder); ring.ringing = Reminder(text: "Call Sam about the security review", at: Date())
+var ring = snap(.reminder); ring.ringing = Reminder(text: "Call Sam about the security review", at: at(17))
 write("32-reminder", "A reminder", ring)
 write("33-remind-set", "Set by voice", told("Remind me at five to call Sam about the security review", "I'll remind you at 5:00 PM: call Sam about the security review"))
 write("34-brief", "“Claude, brief me”", told("Brief me on my day", "**Acme renewal at 2:00 with Priya.**\n\n- You owe her the pricing sheet\n- She wants to sign by October 14\n- Dentist at 4:30, so leave by 4:10"))
