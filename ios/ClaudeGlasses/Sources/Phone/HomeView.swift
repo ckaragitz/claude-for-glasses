@@ -29,7 +29,7 @@ struct HomeView: View {
   }
 
   var body: some View {
-    TabView(selection: Binding(get: { mode }, set: { mode = $0; stays = model.screen == .starting })) {
+    TabView(selection: tab) {
       ForEach(Mode.allCases, id: \.self) { m in
         page(m).tabItem { Label(name(m), systemImage: symbol(m)) }.tag(m).badge(waiting(m))
       }
@@ -40,7 +40,7 @@ struct HomeView: View {
     }
     .sheet(item: Binding(get: { model.pairing }, set: { model.pairing = $0 })) { PairingSheet(link: $0) }
     // The phone follows whatever the glasses are doing.
-    .onChange(of: Shown(screen: model.screen, mode: model.snapshot.mode)) { old, now in follow(old, now) }
+    .onChange(of: shown, follow)
     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
     // A scanned code matters more than the settings it was scanned from.
@@ -79,6 +79,17 @@ struct HomeView: View {
   private struct Shown: Equatable {
     var screen: GlassesScreen
     var mode: Mode
+  }
+
+  private var shown: Shown { Shown(screen: model.screen, mode: model.snapshot.mode) }
+
+  private var tab: Binding<Mode> {
+    Binding {
+      mode
+    } set: { picked in
+      mode = picked
+      stays = model.screen == .starting
+    }
   }
 
   private func follow(_ old: Shown, _ now: Shown) {
