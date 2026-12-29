@@ -1,0 +1,29 @@
+name: Bug
+description: Something that should work and doesn't.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public. Leave out keys, pairing codes, and the names of private projects and people, also in screenshots.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: What you did or said, and what you saw or heard, word for word if you can.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should have happened
+  - type: input
+    id: where
+    attributes:
+      label: Where
+      description: Which glasses, iPhone and iOS, and whether it was on real glasses or simulated ones.
+  - type: textarea
+    id: done
+    attributes:
+      label: What done looks like
+      description: How we'll know that it's fixed. Leave it empty if that's obvious.
