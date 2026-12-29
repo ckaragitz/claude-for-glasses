@@ -963,6 +963,7 @@ final class AppModel {
       r.ours = true
       r.patient = false
       r.fresh = false
+      r.reason = nil
       r.feed = Feed(phase: .thinking, phaseLabel: "Sending")
       screen = .run(id)
       finishing {
@@ -1344,7 +1345,10 @@ final class AppModel {
           model.patient = false
         case .text, .thinking: model.working = model.working ?? Date()
         case .next: model.ideasAt = .now
-        case .phase(let p, _) where p != .done: model.working = model.working ?? Date()
+        case .phase(let p, _) where p != .done:
+          model.working = model.working ?? Date()
+          // It got more to do, here or at the computer. How it ended before doesn't matter any more.
+          if p == .thinking || p == .working, let at = model.feed.heard, let ended = model.ended, at > ended { model.reason = nil }
         default: break
         }
         model.feed.apply(e)
@@ -1367,11 +1371,14 @@ final class AppModel {
           model.notes = ""
           // Its computer says when that was. It may have been while this app was closed.
           let at = model.feed.heard ?? Date()
-          let missed = model.reopened && at > (model.ended.map { $0 + 30 } ?? model.started - 5)
+          let later = at > (model.ended.map { $0 + 30 } ?? model.started - 5), missed = model.reopened && later
+          let latest = at >= model.ended ?? at
           model.ended = max(model.ended ?? at, at)
-          // Its computer only knows that it was cut off. That they stopped it is known here.
-          if reason == "closed", let known = model.reason { model.feed.stopReason = known }
-          model.reason = GlassesScreens.stopped(model.feed) ? model.feed.stopReason : nil
+          // Its computer only knows that it was cut off, or not even that. That they stopped it is known here.
+          if reason == "closed" || reason == "end_turn" && !later, let known = model.reason { model.feed.stopReason = known }
+          let ending = model.feed.stopReason
+          // When all of it is told again, how an earlier turn ended says nothing about the last one.
+          if latest { model.reason = GlassesScreens.stopped(model.feed) ? ending : nil }
           if model.feed.error == nil { model.feed.phaseLabel = GlassesScreens.outcome(model.feed) }
           if [.approval(model.id), .question(model.id), .desktop(model.id)].contains(self.screen) { self.screen = .run(model.id) }
           self.suggest(model)
@@ -1382,7 +1389,7 @@ final class AppModel {
           let watched = self.screen == .run(model.id) && self.glassesStatus == .connected
           if news, !watched, model.ours || model.handed, !GlassesScreens.stopped(model.feed) { model.fresh = true }
           await self.record(model)
-          if reason == "end_turn", news {
+          if ending == "end_turn", news {
             model.resumed = false
             Self.haptic(.success)
             self.notifier.post(kind: "run", id: model.id, category: "done", title: "Done", subtitle: model.title, body: model.detailed ? model.feed.answer : model.feed.text)
@@ -1397,7 +1404,7 @@ final class AppModel {
               self.hint = "“\(splitTitle(model.title).project ?? titleFor(model.title))” is done."
             }
           }
-        case .error(_, retryable: false) where model.detailed && !model.feed.done:
+        case .error(CodeServerRun.gone, _) where !model.feed.done:
           // Its computer doesn't have it any more, so no end will come. Without one it'd be back as running the next time.
           model.feed.apply(.done(stopReason: "closed", elapsedMs: 0))
           model.ended = model.ended ?? Date()

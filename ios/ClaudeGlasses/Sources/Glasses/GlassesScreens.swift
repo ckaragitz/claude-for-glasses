@@ -119,7 +119,7 @@ enum GlassesScreens {
   }
 
   static func status(_ f: Feed) -> Icon {
-    Icon(name: f.needsYou ? .exclamationTriangle : f.isBusy ? .twoArrowsClockwise : ["Stopped", "Didn't finish"].contains(outcome(f)) ? .x : .checkmarkCircle,
+    Icon(name: f.needsYou ? .exclamationTriangle : f.isBusy ? .twoArrowsClockwise : cutShort(f) ? .x : .checkmarkCircle,
          style: f.isBusy && !f.needsYou ? .outline : .filled)
   }
 
@@ -192,6 +192,9 @@ enum GlassesScreens {
     let ended = (f.stopReason ?? "end_turn") == "end_turn" || f.stopReason == "handed_off" && f.phaseLabel == "Done"
     return f.error != nil || !ended && f.phaseLabel == "Done" ? "Didn't finish" : ended && f.phaseLabel != "Has a question" ? "Done" : f.phaseLabel
   }
+
+  /// It ended without getting to its end.
+  static func cutShort(_ f: Feed) -> Bool { ["Stopped", "Didn't finish"].contains(outcome(f)) || (f.stopReason ?? "").hasPrefix("error") }
 
   /// Where a job is, for a list: "Editing a file · 4:10", or "Done at 3:30 PM · 1 file".
   static func inShort(_ r: RunSummary, _ s: GlassesSnapshot) -> String {
@@ -815,7 +818,7 @@ enum GlassesScreens {
   /// Every session on one board: the ones open here, then the rest from the computer. What needs them comes first.
   static func board(_ s: GlassesSnapshot) -> [CodeRow] {
     let mine = s.codeRuns.map { r in
-      CodeRow(id: r.id, title: r.title, detail: label(r), state: r.feed.needsYou ? .needs : r.feed.isBusy ? .working : .done, cut: r.feed.error != nil || stopped(r.feed) || (r.feed.stopReason ?? "").hasPrefix("error"), queued: r.waits)
+      CodeRow(id: r.id, title: r.title, detail: label(r), state: r.feed.needsYou ? .needs : r.feed.isBusy ? .working : .done, cut: cutShort(r.feed), queued: r.waits)
     }
     // Opened here, one that's waiting at the computer still counts as needing them.
     let there = s.code?.sessions ?? []
