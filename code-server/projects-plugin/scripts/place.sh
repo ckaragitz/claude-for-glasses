@@ -14,11 +14,11 @@ who() {
   helper="$(tr -d '\n' | sed 's/"tool_[a-z]*" *:.*//' | grep -o '"agent_id" *: *"[A-Za-z0-9_-]*"' | head -n 1 | sed 's/.*"\(.*\)"$/\1/' | cut -c1-80)"
   if [ -n "$helper" ]; then echo "helper-$helper"; else echo self; fi
 }
-# In milliseconds, where the system can.
+# In milliseconds, where the system can. Some leave out the zeros in front, and some don't know them.
 clock() {
   t="$(date +%s%3N)"
-  case "$t" in *[!0-9]*) t="$(date +%s)000" ;; esac
-  echo "$t"
+  case "$t" in *[!0-9]*) t="" ;; esac
+  if [ ${#t} -eq 13 ]; then echo "$t"; else echo "$(date +%s)000"; fi
 }
 
 case "$1" in
@@ -34,8 +34,10 @@ case "$1" in
     at="$(cat "$asks/open/$one")"
     case "$at" in ""|*[!0-9]*) at="$now" ;; esac
     ago=$((now - at))
+    # The computer's clock can be set back meanwhile.
+    [ "$ago" -ge 0 ] || ago=0
     rm -f "$asks/open/$one"
-    [ "$ago" -ge 0 ] && : > "$asks/done/$one.$ago.$$"
+    : > "$asks/done/$one.$ago.$$"
     exit 0 ;;
 esac
 

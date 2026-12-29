@@ -579,6 +579,12 @@ test("the plugin says when a request was answered in the Claude app, and nothing
   run("settled");
   assert.deepEqual(said(), ["a-1", "self"]);
   assert.equal(run("watch", {}, ""), "", "outside the cloud it does nothing");
+  // On some systems, 5 milliseconds past the second is "5" and not "005".
+  writeFileSync(join(dir, "date"), `#!/bin/sh\ncase "$1" in *3N) echo 17985251075 ;; *) echo 1798525107 ;; esac\n`, { mode: 0o755 });
+  const path = process.env.PATH;
+  run("asked", { agent_id: "a-3" });
+  try { process.env.PATH = `${dir}:${path}`; run("settled", { agent_id: "a-3" }); } finally { process.env.PATH = path; }
+  assert.deepEqual(said(), ["a-1", "a-3", "self"], "and a clock that's off doesn't matter");
   assert.throws(() => execFileSync("grep", ["-r", "secret", dir]), "nothing of the command is kept");
   assert.deepEqual(readSettled("/tmp/claude-glasses/cse_01A.asks/done/helper-a-1.2500.77"), { helper: "a-1", ago: 2500 });
   assert.equal(readSettled("/tmp/claude-glasses/cse_01A/self.2500.77"), undefined);
