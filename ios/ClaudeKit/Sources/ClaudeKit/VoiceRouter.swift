@@ -491,13 +491,15 @@ public enum VoiceRouter {
       let hits = sessions(called: name, in: ctx.sessions)
       return hits.count == 1 ? found(hits[0]) : hits.isEmpty ? nil : .whichSession(name, hits, task: task)
     }
-    if let (name, task) = forSession(text, ctx.sessions) {
+    func tell(_ name: String, _ task: String) -> VoiceCommand? {
       let hits = told(name, in: ctx.sessions)
       if let hit = hits.first { return hits.count == 1 ? .tellSession(hit, task) : .whichSession(name, hits, task: task) }
       // Only the project was named, and everything there has finished: a new task. Unless that's what is on the display.
       let named = sessions(called: name, in: ctx.sessions), here = ctx.runProject.map(SpokenSession.words)
-      if !ctx.runUp || !ctx.sessions.contains(where: { named.contains($0.id) && $0.project == here }) { return .code(text, cloud: false) }
+      if named.isEmpty || ctx.runUp && ctx.sessions.contains(where: { named.contains($0.id) && $0.project == here }) { return nil }
+      return .code(text, cloud: false)
     }
+    if let (name, task) = forSession(text, ctx.sessions), let c = tell(name, task) { return c }
     // One of their projects, with nothing open in it: start there.
     if !ctx.runUp, let m = plain(text.replacingOccurrences(of: "-", with: " ")).wholeMatch(of: /(?:in|for|on) (?:the|my) (.+?) project (?:(?:can|could|would|will) you )?(?:please )?(.+)/) {
       let hits = sessions(called: String(m.1), in: ctx.sessions)
@@ -525,7 +527,8 @@ public enum VoiceRouter {
     for n in lengths where n > 0 && n < words.count {
       let name = words[..<n].joined(separator: " "), task = strip(words[n...].joined(separator: " "), ["to ", "that "])
       let said = original(task, in: text)
-      if let c = pick(name, task: said, { .tellSession($0, said) }) { return c }
+      // A question about what was done is for the one that did it.
+      if let c = onlyAsks(said) ? pick(name, task: said, { .tellSession($0, said) }) : tell(name, said) { return c }
     }
     return nil
   }

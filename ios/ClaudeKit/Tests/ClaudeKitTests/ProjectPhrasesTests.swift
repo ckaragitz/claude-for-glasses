@@ -28,6 +28,11 @@ final class ProjectPhrasesTests: XCTestCase {
       XCTAssertEqual(VoiceRouter.route(s, ctx([done, more, other])), .code(s, cloud: false), s + " (doesn't ask which finished one)")
       XCTAssertEqual(VoiceRouter.route(s, ctx([done, busy, other])), .tellSession("w", "fix the checkout bug"), s + " (one is still working there)")
     }
+    for s in ["tell shop-api to fix the checkout bug", "have shop-api fix the checkout bug"] {
+      XCTAssertEqual(VoiceRouter.route(s, ctx([done, more, other])), .code(s, cloud: false), s)
+      XCTAssertEqual(VoiceRouter.route(s, ctx([done, busy, other])), .tellSession("w", "fix the checkout bug"), s)
+    }
+    XCTAssertEqual(VoiceRouter.route("ask shop-api why the totals changed", ctx([done, other])), .tellSession("p", "why the totals changed"), "it knows what it did")
     // Said without a comma, or about it instead of in it.
     var c = ctx([SpokenSession(id: "b", title: "Dim the lights", project: "Beach House", finished: true)]); c.projects = ["Beach House"]
     for s in ["in beach house add a night mode", "tell me what's in the Beach House project"] { XCTAssertEqual(VoiceRouter.route(s, c), .code(s, cloud: false), s) }
