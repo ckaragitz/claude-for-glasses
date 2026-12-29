@@ -5,10 +5,10 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 /** "landing": it merges by itself once GitHub lets it. */
-export interface Pull { url: string; number: number; title: string; state: "open" | "landing" | "merged" | "closed"; draft?: boolean; checks?: "passed" | "failed" | "running"; files?: number }
+export interface Pull { url: string; number: number; title: string; state: "open" | "landing" | "merged" | "closed"; draft?: boolean; checks?: "passed" | "failed" | "running"; files?: number; /** When it was merged or closed. */ over?: number }
 
 const PLACES = ["gh", "/opt/homebrew/bin/gh", "/usr/local/bin/gh", join(homedir(), ".local/bin/gh")];
-const FIELDS = "number,title,state,isDraft,autoMergeRequest,statusCheckRollup,changedFiles";
+const FIELDS = "number,title,state,isDraft,autoMergeRequest,statusCheckRollup,changedFiles,mergedAt,closedAt";
 
 /** What `gh pr view --json` says. */
 export function readPull(url: string, v: Record<string, any>): Pull | undefined {
@@ -18,6 +18,7 @@ export function readPull(url: string, v: Record<string, any>): Pull | undefined 
   return {
     url, number: v.number, title: String(v.title ?? "").slice(0, 200),
     state: v.state === "MERGED" ? "merged" : v.state === "CLOSED" ? "closed" : v.autoMergeRequest ? "landing" : "open",
+    ...(Date.parse(v.mergedAt ?? v.closedAt ?? "") ? { over: Date.parse(v.mergedAt ?? v.closedAt) } : {}),
     ...(v.isDraft ? { draft: true } : {}), ...(typeof v.changedFiles === "number" ? { files: v.changedFiles } : {}),
     ...(checks.length ? { checks: checks.some((c: string) => bad.test(c)) ? "failed" as const : checks.every((c: string) => good.test(c)) ? "passed" as const : "running" as const } : {}),
   };

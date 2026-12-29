@@ -39,7 +39,8 @@ extension VoiceRouter {
     if let here = ctx.projectUp {
       if ["threads", "the threads", "show threads", "show the threads", "show me the threads", "show all threads", "all threads", "show me all the threads", "list the threads"].contains(t) { return .threads }
       if ["do you need me", "need me", "do you need anything", "do you need anything from me", "does it need me", "does it need anything", "does it need anything from me", "are you waiting for me", "are you waiting on me"].contains(t) { return .needMe(here) }
-      if ctx.ideasUp, ["start all", "start them all", "start all of them", "start them", "start both", "yes start all", "yes start them", "yes start them all", "yes", "yes please", "go ahead", "do it", "do them all"].contains(t) { return .startAll }
+      if ctx.ideasUp, ["start all", "start them all", "start all of them", "start them", "start both", "yes start all", "yes start them", "yes start them all", "do them all"].contains(t) { return .startAll }
+      if ctx.ideasAsked, ["yes", "yes please", "yep", "sure", "go ahead", "do it"].contains(t) { return .startAll }
       if ctx.mergeUp, ["merge", "merge it", "merge that", "merge this", "yes merge", "yes merge it", "merge the pull request", "go ahead and merge", "go ahead and merge it", "ship it", "land it"].contains(t) { return .merge }
       if ctx.mergeAsked, ["yes", "yes please", "yep", "sure", "go ahead", "do it", "yes do it"].contains(t) { return .merge }
       if ctx.mergeAsked, ["no", "not yet", "no thanks", "don't", "don't merge", "don't merge it", "wait"].contains(t) { return .open(here) }
@@ -75,9 +76,10 @@ extension VoiceRouter {
     let task = ["to ", "that "].first(where: task.hasPrefix).map { String(task.dropFirst($0.count)) } ?? task
     if task.isEmpty { return nil }
     if ["stop", "stop it", "stop working", "wait", "pause", "hold on"].contains(task) { return .stop(spot) }
-    // Their own words and capitals.
-    let all = text.split(separator: " "), n = task.split(separator: " ").count
-    return .tell(spot, n <= all.count ? all.suffix(n).joined(separator: " ") : task)
+    // Their own words and capitals: the end of what they said that comes down to the same. "8:30" is one word here and two in the task.
+    let all = text.split(separator: " ")
+    let own = all.indices.lazy.map { all[$0...].joined(separator: " ") }.first { [task, task + " please"].contains(bare($0)) }
+    return .tell(spot, own ?? task)
   }
 
   private static func one(_ name: String, sure: Bool = false, _ ctx: VoiceContext, _ found: (ProjectSpot) -> ProjectCommand) -> ProjectCommand? {

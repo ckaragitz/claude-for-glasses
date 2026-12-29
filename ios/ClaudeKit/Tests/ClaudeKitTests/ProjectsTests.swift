@@ -132,6 +132,10 @@ final class ProjectsTests: XCTestCase {
     var w = ProjectWatch(), quiet = ProjectAlerts()
     XCTAssertEqual(w.take([book], now: now, looking: "chan_book"), [])
     XCTAssertEqual(w.take([book], now: now + 5), [], "they saw it")
+    XCTAssertEqual(w.next([book], now: now + 900, looking: "chan_book"), now + 960, "once they look away, and not all the time until then")
+    quiet.needs = false
+    XCTAssertNil(w.next([book], now: now + 900, wants: quiet), "nothing to wait for when it won't be said")
+    quiet.needs = true
     w = ProjectWatch()
     quiet.review = false
     XCTAssertEqual(w.take([book], now: now, wants: quiet).map(\.kind), [.question])
@@ -184,6 +188,8 @@ final class ProjectsTests: XCTestCase {
       ("Show my projects", .list), ("projects", .list),
       ("Open Photo Book", .open(lead)), ("open the photo book project", .open(lead)), ("How's Photo Book doing?", .open(lead)),
       ("Tell Photo Book to add a photo on the back cover", .tell(lead, "add a photo on the back cover")),
+      ("Tell Photo Book not to merge please", .tell(lead, "not to merge please")), ("Please tell Photo Book to delete the Drafts, please.", .tell(lead, "delete the Drafts, please.")),
+      ("Tell Photo Book to print it at 8:30", .tell(lead, "print it at 8:30")),
       ("Tell the Photo Book project that the page size is 8 by 10", .tell(lead, "the page size is 8 by 10")),
       ("Ask Photo Book how far the cover is", .tell(lead, "how far the cover is")),
       ("In the photo book project, make the numbers bigger", .tell(lead, "make the numbers bigger")),
@@ -216,7 +222,10 @@ final class ProjectsTests: XCTestCase {
     var c = ctx(lead)
     c.ideasUp = true
     XCTAssertEqual(VoiceRouter.route("start them all", c), .project(.startAll))
-    c.ideasUp = false; c.mergeUp = true
+    XCTAssertEqual(VoiceRouter.route("yes", c), .project(.tell(lead, "yes")), "it can be about something else on that screen")
+    c.ideasAsked = true
+    XCTAssertEqual(VoiceRouter.route("yes", c), .project(.startAll))
+    c.ideasUp = false; c.ideasAsked = false; c.mergeUp = true
     XCTAssertEqual(VoiceRouter.route("merge it", c), .project(.merge))
     c.mergeUp = false
     XCTAssertEqual(VoiceRouter.route("merge it", c), .project(.tell(lead, "merge it")))

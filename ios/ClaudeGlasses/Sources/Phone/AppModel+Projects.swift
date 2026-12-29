@@ -65,10 +65,10 @@ extension AppModel {
   // MARK: News
 
   /// Asks a computer for everything, after it came back or when they open the list.
-  func loadProjects(_ target: String? = nil) {
-    for t in settings.code.targets where t.backend == .server && (target == nil || t.id == target) {
-      guard let client = client(for: t) else { continue }
-      Task { @MainActor in
+  @discardableResult func loadProjects(_ target: String? = nil) -> [Task<Void, Never>] {
+    settings.code.targets.filter { $0.backend == .server && (target == nil || $0.id == target) }.compactMap { t in
+      guard let client = client(for: t) else { return nil }
+      return Task { @MainActor in
         // An older helper doesn't know about projects. That's no reason to say anything.
         guard let (all, setup) = try? await client.boards(), settings.code.targets.contains(where: { $0.id == t.id }) else { return }
         projectSetup[t.id] = setup
@@ -99,16 +99,16 @@ extension AppModel {
   private func take(_ all: [ProjectBoard], from target: String) {
     let old = boards, asked = askInView
     guard boardsOn[target] != all else { return }
-    let seen = GlassesScreens.visible(screen, old)
+    let seen = GlassesScreens.visible(screen, old), answer = toldProject?.answer
     boardsOn[target] = all
     let now = boards
     if var told = toldProject, let from = toldFrom, let b = now.first(where: { $0.id == told.spot.project }) {
-      let answer = ProjectAnswer(from: from, to: b, for: told.spot.thread)
-      if answer != told.answer, answer.says != nil || answer.headline != nil {
-        let first = told.answer?.says == nil && answer.says != nil
-        told.answer = answer
+      let new = ProjectAnswer(from: from, to: b, for: told.spot.thread)
+      if new != told.answer, new.says != nil || new.headline != nil {
+        let first = told.answer?.says == nil && new.says != nil
+        told.answer = new
         toldProject = told
-        if first, toldAloud, let says = answer.says { sayAll(says) }
+        if first, toldAloud, let says = new.says { sayAll(says) }
       }
     }
     // It was settled in the Claude app, or on the iPhone.
@@ -117,21 +117,22 @@ extension AppModel {
       hint = "That one was settled."
     }
     // Only what they can see is a reason to draw: every new picture takes the focus away from what they're about to press.
-    if GlassesScreens.visible(screen, now) != seen { scheduleRender() }
+    let answered = toldProject.map { screen == .projects(.told($0.spot)) && $0.answer != answer } ?? false
+    if answered || GlassesScreens.visible(screen, now) != seen { scheduleRender() }
     projectNews()
   }
 
   /// Says what's new, once, and again when something has waited for ten minutes.
   func projectNews() {
-    let all = boards
-    let news = projectWatch.take(all, looking: lookingAt, wants: settings.projectAlerts)
+    let all = boards, looking = lookingAt
+    let news = projectWatch.take(all, looking: looking, wants: settings.projectAlerts)
     UserDefaults.standard.set(try? JSONEncoder().encode(projectWatch), forKey: "projectWatch")
     // What nobody waits for any more leaves the lock screen.
     let waits = Set(all.flatMap { b in b.waiting.map { "\(b.id)|\($0.id)" } })
     for id in projectRung where !waits.contains(id) { notifier.clear(kind: "project", id: id); projectRung.remove(id) }
     for n in news { say(n) }
     projectClock?.cancel()
-    guard let next = projectWatch.next(all) else { return }
+    guard let next = projectWatch.next(all, looking: looking, wants: settings.projectAlerts) else { return }
     projectClock = Task { @MainActor [weak self] in
       try? await Task.sleep(for: .seconds(max(5, next.timeIntervalSinceNow)))
       guard !Task.isCancelled else { return }
@@ -259,6 +260,7 @@ extension AppModel {
         if screen == .projects(.told(spot)) { screen = .projects(spot.isLead ? .one(spot.project) : .thread(spot)) }
         projectProblem = why
         hint = why
+        if quietly { lost(spot, why) }
         scheduleRender()
       }
     }
@@ -317,6 +319,7 @@ extension AppModel {
         let why = Self.why(error, "That didn't reach \(called(spot))")
         projectProblem = why
         hint = why
+        if quietly { lost(spot, why) }
         loadProjects()
       }
       scheduleRender()
@@ -423,10 +426,24 @@ extension AppModel {
   }
 
   /// A tap on a notification, or an answer in it.
-  func answerProject(_ id: String, _ request: String, _ reply: Notifier.Reply) {
+  func answerProject(_ id: String, _ request: String, _ reply: Notifier.Reply) async {
     let parts = id.split(separator: "|", maxSplits: 1).map(String.init)
     guard parts.count == 2 else { return }
     let spot = ProjectSpot(parts[0], parts[1])
+    var here: Bool { if case .open = reply { thread(spot) != nil } else { thread(spot)?.ask?.id == request } }
+    // iOS may have closed the app since, so the projects come first. It pauses the app again as soon as this returns.
+    var heard = false
+    for i in 0..<6 where !here && !heard {
+      if i > 0 { try? await Task.sleep(for: .seconds(2)) }
+      for t in loadProjects() { await t.value }
+      heard = thread(spot) != nil
+    }
+    if thread(spot) == nil, !here {
+      if case .open = reply { return show(.projects(.all)) }
+      let why = "Your answer didn't reach it."
+      projectProblem = why
+      return lost(spot, why)
+    }
     switch reply {
     case .open:
       projectOpen = spot.project
@@ -436,6 +453,12 @@ extension AppModel {
     case .deny: decideThread(spot, ask: request, allow: false, quietly: true)
     case .say(let t): answerThread(spot, ask: request, with: t, quietly: true)
     }
+  }
+
+  /// They answered on the lock screen and put the iPhone away, so that's where they hear that it didn't work.
+  private func lost(_ spot: ProjectSpot, _ why: String) {
+    guard UIApplication.shared.applicationState != .active else { return }
+    notifier.post(kind: "project", id: "\(spot.project)|\(spot.thread)", category: "done", urgent: true, title: "That didn't get through", body: "\(why)\(why.hasSuffix(".") ? "" : ".") Open the app to try again.")
   }
 
   func forgetProjects(on target: String? = nil) {

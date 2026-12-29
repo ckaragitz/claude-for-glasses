@@ -4,6 +4,7 @@
 // The Claude app only calls connectors on port 443. So that one is for the connector, and the iPhone gets port 8443.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { isMain } from "./main.ts";
 
 export const HELPER_PORT = 8787, CONNECTOR_PORT = 8788;
 /** Where the iPhone finds this computer once Projects are on. Only your own devices can reach it. */
@@ -54,8 +55,17 @@ export function readShares(json: string): Shares {
   return out;
 }
 
+/** What to type to share the helper with your own devices. On port 443 it would close the address your Projects report to. */
+export const shareCommand = (projects: boolean) => `tailscale serve --bg ${projects ? `--https=${PRIVATE_PORT} ` : ""}${HELPER_PORT}`;
+
 export const shares = async (ts: Tailscale = tailscale) => readShares(await ts("serve", "status", "--json"));
 
 /** Opens Claude's own form for adding a connector, filled in. Adding it stays with the person. */
 export const connectorLink = (address: string, key: string) =>
   `https://claude.ai/customize/connectors?${new URLSearchParams({ modal: "add-custom-connector", connectorName: "Glasses", connectorUrl: `${address}/${key}/mcp` })}`;
+
+// For install.sh: how to share it, or nothing when that's done.
+if (isMain(import.meta.url)) {
+  const s = await shares().catch(() => undefined);
+  if (!s?.private.length) console.log(shareCommand(!!s?.connector));
+}

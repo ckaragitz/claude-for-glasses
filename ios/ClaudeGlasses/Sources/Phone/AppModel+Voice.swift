@@ -479,7 +479,7 @@ extension AppModel {
     c.boards = boards
     c.projectUp = before.projectView?.spot
     if let v = before.projectView {
-      if case .ideas = v { c.ideasUp = true }
+      if case .ideas = v { c.ideasUp = true; c.ideasAsked = true }
       if case .one(let p) = v { c.ideasUp = board(p)?.ideas.isEmpty == false }
       if case .merge = v { c.mergeAsked = true }
       c.mergeUp = settings.mergeFromGlasses && v.spot.flatMap(thread)?.pull?.state == .open && v.spot.flatMap(thread)?.state == .review

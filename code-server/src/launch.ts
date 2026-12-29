@@ -16,7 +16,7 @@ import { bridgeKey } from "./secrets.ts";
 const here = dirname(fileURLToPath(import.meta.url));
 const EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Notification", "Stop"];
 
-const THREAD_EVENTS = ["UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest", "Notification", "Stop", "SessionEnd"];
+const THREAD_EVENTS = ["UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest", "Notification", "Stop", "StopFailure", "Interrupt", "SessionEnd"];
 
 /**
  * Settings for the threads a Project runs here. They take a file, and don't promise to pass on our environment,

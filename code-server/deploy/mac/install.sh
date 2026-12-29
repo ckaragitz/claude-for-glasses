@@ -89,11 +89,18 @@ if [ -z "${up:-}" ]; then
   exit 1
 fi
 
+share=$("$here/node_modules/.bin/tsx" "$here/src/share.ts" 2>/dev/null) || share="tailscale serve --bg 8787"
+if [ -n "$share" ]; then
+  first="1. Share it privately with your phone (Tailscale on both):  $share
+     (Not found? /Applications/Tailscale.app/Contents/MacOS/T${share#t})"
+else
+  first="1. It's already shared privately with your phone, so there's nothing to do here."
+fi
+
 cat <<NEXT
 
 Claude Code server is running on this Mac (port 8787, local only).
-1. Share it privately with your phone (Tailscale on both):  tailscale serve --bg 8787
-     (Not found? /Applications/Tailscale.app/Contents/MacOS/Tailscale serve --bg 8787)
+$first
 2. Show the pairing code, then point your iPhone's camera at it:
      cd "$here" && npm run pair
 3. For slides and docs in Cowork, let the Claude app talk to your glasses, then reopen it:

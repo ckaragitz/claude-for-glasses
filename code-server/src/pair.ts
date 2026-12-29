@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
 import { isMain } from "./main.ts";
-import { HELPER_PORT, PRIVATE_PORT, shares, tailscale, type Tailscale } from "./share.ts";
+import { PRIVATE_PORT, shareCommand, shares, tailscale, type Tailscale } from "./share.ts";
 
 export function pairingLink(url: string, token: string, name: string): string {
   return `claudeglasses://pair?${new URLSearchParams({ url, token, name })}`.replaceAll("+", "%20");
@@ -45,9 +45,8 @@ if (isMain(import.meta.url)) {
   }
   const up = await fetch(new URL("/v1/health", url), { signal: AbortSignal.timeout(8000) }).then((r) => r.ok, () => false);
   if (!up) {
-    // Taking 443 back would close the address your Projects report to.
-    const share = `serve --bg ${new URL(url).port === String(PRIVATE_PORT) ? `--https=${PRIVATE_PORT} ` : ""}${HELPER_PORT}`;
-    console.error(`Nothing answered at ${url}, so your iPhone couldn't connect either.\n1. Is the server running? See ~/Library/Logs/claude-code-server.log\n2. Share it with your phone: tailscale ${share}\n   (With the Mac app: /Applications/Tailscale.app/Contents/MacOS/Tailscale ${share})`);
+    const share = shareCommand(new URL(url).port === String(PRIVATE_PORT));
+    console.error(`Nothing answered at ${url}, so your iPhone couldn't connect either.\n1. Is the server running? See ~/Library/Logs/claude-code-server.log\n2. Share it with your phone: ${share}\n   (With the Mac app: /Applications/Tailscale.app/Contents/MacOS/${share.replace("t", "T")})`);
     process.exit(1);
   }
   const { default: qr } = await import("qrcode-terminal");

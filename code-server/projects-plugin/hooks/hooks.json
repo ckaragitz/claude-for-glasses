@@ -41,7 +41,7 @@
         "hooks": [
           {
             "type": "mcp_tool", "server": "Glasses", "tool": "report", "timeout": 10,
-            "input": { "event": "${hook_event_name}", "session": "${session_id}", "again": "${stop_hook_active}" }
+            "input": { "event": "${hook_event_name}", "session": "${session_id}" }
           }
         ]
       }

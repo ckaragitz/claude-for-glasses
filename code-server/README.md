@@ -198,6 +198,9 @@ tailscale serve --bg 8787
 
 If that says "command not found", you have the Mac app: use `/Applications/Tailscale.app/Contents/MacOS/Tailscale serve --bg 8787`.
 
+Once your [Projects](#projects-in-the-claude-app) are connected, that address belongs to them. Sharing it again then takes
+`tailscale serve --bg --https=8443 8787`, and `npm run pair` tells you when you need it.
+
 Then show the pairing code and point your iPhone's camera at it:
 
 ```bash

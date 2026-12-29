@@ -21,7 +21,7 @@ const text = z.string().max(MOST_BYTES).optional();
 const shape = {
   event: z.string().max(60).describe("The hook that ran"),
   session: z.string().max(120).describe("Claude Code's id for the session"),
-  prompt: text, tool: z.string().max(200).optional(), input: text, output: text, place: z.string().max(1000).optional(), again: z.string().max(10).optional(),
+  prompt: text, tool: z.string().max(200).optional(), input: text, output: text, place: z.string().max(1000).optional(),
   kind: z.string().max(60).optional(), message: z.string().max(20_000).optional(),
 };
 const wants = { session: shape.session, tool: z.string().max(200).describe("What it wants to use"), input: text };
@@ -39,7 +39,7 @@ export function readReport(a: z.infer<z.ZodObject<typeof shape>>): Report | unde
   if (!/^[A-Za-z0-9][\w-]{5,119}$/.test(a.session)) return undefined;
   const input = bagIn(a.input), place = a.place ? readPlace(a.place) : undefined;
   return {
-    event: a.event, session: a.session, again: a.again === "true",
+    event: a.event, session: a.session,
     ...(a.prompt ? { prompt: a.prompt } : {}), ...(a.tool ? { tool: a.tool } : {}), ...(place ? { place } : {}),
     ...(input ? { input } : {}), ...(a.output ? { output: parsed(a.output) } : {}),
     ...(given(a.kind) ? { kind: a.kind } : {}), ...(given(a.message) ? { message: a.message } : {}),
@@ -47,8 +47,10 @@ export function readReport(a: z.infer<z.ZodObject<typeof shape>>): Report | unde
 }
 
 /** What a hook gets back. Your words go to Claude at the end of its turn, or along with the next one. */
-export function answerFor(event: string, words: string | undefined) {
-  return words ? { hookSpecificOutput: { hookEventName: event, additionalContext: words } } : {};
+export function answerFor(event: string, words: string | undefined, reply: Record<string, unknown> = {}): Record<string, unknown> {
+  if (!words) return reply;
+  if (reply.decision === "block") return { ...reply, reason: `${String(reply.reason ?? "")}\n\n${words}`.trim() };
+  return { ...reply, hookSpecificOutput: { hookEventName: event, additionalContext: words } };
 }
 
 /** Your answer, the way a PermissionRequest hook gives it. Without one, the prompt in the Claude app keeps waiting. */

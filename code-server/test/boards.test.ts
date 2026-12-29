@@ -40,7 +40,7 @@ function project(cloud?: { send(id: string, text: string): Promise<void> }) {
   const as = (session: string) => ({
     begins: (prompt: string) => boards.report({ event: "UserPromptSubmit", session, prompt }),
     uses: (tool: string, input: Record<string, unknown>, output?: unknown) => boards.report({ event: "PostToolUse", session, tool: `mcp__hearthbot__${tool}`, input, output }),
-    stops: (again = false) => boards.report({ event: "Stop", session, again }),
+    stops: () => boards.report({ event: "Stop", session }),
     fails: (message: string, kind = "unknown") => boards.report({ event: "StopFailure", session, kind, message }),
     asks: (command: string, gone = new AbortController().signal, ms = 60_000) => boards.permit({ session, tool: "Bash", input: { command, description: "Try it" } }, gone, ms),
     is: (cloud: string, name = "photo-book") => boards.report({ event: "FileChanged", session, place: { cloud, name } }),
@@ -141,9 +141,9 @@ test("what they tell each other is there once, whoever reports it", () => {
 /** How the orchestrator hears about its threads. */
 const activity = (reason: string, inside: string, ...notes: string[]) =>
   `<wake reason="${reason}" current-time="2026-01-01T00:00:00Z">\n  <project id="chan_1" type="project">\n    ${inside}\n  </project>\n  ${notes.map((n) => `<system-note>${n}</system-note>`).join("\n  ")}\n</wake>\n`;
-const said = (id: string, text: string) => `<thread ts="cmsg_${id}">
+const said = (id: string, text: string, message = `cmsg_${text.replace(/\W/g, "")}`) => `<thread ts="cmsg_${id}">
       <message from="system" trust="relay" sent-at="2026-01-01T00:00:00Z">task title: Fix blurry photos</message>
-      <message trigger="true" from="agent" trust="relay" author-id="cse_01A" id="cmsg_9" sent-at="2026-01-01T00:00:00Z">${text}</message>
+      <message trigger="true" from="agent" trust="relay" author-id="cse_01A" id="${message}" sent-at="2026-01-01T00:00:00Z">${text}</message>
     </thread>`;
 
 test("through the orchestrator, a thread that can't report shows up too", () => {
@@ -228,12 +228,129 @@ test("when Claude Code can't send it, a working thread gets it from its hook", a
   t.is("cse_01A");
   t.begins(wake(message("Go")));
   assert.equal((await boards.say("chan_1", "cmsg_A", "Use blue")).when, "later");
-  assert.equal(t.stops(true), undefined, "not while it's already carrying on");
   assert.equal(t.stops(), "The user says, from their smart glasses: Use blue");
   assert.equal(t.stops(), undefined);
   await assert.rejects(boards.say("chan_1", "cmsg_A", "Hello?"), /didn't reach it/, "one that stopped can't hear it");
   await assert.rejects(boards.say("chan_1", "cmsg_nope", "Hello?"), /isn't there/);
   await assert.rejects(boards.say("constructor", "lead", "Hello?"), /isn't there/);
+});
+
+test("words it gets while it's carrying on aren't left lying", async () => {
+  const { as, boards } = project({ send: async () => { throw new Error("no"); } });
+  const t = as("s-one");
+  t.is("cse_01A");
+  t.begins(wake(message("Go")));
+  await boards.say("chan_1", "cmsg_A", "Use blue");
+  assert.match(t.stops()!, /Use blue/);
+  await boards.say("chan_1", "cmsg_A", "And bigger");
+  assert.match(t.stops()!, /And bigger/);
+  assert.equal(t.stops(), undefined);
+});
+
+test("a question that was answered doesn't come back with old news", () => {
+  const { as, thread, wait } = project();
+  const t = as("s-one"), lead = as("s-lead");
+  const card = activity("project-activity", `<message trigger="true" from="system" trust="relay">question: A or B?</message><message from="system" trust="relay">options: A / B</message>`, "thread_id=cmsg_A", "decision_id=cmsg_card");
+  t.begins(wake(message("Go")));
+  t.uses("request_decision", { question: "A or B?", options: [{ label: "A" }, { label: "B" }] }, '{"message_id":"cmsg_card"}');
+  t.begins(wake(message("Chose &#34;A&#34; on the decision card asking &#34;A or B?&#34;")));
+  wait(20 * 60_000);
+  lead.begins(card);
+  assert.deepEqual([thread()!.state, thread()!.ask], ["working", undefined]);
+  t.uses("post_message", { text: "Can I go on?", update_type: "needs_you" }, { message_id: "cmsg_q" });
+  t.begins(wake(message("Yes")));
+  wait(20 * 60_000);
+  lead.begins(activity("thread-activity", said("A", "Can I go on?", "cmsg_q"), "Update type: needs_you"));
+  assert.equal(thread()!.ask, undefined);
+});
+
+test("a thread can say the same thing twice, and mean it", () => {
+  const { as, thread } = project();
+  const t = as("s-one"), lead = as("s-lead");
+  t.begins(wake(message("Go")));
+  for (const id of ["cmsg_q1", "cmsg_q2"]) {
+    t.uses("post_message", { text: "Can I go on?", update_type: "needs_you" }, `{"message_id":"${id}"}`);
+    lead.begins(activity("thread-activity", said("A", "Can I go on?", id), "Update type: needs_you"));
+    assert.deepEqual([thread()!.state, thread()!.ask!.id], ["needs", id]);
+    t.begins(wake(message("Yes")));
+    assert.equal(thread()!.state, "working");
+  }
+  assert.equal(thread()!.said.filter((s) => s.who === "claude").length, 2);
+  // Without an id to go by, the one that comes through the orchestrator is the copy.
+  t.uses("post_message", { text: "On it.", update_type: "progress" });
+  lead.begins(activity("thread-activity", said("A", "On it."), "Update type: progress"));
+  assert.equal(thread()!.said.filter((s) => s.text === "On it.").length, 1);
+  assert.deepEqual(Object.keys(thread()!.said[0]!), ["who", "text", "at"]);
+});
+
+test("an edit changes the message it's for", () => {
+  const { as, thread } = project();
+  const t = as("s-one");
+  t.begins(wake(message("Go")));
+  t.uses("post_message", { text: "First", update_type: "progress" }, { message_id: "cmsg_1" });
+  t.uses("post_message", { text: "Second", update_type: "needs_you" }, { message_id: "cmsg_2" });
+  t.uses("edit_message", { message_id: "cmsg_1", text: "First, fixed" });
+  t.uses("edit_message", { message_id: "cmsg_nope", text: "Lost" });
+  assert.deepEqual(thread()!.said.slice(1).map((s) => s.text), ["First, fixed", "Second"]);
+  t.uses("edit_message", { message_id: "cmsg_2", text: "Second, better" });
+  assert.equal(thread()!.ask!.text, "Second, better");
+});
+
+test("a new request for an OK is up, not the one that was answered in the Claude app", async () => {
+  const { as, boards, thread, wait } = project();
+  const t = as("s-one"), gone = new AbortController();
+  t.begins(wake(message("Go")));
+  const first = t.asks("npm test", gone.signal);
+  gone.abort();
+  assert.equal(await first, undefined);
+  assert.equal(thread()!.ask!.late, true, "we can't tell yet if it's over");
+  wait(60_000);
+  const second = t.asks("npm run build");
+  assert.deepEqual([thread()!.ask!.detail, thread()!.ask!.late], ["npm run build", undefined]);
+  boards.decide("chan_1", "cmsg_A", thread()!.ask!.id, true);
+  assert.equal(await second, true);
+  assert.deepEqual([thread()!.ask, thread()!.state], [undefined, "working"]);
+});
+
+test("a thread on this computer that's cut off isn't working anymore", () => {
+  const { boards, thread } = project();
+  const here = (event: string, more = {}) => boards.report({ event, session: "s-mac", here: true, ...more });
+  for (const [event, more, state] of [["Notification", { kind: "idle_prompt" }, "idle"], ["Interrupt", {}, "idle"], ["StopFailure", { message: "API Error: overloaded" }, "needs"]] as const) {
+    here("UserPromptSubmit", { prompt: wake(message("Go")) });
+    assert.equal(thread()!.state, "working");
+    here(event, more);
+    assert.equal(thread()!.state, state, event);
+  }
+  here("PreToolUse", { tool: "Bash" });
+  assert.equal(thread()!.state, "working", "it's doing something, so it's going on");
+});
+
+test("after a restart, words don't go to a session that may be gone", async () => {
+  const file = join(mkdtempSync(join(tmpdir(), "boards-")), "projects.json"), told: string[] = [];
+  const one = new Boards(file);
+  one.report({ event: "UserPromptSubmit", session: "s-mac", here: true, prompt: wake(message("Go")) });
+  one.save();
+  const two = new Boards(file, { send: async (id) => { told.push(id); } });
+  two.tell = async (session) => { told.push(session); };
+  assert.deepEqual([two.list()[0]!.threads[0]!.state, two.list()[0]!.threads[0]!.hears], ["idle", false]);
+  await assert.rejects(two.say("chan_1", "cmsg_A", "Go on"), /didn't reach it/);
+  two.report({ event: "PreToolUse", session: "s-mac", here: true, tool: "Bash" });
+  assert.equal(two.list()[0]!.threads[0]!.state, "working", "it was only us who left");
+  await two.say("chan_1", "cmsg_A", "Go on");
+  assert.deepEqual(told, ["s-mac"]);
+});
+
+test("nothing about a session outside a Project is written down", () => {
+  const file = join(mkdtempSync(join(tmpdir(), "boards-")), "projects.json"), boards = new Boards(file);
+  boards.report({ event: "FileChanged", session: "s-other", place: { cloud: "cse_01Other", name: "secret-repo" } });
+  boards.report({ event: "UserPromptSubmit", session: "s-other", prompt: "Fix the tests" });
+  boards.report({ event: "FileChanged", session: "s-other", place: { cloud: "cse_01Other", name: "secret-repo" } });
+  // One in a Project says where it is before its first message, and that still counts.
+  boards.report({ event: "FileChanged", session: "s-one", place: { cloud: "cse_01A", name: "photo-book" } });
+  boards.report({ event: "UserPromptSubmit", session: "s-one", prompt: wake(message("Go")) });
+  boards.save();
+  assert.ok(!/secret-repo|cse_01Other|s-other/.test(readFileSync(file, "utf8")));
+  assert.equal(boards.list()[0]!.name, "Photo book");
 });
 
 test("sessions outside a Project stay out of it", () => {
@@ -260,7 +377,9 @@ test("a project keeps your name for it, and what it knows, after a restart", () 
   assert.equal(two.list()[0]!.threads[0]!.state, "idle");
   two.forget("chan_1");
   two.save();
-  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), { projects: {}, seats: {} });
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).projects, {});
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).seats, {});
+  assert.ok(new Boards(file).heardAt > 0, "the iPhone's setup page stays done");
   writeFileSync(file, "{broken");
   assert.deepEqual(new Boards(file).list(), []);
 });
@@ -426,6 +545,11 @@ test("a pull request's own state decides between review, landing and merged", as
   wait(100_000);
   await boards.checkPulls();
   assert.equal(asked.length, 3, "merged is the end of it");
+  wait(1000);
+  t.begins(wake(message("Write release notes")));
+  t.uses("post_message", { text: "Here they are.", update_type: "ready" });
+  t.stops();
+  assert.equal(thread()!.state, "review", "something new to look at, though its pull request is merged");
 });
 
 test("GitHub's answer about a pull request, in our words", () => {
@@ -451,14 +575,19 @@ async function connector(cloud?: { send(id: string, text: string): Promise<void>
 test("the connector takes in what Claude Code's hooks send, and gives back your words", async () => {
   const { boards, client, report } = await connector({ send: async () => { throw new Error("no"); } });
   assert.deepEqual((await client.listTools()).tools.map((t) => t.name), ["report", "ask"]);
-  assert.deepEqual(await report({ event: "UserPromptSubmit", prompt: wake(message("Go")), again: "" }), {});
+  assert.deepEqual(await report({ event: "UserPromptSubmit", prompt: wake(message("Go")) }), {});
   await report({ event: "FileChanged", place: "/tmp/claude-glasses/cse_01A/photo-book" });
   await report({ event: "PostToolUse", tool: "mcp__hearthbot__post_message", input: JSON.stringify({ text: "On it.", update_type: "progress" }), output: '[{"type":"text","text":"{\\"message_id\\":\\"cmsg_9\\"}"}]' });
   assert.deepEqual([boards.list()[0]!.name, boards.list()[0]!.threads[0]!.note], ["Photo book", "On it."]);
   assert.ok(boards.heardAt > 0);
   await boards.say("chan_1", "cmsg_A", "Use blue");
-  assert.deepEqual(await report({ event: "Stop", again: "false" }), { hookSpecificOutput: { hookEventName: "Stop", additionalContext: "The user says, from their smart glasses: Use blue" } });
+  assert.deepEqual(await report({ event: "Stop" }), { hookSpecificOutput: { hookEventName: "Stop", additionalContext: "The user says, from their smart glasses: Use blue" } });
   assert.deepEqual(await report({ event: "Stop", session: "../../x" }), {});
+  // What a tool gives back can come as an object too.
+  await report({ event: "UserPromptSubmit", session: "s-lead-1", prompt: wake(message("Go"), null) });
+  await report({ event: "PostToolUse", session: "s-lead-1", tool: "mcp__hearthbot__start_thread", input: JSON.stringify({ title: "Covers" }), output: '{"thread_id":"cmsg_P","session_id":"cse_01P"}' });
+  await report({ event: "PostToolUse", session: "s-lead-1", tool: "mcp__hearthbot__start_thread", input: JSON.stringify({ title: "Maps" }), output: '{"content":[{"type":"text","text":"{\\"thread_id\\":\\"cmsg_Q\\"}"}]}' });
+  assert.deepEqual(boards.list()[0]!.threads.map((t) => t.title), ["Go", "Covers", "Maps"]);
 });
 
 test("the connector holds a call for an OK until you answer, and gives it back like a hook", async () => {
@@ -533,6 +662,13 @@ test("a thread on this computer is on the same board, and its OK too", async () 
   for (let i = 0; i < 100 && boards.list()[0]!.threads[0]!.state !== "needs"; i++) await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual([boards.list()[0]!.threads[0]!.state, boards.list()[0]!.threads[0]!.note], ["needs", "Run a command?"]);
   await boards.say("chan_1", "cmsg_A", "Also in color");
+  // Said before its first hook, so only the board had it.
+  const lead = { session_id: "local-lead" };
+  await hook({ ...lead, hook_event_name: "UserPromptSubmit", prompt: wake(message("Start one"), null) });
+  await hook({ ...lead, hook_event_name: "PostToolUse", tool_name: "mcp__hearthbot__start_thread", tool_input: { title: "Covers" }, tool_response: { thread_id: "cmsg_B" } });
+  assert.equal((await boards.say("chan_1", "cmsg_B", "Use blue")).when, "later");
+  const first = await hook({ session_id: "local-2", hook_event_name: "UserPromptSubmit", prompt: wake(message("Go"), "cmsg_B") });
+  assert.match(first.hookSpecificOutput.additionalContext, /Use blue/);
   asked.catch(() => {}); // it's still waiting when the server goes
 });
 

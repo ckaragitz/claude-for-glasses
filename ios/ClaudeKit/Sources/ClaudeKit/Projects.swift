@@ -134,7 +134,8 @@ public struct ProjectSetup: Sendable, Equatable {
 
 // MARK: From the helper
 
-private func date(_ j: JSON?) -> Date? { j?.double.map { Date(timeIntervalSince1970: $0 / 1000) } }
+/// Zero is how "never" can look.
+private func date(_ j: JSON?) -> Date? { j?.double.flatMap { $0 > 0 ? Date(timeIntervalSince1970: $0 / 1000) : nil } }
 
 extension ProjectThread {
   init?(_ j: JSON) {
@@ -452,9 +453,14 @@ public struct ProjectWatch: Sendable, Equatable, Codable {
     return say.sorted { ($0.waits ? 0 : 1, $0.at) < ($1.waits ? 0 : 1, $1.at) }
   }
 
-  /// When something that's waiting should be said again.
-  public func next(_ boards: [ProjectBoard]) -> Date? {
-    boards.flatMap(Self.news).filter(\.waits).compactMap { n in told[n.id].flatMap { $0.again ? nil : $0.at + Self.patience } }.min()
+  /// When something that's waiting should be said again, with the same `looking` and `wants` as `take`. The project they're looking at
+  /// has its turn once they look away, so that's checked every minute.
+  public func next(_ boards: [ProjectBoard], now: Date = Date(), looking: String? = nil, wants: ProjectAlerts = ProjectAlerts()) -> Date? {
+    guard wants.needs else { return nil }
+    return boards.flatMap(Self.news).filter(\.waits).compactMap { n in
+      guard let t = told[n.id], !t.again else { return nil }
+      return n.project == looking ? max(t.at + Self.patience, now + 60) : t.at + Self.patience
+    }.min()
   }
 }
 

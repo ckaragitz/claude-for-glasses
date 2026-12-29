@@ -675,7 +675,7 @@ extension AppModel {
       case "assistant": self.show(self.assisting == nil ? .home : .assistant)
       case "answer": self.showLast()
       case "memory": self.memoryOpen = true
-      case "project": self.answerProject(id, request, reply)
+      case "project": await self.answerProject(id, request, reply)
       case "feedback":
         guard case .say(let text) = reply, !text.isEmpty else { self.feedbackOpen = true; return }
         // Only for the question that was in the notification.

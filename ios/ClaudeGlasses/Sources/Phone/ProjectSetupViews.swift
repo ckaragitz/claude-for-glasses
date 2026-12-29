@@ -76,8 +76,8 @@ struct CloudThreadsView: View {
       }
       Section {
         sends("Titles, steps, messages and questions", true)
-        sends("A command, only when it needs your yes", true)
-        sends("No code and no files", false)
+        sends("What it would do, when it needs your yes: a command, or the change to a file", true)
+        sends("No other code or files", false)
       } header: { SwiftUI.Text("What a thread sends") } footer: {
         SwiftUI.Text("It goes from Claude to your own Mac, and from there to this iPhone. Close it again with “npm run projects off”.")
       }

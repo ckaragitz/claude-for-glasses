@@ -177,8 +177,10 @@ public struct VoiceContext: Sendable {
   /// The Claude Projects they have, and which one is up, or which of its threads.
   public var boards: [ProjectBoard] = []
   public var projectUp: ProjectSpot?
-  /// Its suggested threads are up, or a pull request that can be merged.
+  /// It has suggested threads. `ideasAsked` when they're all that's up, so a yes can only mean them.
   public var ideasUp = false
+  public var ideasAsked = false
+  /// Its pull request can be merged.
   public var mergeUp = false
   /// They were just asked if they're sure about that.
   public var mergeAsked = false
@@ -638,11 +640,16 @@ public enum VoiceRouter {
       .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
   }
 
-  static func normalize(_ s: String) -> String {
+  /// Lowercase and without punctuation, but with every word that was said.
+  static func bare(_ s: String) -> String {
     s.lowercased().replacingOccurrences(of: "’", with: "'")
       .replacingOccurrences(of: #"[.,!?;:“”"]"#, with: " ", options: .regularExpression)
       .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
       .trimmingCharacters(in: .whitespaces)
+  }
+
+  static func normalize(_ s: String) -> String {
+    bare(s)
       .replacingOccurrences(of: #"^((um|uh|er|okay|ok|so|well|oh|hey|actually) )+"#, with: "", options: .regularExpression)
       .replacingOccurrences(of: #"^(i want you to|i need you to) "#, with: "", options: .regularExpression)
       .replacingOccurrences(of: #"^(please|can you|could you|can we|would you)( please)? "#, with: "", options: .regularExpression)

@@ -18,7 +18,7 @@ import { isMain } from "./main.ts";
 import { askClaudeApp, linkMemory } from "./memory-link.ts";
 import { Memory } from "./memory.ts";
 import { Boards, LEAD } from "./boards.ts";
-import { makeConnector } from "./connector.ts";
+import { answerFor, makeConnector } from "./connector.ts";
 import { demoBoards } from "./demo-boards.ts";
 import { lookUp } from "./pulls.ts";
 import { ClaudeRoster } from "./roster.ts";
@@ -136,10 +136,12 @@ async function bridge(sessions: Sessions, memory: Memory, boards: Boards, moved:
     const h = await body(req, 20_000_000);
     const gone = new AbortController();
     res.on("close", () => gone.abort());
-    boards.report({ event: String(h.hook_event_name ?? ""), session: String(h.session_id ?? ""), here: true, ...(typeof h.cwd === "string" ? { cwd: h.cwd } : {}),
+    const event = String(h.hook_event_name ?? ""), kind = h.notification_type ?? h.error, why = h.last_assistant_message;
+    const words = boards.report({ event, session: String(h.session_id ?? ""), here: true, ...(typeof h.cwd === "string" ? { cwd: h.cwd } : {}),
       ...(typeof h.prompt === "string" ? { prompt: h.prompt } : {}), ...(typeof h.tool_name === "string" ? { tool: h.tool_name } : {}),
-      ...(h.tool_input && typeof h.tool_input === "object" ? { input: h.tool_input as Record<string, unknown> } : {}), output: h.tool_response });
-    return send(res, 200, await sessions.thread(h, gone.signal));
+      ...(h.tool_input && typeof h.tool_input === "object" ? { input: h.tool_input as Record<string, unknown> } : {}), output: h.tool_response,
+      ...(typeof kind === "string" ? { kind } : {}), ...(event === "StopFailure" && typeof why === "string" ? { message: why } : {}) });
+    return send(res, 200, answerFor(event, words, await sessions.thread(h, gone.signal)));
   }
   // Whether the iPhone has moved to its new address, before the old one closes (open-projects.ts).
   if (id === "moved" && req.method === "POST") return send(res, 200, { moved: moved() });
@@ -221,7 +223,7 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
   const setup = async (host: string) => {
     const s = await sharing(), to = s?.private.find((p) => p.endsWith(`:${PRIVATE_PORT}`));
     return {
-      open: !!s?.connector, heard: boards.heardAt,
+      open: !!s?.connector, ...(boards.heardAt ? { heard: boards.heardAt } : {}),
       ...(s?.connector ? { link: connectorLink(s.connector, connectorKey(token)) } : {}),
       ...(to && host && !host.endsWith(`:${PRIVATE_PORT}`) && to === `https://${host.split(":")[0]}:${PRIVATE_PORT}` ? { address: to } : {}),
     };
@@ -422,6 +424,6 @@ if (isMain(import.meta.url)) {
   });
   server.listen(port, host, () => {
     console.log(`Claude Code server on http://${host}:${port}${mock ? " (demo mode)" : ""}`);
-    if (host === "127.0.0.1") console.log("Expose it to your phone privately, e.g. `tailscale serve --bg " + port + "`.");
+    if (host === "127.0.0.1") console.log("Only this computer can reach it so far. `npm run pair` says how to share it with your iPhone, privately.");
   });
 }

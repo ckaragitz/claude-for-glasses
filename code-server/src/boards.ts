@@ -68,8 +68,6 @@ export interface Report {
   /** Why a turn ended on an error, or what kind of notice this is, and how Claude Code puts it. */
   kind?: string;
   message?: string;
-  /** Whether Claude Code is already carrying on because of our last answer. */
-  again?: boolean;
   /** Who's reporting, from the plugin: its id in the cloud, and the project's repository. */
   place?: Place;
   /** It runs on this computer. */
@@ -80,6 +78,8 @@ export interface Place { cloud: string; name?: string }
 /** What a thread wants an OK for: the tool, and everything it would be given. */
 export interface Wants { session: string; tool: string; input?: Record<string, unknown> }
 
+/** `id` is the message's own. `heard` means that only the orchestrator told us about it, and it may have been shortened. */
+interface Words extends Said { id?: string; heard?: boolean }
 interface Thread {
   id: string;
   title: string;
@@ -87,16 +87,21 @@ interface Thread {
   named: boolean;
   running: boolean;
   resolved: boolean;
-  ready: boolean;
+  /** When it had something for you to look at. */
+  ready?: number;
   ask?: BoardAsk;
+  /** Questions that are over, because news about them can come late. */
+  closed: string[];
   /** The tools it wants an OK for, oldest first. */
   permits: BoardAsk[];
   stopped?: { text: string; at: number };
   rests?: { until?: number; at: number };
   pull?: Pull;
+  /** When that pull request was merged or closed. */
+  over?: number;
   made: Made[];
   steps: PlanItem[];
-  said: Said[];
+  said: Words[];
   /** Your words, until its next stop. */
   next: string[];
   cloud?: string;
@@ -110,7 +115,7 @@ interface Thread {
 }
 interface Project { id: string; name: string; named: boolean; lead: Thread; threads: Record<string, Thread>; told: Told[]; ideas: Idea[]; ideasAt?: number; /** Messages of yours that were passed on, so each one is only news once. */ passed: string[]; at: number }
 interface Seat { project?: string; thread?: string; place?: Place; at: number }
-interface Kept { projects: Record<string, Project>; seats: Record<string, Seat> }
+interface Kept { projects: Record<string, Project>; seats: Record<string, Seat>; /** When a thread in the cloud last reported in. */ heard?: number }
 
 export const LEAD = "lead";
 const HOUR = 3600_000, DAY = 24 * HOUR;
@@ -120,7 +125,9 @@ const QUIET = 4 * HOUR;
 const DONE = DAY, OLD = 14 * DAY;
 /** Suggestions nobody took up aren't news for long. */
 const IDEAS = 2 * DAY;
-const MOST = { projects: 30, threads: 60, said: 20, told: 40, seats: 500, next: 20, made: 12, permits: 5, ideas: 8, passed: 200 };
+/** How long a session that isn't in a Project, as far as we know, stays in memory. It's never written down. */
+const STRANGER = HOUR / 6;
+const MOST = { projects: 30, threads: 60, said: 20, told: 40, seats: 500, next: 20, made: 12, permits: 5, ideas: 8, passed: 200, closed: 30, strangers: 100 };
 
 /** Ids come from outside, and in here "constructor" is a key like any other. */
 const bag = <T>(all: Record<string, T> = {}): Record<string, T> => Object.assign(Object.create(null) as Record<string, T>, all);
@@ -152,7 +159,7 @@ export interface Wake {
   /** What the orchestrator hears about one of its threads. */
   news?: News;
 }
-export interface News { thread: string; cloud?: string; title?: string; said?: string; kind?: string; you?: string; ask?: { id: string; text: string; options: string[] } }
+export interface News { thread: string; cloud?: string; title?: string; id?: string; said?: string; kind?: string; you?: string; ask?: { id: string; text: string; options: string[] } }
 
 const CLOUD = /^(?:cse|session)_\w+$/;
 const attr = (attrs: string, name: string) => { const v = new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(attrs)?.[1]; return v === undefined ? undefined : unescape(v); };
@@ -208,7 +215,7 @@ export function readWake(prompt: string): Wake {
     const called = says("task title"), kind = notes.flatMap((n) => /^Update type: (\w+)/.exec(n)?.[1] ?? [])[0], question = says("question"), card = noted("decision_id");
     w.news = {
       thread: about, ...(cloud && CLOUD.test(cloud) ? { cloud } : {}), ...(called ? { title: called } : {}), ...(kind ? { kind } : {}),
-      ...(from === "agent" && trigger!.text ? { said: trigger!.text } : {}),
+      ...(from === "agent" && trigger!.text ? { said: trigger!.text, ...(id(attr(trigger!.attrs, "id")) ? { id: id(attr(trigger!.attrs, "id"))! } : {}) } : {}),
       ...(from === "human" && trigger!.text && attr(trigger!.attrs, "trust") !== "principal" ? { you: words(trigger!.text) } : {}),
       ...(question && card ? { ask: { id: card, text: question, options: (says("options") ?? "").split(" / ").map((o) => o.trim()).filter(Boolean).slice(0, 4) } } : {}),
     };
@@ -247,9 +254,14 @@ const short = (s: string) => createHash("sha256").update(s).digest("base64url").
 const nice = (s: string) => { const t = s.replace(/\.git$/, "").replace(/[-_]+/g, " ").trim(); return t && t[0]!.toUpperCase() + t.slice(1); };
 const PLAIN = /^(home|user|claude|root|workspace|tmp|project|app|repo)$/i;
 
+/** What a tool gave back, as text. It can come as text, in blocks of it, or as the object itself. */
+const wordsIn = (output: unknown) => {
+  const v = output && typeof output === "object" && Array.isArray((output as { content?: unknown }).content) ? (output as { content: unknown }).content : output;
+  return textIn(v) || (v && typeof v === "object" ? JSON.stringify(v) : "");
+};
 /** The rows in what list_threads gave back. It's wrapped in a warning that it's data, which is all it's used as. */
 function rowsIn(output: unknown): Record<string, unknown>[] {
-  const text = textIn(output), from = text.indexOf("{"), to = text.lastIndexOf("}");
+  const text = wordsIn(output), from = text.indexOf("{"), to = text.lastIndexOf("}");
   if (from < 0 || to < from) return [];
   try {
     const v = JSON.parse(text.slice(from, to + 1)) as { sessions?: unknown; threads?: unknown };
@@ -257,7 +269,7 @@ function rowsIn(output: unknown): Record<string, unknown>[] {
     return Array.isArray(rows) ? rows.filter((r) => r && typeof r === "object") : [];
   } catch { return []; }
 }
-const idIn = (output: unknown, key: string) => new RegExp(`"${key}"\\s*:\\s*"([\\w-]{1,120})"`).exec(textIn(output))?.[1];
+const idIn = (output: unknown, key: string) => new RegExp(`"${key}"\\s*:\\s*"([\\w-]{1,120})"`).exec(wordsIn(output))?.[1];
 
 // The boards ----------------------------------------------------------------------
 
@@ -271,13 +283,19 @@ export class Boards {
     if (!file) return;
     try {
       const k = JSON.parse(readFileSync(file, "utf8")) as Partial<Kept>;
-      if (k.projects && k.seats) this.kept = { projects: bag(k.projects), seats: bag(k.seats) };
+      if (k.projects && k.seats) this.kept = { projects: bag(k.projects), seats: bag(k.seats), ...(k.heard ? { heard: k.heard } : {}) };
       for (const p of Object.values(this.kept.projects)) {
         p.threads = bag(p.threads);
         p.ideas ??= [];
         p.passed ??= [];
-        // Whoever was waiting for a yes has lost its connection to us.
-        for (const t of [p.lead, ...Object.values(p.threads)]) { t.made ??= []; t.permits = (t.permits ?? []).map((a) => ({ ...a, late: true })); }
+        for (const t of [p.lead, ...Object.values(p.threads)]) {
+          t.made ??= [];
+          t.closed ??= [];
+          // Whoever was waiting for a yes has lost its connection to us.
+          t.permits = (t.permits ?? []).map((a) => ({ ...a, late: true }));
+          // One on this computer may be gone with whatever stopped us. It's back as soon as it does something.
+          if (t.session) { delete t.session; t.running = false; }
+        }
       }
     } catch { /* nothing yet, or damaged: threads report in again */ }
   }
@@ -289,7 +307,9 @@ export class Boards {
   /** Asks GitHub how a pull request is doing. */
   pulls?: (url: string) => Promise<Pull | undefined>;
   /** When a thread in the cloud last reported in, so the app can tell that the connector works. */
-  heardAt = 0;
+  get heardAt() { return this.kept.heard ?? 0; }
+  private hears() { this.kept.heard = this.now(); }
+  private strangers = new Map<string, Seat>();
   private waiting = new Map<string, (yes: boolean) => void>();
   private asked = new Map<string, number>();
 
@@ -367,9 +387,8 @@ export class Boards {
   /** Takes in a report. Gives back your words when there are any for this thread. */
   report(r: Report): string | undefined {
     if (!r.session) return undefined;
-    if (!r.here) this.heardAt = this.now();
-    const seat = (this.kept.seats[r.session] ??= { at: this.now() });
-    seat.at = this.now();
+    if (!r.here) this.hears();
+    const seat = this.seat(r.session);
     if (r.place) seat.place = { ...seat.place, ...r.place };
     const wake = r.event === "UserPromptSubmit" && r.prompt ? readWake(r.prompt) : undefined;
     if (wake?.project) {
@@ -378,7 +397,9 @@ export class Boards {
       seat.thread = wake.lead === "sure" ? LEAD : seat.thread ?? (wake.lead ? LEAD : wake.thread);
     }
     // Other Claude Code sessions use the same plugin, and they aren't in a Project.
-    if (!seat.project || !seat.thread) { this.tidySeats(); return undefined; }
+    if (!seat.project || !seat.thread) { if (wake) this.strangers.delete(r.session); return undefined; }
+    this.strangers.delete(r.session);
+    this.kept.seats[r.session] = seat;
 
     const p = this.open(seat.project, seat.place?.name ?? r.cwd?.split("/").filter(Boolean).pop());
     const t = seat.thread === LEAD ? p.lead : this.thread(p, seat.thread);
@@ -391,12 +412,15 @@ export class Boards {
     if (r.event === "PostToolUse" && r.tool) this.used(p, t, r.tool, r.input ?? {}, r.output);
     // It carries on, so whatever it waited for in the Claude app is over.
     if (!/^(FileChanged|Notification|SessionEnd)$/.test(r.event)) { t.permits = t.permits.filter((a) => !a.late); delete t.stopped; delete t.rests; }
-    if (r.event === "Stop" || r.event === "Interrupt") t.running = false;
+    if (r.event === "PreToolUse" || r.event === "PostToolUse") t.running = true;
+    // Esc at the keyboard ends a turn without a Stop. Then it says that it waits for you to type.
+    if (r.event === "Stop" || r.event === "Interrupt" || (r.event === "Notification" && r.kind === "idle_prompt")) t.running = false;
     if (r.event === "StopFailure") this.failed(t, r);
     if (r.event === "Notification" && r.kind === "quota_auto_resume_fired") { t.running = true; delete t.rests; }
     if (r.event === "Notification" && /^quota_auto_resume_(disabled|stale)$/.test(r.kind ?? "")) { delete t.rests; t.stopped = { text: "Your plan's limit is over, and it waits for you to go on.", at: this.now() }; }
     if (r.event === "SessionEnd") { t.running = false; delete t.session; }
-    const next = !r.again && (r.event === "Stop" || r.event === "UserPromptSubmit") ? t.next.splice(0) : [];
+    // Also when it's only still going because of your last words. Each of them goes in once, so that ends.
+    const next = (r.event === "Stop" || r.event === "UserPromptSubmit") ? t.next.splice(0) : [];
     if (next.length && r.event === "Stop") t.running = true;
     this.changed(p);
     return next.length ? `The user says, from their smart glasses: ${next.join("\n\n")}` : undefined;
@@ -404,14 +428,15 @@ export class Boards {
 
   /** A thread wants to use a tool. Waits for your yes or no, and nobody's answer is none: it can still come in the Claude app. */
   permit(w: Wants, gone: AbortSignal, ms: number): Promise<boolean | undefined> {
-    this.heardAt = this.now();
+    this.hears();
     const seat = this.kept.seats[w.session], p = seat?.project ? this.kept.projects[seat.project] : undefined;
     const t = p && (seat!.thread === LEAD ? p.lead : p.threads[seat!.thread ?? ""]);
     if (!p || !t || gone.aborted) return Promise.resolve(undefined);
     // All of it, so nothing gets a yes unseen. When we can't tell what it is, a yes has to come in the Claude app.
     const detail = w.input && exactTarget(w.tool, w.input), about = w.tool === "Bash" ? flat(str(w.input?.description)) : "";
     const ask: BoardAsk = { id: `ok-${randomUUID()}`, text: cut(about || toolWants(w.tool), 300), options: [], tool: cut(w.tool, 80), at: this.now(), ...(detail ? { detail } : {}), ...(w.input ? {} : { late: true }) };
-    t.permits = [...t.permits, ask].slice(-MOST.permits);
+    // It got to the next one, so the last one was answered in the Claude app. Unless it asks for several at once.
+    t.permits = [...t.permits.filter((a) => !a.late || a.at > this.now() - 5000), ask].slice(-MOST.permits);
     t.at = t.own = this.now();
     this.changed(p);
     if (ask.late) return Promise.resolve(undefined);
@@ -466,12 +491,13 @@ export class Boards {
     const text = str(input.text), kind = str(input.update_type);
     switch (name) {
       case "post_message":
-        if (text) this.posted(t, text, kind, idIn(output, "message_id"));
+        if (text) this.posted(t, text, kind, { id: idIn(output, "message_id") });
         this.brought(t, input.attached_outputs);
         return;
       case "edit_message": {
-        const last = t.said.filter((s) => s.who === "claude").at(-1);
-        if (text && last) last.text = cut(text, 4000);
+        const id = str(input.message_id), old = t.said.find((s) => s.id && s.id === id);
+        if (text && old) old.text = cut(text, 4000);
+        if (text && id && t.ask?.id === id && !t.ask.options.length) t.ask.text = cut(text, 1500);
         return;
       }
       case "request_decision": {
@@ -482,7 +508,7 @@ export class Boards {
         t.ask = { id: idIn(output, "message_id") ?? `card-${this.now()}`, text: cut(question, 400), options, at: this.now(), ...(Number.isInteger(best) && options[best] ? { best } : {}) };
         return;
       }
-      case "close_decision": if (!str(input.message_id) || t.ask?.id === str(input.message_id)) delete t.ask; return;
+      case "close_decision": this.closes(t, str(input.message_id) || t.ask?.id); return;
       case "update_progress_checklist": { const steps = readSteps(text); if (steps.length || !text) t.steps = steps; return; }
       case "rename_thread": if (str(input.title)) { t.title = cut(str(input.title), 80); t.named = true; } return;
       case "set_thread_resolved": t.resolved = input.resolved !== false; if (t.resolved) this.answered(t); return;
@@ -514,14 +540,21 @@ export class Boards {
     }
   }
 
-  private posted(t: Thread, text: string, kind: string, id = `said-${this.now()}`) {
-    // It can come by twice: from the thread, and through the orchestrator, which gets a long one shortened.
-    const start = text.slice(0, 200), old = t.said.find((s) => s.who === "claude" && s.at > this.now() - HOUR / 4 && s.text.startsWith(start));
-    if (old) { if (text.length > old.text.length) old.text = cut(text, 4000); return; }
-    this.push(t, { who: "claude", text: cut(text, 4000), at: this.now() });
-    if (kind === "needs_you") t.ask = { id, text: cut(text, 1500), options: [], at: this.now() };
+  private posted(t: Thread, text: string, kind: string, m: { id?: string | undefined; heard?: boolean } = {}) {
+    // It can come by twice: from the thread, and through the orchestrator, which gets a long one shortened. The thread
+    // itself can say the same thing again, and mean it: "Can I go on?"
+    const alike = (s: Words) => s.who === "claude" && s.at > this.now() - HOUR / 4 && s.text.startsWith(text.slice(0, 200)) && !(m.id && s.id) && !!(m.heard || s.heard);
+    const old = t.said.find((s) => m.id && s.id === m.id) ?? t.said.filter(alike).at(-1);
+    if (old) {
+      if (text.length > old.text.length) old.text = cut(text, 4000);
+      if (m.id) old.id ??= m.id;
+      if (!m.heard) delete old.heard;
+      return;
+    }
+    this.push(t, { who: "claude", text: cut(text, 4000), at: this.now(), ...(m.id ? { id: m.id } : {}), ...(m.heard ? { heard: true } : {}) });
+    if (kind === "needs_you") t.ask = { id: m.id ?? `said-${this.now()}`, text: cut(text, 1500), options: [], at: this.now() };
     // Something new to look at. A card that's still open stays open.
-    if (kind === "ready" || kind === "result") { t.ready = true; if (!t.ask?.options.length) delete t.ask; }
+    if (kind === "ready" || kind === "result") { t.ready = this.now(); if (!t.ask?.options.length) this.closes(t, t.ask?.id); }
   }
 
   /** What a message delivers: files, pages and links. The newest one counts. */
@@ -541,8 +574,8 @@ export class Boards {
     if (n.title) { t.title = cut(n.title, 80); t.named = true; }
     if (n.cloud) t.cloud = n.cloud;
     if (n.you) { this.heard(t, n.you); this.answered(t); t.resolved = false; if (silent) t.running = true; }
-    if (n.said) { this.posted(t, n.said, n.kind ?? ""); if (silent) t.running = !n.kind || n.kind === "progress"; }
-    if (n.ask && t.ask?.id !== n.ask.id) { t.ask = { ...n.ask, text: cut(n.ask.text, 400), options: n.ask.options.map((o) => cut(o, 80)), at: this.now() }; if (silent) t.running = false; }
+    if (n.said) { this.posted(t, n.said, n.kind ?? "", { id: n.id, heard: true }); if (silent) t.running = !n.kind || n.kind === "progress"; }
+    if (n.ask && t.ask?.id !== n.ask.id && !t.closed.includes(n.ask.id)) { t.ask = { ...n.ask, text: cut(n.ask.text, 400), options: n.ask.options.map((o) => cut(o, 80)), at: this.now() }; if (silent) t.running = false; }
   }
 
   /** What the Project itself says about a thread. It puts right what we missed. */
@@ -559,10 +592,10 @@ export class Boards {
     t.at = Math.max(t.at, at);
     t.resolved = state === "done";
     t.running = state === "working";
-    if (state === "review_ready") t.ready = true;
+    if (state === "review_ready") t.ready ??= at;
     if (state === "failed") t.stopped ??= { text: "It stopped with an error.", at }; else delete t.stopped;
     if (state === "blocked") t.ask ??= { id: `blocked-${id}`, text: "It needs something from you.", options: [], at };
-    else if (state !== "working") delete t.ask;
+    else if (state !== "working") this.closes(t, t.ask?.id);
   }
 
   // Bits ----------------------------------------------------------------------
@@ -576,7 +609,26 @@ export class Boards {
 
   private push(t: Thread, s: Said) { t.said.push(s); t.said = t.said.slice(-MOST.said); }
 
-  private answered(t: Thread) { delete t.ask; t.ready = false; }
+  private answered(t: Thread) { this.closes(t, t.ask?.id); delete t.ready; }
+
+  /** The orchestrator hears about a question in a turn of its own, which can be after you answered it. */
+  private closes(t: Thread, id: string | undefined) {
+    if (!id) return;
+    if (!t.closed.includes(id)) t.closed = [...t.closed, id].slice(-MOST.closed);
+    if (t.ask?.id === id) delete t.ask;
+  }
+
+  private seat(session: string): Seat {
+    for (const [k, s] of this.strangers) if (s.at < this.now() - STRANGER) this.strangers.delete(k);
+    let seat = this.kept.seats[session] ?? this.strangers.get(session);
+    if (!seat) {
+      seat = { at: this.now() };
+      this.strangers.set(session, seat);
+      if (this.strangers.size > MOST.strangers) this.strangers.delete(this.strangers.keys().next().value!);
+    }
+    seat.at = this.now();
+    return seat;
+  }
 
   /** Once, though both the one who says it and the one who hears it report it. */
   private tells(p: Project, from: string, to: string, text: string) {
@@ -612,15 +664,15 @@ export class Boards {
   private show(t: Thread): BoardThread {
     const working = t.running && t.at > this.now() - QUIET, here = t.session ? this.look?.(t.session) : undefined;
     // A yes comes first: it's quick, and nothing happens in that thread before it.
-    const ask = t.permits[0] ?? t.ask, pull = t.pull?.state;
+    const ask = t.permits.find((a) => !a.late) ?? t.permits[0] ?? t.ask, pull = t.pull?.state, over = pull === "merged" || pull === "closed";
     const resting = t.rests && (t.rests.until ?? t.rests.at + 5 * HOUR) > this.now() - HOUR / 2;
     const state: ThreadState = ask || t.stopped || here?.state === "needs" ? "needs" : t.resolved ? "done" : resting ? "resting" : working ? "working"
-      : pull === "merged" || pull === "closed" ? "idle" : pull === "landing" ? "landing" : t.ready || pull === "open" ? "review" : "idle";
+      : pull === "landing" ? "landing" : pull === "open" || (t.ready && !(over && t.ready <= (t.over ?? 0))) ? "review" : "idle";
     const last = t.said.filter((s) => s.who === "claude").at(-1)?.text ?? "", step = t.steps.find((s) => s.state === "doing")?.text, pr = this.pr(t);
     const note = state === "needs" ? ask?.text ?? t.stopped?.text ?? here?.note ?? "It needs your OK" : state === "working" ? step ?? last : last;
     return {
       id: t.id, title: t.title, state, note: cut(flat(note), 200), steps: t.steps, ...(ask ? { ask } : {}), ...(t.stopped ? { stopped: t.stopped } : {}),
-      ...(state === "resting" && t.rests?.until ? { until: t.rests.until } : {}), said: t.said, made: t.made,
+      ...(state === "resting" && t.rests?.until ? { until: t.rests.until } : {}), said: t.said.map(({ who, text, at }) => ({ who, text, at })), made: t.made,
       ...(pr ? { pr } : {}), ...(t.pull && t.pull.url === pr ? { pull: t.pull } : {}), ...(t.cloud ? { url: `https://claude.ai/code/${t.cloud.replace(/^cse_/, "session_")}` } : {}),
       ...(t.session ? { session: t.session } : {}), hears: !!(t.session || t.cloud || t.running), since: t.since, at: t.at,
     };
@@ -638,6 +690,7 @@ export class Boards {
       this.asked.set(url!, this.now());
       const pull = await this.pulls(url!).catch(() => undefined);
       if (!pull || JSON.stringify(pull) === JSON.stringify(t.pull)) continue;
+      if (pull.over || pull.state !== t.pull?.state) t.over = pull.over ?? this.now();
       t.pull = pull;
       this.changed(p);
     }
@@ -684,7 +737,7 @@ export class Boards {
 }
 
 const UNNAMED = "New thread";
-const fresh = (id: string, title: string, at: number): Thread => ({ id, title, named: id === LEAD, running: false, resolved: false, ready: false, permits: [], made: [], steps: [], said: [], next: [], since: at, at });
+const fresh = (id: string, title: string, at: number): Thread => ({ id, title, named: id === LEAD, running: false, resolved: false, closed: [], permits: [], made: [], steps: [], said: [], next: [], since: at, at });
 
 /** "mcp__github__merge" reads as "Use github: merge". */
 const toolWants = (tool: string) => {
