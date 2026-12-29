@@ -104,6 +104,7 @@ const no = (res: ServerResponse, status: number, message: string) => {
 };
 
 export function makeConnector(boards: Boards, key: string, hold = HOLD): Server {
+  boards.behind(key);
   let minute = 0, calls = 0;
   // A call that's taken back is told so in another request. Request ids start over in every session, so without a session it could be anyone's.
   const held = new Map<AbortController, { line: string; id: unknown }>();

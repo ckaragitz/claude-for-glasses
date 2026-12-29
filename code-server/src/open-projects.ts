@@ -99,9 +99,7 @@ To add them again, here's the connector's link, which you should keep to yoursel
    ${link}
    ${file}\n`);
   }
-  const again = `Nothing yet, so this stops waiting. The address stays open. Run this again to go on from here.
-If Glasses isn't connected in the Claude app anymore, add it with this link, and keep the link to yourself:
-   ${link}`;
+  const again = "Nothing yet, so this stops waiting. The address stays open. Run this again to go on from here.";
   if (!first.connected) {
     say(`1. The connector. A page opens with everything filled in. Press Add, then Connect if it asks, and keep its name, Glasses.
    If it doesn't open, use this link. Keep it to yourself:
@@ -110,8 +108,13 @@ If Glasses isn't connected in the Claude app anymore, add it with this link, and
     onward();
     show(link);
     if (!await until((s) => s.connected, onward)) return say(again);
+    if ((await now()).connected) say("Claude is connected to this computer.\n");
+  } else {
+    say(`1. The connector. Claude has been connected to this computer. If Glasses isn't in the Claude app anymore, add it with this link.
+   Keep the link to yourself:
+   ${link}\n`);
   }
-  say(`${(await now()).connected ? "Claude is connected to this computer.\n\n" : ""}2. The plugin. On ${PLUGINS} choose Add, then Upload plugin, and pick
+  say(`2. The plugin. On ${PLUGINS} choose Add, then Upload plugin, and pick
    ${file}
    It's called glasses-projects there.\n
 3. Then write something in a thread of one of your Projects. I'll say so here when it has reported. You can also close this window.\n`);
@@ -126,13 +129,14 @@ if (isMain(import.meta.url)) {
   const token = pairingToken();
   const say = (s: string) => console.log(s);
   const helper = (path: string) => fetch(`http://127.0.0.1:${HELPER_PORT}/v1/bridge/${path}`, { method: "POST", headers: { authorization: `Bearer ${bridgeKey(token ?? "")}` } })
-    .then((r) => r.json() as Promise<{ moved?: boolean; blind?: boolean }>).catch(() => ({ moved: false, blind: false }));
+    .then(async (r) => (r.ok ? await r.json() : {}) as { ok?: boolean; moved?: boolean; blind?: boolean }).catch(() => ({} as { ok?: boolean; moved?: boolean; blind?: boolean }));
   try {
     if (!token) throw new Stopped("No pairing token yet. Set up the server first (deploy/mac/install.sh).");
     if (process.argv[2] === "off") {
       await close();
-      await helper("closed");
+      const { ok } = await helper("closed");
       say("Closed. Threads in the cloud can't report to this computer anymore. You can remove the Glasses connector and plugin in the Claude app.");
+      if (!ok) say("The helper didn't answer, so it still thinks they're connected. Start it with deploy/mac/install.sh, then run this once more.");
       process.exit(0);
     }
     const up = await fetch(`http://127.0.0.1:${CONNECTOR_PORT}/`, { signal: AbortSignal.timeout(3000) }).then((r) => r.status === 404, () => false);

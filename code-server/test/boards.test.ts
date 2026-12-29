@@ -867,10 +867,12 @@ test("the setup goes one step at a time, says when each one worked, and only ask
   const all = await run(none, none, there, there, works);
   assert.deepEqual(all.pages, ["https://claude.ai/connect", plugins]);
   assert.match(all.said[0]!, /^1\. The connector/);
-  assert.match(all.said[1]!, /^Claude is connected[\s\S]*2\. The plugin/);
-  assert.match(all.said[2]!, /^It works/);
+  assert.match(all.said[1]!, /^Claude is connected/);
+  assert.match(all.said[2]!, /^2\. The plugin/);
+  assert.match(all.said[3]!, /^It works/);
   const rest = await run(there, there, works);
   assert.deepEqual(rest.pages, [plugins], "the connector's form doesn't open again");
+  assert.match(rest.said[0]!, /isn't in the Claude app anymore[\s\S]*claude\.ai\/connect/, "but the link is there, because it may have been removed");
   const done = await run(works);
   assert.deepEqual([done.pages, done.said.length], [[], 1]);
   assert.match(done.said[0]!, /^It works/);
@@ -899,7 +901,12 @@ test("the helper knows when Claude is at the connector, and when a thread has re
   await call(key, "tools/list", {});
   assert.deepEqual([await how(), news], [{ connected: true, heard: 0 }, ["boards"]]);
   assert.equal(new Boards(file).connected, true, "also after the helper starts again");
+  makeConnector(new Boards(file), key);
+  assert.equal(new Boards(file).connected, true);
+  makeConnector(new Boards(file), "n".repeat(64));
+  assert.equal(new Boards(file).connected, false, "Claude's link holds the old key");
   // Closed, it starts over.
+  boards.connect();
   await fetch(`${base}/v1/bridge/closed`, { method: "POST", headers: { authorization: `Bearer ${bridgeKey("test-token-1234567890")}` } });
   assert.deepEqual([await how(), new Boards(file).connected], [{ connected: false, heard: 0 }, false]);
   assert.equal((await fetch(`${base}/v1/bridge/projects`)).status, 401);
