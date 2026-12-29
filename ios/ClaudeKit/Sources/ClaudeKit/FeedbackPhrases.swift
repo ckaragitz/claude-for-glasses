@@ -18,6 +18,8 @@ public enum FeedbackCommand: Sendable, Equatable {
   case drop
   /// On with it: back to what they were doing, or to the rest of the text.
   case goOn
+  /// Only the rest of the text.
+  case more
   /// A yes or a no while there's nothing to say it to.
   case tooSoon
   /// Not back there: home.
@@ -72,13 +74,18 @@ extension VoiceRouter {
     // "…in the shop project", "…for my presentation": not this app.
     if let r = rest.range(of: "^(with|in|on|for|about|to|of) ", options: .regularExpression) {
       let about = String(rest[r.upperBound...])
-      if has("^(my|our) (?!glasses|claude|voice|mic|microphone|timer|reminder|screen|display|wristband|band|settings)", in: about) { return nil }
+      if has("^my (own )?(app|interface)\\b", in: about) { return nil }
       if has("^(\(Self.wholeApp))( please)?$", in: about) { return (kind, nil, true, false) }
-      // "Here" and "this" could be the work that's up.
-      if !has("^\(Self.thisApp)\\b", in: about) { return has("^(this|that|it|here|there)\\b", in: about) && busy(ctx) ? (kind, text, false, true) : nil }
       // Their own app has settings and a menu too. Nobody else's has a wristband.
-      let certain = has("^\(Self.surelyThis)\\b", in: about) || has("\\b(\(Self.onlyHere))\\b", in: about), whose = has("^\(Self.thisApp)'s\\b", in: about) && ctx.codeReady
-      return (kind, text, certain || !doubt && !whose, !has("^\(Self.thisApp)( app)?( please)?$", in: about))
+      let certain = has("^\(Self.surelyThis)\\b", in: about) || has("\\b(\(Self.onlyHere))\\b", in: about)
+      if !certain, !has("^\(Self.thisApp)\\b", in: about) {
+        if has("^your\\b", in: about) { return (kind, text, !doubt && !ctx.codeReady, !has("^your [a-z]+( [a-z]+)?$", in: about)) }
+        // "Here" and "this" could be the work that's up.
+        return has("^(this|that|it|here|there)\\b", in: about) && busy(ctx) ? (kind, text, false, true) : nil
+      }
+      // "The app's checkout", "the screen on my laptop", "the app I'm building".
+      let whose = ctx.codeReady && has("^\(Self.thisApp)'s\\b", in: about) || has("^\(Self.thisApp) \(Self.elsewhere)", in: about)
+      return (kind, text, certain || !doubt && !whose, !has("^(\(Self.thisApp)|\(Self.surelyThis))( app)?( please)?$", in: about))
     }
     if has(#"^(here|there)( (too|again))?$"#, in: rest) { return (kind, nil, true, false) }
     // "There's a bug, fix it" is an order. "I have an idea, make slides about it" is another one.
@@ -90,21 +97,25 @@ extension VoiceRouter {
     }
     if has("\\b(\(Self.onlyHere))\\b", in: rest) { return (kind, text, true, true) }
     // In a meeting, "Claude, there's a bug in how we bill, what do I say?" is for Assistant.
-    if ctx.assistantOn, !has("\\bthis app\\b", in: rest) { return nil }
-    return (kind, text, !(doubt || ctx.codeReady && !has("\\b(\(Self.alsoHere))\\b", in: rest)), true)
+    if ctx.assistantOn, !has("\\b(this app|\(Self.mostlyHere))\\b", in: rest) { return nil }
+    return (kind, text, !(doubt || ctx.codeReady && !has("\\b(\(Self.alsoHere)|\(Self.mostlyHere))\\b", in: rest)), true)
   }
 
   /// There's work up that a bug could be in.
   private static func busy(_ ctx: VoiceContext) -> Bool { ctx.runUp || ctx.onCode || ctx.draftOpen || ctx.planUp }
 
   /// This app, or a part of it, as the thing that has the bug.
-  private static let thisApp = "((the|this|your|these|my|claude's|claude|meta|iphone|phone|smart) )*(app|glasses|claude|claude app|glasses app|screen|display|home screen|menu|wearable|mic|microphone|voice|speech|listening|timers?|reminders?|settings|chat|assistant|agents? (screen|list|page)|code (mode|screen|page)|interface|wristband|band|you|yourself|how you|the way you|what you)"
+  private static let thisApp = "((the|this|your|these|my|claude's|claude|meta|iphone|phone|smart) )*(app|glasses|claude|claude app|glasses app|screen|display|home screen|menu|wearable|mic|microphone|voice|speech|listening|timers?|reminders?|settings|chat|assistant|agents? (screen|list|page)|code (mode|screen|page)|interface|wristband|neural band|band|you|yourself|how you|the way you|what you)"
   /// All of it, so there's nothing in the name to go by.
   private static let wholeApp = "((the|this|your|these|my|claude's|claude|meta|iphone|phone|smart) )*(app|glasses|claude|claude app|glasses app|interface|wearable|you|yourself)( app)?|this (screen|display)"
   /// Even with their own work up, nothing there is called this.
-  private static let surelyThis = "(((the|this|these|my|claude's|meta|smart) )*(glasses|glasses app|claude app|wearable|wristband|neural band|mic|microphone|you|yourself|how you|the way you|what you)|your)"
+  private static let surelyThis = "(((the|this|these|my|claude's|meta|smart) )*(glasses|glasses app|claude app|wearable|wristband|neural band|mic|microphone)|your (voice|mic|microphone|hearing|glasses))"
+  /// Whose it is, right after that.
+  private static let elsewhere = "(((that|which) )?(i|i'm|i am|i've|we|we're|we are|we've) (just )?(building|making|working|writing|developing|coding|designing|testing|wrote|made|built|bought|shipped)\\b|(on|of|in|for|from|at) (my|our|his|her|their|a|an|the|this|work|school)\\b(?! ((smart|meta|ray ban) )*(glasses|iphone|phone|app|claude|display|home|wristband|settings|chat|assistant|agents|code|screen)\\b))"
   /// Words nobody says about their own project.
-  private static let onlyHere = "glasses|claude app|neural band|wristband|pinch(ed|ing)?|swip(e|ed|ing)|hands free|your voice|you (said|say|didn't|did not|don't|stopped|stop|keep|kept|froze|misheard|heard|never|answered|cut)|my (glasses|wrist)|in my eye|the lens"
+  private static let onlyHere = "glasses|claude app|neural band|wristband|hands free|your voice|you (misheard|didn't hear|never heard|stopped (talking|listening|reading))|my (glasses|wrist)|in my eye|the lens"
+  /// Claude on the glasses, unless a job is up: "you" is the job then, and it may be making something that swipes.
+  private static let mostlyHere = "pinch(ed|ing)?|swip(e|ed|ing)|you (said|say|didn't|did not|don't|stopped|stop|keep|kept|froze|heard|never|answered|cut)"
   /// Parts of this app. A project can have some of these too, but with none of its work up, this app is meant.
   private static let alsoHere = "app|screen|display|timers?|reminders?|answers?|microphone|voice|battery|text size|font|notifications?|assistant|agents?|memory"
 
@@ -136,7 +147,7 @@ extension VoiceRouter {
       return isNewQuestion(t) ? nil : .change(text)
     default: break
     }
-    if has("(show me |read )?(more|the rest)|read on") { return .goOn }
+    if has("(show me |read )?(more|the rest)|read on") { return .more }
     if has("(\(yes) )*(and |just |please |you can )*\(log)( like that| as it is)?\(please)") || has("(\(yes) ?)+\(please)") || has("(\(yes) )*(go ahead|do it|go for it)\(please)") { return .log }
     if has("no|nope|nah|change( it| this| that| something)?|make (a|some) changes?|i want (a|some) changes?|not (quite|like that|right)|that's (not right|wrong|not it)|redo( it)?|try again|(edit|adjust|revise|fix)( it| the text)?|different") { return .askWhat }
     return isNewQuestion(t) ? nil : .change(text)

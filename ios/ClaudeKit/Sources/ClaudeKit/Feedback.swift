@@ -66,6 +66,8 @@ public struct FeedbackReport: Codable, Sendable, Equatable, Identifiable {
   public private(set) var kind: FeedbackKind
   public let at: Date
   public var scene: FeedbackScene
+  /// The job that was up. When it turns out to be about that one, it gets what they said.
+  public var over: String?
   /// Exactly what they said. It never leaves the iPhone, except to Claude for the writing.
   public private(set) var said: [String]
   public private(set) var stage: Stage
@@ -77,6 +79,8 @@ public struct FeedbackReport: Codable, Sendable, Equatable, Identifiable {
   public private(set) var problem: String?
   /// Nobody could write it when they told it. It's written up as soon as someone can.
   public private(set) var isParked = false
+  /// How often Claude made nothing of it, or wouldn't try. Asking again and again costs money, and changes nothing.
+  public private(set) var tries = 0
   /// No computer can log it for them, so they do it themselves on the iPhone.
   public private(set) var byHand = false
   /// They opened GitHub's own page with it. It may be there now, so nothing else may log it a second time.
@@ -103,6 +107,7 @@ public struct FeedbackReport: Codable, Sendable, Equatable, Identifiable {
   /// The end of its text has this, so that the same report can be found on GitHub instead of being logged twice.
   public var mark: String { String(id.filter(\.isHexDigit).prefix(8)) }
   public var isWriting: Bool { stage == .writing && !isParked }
+  public var canGoOn: Bool { isParked && tries < 3 }
   /// It's their turn.
   public var needsYou: Bool { [.sorting, .telling, .asking, .ready].contains(stage) || stage == .approved && byHand }
   /// They're done with it.
@@ -165,16 +170,19 @@ public struct FeedbackReport: Codable, Sendable, Equatable, Identifiable {
     self.turn += 1
   }
 
-  /// Nobody could write it. What they said is kept, and it's tried again.
-  public mutating func park(_ why: String?, for turn: Int) {
+  /// Nobody could write it. What they said is kept, and it's tried again, unless waiting doesn't help.
+  public mutating func park(_ why: String?, for turn: Int, waitingHelps: Bool = true) {
     guard stage == .writing, turn == self.turn else { return }
+    if !waitingHelps { tries += 1 }
     problem = why
     isParked = true
     self.turn += 1
   }
 
-  public mutating func unpark() {
-    guard isParked else { return }
+  /// `fresh` when something's different now: another computer, a new key, or they want it.
+  public mutating func unpark(fresh: Bool = false) {
+    guard isParked, fresh || canGoOn else { return }
+    if fresh { tries = 0 }
     isParked = false
     problem = nil
     turn += 1
@@ -186,6 +194,7 @@ public struct FeedbackReport: Codable, Sendable, Equatable, Identifiable {
     guard !t.isEmpty, [.writing, .asking, .ready].contains(stage) else { return }
     if stage == .asking { question?.answer = "" }
     changes.append(t)
+    tries = 0
     problem = nil
     isParked = false
     stage = .writing

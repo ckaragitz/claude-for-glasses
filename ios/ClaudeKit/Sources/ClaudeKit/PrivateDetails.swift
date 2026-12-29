@@ -25,14 +25,15 @@ public struct PrivateDetails: Sendable {
 
   public mutating func add(_ more: [String]) {
     // "acme/photo-book" is a repository of Acme's, and "~/Dev/photo-book" is a folder. Both are called "photo-book".
+    // "Before/after" in the title of a job is neither.
     let parts = more.flatMap { n -> [String] in
-      let at = n.split(separator: "/").map(String.init)
+      let at = n.contains(" ") && n.first != "/" && n.first != "~" ? [] : n.split(separator: "/").map(String.init)
       return [n] + (at.count > 1 ? [at[at.count - 1]] + (at.count == 2 && n.first != "/" && n.first != "~" ? [at[0]] : []) : [])
     }
     for n in parts {
       let words = Self.words(n)
       // A project called "Glasses app" says nothing about anyone, and without those words there'd be no report.
-      guard words.joined().count > 1, !words.allSatisfy(Self.ours) else { continue }
+      guard words.joined().count > 1, !words.allSatisfy({ Self.ours($0) || Self.everyday.contains($0.lowercased()) }) else { continue }
       names.insert(words.joined(separator: " "))
     }
   }
@@ -131,6 +132,14 @@ public struct PrivateDetails: Sendable {
 
   /// "April" and "June" are people too, once there's one in their memory.
   private static let months: Set<String> = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
+
+  /// What a folder or a job can be called without saying anything about anyone. A report has these in every other sentence.
+  private static let everyday: Set<String> = Set("""
+    work works working worked play stuff things thing misc other others old temp tmp main master dev develop build builds release src source lib packages scripts tools data repo repos repository workspace
+    web website site page pages server client backend frontend mobile desktop service in on off out up down before after over under again all any both not and or
+    fix fixed bugs update updates change changes add added make making clean cleanup check review draft drafts first last one two three time day days week today tomorrow
+    sign signup login logout read write reading writing open close start end show hide move left right top bottom with without for from to of at by is it was were be been
+    """.split { $0 == " " || $0 == "\n" }.map(String.init))
 
   private static let known: Set<String> = months.union("""
     i i'm i'd i'll i've a an the and or but it this that

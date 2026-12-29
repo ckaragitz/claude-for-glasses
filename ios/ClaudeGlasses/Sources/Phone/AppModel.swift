@@ -234,6 +234,10 @@ final class AppModel {
         didStep(screen.seen)
         // Nothing to come back to any more. A reminder over a report is only a visit.
         if held != nil, screen != .reminder { movedOn() }
+        if skipped {
+          skipped = false
+          reportsGoOn()
+        }
       }
       // Only which kind of screen: what's on it stays out of the log.
       if screen != oldValue { glasses.log.notice("Screen: \(String(describing: self.screen).prefix { $0 != "(" }, privacy: .public)") }
@@ -381,6 +385,8 @@ final class AppModel {
   @ObservationIgnored var posting: Set<String> = []
   @ObservationIgnored var postClock: Task<Void, Never>?
   @ObservationIgnored var lookedForMac = Date.distantPast
+  /// The one that's up could have been written again, and wasn't.
+  @ObservationIgnored var skipped = false
   /// Ones they wrote on the iPhone. Those don't come up on the glasses.
   @ObservationIgnored var onPhone: Set<String> = []
   /// The text on the display when they started talking. A yes only counts for that one.
@@ -905,6 +911,8 @@ final class AppModel {
 
   /// `byItself` when a card went away without them doing anything.
   func show(_ s: GlassesScreen, byItself: Bool = false) {
+    // A reminder rang over a report, and it was deleted on the iPhone meanwhile.
+    if let id = s.feedbackId, report(id) == nil { return goOn() }
     // Going to a result, or on from it, takes a press. So they've seen it.
     for id in [screen.runId, s.runId] { if let id { saw(id) } }
     if screen == .listening { cancelListening() }

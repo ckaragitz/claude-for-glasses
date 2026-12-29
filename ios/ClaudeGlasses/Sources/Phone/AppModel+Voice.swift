@@ -306,7 +306,10 @@ extension AppModel {
   /// Whether what they're saying goes to Claude Code.
   private func isForCode(_ said: String) -> Bool {
     guard codeReady else { return false }
-    switch VoiceRouter.route(said, voiceContext) {
+    var c = voiceContext
+    // "There's a bug, when I press save…", said to a job. In a longer message they see where it goes before it does.
+    if before.feedbackId == nil, case .feedback(_, _, false) = VoiceRouter.route(said, c) { c.notFeedback = true }
+    switch VoiceRouter.route(said, c) {
     case .tellSession: return true
     // With a plan or a report up it's a change to that, however long it is.
     case _ where before.planId != nil || before.feedbackId != nil: return false

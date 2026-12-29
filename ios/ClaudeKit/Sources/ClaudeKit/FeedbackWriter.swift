@@ -79,14 +79,15 @@ public struct FeedbackWriter: Sendable {
     case text(FeedbackText)
     /// It may be about security.
     case hold
+    /// Claude answered, but not with a report.
+    case nothing
   }
 
   /// Claude writes it, and then this iPhone takes out what's still private, whatever Claude made of it.
   public func write(_ r: FeedbackReport, without details: PrivateDetails) async throws -> (outcome: Outcome, cost: Double) {
     let t = try await brain.think(system: FeedbackPrompts.write, content: [["type": "text", "text": .string(FeedbackPrompts.toWrite(r))]],
                                   schema: FeedbackPrompts.schema, careful: false, timeout: 45)
-    guard let out = Self.read(t.text, for: r, without: details) else { throw ClaudeAPIError(status: 0, type: "bad_response", message: "Claude didn't come up with a report.") }
-    return (out, t.cost)
+    return (Self.read(t.text, for: r, without: details) ?? .nothing, t.cost)
   }
 
   static func read(_ text: String, for r: FeedbackReport, without details: PrivateDetails) -> Outcome? {

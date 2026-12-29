@@ -67,9 +67,14 @@ final class FeedbackPhrasesTests: XCTestCase {
 
   func testWhatElseTheySaidGoesAlong() {
     for (_, set) in screens {
-      for said in ["I found a bug, the glasses go dark when I turn my head", "I found a bug in the glasses, they never ring", "I think there's a bug, you stopped talking halfway", "there's a bug in the timer, the glasses stay dark"] {
+      for said in ["I found a bug, the glasses go dark when I turn my head", "I found a bug in the glasses, they never ring", "I think there's a bug, you stopped talking halfway", "there's a bug in the timer, the glasses stay dark",
+                   "there's a bug with the neural band, it does nothing"] {
         XCTAssertEqual(route(said, set), .feedback(.bug, said, sure: true), said)
       }
+    }
+    for said in ["I found a bug in my Meta glasses", "I found a bug in my smart glasses", "there's a problem with my home screen", "I found a bug with the neural band", "there's a bug in your answers", "there's a bug in the timer on my glasses, it never rang",
+                 "there's a bug in the timer I set, it never rang", "there's a bug, you didn't answer"] {
+      guard case .feedback(.bug, _, sure: true) = route(said) else { XCTFail("\(said): \(route(said))"); continue }
     }
     let idea = "I have an idea, the timer could vibrate"
     XCTAssertEqual(route(idea) { $0.codeReady = true }, .feedback(.idea, idea, sure: true))
@@ -79,10 +84,15 @@ final class FeedbackPhrasesTests: XCTestCase {
 
   func testItAsksWhenItCouldBeAboutTheirWork() {
     for said in ["there's a bug, the button doesn't do anything", "I found a bug, the text is cut off", "I have an idea, use blue instead", "there's a bug in the settings page, the save button does nothing",
-                 "there's a bug in the app's checkout", "there's a bug in this app, the cart is empty", "send my feedback", "I found a bug in the timer, it never rang"] {
+                 "there's a bug in the app's checkout", "there's a bug in this app, the cart is empty", "send my feedback", "I found a bug in the timer, it never rang",
+                 "there's a bug, you didn't handle an empty cart", "there's a bug in your code", "there's a bug in how you handle the cart", "there's a bug, swiping a card does nothing"] {
       for set: (inout VoiceContext) -> Void in [{ $0.runUp = true }, { $0.codeReady = true; $0.onCode = true }, { $0.draftOpen = true }, { $0.planUp = true }] {
         guard case .feedback(_, said, sure: false) = route(said, set) else { XCTFail("\(said): \(route(said, set))"); continue }
       }
+    }
+    // Also at home, when they say whose it is.
+    for said in ["there's a problem with the screen on my laptop, what can I try?", "I have an idea for the app I'm building, it should send receipts", "there's a problem with the voice in my car", "there's a bug in the chat at work"] {
+      guard case .feedback(_, said, sure: false) = route(said) else { XCTFail("\(said): \(route(said))"); continue }
     }
     // Once they've said that it isn't, it goes where it would have gone.
     XCTAssertEqual(route("there's a bug, the button doesn't do anything") { $0.runUp = true; $0.notFeedback = true }, .followUp("there's a bug, the button doesn't do anything"))
@@ -142,7 +152,8 @@ final class FeedbackPhrasesTests: XCTestCase {
     for said in ["not now", "later", "wait", "keep it for later"] { XCTAssertEqual(VoiceRouter.feedback(said, at: ready), .later, said) }
     for said in ["no", "change it", "that's not right"] { XCTAssertEqual(VoiceRouter.feedback(said, at: ready), .askWhat, said) }
     for said in ["it was on the home screen, not in chat", "log it as an idea instead", "yes but leave out the last part", "don't mention the meeting", "log it when I say so"] { XCTAssertEqual(VoiceRouter.feedback(said, at: ready), .change(said), said) }
-    for said in ["continue", "go on", "more", "read on"] { XCTAssertEqual(VoiceRouter.feedback(said, at: ready), .goOn, said) }
+    for said in ["continue", "go on"] { XCTAssertEqual(VoiceRouter.feedback(said, at: ready), .goOn, said) }
+    for said in ["more", "read on", "show me the rest"] { XCTAssertEqual(VoiceRouter.feedback(said, at: ready), .more, said) }
     XCTAssertNil(VoiceRouter.feedback("what's the weather?", at: ready))
   }
 
@@ -266,6 +277,22 @@ final class FeedbackReportTests: XCTestCase {
     XCTAssertEqual(r.stage, .posted)
   }
 
+  func testItStopsTryingWhenThatChangesNothing() {
+    var r = FeedbackReport(.bug, said: "the timer didn't ring", scene: scene)
+    // No signal, or a computer that sleeps: that passes.
+    for _ in 0..<9 { r.park("Not connected.", for: r.turn); XCTAssertTrue(r.canGoOn); r.unpark() }
+    for _ in 0..<2 { r.park("No report.", for: r.turn, waitingHelps: false); r.unpark() }
+    XCTAssertTrue(r.isWriting)
+    r.park("No report.", for: r.turn, waitingHelps: false)
+    r.unpark()
+    XCTAssertTrue(r.isParked)
+    XCTAssertFalse(r.canGoOn)
+    r.unpark(fresh: true)
+    XCTAssertTrue(r.isWriting, "they pressed Try again")
+    r.park("No report.", for: r.turn, waitingHelps: false)
+    XCTAssertTrue(r.canGoOn)
+  }
+
   func testOneThatMayBeAboutTheirWorkWaitsForAWord() {
     var r = FeedbackReport(.bug, said: "there's a bug, the button does nothing", sure: false, scene: scene)
     XCTAssertEqual(r.stage, .sorting)
@@ -317,6 +344,10 @@ final class PrivateDetailsTests: XCTestCase {
       XCTAssertTrue(out.contains(PrivateDetails.leftOut), out)
     }
     XCTAssertEqual(d.clean("The app will ring, and it's the same on the Mac."), "The app will ring, and it's the same on the Mac.")
+    // Everyday words name nobody, and a report without them can't be read.
+    let e = PrivateDetails(names: ["Fix sign in/out", "Compare before/after", "~/work", "work", "acme/web"])
+    for fine in ["The timer ran out after the answer.", "The timer doesn't work.", "It opened a web page before that."] { XCTAssertEqual(e.clean(fine), fine) }
+    XCTAssertFalse(e.clean("The Acme job stopped.").contains("Acme"))
   }
 
   func testNamesNobodyListed() {
@@ -378,8 +409,11 @@ final class PrivateDetailsTests: XCTestCase {
     XCTAssertEqual(t.parts.map(\.head), ["What you'd like", "Where"])
     let held = try await write(#"{"private":[],"security":true,"title":"x","what":"y","should":"","message":"","question":"","answers":[]}"#, r)
     XCTAssertEqual(held, .hold)
-    do { _ = try await write("no JSON", r); XCTFail() } catch {}
-    do { _ = try await write(#"{"title":"","what":""}"#, r); XCTFail() } catch {}
+    // It still cost something, so that has to come back too.
+    for none in ["no JSON", #"{"title":"","what":""}"#] {
+      let out = try await write(none, r)
+      XCTAssertEqual(out, .nothing)
+    }
   }
 
   func testTheyCanMakeItAnIdea() async throws {

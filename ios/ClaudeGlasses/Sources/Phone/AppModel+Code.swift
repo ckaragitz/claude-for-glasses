@@ -553,7 +553,7 @@ extension AppModel {
     switch a {
     case .online(let on):
       if online[target] != on { online[target] = on }
-      if on { refreshCodeSessions(); syncMemory(with: target); woke(target); reportsGoOn() }
+      if on { refreshCodeSessions(); syncMemory(with: target); woke(target); reportsGoOn(fresh: true) }
     case .memory: syncMemory(with: target)
     case .cleared(let id):
       refreshCodeSessions()
