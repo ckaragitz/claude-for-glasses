@@ -65,6 +65,10 @@ extension AppModel {
   func readAloud(_ said: String) {
     screen = before
     guard voice != nil else { return tell(said, Self.noVoice) }
+    if let r = before.feedbackId.flatMap(report) {
+      if let t = r.text { sayAll(([t.title + "."] + t.parts.dropLast().map(\.text)).joined(separator: " "), .everything) }
+      return
+    }
     // Still being written, so the rest is said as it comes.
     if before.runId == nil, chat.isBusy {
       answerVoice = SpokenAnswer(.everything)

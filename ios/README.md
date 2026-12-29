@@ -35,6 +35,9 @@ API directly with your own key. No server is needed.
   that finished in the meantime is marked as new. The list also has documents, and tasks that went to a project of theirs.
 - **Code** (optional): any number of destinations, one active. A coding agent, your Mac or a VM through
   [`code-server`](../code-server/README.md).
+- **Feedback**: "Claude, I found a bug" on any screen starts a `FeedbackReport` (ClaudeKit). `AppModel+Feedback` keeps what was up (`Held`) and
+  puts it back after. `FeedbackWriter` has the prompt, `PrivateDetails` takes out what's private once more on the phone, and only a yes to the
+  exact text sends it. `POST /v1/feedback` in `code-server` logs it on GitHub. While no computer is awake it waits in the library file.
 - **Alerts**: cards on the glasses and local iPhone notifications with Allow, Deny and Reply. They're made on the phone, so they
   arrive while iOS keeps the app running, which it does while the glasses are connected. Reaching you after iOS has
   closed the app would need a push server, which this project doesn't have.
@@ -104,6 +107,7 @@ Quick questions and Assistant's live board use Claude Sonnet 5.6. Agents, code a
 | Assistant | What it hears goes to `api.anthropic.com` to keep the board. The transcript lives in memory and is dropped at the end. |
 | Notes, memory, reminders, job list, spending | One protected file on the iPhone, excluded from backups. Memory entries related to a question, or to a job for the built-in agent, are sent with it. A question about yourself takes up to 12,000 characters of them. |
 | Memory on your computer | Off by default. While Memory → Use on my computer is on, your computer keeps a copy for the Claude app and Claude Code there. Turning it off, disconnecting the computer or erasing everything deletes it. What Claude there wants to add is kept only after a yes on the iPhone. |
+| Feedback you log | A public GitHub issue, from your own computer with the `gh` signed in there, or from GitHub's own page on the iPhone. Only the text you've read and said yes to. What you said goes to Claude to write it, stays in the protected file, and is deleted once the report is logged. The last few steps in it are only kinds of screens and requests, kept in memory. |
 | About you | Name, city and what you do, if filled in. Kept in the app's settings, which iPhone backups include. Sent with questions and jobs for the built-in agent. The city also goes to Anthropic's web search. |
 | Calendar | Off by default, read-only. The next week is sent with questions about your schedule. Assistant gets the current meeting's name and invitees. |
 | Camera | Closed unless Look is on *and* you ask for a photo. Opened as a small video stream for a few seconds, because that's how one photo comes through over Bluetooth, then closed. Only the photo is used. Camera permission is asked only when you turn Look on. |
