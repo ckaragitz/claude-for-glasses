@@ -281,6 +281,18 @@ final class PlannedTaskTests: XCTestCase {
     XCTAssertEqual(around(awake: true, remote: true).spots(for: t).first?.kind, .computer)
   }
 
+  func testATaskForACodingAgentsSessionGoesOnThere() {
+    let coders = [Around.Coder(id: "a", name: "Work agent", repos: ["me/shop-api"]), Around.Coder(id: "b", name: "Home agent", repos: ["me/photo-book"])]
+    var t = PlannedTask("add a search box", kind: .code, project: "photo-book", session: "s", on: "b")
+    for awake in [true, false] {
+      let spots = around(awake: awake, coders: coders, remote: true).spots(for: t)
+      XCTAssertEqual(spots.first?.target, "b")
+      XCTAssertEqual(spots.first?.detail, "In the same session, with your API key")
+    }
+    t.loseSession()
+    XCTAssertEqual(around(awake: true, coders: coders, remote: true).spots(for: t).first, Spot(.cloud, target: "b", name: "Home agent", detail: "With your API key", repo: "me/photo-book"))
+  }
+
   func testAQueuedTaskCanStillGoToTheCloud() {
     var t = ready()
     let queue = Spot(.queue, target: "m", name: "My Mac", detail: ""), cloud = Spot(.cloud, name: "Cloud", detail: "")
@@ -442,11 +454,21 @@ final class PlannedTaskTests: XCTestCase {
   }
 
   func testOnlyAskingNeedsNoPlan() {
-    for said in ["What's left to do in Photo Book?", "why does the build fail", "Tell me how the login works", "Is there a way to export the photos?", "how many files are in the shop project", "show me the last commit", "Did the deploy go through?"] {
+    for said in ["What's left to do in Photo Book?", "why does the build fail", "Tell me how the login works", "Is there a way to export the photos?", "how many files are in the shop project", "show me the last commit", "Did the deploy go through?",
+                 "In the photo book project, tell me what's in this folder", "in the photo book project what's left to do", "In Photo Book, why is the cover wrong?", "So, in the photo book project, what's left to do?", "in my shop app, is the login slow?",
+                 "in the shop project, is there a way to export the photos?", "When did the build last pass?", "are you able to see the logs",
+                 "in the shop project, what should we do next", "what needs to be done in photo book", "where does the login live", "have you seen why the tests fail", "how many tests are there"] {
       XCTAssertTrue(VoiceRouter.onlyAsks(said), said)
     }
     for said in ["fix the login", "can you add dark mode", "tell me what's wrong and fix it", "what's wrong with the login, fix it", "how about adding a search", "why don't you clean up the readme", "in Photo Book, update the cover", "find out why it's slow and then make it faster",
-                 "have an agent look at the tests", "do the dishes page next", "look at the tests"] {
+                 "have an agent look at the tests", "do the dishes page next", "look at the tests",
+                 "in the shop project, what's wrong with the login, fix it", "in the shop project, how about adding a search", "in the shop project can you add dark mode",
+                 "In the shop project, is the logo too big? Make it smaller", "What's wrong with the login? Fix it!", "In the shop project, are you able to add dark mode?",
+                 "On the home screen, show me the streak count", "On launch, tell me the weather", "on the home screen of my app, show me a streak", "In the shop project add dark mode, is that possible?",
+                 "In the shop project fix the login, why is it so slow", "in photo book add a search box, is that hard?", "in shop add a button to the app, is that okay?",
+                 "On launch, show me what's new", "for new users, explain how it works", "in the shop project, is it possible to add dark mode?", "is there a way to remove the banner",
+                 "in the shop app, when I tap the logo nothing happens", "when I tap the logo nothing happens", "what I want is a search box",
+                 "In the shop app, have new users sign in with Google", "in the shop app, where it says Sign up it should say Join", "in the shop app, how it looks on a phone needs work", "what users see first should be the deals"] {
       XCTAssertFalse(VoiceRouter.onlyAsks(said), said)
     }
   }
