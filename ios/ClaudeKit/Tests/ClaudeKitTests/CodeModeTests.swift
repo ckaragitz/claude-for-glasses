@@ -183,6 +183,9 @@ final class CodeModeTests: XCTestCase {
     for other in ["https://other.example.ts.net:8443", "http://mac.example.ts.net:8443", "https://mac.example.ts.net:9000", "https://me@mac.example.ts.net:8443", "https://mac.example.ts.net/else", ""] { XCTAssertFalse(mac.isAt(other), other) }
     XCTAssertTrue(CodeTarget(name: "Mac", backend: .server, serverURL: "https://mac.example.ts.net:8443").isAt("https://mac.example.ts.net"))
     XCTAssertTrue(CodeTarget(name: "Here", backend: .server, serverURL: "http://localhost:8787").isAt("http://localhost:8787"))
+    let typed = CodeTarget(name: "Mac", backend: .server, serverURL: "mac.example.ts.net ")
+    for same in ["https://mac.example.ts.net", "https://mac.example.ts.net:8443"] { XCTAssertTrue(typed.isAt(same), "typed without https: \(same)") }
+    XCTAssertFalse(CodeTarget(name: "Mac", backend: .server).isAt(""))
   }
 
   func testClaudeCodeServerLogsAReportOnce() async throws {

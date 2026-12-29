@@ -49,8 +49,10 @@ public struct CodeTarget: Sendable, Equatable, Codable, Identifiable {
 
   /// Whether an address is this computer's. With Projects on, its helper moves from port 443 to 8443 (code-server/src/share.ts).
   public func isAt(_ address: String) -> Bool {
-    if address == serverURL { return true }
-    guard let a = URL(string: address), let b = URL(string: serverURL), a.scheme == "https", b.scheme == "https", let host = a.host, host == b.host else { return false }
+    // Typed by hand, it may come without the https.
+    guard let a = CodeServerClient.address(address), let b = CodeServerClient.address(serverURL) else { return false }
+    if a == b { return true }
+    guard a.scheme == "https", b.scheme == "https", let host = a.host, host == b.host else { return false }
     return [a, b].allSatisfy { [443, 8443].contains($0.port ?? 443) && $0.user == nil && ["", "/"].contains($0.path) }
   }
 }
@@ -443,11 +445,15 @@ public struct CodeServerClient: Sendable {
   let token: String
 
   public init?(url: String, token: String) {
-    var u = url.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !u.contains("://") { u = "https://" + u }
-    guard let parsed = URL(string: u), parsed.host != nil, !token.isEmpty else { return nil }
+    guard let parsed = Self.address(url), !token.isEmpty else { return nil }
     baseURL = parsed
     self.token = token
+  }
+
+  static func address(_ typed: String) -> URL? {
+    let u = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let parsed = URL(string: u.contains("://") ? u : "https://" + u), parsed.host != nil else { return nil }
+    return parsed
   }
 
   /// Changes when the computer or its pairing does, without giving the pairing away.
