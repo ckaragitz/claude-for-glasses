@@ -74,6 +74,43 @@ export async function pack(folder = existsSync(join(homedir(), "Downloads")) ? j
   return file;
 }
 
+/** How the setup stands in the Claude app, as far as the helper can tell. `heard`: when a thread reported last. */
+export interface Standing { connected: boolean; heard: number }
+
+/** The two steps in the browser, one at a time, and it says when each one worked. Run again, it only asks for what's missing. */
+export async function guide(link: string, plugin: string | undefined, now: () => Promise<Standing>, show: (page: string) => void, say: (s: string) => void, wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)), patience = 30 * 60_000) {
+  const until = async (yes: (s: Standing) => boolean) => {
+    for (let left = patience; left > 0; left -= 2000) { if (yes(await now())) return true; await wait(2000); }
+    return false;
+  };
+  const first = await now(), file = plugin ?? "code-server/projects-plugin, as a zip file";
+  if (first.heard) {
+    return say(`It works: a thread reported to this computer on ${new Date(first.heard).toLocaleString()}.
+If newer ones don't, check in the Claude app that the connector Glasses is connected and the plugin glasses-projects is on.
+To add them again, here's the connector's link, which you should keep to yourself, and the plugin:
+   ${link}
+   ${file}\n`);
+  }
+  const again = "Nothing yet, so this stops waiting. The address stays open. Run this again to go on from here.";
+  if (!first.connected) {
+    say(`1. The connector. A page opens with everything filled in. Press Add, then Connect if it asks, and keep its name, Glasses.
+   If it doesn't open, use this link. Keep it to yourself:
+   ${link}\n`);
+    show(link);
+    if (!await until((s) => s.connected)) return say(again);
+  }
+  say(`Claude is connected to this computer.\n
+2. The plugin. On ${PLUGINS} choose Add, then Upload plugin, and pick
+   ${file}
+   It's called glasses-projects there.\n
+3. Then write something in a thread of one of your Projects. I'll say so here when it has reported. You can also close this window.\n`);
+  show(PLUGINS);
+  if (!await until((s) => !!s.heard)) return say(again);
+  say(`It works: a thread has reported. It's on your iPhone and glasses now.\n
+Claude Code on this computer gets the plugin too, and has no use for it. To turn it off here:
+   claude plugin disable glasses-projects@synced\n`);
+}
+
 if (isMain(import.meta.url)) {
   const token = pairingToken();
   const say = (s: string) => console.log(s);
@@ -106,16 +143,13 @@ if (isMain(import.meta.url)) {
     const address = await open();
     await helper("opened");
     const link = connectorLink(address, connectorKey(token)), plugin = await pack().catch(() => undefined);
-    say(`Open: ${address} takes in reports from your Projects, and nothing else.\n
-Two more steps, in the browser:
-1. The connector. A form opens with everything filled in. Press Add, and keep its name, Glasses.
-   If it doesn't open, use this link. Keep it to yourself:
-   ${link}
-2. The plugin. On ${PLUGINS} choose Add, then Upload plugin, and pick
-   ${plugin ?? "code-server/projects-plugin, as a zip file"}\n
-Claude Code on this computer gets the plugin too, and has no use for it. Turn it off here once it's added:
-   claude plugin disable glasses-projects@synced\n`);
-    if (process.platform === "darwin") for (const page of [PLUGINS, link]) execFile("open", [page], () => {});
+    say(`Open: ${address} takes in reports from your Projects, and nothing else.\n`);
+    const standing = async (): Promise<Standing> => {
+      const r = await fetch(`http://127.0.0.1:${HELPER_PORT}/v1/bridge/projects`, { headers: { authorization: `Bearer ${bridgeKey(token)}` } }).catch(() => undefined);
+      if (r?.status === 404) throw new Stopped("The helper is older than this. Update and restart it: deploy/mac/install.sh. Then run this again.");
+      return r?.ok ? await r.json() as Standing : { connected: false, heard: 0 };
+    };
+    await guide(link, plugin, standing, (page) => { if (process.platform === "darwin") execFile("open", [page], () => {}); }, say);
   } catch (e) {
     console.error(e instanceof Stopped ? e.message : `Tailscale said no: ${e instanceof Error ? e.message : e}`);
     process.exit(1);

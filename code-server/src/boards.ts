@@ -329,6 +329,8 @@ export class Boards {
   pulls?: (url: string) => Promise<Pull | undefined>;
   /** When a thread in the cloud last reported in, so the app can tell that the connector works. */
   get heardAt() { return this.kept.heard ?? 0; }
+  /** Claude has asked the connector what it can do, so it's connected there. */
+  connected = false;
   private hears() { this.kept.heard = this.now(); }
   private strangers = new Map<string, Seat>();
   private waiting = new Map<string, (yes?: boolean) => void>();

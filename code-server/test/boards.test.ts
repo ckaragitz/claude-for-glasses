@@ -20,7 +20,7 @@ const { makeServer, makeSessions } = await import("../src/server.ts");
 const { connectorKey, bridgeKey } = await import("../src/secrets.ts");
 const { readPull } = await import("../src/pulls.ts");
 const { connectorLink, readShares, tailscale } = await import("../src/share.ts");
-const { close, open, pack, prepare, Stopped } = await import("../src/open-projects.ts");
+const { close, guide, open, pack, prepare, Stopped } = await import("../src/open-projects.ts");
 
 const servers: Server[] = [];
 after(() => { for (const s of servers) { s.closeAllConnections(); s.close(); } });
@@ -850,6 +850,42 @@ test("the phone is told its new address, and the connector's link holds the secr
   // Once the address is open, it hears that too.
   await fetch(`${other}/v1/bridge/opened`, { method: "POST", headers: { authorization: `Bearer ${bridgeKey("test-token-1234567890")}` } });
   assert.deepEqual(heard, ["boards", "boards"]);
+});
+
+test("the setup goes one step at a time, says when each one worked, and only asks for what's missing", async () => {
+  const run = async (...answers: { connected: boolean; heard: number }[]) => {
+    const said: string[] = [], pages: string[] = [];
+    let i = 0;
+    await guide("https://claude.ai/connect", "/Downloads/glasses-projects.zip", async () => answers[Math.min(i++, answers.length - 1)]!, (p) => pages.push(p), (s) => said.push(s), async () => {}, 20_000);
+    return { said, pages };
+  };
+  const none = { connected: false, heard: 0 }, there = { connected: true, heard: 0 }, works = { connected: true, heard: 1_800_000_000_000 }, plugins = "https://claude.ai/customize/plugins";
+  const all = await run(none, none, there, there, works);
+  assert.deepEqual(all.pages, ["https://claude.ai/connect", plugins]);
+  assert.match(all.said[0]!, /^1\. The connector/);
+  assert.match(all.said[1]!, /^Claude is connected[\s\S]*2\. The plugin/);
+  assert.match(all.said[2]!, /^It works/);
+  const rest = await run(there, there, works);
+  assert.deepEqual(rest.pages, [plugins], "the connector's form doesn't open again");
+  const done = await run(works);
+  assert.deepEqual([done.pages, done.said.length], [[], 1]);
+  assert.match(done.said[0]!, /^It works/);
+  const never = await run(none);
+  assert.deepEqual(never.pages, ["https://claude.ai/connect"]);
+  assert.match(never.said.at(-1)!, /Run this again/);
+});
+
+test("the helper knows when Claude is at the connector, and when a thread has reported", async () => {
+  const boards = new Boards(), base = await listen(makeServer(makeSessions(), undefined, undefined, undefined, undefined, undefined, boards)), door = await listen(makeConnector(boards, key));
+  const how = () => fetch(`${base}/v1/bridge/projects`, { headers: { authorization: `Bearer ${bridgeKey("test-token-1234567890")}` } }).then((r) => r.json());
+  const call = (secret: string, method: string, params: object) => fetch(`${door}/${secret}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+  assert.deepEqual(await how(), { connected: false, heard: 0 });
+  await call("x".repeat(43), "tools/list", {});
+  await call(key, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } });
+  assert.deepEqual(await how(), { connected: false, heard: 0 }, "a stranger, and only looking whether it's there");
+  await call(key, "tools/list", {});
+  assert.deepEqual(await how(), { connected: true, heard: 0 });
+  assert.equal((await fetch(`${base}/v1/bridge/projects`)).status, 401);
 });
 
 test("the helper gets its answer from Tailscale without a terminal, and says so when it gets none", async (t) => {

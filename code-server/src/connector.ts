@@ -126,6 +126,7 @@ export function makeConnector(boards: Boards, key: string, hold = HOLD): Server 
       if (body === undefined) return no(res, 400, "Bad request");
       const rpc = (Array.isArray(body) ? {} : body ?? {}) as { method?: unknown; id?: unknown; params?: { name?: unknown; requestId?: unknown; reason?: unknown } }, line = String(req.headers["mcp-session-id"] ?? "");
       if (rpc.method === "initialize") res.setHeader("mcp-session-id", randomUUID());
+      if (rpc.method === "tools/list" || rpc.method === "tools/call") boards.connected = true;
       if (rpc.method === "notifications/cancelled") settled(line, rpc.params?.requestId, rpc.params?.reason);
       // An OK can take minutes. A stream with a sign of life keeps everything in between from hanging up.
       const slow = rpc.params?.name === "ask", gone = new AbortController();

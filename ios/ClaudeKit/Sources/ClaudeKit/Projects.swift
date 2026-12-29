@@ -127,13 +127,17 @@ public struct ProjectBoard: Sendable, Equatable, Identifiable {
 public struct ProjectSetup: Sendable, Equatable {
   /// The address for them is open.
   public var open = false
+  /// Claude has been at the connector.
+  public var connected = false
   /// When one of them last reported in.
   public var heard: Date?
   /// Claude's own form for adding the connector, filled in. It holds a secret.
   public var link: URL?
   /// Where the computer is from now on, when that isn't where the app found it.
   public var address: String?
-  public init(open: Bool = false, heard: Date? = nil, link: URL? = nil, address: String? = nil) { self.open = open; self.heard = heard; self.link = link; self.address = address }
+  public init(open: Bool = false, connected: Bool = false, heard: Date? = nil, link: URL? = nil, address: String? = nil) {
+    self.open = open; self.connected = connected; self.heard = heard; self.link = link; self.address = address
+  }
 }
 
 // MARK: From the helper
@@ -187,7 +191,7 @@ extension CodeServerClient {
   public func boards() async throws -> (boards: [ProjectBoard], setup: ProjectSetup) {
     let r = try await send("GET", "/v1/boards"), s = r["setup"]
     return ((r["data"]?.array ?? []).compactMap(ProjectBoard.init),
-            ProjectSetup(open: s?["open"]?.bool ?? false, heard: date(s?["heard"]), link: s?["link"]?.string.flatMap(URL.init(string:)), address: s?["address"]?.string))
+            ProjectSetup(open: s?["open"]?.bool ?? false, connected: s?["connected"]?.bool ?? false, heard: date(s?["heard"]), link: s?["link"]?.string.flatMap(URL.init(string:)), address: s?["address"]?.string))
   }
 
   public func board(_ id: String) async throws -> ProjectBoard {

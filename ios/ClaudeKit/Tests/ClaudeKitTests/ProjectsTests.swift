@@ -26,6 +26,7 @@ final class ProjectsTests: XCTestCase {
     let c = CodeServerClient(url: try CodeServer.url().absoluteString, token: CodeServer.token)!
     let (all, setup) = try await c.boards()
     XCTAssertFalse(setup.open)
+    XCTAssertFalse(setup.connected)
     let b = try XCTUnwrap(all.first { $0.id == "chan_demo" }), blurry = try XCTUnwrap(b.thread("cmsg_blurry"))
     XCTAssertEqual(b.name, "Photo book")
     XCTAssertEqual(blurry.state, .needs)

@@ -146,6 +146,7 @@ async function bridge(sessions: Sessions, memory: Memory, boards: Boards, phone:
   // Whether the iPhone has moved to its new address, before the old one closes (open-projects.ts).
   if (id === "moved" && req.method === "POST") return send(res, 200, await phone.moved());
   if (id === "opened" && req.method === "POST") { phone.opened(); return send(res, 200, { ok: true }); }
+  if (id === "projects" && req.method === "GET") return send(res, 200, { connected: boards.connected || !!boards.heardAt, heard: boards.heardAt });
   if (id === "cowork" && req.method === "POST") {
     const b = await body(req);
     const code = String(b.session ?? "").trim();
@@ -240,7 +241,7 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
   const setup = async (host: string) => {
     const s = await sharing(), to = s?.private.find((p) => p.endsWith(`:${PRIVATE_PORT}`));
     return {
-      open: !!s?.connector, ...(boards.heardAt ? { heard: boards.heardAt } : {}),
+      open: !!s?.connector, connected: boards.connected || !!boards.heardAt, ...(boards.heardAt ? { heard: boards.heardAt } : {}),
       ...(s?.connector ? { link: connectorLink(s.connector, connectorKey(token)) } : {}),
       ...(to && host && !host.endsWith(`:${PRIVATE_PORT}`) && to === `https://${host.split(":")[0]}:${PRIVATE_PORT}` ? { address: to } : {}),
     };
