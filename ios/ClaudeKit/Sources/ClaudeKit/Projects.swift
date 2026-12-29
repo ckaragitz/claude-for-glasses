@@ -256,8 +256,8 @@ extension ProjectThread {
     }
   }
 
-  /// What's needed, as a headline: "Cover needs you".
-  public var needs: String { stopped != nil ? "\(title) stopped" : ask?.tool != nil ? "\(title) wants a yes or no" : "\(title) needs you" }
+  /// What's going on with it, after its project's name: "has a question".
+  public var why: String { state == .review ? "ready for review" : stopped != nil ? "stopped" : ask?.tool != nil ? "wants a yes or no" : ask != nil ? "has a question" : "needs you" }
 }
 
 extension ProjectBoard {
@@ -270,6 +270,7 @@ extension ProjectBoard {
       return ([parts[0]] + parts.dropFirst().map { $0.prefix(1).lowercased() + $0.dropFirst() }).joined(separator: ", ")
     }
     if let r = resting { return r.status(now: now, zone: zone) }
+    if threads.count == 1 { return threads[0].status(now: now, zone: zone) }
     func count(_ s: ProjectThread.State) -> Int { threads.filter { $0.state == s }.count }
     let review = count(.review), working = count(.working) + (lead.state == .working ? 1 : 0), landing = count(.landing)
     if review > 0 { return review == 1 ? "1 ready for review" : "\(review) ready for review" }
@@ -292,10 +293,11 @@ public enum ThreadTopic: String, Sendable, CaseIterable {
     (.money, "pay\\w*|prices?|pricing|billing|cards?|invoices?|refunds?|budgets?|costs?|subscriptions?|tax\\w*"),
     (.cart, "cart|checkout|shop\\w*|orders?|store|products?"),
     (.upload, "upload\\w*|import\\w*|export\\w*|downloads?|sync\\w*|back ?ups?"),
-    (.image, "photos?|images?|pictures?|icons?|logos?|gallery|thumbnails?|camera|video"),
-    (.page, "pages?|book|print\\w*|preview|pdf|readme|docs?|documents?|documentation|guide|slides?|cover"),
-    (.number, "numbers?|index|count\\w*"),
     (.link, "links?|shar(e|ing)|urls?|invite\\w*|connect\\w*"),
+    (.paint, "design\\w*|colou?rs?|themes?|styles?|dark mode|layout|fonts?|css|ui|mock\\w*"),
+    (.image, "photos?|images?|pictures?|icons?|logos?|gallery|thumbnails?|camera|video"),
+    (.number, "numbers?|index|count\\w*"),
+    (.page, "pages?|book|print\\w*|preview|pdf|readme|docs?|documents?|documentation|guide|slides?|cover"),
     (.map, "maps?|routes?|trails?|locations?|places?|gps|travel"),
     (.phone, "phone|iphone|ios|android|mobile|app"),
     (.bell, "notif\\w*|alerts?|alarms?"),
@@ -303,7 +305,6 @@ public enum ThreadTopic: String, Sendable, CaseIterable {
     (.sound, "sounds?|audio|music|speech"),
     (.search, "search\\w*|find\\w*|filters?|look\\w*|research|investigate|compare"),
     (.chart, "charts?|graphs?|reports?|stats|statistics|analytics|dashboards?|metrics"),
-    (.paint, "design\\w*|colou?rs?|themes?|styles?|dark mode|layout|fonts?|css|ui|mock\\w*"),
     (.data, "database|data|sql|migrat\\w*|schema|cache|storage|memory|table"),
     (.speed, "fast\\w*|slow\\w*|speed|performance|quick\\w*|latency"),
     (.cloud, "cloud|deploy\\w*|servers?|hosting|release|ship|publish"),

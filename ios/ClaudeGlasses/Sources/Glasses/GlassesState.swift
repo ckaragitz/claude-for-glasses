@@ -27,6 +27,8 @@ enum GlassesScreen: Equatable, Sendable {
   case plan(String)
   /// A bug or an idea about this app: what it is, what goes on GitHub, and back to what they were doing.
   case feedback(String)
+  /// Claude Projects: all of them, one with its threads, or a thread.
+  case projects(ProjectView)
   /// A longer message for Claude Code, as a short list to check before it goes.
   case check
   /// It was sent, and its session is on the way.
@@ -64,6 +66,8 @@ extension GlassesScreen {
 
   var feedbackId: String? { if case .feedback(let id) = self { id } else { nil } }
 
+  var projectView: ProjectView? { if case .projects(let v) = self { v } else { nil } }
+
   /// What this screen is called in a report, which anyone can read. So nothing of what's on it.
   var called: String {
     switch self {
@@ -80,6 +84,7 @@ extension GlassesScreen {
     case .question: "A job's question"
     case .plan: "The plan for a job"
     case .feedback: "Feedback"
+    case .projects(let v): v.called
     case .check: "A longer message, before it's sent"
     case .starting: "A job that's starting"
     case .desktop: "A job, the way it looks on the computer"
@@ -150,6 +155,8 @@ enum ListenIntent: Equatable, Sendable {
   case plan(String)
   /// What's wrong with the app, or what they say to the report about it. `asks` is what they were asked.
   case feedback(String, asks: String)
+  /// Something for a project's orchestrator, or for one of its threads. `name` is what that's called.
+  case project(ProjectSpot, name: String)
 
   var prompt: String {
     switch self {
@@ -163,17 +170,19 @@ enum ListenIntent: Equatable, Sendable {
     case .answer: "What's your answer?"
     case .plan: "What should be different?"
     case .feedback(_, let asks): asks
+    case .project(let spot, let name): spot.isLead ? "What should \(name) do?" : "What should “\(name)” know or do?"
     }
   }
 
   /// The task it's about, when that isn't running yet.
   var planned: String? { if case .plan(let id) = self { id } else { nil } }
   var feedback: String? { if case .feedback(let id, _) = self { id } else { nil } }
+  var project: ProjectSpot? { if case .project(let spot, _) = self { spot } else { nil } }
 
   var mode: Mode {
     switch self {
     case .agentTask: .agents
-    case .codeTask, .codePickup: .code
+    case .codeTask, .codePickup, .project: .code
     default: .chat
     }
   }
@@ -335,6 +344,8 @@ struct GlassesSnapshot: Sendable {
   var headsUp: DayPlan.HeadsUp? = nil
   /// The report that's up.
   var feedback: FeedbackPanel? = nil
+  /// Claude Projects and their threads. Nil until there are any, or they've been set up.
+  var projects: ProjectsPanel? = nil
   /// The first look of the day: "Good morning, Sam", and what's first.
   var greeting: String? = nil
   var greetingLine: String? = nil
@@ -360,7 +371,7 @@ struct GlassesSnapshot: Sendable {
     case .assistant, .wrapUp, .headsUp: .assistant
     case .agents: .agents
     case .starting: sending?.mode ?? .code
-    case .code, .destinations, .alert, .check: .code
+    case .code, .destinations, .alert, .check, .projects: .code
     case .full(nil): .chat
     case .plan(let id): run(id)?.mode ?? .agents
     case .run, .approval, .question, .desktop, .ideas, .full: screen.runId.flatMap(run)?.mode ?? .agents
@@ -420,4 +431,6 @@ struct GlassesActions: Sendable {
   var plan: @Sendable @MainActor (_ id: String, PlanPress) -> Void = { _, _ in }
   /// Answers, changes, logs or drops a report about this app, or goes on with what they were doing.
   var feedback: @Sendable @MainActor (_ id: String, FeedbackPress) -> Void = { _, _ in }
+  /// Tells, answers, stops or starts something in a project.
+  var project: @Sendable @MainActor (ProjectPress) -> Void = { _ in }
 }

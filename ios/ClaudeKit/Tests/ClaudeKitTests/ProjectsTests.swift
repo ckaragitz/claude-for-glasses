@@ -98,7 +98,7 @@ final class ProjectsTests: XCTestCase {
   }
 
   func testEveryThreadGetsAnIconThatFits() {
-    let want: [String: ThreadTopic] = ["Cover shows the wrong day": .calendar, "Faster photo upload": .upload, "Print preview": .page, "Share a book by link": .page, "Sign in with passkeys": .key, "Fix the blurry photos": .image,
+    let want: [String: ThreadTopic] = ["Cover shows the wrong day": .calendar, "Faster photo upload": .upload, "Print preview": .page, "Share a book by link": .link, "Sign in with passkeys": .key, "Fix the blurry photos": .image,
                                        "Remember cards": .money, "Dark mode": .paint, "Build the thing": .tool, "Zzz": .code, "Fix the crash": .bug]
     for (title, topic) in want { XCTAssertEqual(ThreadTopic.of(title), topic, title) }
     XCTAssertEqual(Set(ThreadTopic.allCases.map(\.symbol)).count, ThreadTopic.allCases.count)
@@ -233,5 +233,68 @@ final class ProjectsTests: XCTestCase {
     var c = ctx()
     c.assistantOn = true
     XCTAssertEqual(VoiceRouter.route("tell Photo Book to add a page", c), .ask("tell Photo Book to add a page"), "in a meeting it's the talk's")
+  }
+}
+
+final class ThreadArtTests: XCTestCase {
+  private func thread(_ id: String, _ state: ProjectThread.State) -> ProjectThread { ProjectThread(id: id, title: "Thread \(id)", state: state) }
+
+  func testEveryIconIsALineThatCanBeDrawn() {
+    for t in ThreadTopic.allCases {
+      let steps = Art.steps(t.path)
+      XCTAssertGreaterThan(steps.count, 2, t.rawValue)
+      guard case .move = steps.first else { return XCTFail("\(t) doesn't begin with a place") }
+      for s in steps {
+        let points: [Double] = switch s { case .move(let x, let y), .line(let x, let y): [x, y]; case .curve(let a, let b, let c, let d, let e, let f): [a, b, c, d, e, f]; case .close: [] }
+        XCTAssertTrue(points.allSatisfy { (0...24).contains($0) }, t.rawValue)
+      }
+    }
+    XCTAssertEqual(Art.steps("M1 2L3 4C5 6 7 8 9 10ZM1.5 -2"), [.move(1, 2), .line(3, 4), .curve(5, 6, 7, 8, 9, 10), .close, .move(1.5, -2)])
+  }
+
+  func testTheTreeHasRoomForFour() {
+    func board(_ states: [ProjectThread.State]) -> ProjectBoard { ProjectBoard(id: "b", name: "B", threads: states.enumerated().map { thread("\($0)", $1) }) }
+    func shown(_ b: ProjectBoard) -> [Int] { b.branches().map { if case .rest(let r) = $0 { -r.count } else { 1 } } }
+    XCTAssertEqual(shown(board([])), [])
+    XCTAssertEqual(shown(board([.working, .done])), [1, 1], "a resolved one is there while there's room")
+    XCTAssertEqual(shown(board([.working, .done, .needs, .review])), [1, 1, 1, 1])
+    XCTAssertEqual(shown(board([.working, .done, .needs, .review, .working, .done])), [1, 1, 1, 1], "only resolved ones don't fit")
+    XCTAssertEqual(shown(board([.working, .needs, .review, .working, .working, .done])), [1, 1, 1, -3])
+    guard case .thread(let first) = board([.working, .done, .needs, .review, .working]).branches()[0] else { return XCTFail() }
+    XCTAssertEqual(first.state, .needs)
+  }
+
+  func testNamesFitUnderTheirCircle() {
+    XCTAssertEqual(Art.wrap("Print preview", width: 200, size: 22, .regular, lines: 2), ["Print preview"])
+    XCTAssertEqual(Art.balanced("Cover shows the wrong day", width: 300, size: 22, .regular).count, 1)
+    let two = Art.balanced("Cover shows the wrong day of it", width: 270, size: 22, .regular)
+    XCTAssertEqual(two.count, 2)
+    XCTAssertGreaterThan(two[1].count, 8, "no word stands alone")
+    for (title, width) in [("Internationalization", 90.0), ("A very long title that never seems to end at all", 130), ("", 130), ("🎉🎉🎉🎉🎉🎉🎉🎉", 60)] {
+      let rows = Art.balanced(title, width: width, size: 22, .semibold)
+      XCTAssertLessThanOrEqual(rows.count, 2)
+      for r in rows { XCTAssertLessThanOrEqual(Art.measure(r, size: 22, .semibold), width, title) }
+    }
+  }
+
+  func testCatchingUpTakesWhatWaitsLongestFirst() {
+    var a = thread("a", .needs), b = thread("b", .needs)
+    a.ask = .init(id: "1", text: "?", at: Date(timeIntervalSince1970: 200))
+    b.ask = .init(id: "2", text: "?", at: Date(timeIntervalSince1970: 100))
+    let boards = [ProjectBoard(id: "x", name: "X", threads: [a, thread("r", .review), thread("w", .working)]), ProjectBoard(id: "y", name: "Y", threads: [b])]
+    XCTAssertEqual(boards.catchUp.map(\.thread.id), ["b", "a", "r"])
+    XCTAssertEqual(boards.status, "2 threads need you")
+    XCTAssertEqual(boards[0].tally, "1 needs you")
+    XCTAssertEqual(boards[0].dots(), [.needs, .review, .working])
+  }
+
+  func testTheOrchestratorLooksLikeAStar() {
+    var lead = ProjectThread(id: ProjectBoard.lead, title: "Orchestrator", state: .needs)
+    lead.ask = .init(id: "1", text: "?")
+    let look = ThreadLook(lead)
+    XCTAssertNil(look.topic)
+    XCTAssertNotEqual(look.disc, 0xD97757, "a coral star on coral can't be seen")
+    XCTAssertTrue(Art.node(look, x: 0, y: 0, size: 100).contains { if case .star = $0 { true } else { false } })
+    XCTAssertFalse(Art.title(look, "Photo <Book> & more", "x").svg(star: "").contains("<Book>"))
   }
 }
