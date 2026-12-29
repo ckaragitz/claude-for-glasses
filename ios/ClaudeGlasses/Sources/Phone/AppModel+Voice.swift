@@ -121,6 +121,7 @@ extension AppModel {
     // To Claude Code, people say longer things. So it waits until they send it.
     draft = Self.takesLong(intent, runs) ? Draft(intent: intent) : nil
     requestWhenAsked = requestInView
+    planWhenAsked = if case .plan(let id) = before { task(id).map { (id: id, turn: $0.turn) } } else { nil }
     partial = ""
     hint = nil
     if intent != .look { photo = nil }
@@ -264,7 +265,10 @@ extension AppModel {
   private func isForCode(_ said: String) -> Bool {
     guard codeReady else { return false }
     switch VoiceRouter.route(said, voiceContext) {
-    case .code, .tellSession: return true
+    case .tellSession: return true
+    // With a plan up it's a change to that, however long it is.
+    case _ where before.planId != nil: return false
+    case .code: return true
     case .followUp: return runInView.map { id in runs.first { $0.id == id }?.isCode == true } ?? false
     default: return false
     }
@@ -452,6 +456,14 @@ extension AppModel {
   func command(_ text: String) {
     let run = runInView.flatMap { id in runs.first { $0.id == id } }
     if let c = choosing, let id = VoiceRouter.choose(text, from: spokenSessions.filter { c.ids.contains($0.id) }) { return openSession(id) }
+    // With a plan or its question up, what they say is about that. Except "set a timer", and things like that.
+    // What they type in Chat is for Chat: a plan has a field of its own on the iPhone.
+    if bySpeech, case .plan(let id) = screen, let t = task(id) {
+      let options = t.question?.asked.options, picked = options.flatMap { VoiceRouter.picked(text, from: $0) } != nil
+      // Claude was reading it out, so this is about the voice. The task stays.
+      if cutOff, !picked, VoiceRouter.onlyHushes(text) { hint = "It's still here. Say “Claude, drop it” if you don't want it."; return }
+      if let c = VoiceRouter.plan(text, question: options), picked || !VoiceRouter.means(VoiceRouter.route(text, voiceContext), ratherThan: c) { return follow(c, id) }
+    }
     switch VoiceRouter.route(text, voiceContext) {
     case .approve(let yes):
       guard let asked = requestWhenAsked else { return }

@@ -55,6 +55,8 @@ struct Library: Codable, Equatable {
   var draft: SavedNote?
   var reminders: [Reminder] = []
   var runs: [RunRecord] = []
+  /// Tasks that aren't running yet, with what was said about them.
+  var planned: [PlannedTask] = []
   var spend = Spend()
   /// Things still to be deleted from the wearer's Anthropic account.
   var cleanup: [RemoteItem] = []
@@ -69,7 +71,7 @@ struct Library: Codable, Equatable {
   /// Nothing is saved over it until it can be.
   var locked = false
 
-  private enum CodingKeys: CodingKey { case notes, memory, draft, reminders, runs, spend, cleanup, kept, toldAbout, greeted, awaySince }
+  private enum CodingKeys: CodingKey { case notes, memory, draft, reminders, runs, planned, spend, cleanup, kept, toldAbout, greeted, awaySince }
 
   init() {}
 
@@ -81,6 +83,7 @@ struct Library: Codable, Equatable {
     draft = try? c.decodeIfPresent(SavedNote.self, forKey: .draft)
     reminders = (try? c.decodeIfPresent([Reminder].self, forKey: .reminders)) ?? []
     runs = (try? c.decodeIfPresent([RunRecord].self, forKey: .runs)) ?? []
+    planned = (try? c.decodeIfPresent([PlannedTask].self, forKey: .planned)) ?? []
     spend = (try? c.decodeIfPresent(Spend.self, forKey: .spend)) ?? Spend()
     cleanup = (try? c.decodeIfPresent([RemoteItem].self, forKey: .cleanup)) ?? []
     kept = (try? c.decodeIfPresent([RemoteItem].self, forKey: .kept)) ?? []

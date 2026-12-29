@@ -80,6 +80,15 @@ final class ReadmePhrasesTests: XCTestCase {
     }
   }
 
+  func testPlanPhrases() {
+    XCTAssertEqual(VoiceRouter.plan("skip", question: ["The front cover", "Every cover"]), .skip(all: false))
+    XCTAssertEqual(VoiceRouter.plan("leave the calendar page alone", question: nil), .change("leave the calendar page alone"))
+    XCTAssertEqual(VoiceRouter.plan("switch it to the cloud", question: nil), .move(.remote))
+    XCTAssertEqual(VoiceRouter.plan("go ahead", question: nil), .go(nil))
+    XCTAssertEqual(VoiceRouter.plan("run it in the cloud", question: nil), .go(.cloud))
+    XCTAssertTrue(VoiceRouter.onlyAsks("what's left to do in the shop project?"))
+  }
+
   func testSpokenCodeFindsTheOpenTerminal() {
     func s(_ id: String, _ project: String, _ o: CodeSession.Origin) -> CodeSession {
       CodeSession(id: id, title: id, project: project, lastModified: Date(), origin: o, busy: false)

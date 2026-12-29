@@ -26,6 +26,10 @@ API directly with your own key. No server is needed.
   promised. Worked out on the phone, with no model call. Assistant pauses for phone calls.
 - **Files**: a deck or document an agent makes is downloaded, previewed and shared from its card, and saved to Google Drive if
   connected.
+- **Plans**: a new job for an agent or Claude Code, or a deck or document, is a `PlannedTask` (ClaudeKit) until they say yes. It has up to two
+  questions, a plan they can change, and a place to run: the computer, the cloud, or a queue until the computer is back. `TaskPlanner`
+  has the prompts. On the computer, `POST /v1/plan` in `code-server` reads the project with tools that can only read. `AppModel+Plan` ties it
+  to voice, the buttons and the phone's cards. Plans are written down, so they're still there after the app closes, and never start twice.
 - **Agents**: Managed Agents, built-in or your own (**Agents → Connect**), with approvals and questions on the glasses. Each job has a
   spending limit, and so can each day. Jobs are written down, so they carry on after the app closes, and one
   that finished in the meantime is marked as new. The list also has documents, and tasks that went to a project of theirs.

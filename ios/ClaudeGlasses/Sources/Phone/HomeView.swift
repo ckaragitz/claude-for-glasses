@@ -53,22 +53,20 @@ struct HomeView: View {
         pickedPhoto = nil
       }
     }
-    .onChange(of: model.unsent) { _, text in
-      guard let text else { return }
-      // Into the field they're looking at: a task typed in Chat ends up on the Code tab.
-      if mode == .code { if (model.drafts["code"] ?? "").isEmpty { model.drafts["code"] = text } } else if draft.isEmpty { draft = text }
-      model.unsent = nil
-    }
     .onChange(of: model.answerLanded) { announce(plainInline(model.chat.text)) }
     .onChange(of: model.chat.error) { _, e in if let e { announce(e) } }
     .onChange(of: model.approvalsRaised) {
-      guard let r = model.runs.first(where: { $0.feed.needsYou }) else { return }
+      // The one that came up just now. Others may have been waiting for longer.
+      guard let id = model.raised else { return }
+      if let t = model.task(id), t.needsYou { return announce(t.question.map { "Claude has a question. \($0.asked.text)" } ?? "\(t.plan == nil || t.problem != nil ? "This needs a look" : "The plan is ready"). \(t.title)") }
+      guard let r = model.runs.first(where: { $0.id == id && $0.feed.needsYou }) else { return }
       announce(r.feed.approval.map { "Needs your OK. \($0.action). \(r.title)" } ?? "Claude has a question. \(r.feed.question?.text ?? "")")
     }
     .onChange(of: model.alerts.map(\.id)) { old, _ in
       if let a = model.alerts.first(where: { !old.contains($0.id) }) { announce("\(a.attention.headline). \(a.attention.title)") }
     }
     .animation(.spring(duration: 0.4), value: model.runs.map(\.id))
+    .animation(.spring(duration: 0.4), value: model.plans.map(\.id))
     .animation(.spring(duration: 0.4), value: model.turns.count)
     .animation(.spring(duration: 0.4), value: model.alerts)
     .animation(.spring(duration: 0.45), value: showsLens)
@@ -141,13 +139,16 @@ struct HomeView: View {
   /// Everything they handed over, the same list as on the glasses.
   private var jobs: [RunModel] { model.runs.filter { $0.mode != .code || $0.handed } }
 
+  /// The ones they're still working out with Claude, or that wait for a computer.
+  private func plans(_ m: Mode) -> [PlannedTask] { model.plans.filter { $0.stage != .starting && ($0.kind == .code ? m == .code || $0.handed : m == .agents) } }
+
   /// The ones that were only just sent.
   private var started: [Sending] { model.starting.filter { $0.mode != .code || $0.handed } }
 
   /// How many things on this tab need an answer, or are new.
   private func waiting(_ m: Mode) -> Int {
     model.runs.filter { $0.mode == m && $0.feed.needsYou }.count + (m == .code ? model.alerts.filter { $0.attention.kind != .finished }.count : 0)
-      + (m == .agents ? jobs.filter { $0.fresh && !$0.feed.needsYou }.count : 0)
+      + (m == .agents || m == .code ? plans(m).filter(\.needsYou).count : 0) + (m == .agents ? jobs.filter { $0.fresh && !$0.feed.needsYou }.count : 0)
   }
 
   /// Says it to someone using VoiceOver.
@@ -243,7 +244,7 @@ struct HomeView: View {
           model.startAgent($0, with: chosen)
         }
       case .code where model.codeReady:
-        TaskField(placeholder: "Build or fix something", icon: "arrow.up", tint: Theme.accent, text: draft("code")) { model.typed = $0; model.sendTask($0) }
+        TaskField(placeholder: "Build or fix something", icon: "arrow.up", tint: Theme.accent, text: draft("code")) { model.sendTask($0) }
       default: composer
       }
     }
@@ -421,7 +422,6 @@ struct HomeView: View {
     attached = nil
     typing = false
     keyboardUp = false
-    model.typed = photo == nil ? text : nil
     if let photo { model.submit(text.isEmpty ? "What's in this photo?" : text, intent: .ask, photo: photo) } else { model.submit(text, intent: .command) }
     // The answer may be on another tab.
     if model.screen != .home { mode = model.snapshot.mode }
@@ -453,9 +453,13 @@ struct HomeView: View {
           NavigationLink("Add an API key") { KeySetupView() }.font(.footnote.weight(.semibold)).tint(Theme.accent)
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(14).card()
-      } else if jobs.isEmpty, started.isEmpty {
+      } else if jobs.isEmpty, started.isEmpty, plans(.agents).isEmpty {
         SwiftUI.Text("Agents work in the cloud on your Anthropic account and keep going while you do other things. Connect the ones you've built and call them by name.")
           .font(.footnote).foregroundStyle(Theme.secondary)
+      }
+      if !plans(.agents).isEmpty {
+        group("PLANNING")
+        ForEach(plans(.agents)) { PlanCard(task: $0).transition(.opacity) }
       }
       let going = jobs.filter { $0.feed.needsYou || $0.feed.isBusy }
       let over = jobs.filter { !$0.feed.needsYou && !$0.feed.isBusy }
@@ -530,6 +534,7 @@ struct HomeView: View {
         if let tally = GlassesScreens.tally(GlassesScreens.board(model.snapshot)) {
           SwiftUI.Text(tally).font(Theme.title(20)).contentTransition(.numericText())
         }
+        ForEach(plans(.code)) { PlanCard(task: $0).transition(.opacity) }
         sessions("NEEDS YOU", rows, .needs)
         ForEach(model.starting.filter { $0.mode == .code }) { StartingRow(job: $0).transition(.opacity) }
         runs(.code)

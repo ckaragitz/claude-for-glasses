@@ -226,8 +226,8 @@ export class Plan {
   private all: (PlanItem & { id?: string })[] = [];
   private made = new Map<string, PlanItem & { id?: string }>();
 
-  /** Whether a tool only keeps the list or looks for other tools, which isn't a step of the work. */
-  static keeps(tool: string) { return /^(TodoWrite|Task(Create|Update|List|Get)|ToolSearch)$/.test(tool); }
+  /** Whether a tool only keeps the list, looks for other tools or hands in the answer, which isn't a step of the work. */
+  static keeps(tool: string) { return /^(TodoWrite|Task(Create|Update|List|Get)|ToolSearch|StructuredOutput)$/.test(tool); }
 
   get items(): PlanItem[] { return this.all.map(({ text, now, state }) => ({ text, ...(now ? { now } : {}), state })); }
 

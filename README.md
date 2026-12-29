@@ -156,8 +156,8 @@ Notes stay on your iPhone. People, projects and decisions go into a
 Claude on your iPhone and paste its answer. You see everything first, and one tap keeps it. Turn on *Use on my
 computer*, and the Claude app and Claude Code there know it too. What they learn waits on your phone for a tap.
 
-**Slides and docs happen in Cowork.** *"Turn these ideas into a slide deck."* The glasses ask
-first. Say *"send"* and a new Cowork session starts in the Claude app on your Mac, with your
+**Slides and docs happen in Cowork.** *"Turn these ideas into a slide deck."* You agree on
+[a plan](#-it-plans-before-it-works) first. Say *"send"* and a new Cowork session starts in the Claude app on your Mac, with your
 notes. Its progress and questions come to your glasses, and you just say what to change.
 
 **Mac asleep or locked?** A Claude agent makes a real PowerPoint, Word or PDF file instead. It
@@ -257,6 +257,33 @@ under **Agents → Connect**. Tap it once, then call it by name.
   <sub>When an agent finishes, Clawd does a victory hop right on your glasses.</sub>
 </p>
 
+## 📋 It plans before it works
+
+<table>
+<tr>
+<td width="25%"><img src="docs/simulation/native/81-plan-question.glass.png" alt="Question 1 of 2: Which cover shows the wrong day? Three answers to pick from"></td>
+<td width="25%"><img src="docs/simulation/native/83-plan-ready.glass.png" alt="The plan in four steps, what you get, and that it runs on My Mac, with Go ahead, Change, Cloud and Later"></td>
+<td width="25%"><img src="docs/simulation/native/85-plan-offline.glass.png" alt="My Mac is offline: queue it until it's back, or use the cloud now"></td>
+<td width="25%"><img src="docs/simulation/native/87-plan-queued.glass.png" alt="Queued: this starts when My Mac is back"></td>
+</tr>
+</table>
+
+Every new job starts the same way, in Agents, in Code, and for slides and documents. **Nothing runs before you say yes.**
+
+1. **A question or two**, when the answer changes the work. Pick one, say your own, or *"skip"*.
+2. **A plan** in a few short steps, and what you get at the end. If it's about a project on your Mac, Claude Code reads that project
+   first. It can only look: it can't change or run anything.
+3. **Your changes.** *"Leave the calendar page alone"* brings a new plan, as often as you like.
+4. **Where it runs.** On your Mac, or in the cloud. *"Switch it to the cloud"* moves it. Mac offline? It says so, and you can queue the job
+   until your Mac is back.
+5. **Go ahead**, or *"run it in the cloud"*. Your yes only counts for the plan you just saw, to its last page. With Assistant on it takes a tap.
+
+Not now? **Later** keeps the plan under **Agents**, on the glasses and the iPhone. A queued job starts while the app on your iPhone is
+awake: with the glasses on, and up to four hours after. If your Mac takes longer, open the app once it's back.
+
+These go straight through: a question (*"what's left to do in the shop project?"*), a message to a job that's still working, an agent of
+your own that you call by name, and anything you ask for *"in Cowork"*, which asks before it sends.
+
 ## 👩‍💻 Code mode: your terminal, on your face (optional)
 
 <table>
@@ -343,7 +370,7 @@ The board lists every Claude Code session on your Mac, however you started it. W
 To link every new terminal, [make `claude` mean `claude-glasses`](code-server/README.md#lots-of-sessions). It's one line.
 
 **Projects, both kinds.** *"Claude, in the shop project, fix the checkout bug"* goes to whatever's working there, or starts a new
-session in that folder on your Mac. Part of the name is enough, and so is nearly the right name. *"What's in my photo book
+session in that folder on your Mac, once you've agreed on a plan. Part of the name is enough, and so is nearly the right name. *"What's in my photo book
 folder?"* goes there too: anything about your folders and files does, since Chat and agents can't see your Mac.
 When it isn't clear which project or session you mean, Claude looks at their names and picks one, or asks you. For a Project in the Claude app, leave `claude-glasses projects`
 running in its folder and choose **Work locally** in the Project. Its threads are on your board, and their questions and approvals
@@ -361,8 +388,7 @@ When Claude needs an OK, has a question or finishes, it comes to you: a card on 
 glasses, and an iPhone notification with **Allow**, **Deny** or **Reply** built in.
 
 - In the middle of a meeting or an answer, it waits as one quiet line.
-- Laptop asleep? You see that right away, and your request goes out as soon as you
-  pick somewhere else.
+- Laptop asleep? You see that right away. A new job can wait for it in the queue, or run in the cloud.
 - With Assistant on, saying "allow" isn't enough. It takes a tap, because someone
   else could have said it.
 - **You see what you allow.** The command is on the card, and **More** turns the page when it's a long one.
@@ -486,6 +512,10 @@ sequenceDiagram
     G->>P: speech as text, over Bluetooth
     Note over P: No "Claude"? Dropped on the phone<br/>(unless Assistant is on)
     P->>P: Voice router picks the action
+    opt A new job
+        P-->>G: a question or two, then a plan
+        G->>P: changes, and "go ahead"
+    end
     alt A question
         P->>A: Messages API, with your key
         A-->>P: thinking, searches, answer (streamed)

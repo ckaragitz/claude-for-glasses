@@ -12,6 +12,8 @@ enum CodeServer {
   nonisolated(unsafe) static var process: Process?
   nonisolated(unsafe) static var cached: URL?
   static let token = "code-test-token-1234567890"
+  /// The one project it has, in a code folder of its own, so it's the same on every machine.
+  static let project = "photo-book"
 
   static func url() throws -> URL {
     if let u = cached { return u }
@@ -20,6 +22,8 @@ enum CodeServer {
     let tsx = dir.appendingPathComponent("node_modules/.bin/tsx")
     guard FileManager.default.fileExists(atPath: tsx.path) else { throw XCTSkip("Run `npm install` in code-server/") }
     let port = Int.random(in: 20000...40000)
+    let code = FileManager.default.temporaryDirectory.appendingPathComponent("claudekit-code-\(port)")
+    try FileManager.default.createDirectory(at: code.appendingPathComponent(project), withIntermediateDirectories: true)
     let p = Process()
     p.executableURL = tsx
     p.arguments = ["src/server.ts"]
@@ -30,6 +34,8 @@ enum CodeServer {
     env["CODE_SERVER_TOKEN"] = token
     env["PORT"] = String(port)
     env["EXIT_WITH_PARENT"] = "1"
+    env["CODE_ROOTS"] = code.path
+    env["PROJECT_NAMES"] = code.appendingPathComponent("names.json").path
     p.environment = env
     let out = Pipe()
     p.standardOutput = out
@@ -52,6 +58,15 @@ final class CodeModeTests: XCTestCase {
     XCTAssertEqual(pickProject("speed up family-photos uploads", from: repos), "ckaragitz/family-photos")
     XCTAssertEqual(pickProject("refactor something", from: repos), "ckaragitz/family-photos")
     XCTAssertEqual(pickProject("x", from: repos, explicit: "claude-for-glasses"), "ckaragitz/claude-for-glasses")
+    XCTAssertEqual(pickProject("x", from: repos, explicit: "FamilyPhotos"), "ckaragitz/family-photos")
+    XCTAssertEqual(pickProject("x", from: ["sam/familyphotos", "sam/family-photos"], explicit: "family-photos"), "sam/family-photos")
+    // Never into another project than the one they said.
+    XCTAssertNil(pickProject("fix the intro in claude for glasses", from: repos, explicit: "shop-api"))
+    XCTAssertNil(pickProject("x", from: repos, explicit: "someone-else/family-photos"))
+    XCTAssertNil(pickProject("x", from: ["sam/claude-tools"], explicit: "cloud-tools"))
+    XCTAssertNil(pickProject("x", from: ["sam/日記"], explicit: "写真"))
+    XCTAssertNil(pickProject("x", from: ["sam/_"], explicit: "-"))
+    XCTAssertEqual(pickProject("x", from: ["sam/日記", "sam/写真"], explicit: "写真"), "sam/写真")
     XCTAssertNil(pickProject("x", from: []))
   }
 

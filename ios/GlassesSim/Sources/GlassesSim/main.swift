@@ -368,6 +368,59 @@ var awayEvents: [HudEvent] = []
 for await e in away.events { awayEvents.append(e); if case .done = e { break } }
 awayEvents.append(.note("In your Google Drive: Acme renewal.pptx"))
 write("33-deck-by-agent", "Mac asleep: an agent makes it", snap(.run("d"), runs: [RunSummary(id: "d", title: "Acme renewal deck", feed: feed(awayEvents), mode: .assistant)]))
+// A task before it runs: a couple of questions, then the plan, and where.
+let onMac = Spot(.computer, target: "m", name: "My Mac", detail: "On your Claude plan"), inCloud = Spot(.cloud, target: "m", name: "Cloud", detail: "Keeps going when My Mac sleeps")
+let whenBack = Spot(.queue, target: "m", name: "My Mac", detail: "Starts when My Mac is back"), byKey = Spot(.cloud, name: "Cloud", detail: "Now, with your API key")
+let asked2 = [Asked("Which cover shows the wrong day?", options: ["The front cover", "Every cover", "Only old books"]), Asked("Should it show the time too?", options: ["Only the day", "Day and time"])]
+let coverPlan = TaskPlan(title: "Fix the date on the cover", steps: ["Read the day in the wearer's own time zone, not in London's", "Use that on the front and back cover", "Add a test for a photo taken near midnight", "Run all the tests"],
+                         result: "Covers show the day the photo was taken", note: "The calendar page uses the same code, so its days may change too.")
+@MainActor func planning(_ screen: GlassesScreen = .plan("p"), kind: PlannedTask.Kind = .code, words: String = "the date on the cover is a day off, fix that", title: String = "Fix the date on the cover", project: String? = "Photo Book",
+                         spots: [Spot] = [onMac, inCloud], doing: String? = nil, large: Bool = false, _ change: (inout PlannedTask) -> Void) -> GlassesSnapshot {
+  var t = PlannedTask(words, kind: kind, title: title, project: project, id: "p")
+  change(&t)
+  var s = snap(screen, code: CodePanel(label: "My Mac", sessions: []))
+  s.largeText = large
+  let mac = Around(computers: [.init(id: "m", name: "My Mac", awake: spots.first?.kind != .queue)], key: spots.count > 1)
+  s.runs = [.planned(PlanPanel(task: t, spots: spots, only: spots.count == 1 ? mac.onlyThere(t) : nil, doing: doing, since: s.now.addingTimeInterval(-7), waitsFor: t.waitsFor == nil ? nil : "My Mac"))]
+  return s
+}
+/// Where it runs is on the last one.
+func onLastPage(_ s: GlassesSnapshot) -> GlassesSnapshot { var s = s; s.page = 9; return s }
+func answered(_ t: inout PlannedTask) { t.ask(asked2, for: t.turn); t.answer("The front cover", to: asked2[0].text); t.answer("Only the day", to: asked2[1].text) }
+func planned(_ t: inout PlannedTask) { answered(&t); t.planned(coverPlan, for: t.turn) }
+write("80-plan-thinking", "Claude thinks of what to ask", planning { _ in })
+write("81-plan-question", "A question before it starts", planning { $0.ask(asked2, for: $0.turn) })
+write("82-plan-reading", "It reads the project, and changes nothing", planning(doing: "Reading dates.ts") { answered(&$0) })
+write("83-plan-ready", "The plan, and where it runs", planning { planned(&$0) })
+var ear = planning(.listening) { planned(&$0) }
+ear.listenIntent = .plan("p"); ear.partialTranscript = "leave the calendar page alone"
+write("84-plan-change", "“Leave the calendar page alone”", ear)
+write("85-plan-offline", "Your Mac is off: queue it, or use the cloud", onLastPage(planning(kind: .job(.agent), words: "find an e-bike under 2000", title: "Find an e-bike for the commute", project: nil, spots: [whenBack, byKey]) {
+  $0.skip(); $0.planned(TaskPlan(title: "Find an e-bike for the commute", steps: ["Compare tests of e-bikes under 2,000 euros", "Keep the ones that go 60 kilometers on a charge", "Check prices at shops near Leiden", "Write a page with the best three"], note: "Prices are from today and may change."), for: $0.turn) }))
+write("86-plan-only-mac", "Only your Mac has the project", onLastPage(planning(spots: [whenBack]) { planned(&$0) }))
+write("87-plan-queued", "It starts when your Mac is back", planning { planned(&$0); _ = $0.approve(turn: $0.turn, whenBack) })
+write("87b-plan-parked", "No key and no Mac, so it asks later", planning { $0.park(until: "m", for: $0.turn) })
+write("88-plan-failed", "No plan this time", planning { answered(&$0); $0.couldntPlan("You've reached your Claude plan's limit for now.", for: $0.turn) })
+write("88b-plan-didnt-start", "It didn't start, and nothing is lost", onLastPage(planning { planned(&$0); _ = $0.approve(turn: $0.turn, onMac); $0.couldntStart("There's no project called Photo Book on this machine.") }))
+let longSteps = ["Read the day in the wearer's own time zone, wherever the photo was taken", "Show that day on the front and the back cover, in the language of the book", "Leave the calendar page and the index exactly as they are now", "Add tests for photos taken around midnight in three time zones", "Run all the tests and print one cover to check"]
+write("89-plan-long", "A long plan has two pages", planning { answered(&$0); $0.planned(TaskPlan(title: "Fix the date on the front and back cover", steps: longSteps, note: coverPlan.note), for: $0.turn) })
+var long2 = planning { answered(&$0); $0.planned(TaskPlan(title: "Fix the date on the front and back cover", steps: longSteps, note: coverPlan.note), for: $0.turn) }
+long2.page = 1
+write("89b-plan-long-end", "Where it runs is on the last one", long2)
+write("89c-plan-large", "The plan in bigger text", planning(large: true) { planned(&$0) })
+var guessed = coverPlan
+guessed.unread = "I couldn't read Photo Book first, so this may need a change."
+write("89d-plan-unread", "Written without a look at the project, and it says so", onLastPage(planning(spots: [whenBack]) { answered(&$0); $0.planned(guessed, for: $0.turn) }))
+write("90-plan-home", "Home, with a plan that's ready", planning(.home) { planned(&$0) })
+var both = planning(.home) { planned(&$0) }
+both.alert = longAsk
+write("90c-plan-home-alert", "Work that's stuck goes before a plan", both)
+write("90b-plan-home-queued", "Home, with one in the queue", planning(.home) { planned(&$0); _ = $0.approve(turn: $0.turn, whenBack) })
+var lists = handedOver(.agents)
+lists.runs += [planning { planned(&$0) }.runs[0], planning(kind: .job(.slides), title: "Slides about bees", project: nil) { $0.skip() }.runs[0], planning(kind: .job(.agent), title: "Find an e-bike", project: nil) { $0.skip(); $0.planned(coverPlan, for: $0.turn); $0.title = "Find an e-bike"; _ = $0.approve(turn: $0.turn, whenBack) }.runs[0]]
+lists.runs[lists.runs.count - 3].handed = true
+write("91-plan-jobs", "Plans and queued tasks on the list", lists)
+write("92-plan-board", "The same on the Code board", planning(.code) { planned(&$0); _ = $0.approve(turn: $0.turn, whenBack) })
 movie("ask", show("01-home", for: 1.25) + saying("what's the weather this afternoon", snap(.listening)) + arriving(weather, snap(.chat, prompt: "What's the weather this afternoon?"))
   + saying("a shell command to find big files", snap(.listening)) + arriving(code, snap(.chat, prompt: "A shell command to find big files")))
 movie("look", saying("what grass is this", snap(.listening, intent: .look, photo: lookPhoto)) + show("10-look-answer", for: 3))
