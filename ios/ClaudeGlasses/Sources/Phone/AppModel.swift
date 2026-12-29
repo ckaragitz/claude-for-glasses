@@ -980,8 +980,9 @@ final class AppModel {
     }
   }
 
-  /// More to do for a job that's here.
-  func send(_ text: String, to r: RunModel, titled: String? = nil) {
+  /// More to do for a job that's here. `then` hears whether it got there. If it didn't, the job is as it was.
+  func send(_ text: String, to r: RunModel, titled: String? = nil, then: (@MainActor (Error?) -> Void)? = nil) {
+    let was = (feed: r.feed, asked: r.asked, sent: r.sent, reason: r.reason)
     r.asked = titled ?? Self.brief(text)
     r.sent = Date()
     r.ours = true
@@ -992,7 +993,15 @@ final class AppModel {
     finishing {
       // Written down first, so it's picked up again if the app closes now.
       await self.record(r)
-      await r.run.send(text)
+      guard let then else { return await r.run.send(text) }
+      do {
+        try await r.run.tell(text)
+        then(nil)
+      } catch {
+        (r.feed, r.asked, r.sent, r.reason) = (was.feed, was.asked, was.sent, was.reason)
+        await self.record(r)
+        then(error)
+      }
     }
   }
 
@@ -1090,7 +1099,7 @@ final class AppModel {
 
   /// `quietly` is for one that was waiting for a signal: they've moved on, so it doesn't take the display.
   /// `forCode` is for work on their computer that didn't say where: Chat finds the project or session, or asks.
-  func ask(_ text: String, photo image: UIImage? = nil, quietly: Bool = false, forCode: Bool = false, titled: String? = nil) {
+  func ask(_ text: String, photo image: UIImage? = nil, quietly: Bool = false, forCode: Bool = false, seeing: String? = nil, titled: String? = nil) {
     waitingQuestion = nil
     // Their plan can still answer after the day's limit. Only the key can't.
     let over = overToday
@@ -1103,7 +1112,7 @@ final class AppModel {
     page = 0
     let aloud = bySpeech
     if aloud, talks { answerVoice = SpokenAnswer(settings.speech) }
-    again = { [weak self] in self?.asSpoken(aloud) { self?.ask(text, photo: image, forCode: forCode, titled: titled) } }
+    again = { [weak self] in self?.asSpoken(aloud) { self?.ask(text, photo: image, forCode: forCode, seeing: seeing, titled: titled) } }
     chat = Feed(phase: .thinking, phaseLabel: forCode ? "Finding the project" : image == nil ? "Thinking" : "Looking")
     if !quietly { screen = .chat }
     let jpeg = image.flatMap { Self.jpeg($0) }
@@ -1113,11 +1122,11 @@ final class AppModel {
     let known = context(for: text)
     let asked = ContinuousClock.now
     // The list as Chat sees it now. It answers with a number.
-    let listed = pointable, mayPass = image == nil && canHandOver
+    let listed = pointable, mayPass = image == nil && canHandOver, up = listed.firstIndex { $0.id == seeing }.map { $0 + 1 }
     let task = Task { @MainActor [weak self] in
       let sofar = await live?.context()
       await (engine as? MacChat)?.setPlanOnly(over != nil)
-      let context = [known, sofar, forCode && mayPass ? HandOver.mustPass : nil].compactMap { $0 }.joined(separator: "\n\n")
+      let context = [known, sofar, forCode && mayPass ? HandOver.mustPass(seeing: up) : nil].compactMap { $0 }.joined(separator: "\n\n")
       var passing = mayPass ? HandOver() : nil
       for await event in engine.ask(text, photo: jpeg, context: context.isEmpty ? nil : context) {
         guard let self, !Task.isCancelled else { return }

@@ -107,6 +107,20 @@ final class CodeModeTests: XCTestCase {
     XCTAssertFalse(text.contains("ghp_test"), "the GitHub token never goes into the conversation")
   }
 
+  func testACloudJobSaysSoWhenATaskDidntGetThere() async throws {
+    let engine = CodeAgentEngine(config: ClaudeConfig(apiKey: "sk-test", baseURL: try XCTUnwrap(URL(string: "http://127.0.0.1:9"))), settings: AgentSettings(),
+                                 code: CodeTarget(name: "x", backend: .agent), githubToken: "ghp_test", setup: nil, saveSetup: { _ in })
+    let run = try XCTUnwrap(engine.reopen(PastRun(id: "kept", sessionId: "sesn_past", title: "x", finished: true)))
+    do {
+      try await run.tell("make it blue too")
+      XCTFail("nobody was there")
+    } catch {}
+    // Sent the usual way, the job itself shows it.
+    Task { await run.send("make it blue too") }
+    for await e in run.events { if case .error = e { return } }
+    XCTFail("it never said so")
+  }
+
   func testCodingAgentNeedsARepo() async throws {
     let engine = CodeAgentEngine(
       config: ClaudeConfig(apiKey: "sk-test", baseURL: try FakeAPI.url()), settings: AgentSettings(),

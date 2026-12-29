@@ -248,10 +248,10 @@ extension AppModel {
     let run = runs.first { $0.id == id }, listed = codeSessions.first { $0.id == id }
     // It has finished, so this is a new task. That's planned first, and then goes on in the same session.
     if !isDemo, let row = onBoard.first(where: { $0.id == id }), [.done, .earlier].contains(row.state) {
-      // One that's open on the computer can't be told anything. Its computer says so right away.
-      if let s = listed, s.origin != .open { return startCode(text, project: s.project.isEmpty ? nil : s.project, session: s, titled: titled) }
+      if let s = listed, s.takesTasks { return startCode(text, project: s.project.isEmpty ? nil : s.project, session: s, titled: titled) }
       // It's somewhere else than where code goes now, or its place has no list.
       if listed == nil, let run, case .target(let on)? = run.place, !VoiceRouter.onlyAsks(text) {
+        if let over = overToday, usesKey(run) { return tell(text, over) }
         let project = self.project(of: id, titled: run.title)
         return plan(text, as: .code, project: project.isEmpty ? nil : project, session: id, on: on, titled: titled)
       }
@@ -270,11 +270,9 @@ extension AppModel {
     return GlassesScreens.board(s)
   }
 
-  /// The project a session is in. Somewhere else than where code goes now, only its title says.
+  /// The project a session is in. For one that's somewhere else than where code goes now, only its title says: "shop-api: Speed up search".
   func project(of id: String, titled title: String) -> String {
-    if let s = codeSessions.first(where: { $0.id == id }) { return s.project }
-    let known = codeProjects.map(\.name) + settings.code.targets.flatMap(\.repos).map { shortName($0) }
-    return known.first { title.hasPrefix("\($0): ") } ?? ""
+    codeSessions.first { $0.id == id }?.project ?? splitTitle(title).project ?? ""
   }
 
   func stopSession(_ id: String) {
@@ -297,11 +295,11 @@ extension AppModel {
   }
 
   /// Something said out loud goes to the terminal that's open in the project they named, or starts a new session there.
-  /// When they didn't name one, Chat works out where it belongs, unless it's `choosing` no more.
-  func say(_ task: String, cloud: Bool, project given: String? = nil, choosing: Bool = true, titled: String? = nil) {
+  /// When they didn't name one, Chat works out where it belongs, unless it's `choosing` no more. `seeing` is the job on the display.
+  func say(_ task: String, cloud: Bool, project given: String? = nil, choosing: Bool = true, seeing: String? = nil, titled: String? = nil) {
     guard !cloud, canHandOver, let engine = codeEngine else { return startCode(task, cloud: cloud, titled: titled) }
     let names = codeProjects.map(\.name), project = given ?? VoiceRouter.project(in: task, names)
-    if project == nil, choosing, !names.isEmpty { return ask(task, forCode: true, titled: titled) }
+    if project == nil, choosing, !names.isEmpty { return ask(task, forCode: true, seeing: seeing, titled: titled) }
     sending = Sending(title: titled ?? Self.brief(task), project: project, handed: handing)
     screen = .starting
     hint = nil

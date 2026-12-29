@@ -57,7 +57,7 @@ final class ProjectPhrasesTests: XCTestCase {
     for done in [false, true] {
       c.runDone = done
       for s in ["in recipes, fix the date bug", "In Recipes fix the date bug", "for recipes add a search box"] { XCTAssertEqual(VoiceRouter.route(s, c), .code(s, cloud: false), s) }
-      for s in ["in the recipes, fix the dates too", "in general, make it shorter", "in recipe cards, use a bigger font", "in recipes", "in app purchases should stay off", "add recipes to the menu"] {
+      for s in ["in the recipes, fix the dates too", "in general, make it shorter", "in recipe cards, use a bigger font", "in recipes", "in app fix the header", "add recipes to the menu", "on recipes the menu is cut off", "in recipes what's left to do?"] {
         XCTAssertEqual(VoiceRouter.route(s, c), .followUp(s), s)
       }
     }
@@ -77,6 +77,9 @@ final class ProjectPhrasesTests: XCTestCase {
     func s(_ o: CodeSession.Origin, _ st: CodeSession.State) -> Bool { CodeSession(id: "x", title: "x", project: "x", lastModified: Date(), origin: o, busy: false, state: st).inPlay }
     XCTAssertTrue(s(.project, .working)); XCTAssertTrue(s(.project, .needs)); XCTAssertFalse(s(.project, .done))
     XCTAssertTrue(s(.terminal, .done)); XCTAssertFalse(s(.keyboard, .earlier))
+    // What can't be told anything from here isn't planned first, only to be refused after the yes.
+    let takes = [CodeSession.Origin.glasses, .keyboard, .terminal, .cloud, .open, .background, .cowork, .project].filter { CodeSession(id: "x", title: "x", project: "x", lastModified: Date(), origin: $0, busy: false).takesTasks }
+    XCTAssertEqual(takes, [.glasses, .keyboard, .terminal, .cloud, .background])
   }
 
   func testAnythingOnTheirComputerGoesToClaudeCode() {

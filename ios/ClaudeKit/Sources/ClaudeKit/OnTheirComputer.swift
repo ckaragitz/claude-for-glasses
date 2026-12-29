@@ -51,10 +51,11 @@ extension VoiceRouter {
     }.max { $0.count < $1.count }
   }
 
-  /// "In recipes, fix the date bug": a project whose name is one word. That word can mean something else too, so nothing goes there
-  /// by this alone. It's only a reason not to take the request for the job on the display, and to let Chat work out where it belongs.
+  /// "In recipes, fix the date bug": a project whose name is one word, and something to do. That word can mean something else too
+  /// ("on mobile the menu is cut off"), so nothing goes there by this alone. It's only a reason not to take the request for the job
+  /// on the display, and to let Chat work out where it belongs.
   static func mayName(_ request: String, _ projects: [String]) -> String? {
-    guard let m = spoken(request).joined(separator: " ").firstMatch(of: /^(?:in|for|on) ([a-z0-9']+) ./), !kinds.contains(String(m.1)) else { return nil }
+    guard let m = spoken(request).joined(separator: " ").firstMatch(of: /^(?:in|for|on) ([a-z0-9']+) (.+)$/), !kinds.contains(String(m.1)), changes(String(m.2)) else { return nil }
     return projects.first { spoken($0) == [String(m.1)] }
   }
 
@@ -115,6 +116,11 @@ public struct HandOver: Sendable {
 
   /// Added when they asked for Claude Code by name, or for work on code.
   public static let mustPass = "This one is for Claude Code, so don't answer it yourself: pass it on, or ask which project."
+
+  /// The same, said with one of those sessions on the display, by its number in the list.
+  public static func mustPass(seeing session: Int?) -> String {
+    mustPass + (session.map { " Session \($0) is on their display right now, so it may be about that one." } ?? "")
+  }
 
   private static let marks = ["[[code", "[[session", "[[show"]
   private var held = ""

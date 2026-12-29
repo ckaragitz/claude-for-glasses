@@ -125,11 +125,11 @@ extension AppModel {
 
   /// Whoever can think: their computer, on their plan, or their key. The key also steps in when everything's Local and
   /// the computer is off. Without that there'd be nothing to offer them but waiting. Nil when nobody can.
-  private func planner() async -> TaskPlanner? {
+  private func planner(for t: PlannedTask) async -> TaskPlanner? {
     let up = await firstAwake(computers), key = overToday == nil ? KeyStore.load().map { ClaudeConfig(apiKey: $0) } : nil
     guard !up.isEmpty || key != nil else { return nil }
-    // The projects are the ones on the computer that's in use.
-    let mine = settings.code.active.flatMap(client(for:))
+    // The projects are the ones on the computer that's in use, or where the session is that it goes on in.
+    let at = settings.code.targets.first { t.session(on: $0.id) != nil } ?? settings.code.active, mine = at.flatMap(client(for:))
     let reader = up.first { $0.identity == mine?.identity }
     return TaskPlanner(computers: up, key: key, remoteFirst: order(for: .chat).first == .remote, reader: reader, away: mine != nil && reader == nil)
   }
@@ -153,7 +153,7 @@ extension AppModel {
   private func still(_ t: PlannedTask) -> Bool { !Task.isCancelled && task(t.id)?.turn == t.turn }
 
   private func workOutQuestions(_ t: PlannedTask) async {
-    guard let planner = await planner() else { return wait(t) }
+    guard let planner = await planner(for: t) else { return wait(t) }
     let found = await planner.look(at: t, known: known(for: t))
     guard still(t) else { return }
     if let found { spent(found.cost) }
@@ -161,8 +161,14 @@ extension AppModel {
     // They only want to be told something, and there's a computer to tell them.
     if t.kind == .code, look.onlyAsking, !VoiceRouter.changes(t.words), t.place != .remote, settings.code.active.map({ online[$0.id] != false }) == true {
       let inView = screen == .plan(t.id), session = codeSessions.first { $0.id == t.session }
-      handing = t.handed
       putAwayPlan(t.id)
+      // Its job is here, only not on the list of where code goes now.
+      if session == nil, let r = runs.first(where: { $0.id == t.session }) {
+        send(t.words, to: r, titled: t.title)
+        if inView { screen = .run(r.id) }
+        return
+      }
+      handing = t.handed
       return startNow(t.words, project: t.project, session: session, titled: t.title, quietly: !inView)
     }
     var ask = look.questions
@@ -180,7 +186,7 @@ extension AppModel {
   }
 
   private func writePlan(_ t: PlannedTask) async {
-    guard let planner = await planner() else { return wait(t) }
+    guard let planner = await planner(for: t) else { return wait(t) }
     do {
       let made = try await planner.plan(t, known: known(for: t)) { [weak self] now in Task { @MainActor in self?.reading(t, now) } }
       guard still(t) else { return }
@@ -189,7 +195,7 @@ extension AppModel {
     } catch {
       guard still(t) else { return }
       // It fell asleep halfway, and there's nobody else.
-      if await self.planner() == nil { return wait(t) }
+      if await self.planner(for: t) == nil { return wait(t) }
       guard still(t) else { return }
       change(t.id) { $0.couldntPlan(Self.why(error, "Couldn't write a plan"), for: t.turn) }
     }
@@ -422,9 +428,12 @@ extension AppModel {
       if target.backend == .agent, let session = t.session(on: target.id) {
         guard let r = runs.first(where: { $0.id == session }) else { return didntStart(id, SessionGone(), inView: !quietly) }
         guard !r.feed.needsYou else { return didntStart(id, CodeModeError("That job is waiting for you. Answer it first."), inView: !quietly) }
-        putAwayPlan(id)
         r.handed = r.handed || t.handed
-        send(t.told, to: r, titled: t.title)
+        let mine = epoch
+        send(t.told, to: r, titled: t.title) { [weak self] error in
+          guard let self, self.epoch == mine else { return }
+          if let error { self.didntStart(id, error, inView: self.screen == .run(r.id)) } else { self.putAwayPlan(id) }
+        }
         if !quietly { screen = .run(r.id) }
         return
       }
@@ -436,9 +445,9 @@ extension AppModel {
         if let mac, !(await mac.awake(within: 3)) { throw Asleep(target: target.id, name: target.name) }
         if inCloud { return try await engine.start(told, at: .cloud, project: project, said: words) }
         if let session {
-          // Asked now: after the app was closed, the list here is still empty.
-          guard let there = try await engine.sessions().first(where: { $0.id == session }) else { throw SessionGone() }
-          return try await engine.resume(there, with: told)
+          // The computer knows it by its id. The lists don't have every session: here it's empty after the app was closed, and there it has an end.
+          let there = CodeSession(id: session, title: title, project: project ?? "", lastModified: Date(), origin: .glasses, busy: false)
+          do { return try await engine.resume(there, with: told) } catch let e as CodeModeError where e.status == 404 { throw SessionGone() }
         }
         return try await engine.start(told, project: project, title: title, said: words)
       }

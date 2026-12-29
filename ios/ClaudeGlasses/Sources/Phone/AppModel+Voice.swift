@@ -446,7 +446,7 @@ extension AppModel {
     if codeReady {
       c.sessions = spokenSessions
       c.projects = codeProjects.map(\.name)
-      c.runProject = run.flatMap { r in codeSessions.first { $0.id == r.id }?.project }
+      c.runProject = run.flatMap { r in r.isCode ? project(of: r.id, titled: r.title) : codeSessions.first { $0.id == r.id }?.project }.flatMap { $0.isEmpty ? nil : $0 }
     }
     return c
   }
@@ -484,7 +484,7 @@ extension AppModel {
       ask(q)
     case .look(let q): look(question: q)
     case .agent(let task, let name): startAgent(task, with: settings.agents.first { $0.name == name })
-    case .code(let task, let cloud): say(task, cloud: cloud)
+    case .code(let task, let cloud): say(task, cloud: cloud, seeing: run?.id)
     case .followUp(let t):
       guard let id = run?.id ?? draftId else { return ask(t) }
       submit(t, intent: .followUp(runId: id))
