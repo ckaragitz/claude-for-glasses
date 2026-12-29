@@ -162,6 +162,8 @@ final class CodeModeTests: XCTestCase {
     let old = try XCTUnwrap(CodeServerClient(url: "http://127.0.0.1:9", token: CodeServer.token))
     let run = try XCTUnwrap(CodeServerEngine(client: old, autoApprove: false).reopen(PastRun(id: "a", sessionId: try XCTUnwrap(id), title: "Date", finished: false, started: Date(), spent: 0, files: [])))
     XCTAssertEqual(computer(of: run), old.identity)
+    XCTAssertTrue(isOn(run, CodeTarget(name: "Mac", backend: .server, serverURL: "http://127.0.0.1:9"), old))
+    XCTAssertFalse(isOn(run, CodeTarget(name: "Mac", backend: .server, serverURL: here.baseURL.absoluteString), here))
     try await Task.sleep(for: .milliseconds(300))
     move(run, to: here)
     XCTAssertEqual(computer(of: run), here.identity)

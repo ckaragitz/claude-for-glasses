@@ -829,6 +829,7 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
   var computer: String { client.identity }
   /// The same computer, at another address. What's going on stays on its line, and only looks there once that drops.
   func move(to client: CodeServerClient) { lock.withLock { at = client } }
+  func isOn(_ t: CodeTarget, _ client: CodeServerClient) -> Bool { self.client.token == client.token && t.isAt(self.client.baseURL.absoluteString) }
 
   /// `back`: it was followed before this app was opened again. Any number but 0 tells the computer so. The real ones are far
   /// higher, so nothing is skipped, and files that came in the meantime are sent too.

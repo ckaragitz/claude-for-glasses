@@ -309,6 +309,7 @@ final class ProjectsTests: XCTestCase {
     // The same over a report.
     func leaves(_ said: String) -> Bool { VoiceRouter.means(VoiceRouter.route(said, ctx()), ratherThan: FeedbackCommand.answer(said), said: said) }
     XCTAssertFalse(leaves("Projects"), "Which screen was it?")
+    XCTAssertFalse(leaves("Tell Photo Book to add a page did nothing"), "that's what's wrong")
     XCTAssertTrue(leaves("open Photo Book"))
   }
 }

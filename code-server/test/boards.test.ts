@@ -847,6 +847,9 @@ test("the phone is told its new address, and the connector's link holds the secr
   boards.watch((e) => heard.push(e.type));
   const moved = () => fetch(`${other}/v1/bridge/moved`, { method: "POST", headers: { authorization: `Bearer ${bridgeKey("test-token-1234567890")}` } }).then((r) => r.json());
   assert.deepEqual([await moved(), await moved(), heard], [{ moved: false }, { moved: false }, ["boards"]]);
+  // Once the address is open, it hears that too.
+  await fetch(`${other}/v1/bridge/opened`, { method: "POST", headers: { authorization: `Bearer ${bridgeKey("test-token-1234567890")}` } });
+  assert.deepEqual(heard, ["boards", "boards"]);
 });
 
 test("the helper gets its answer from Tailscale without a terminal, and says so when it gets none", async (t) => {
@@ -862,7 +865,7 @@ test("the helper gets its answer from Tailscale without a terminal, and says so 
   const none = async () => { throw new Error("The Tailscale GUI failed to start\nmore of it"); };
   const base = await listen(makeServer(makeSessions(), undefined, undefined, undefined, undefined, undefined, new Boards(), none));
   const moved = () => fetch(`${base}/v1/bridge/moved`, { method: "POST", headers: { authorization: `Bearer ${bridgeKey("test-token-1234567890")}` } }).then((r) => r.json());
-  assert.deepEqual([await moved(), await moved()], [{ moved: false, blind: true }, { moved: false, blind: true }]);
+  assert.deepEqual([await moved(), await moved(), await moved()], [{ moved: false }, { moved: false }, { moved: false, blind: true }], "once can be a hiccup");
   assert.deepEqual(log.mock.calls.map((c) => c.arguments[0]), ["Tailscale doesn't answer the helper: The Tailscale GUI failed to start"], "once, not every time");
 });
 

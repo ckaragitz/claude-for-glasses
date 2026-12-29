@@ -1480,6 +1480,8 @@ final class AppModel {
   }
 
   func follow(_ model: RunModel) {
+    // The computer may have got another address while this one began.
+    findComputer(model)
     Task { @MainActor [weak self] in
       for await e in model.run.events {
         // Its session was opened again, and that one is being followed now.

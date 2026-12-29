@@ -123,7 +123,7 @@ function send(res: ServerResponse, status: number, data: unknown) {
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 
 /** Routes for Claude on this machine. They use the bridge key, which can't approve anything. */
-async function bridge(sessions: Sessions, memory: Memory, boards: Boards, moved: () => Promise<object>, req: IncomingMessage, res: ServerResponse, [id, action]: string[]) {
+async function bridge(sessions: Sessions, memory: Memory, boards: Boards, phone: { moved: () => Promise<object>; opened: () => void }, req: IncomingMessage, res: ServerResponse, [id, action]: string[]) {
   // Terminals are always on this machine, never across the network.
   if (req.headers["x-forwarded-for"] || !/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(req.headers.host ?? "") || req.headers.origin) {
     throw new HttpError(403, "Only for terminals on this machine");
@@ -144,7 +144,8 @@ async function bridge(sessions: Sessions, memory: Memory, boards: Boards, moved:
     return send(res, 200, answerFor(event, words, await sessions.thread(h, gone.signal)));
   }
   // Whether the iPhone has moved to its new address, before the old one closes (open-projects.ts).
-  if (id === "moved" && req.method === "POST") return send(res, 200, await moved());
+  if (id === "moved" && req.method === "POST") return send(res, 200, await phone.moved());
+  if (id === "opened" && req.method === "POST") { phone.opened(); return send(res, 200, { ok: true }); }
   if (id === "cowork" && req.method === "POST") {
     const b = await body(req);
     const code = String(b.session ?? "").trim();
@@ -205,10 +206,11 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
   if (!mock) boards.pulls ??= lookUp;
   // Asking Tailscale takes a moment, and the answer hardly ever changes.
   let known: { at: number; shares: Promise<Shares | undefined> } | undefined;
-  let silent = false;
-  const ask = () => shared().then((s) => { silent = false; return s; }, (e) => {
-    if (!silent) console.error(`Tailscale doesn't answer the helper: ${e instanceof Error ? e.message.split("\n")[0] : e}`);
-    silent = true;
+  /** How often in a row it didn't answer. */
+  let silent = 0;
+  const ask = () => shared().then((s) => { silent = 0; return s; }, (e) => {
+    if (!silent++) console.error(`Tailscale doesn't answer the helper: ${e instanceof Error ? e.message.split("\n")[0] : e}`);
+    known = undefined; // so the next one asks again
     return undefined;
   });
   const sharing = () => (known && known.at > Date.now() - 30_000 ? known : (known = { at: Date.now(), shares: ask() })).shares;
@@ -218,8 +220,10 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
     const yes = movedAt > Date.now() - 24 * 3600_000;
     if (!yes && nudged < Date.now() - 10_000) { nudged = Date.now(); known = undefined; boards.nudge(); }
     // Without an answer from Tailscale there's no address to pass on, so waiting for the iPhone is no use.
-    return yes || await sharing() ? { moved: yes } : { moved: yes, blind: true };
+    return yes || await sharing() || silent < 3 ? { moved: yes } : { moved: yes, blind: true };
   };
+  /** Cloud threads can report from now on, or not anymore. The iPhone hears it too. */
+  const opened = () => { known = undefined; boards.nudge(); };
   // A phone that lost the reply asks again with the same id, and gets the session it already started.
   const starts = new Map<string, Promise<SessionSummary>>();
   const once = (key: string | undefined, start: () => Promise<SessionSummary>) => {
@@ -248,7 +252,7 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
       if (req.headers["tailscale-funnel-request"]) return send(res, 404, { error: "Not found" });
       const parts = url.pathname.split("/").filter(Boolean); // v1, sessions, :id, action
       if (url.pathname === "/v1/health") return send(res, 200, { ok: true, mock });
-      if (parts[0] === "v1" && parts[1] === "bridge") return await bridge(sessions, memory, boards, moved, req, res, parts.slice(2));
+      if (parts[0] === "v1" && parts[1] === "bridge") return await bridge(sessions, memory, boards, { moved, opened }, req, res, parts.slice(2));
       if (!authorized(req)) return send(res, 401, { error: "Pair the app with this server's token" });
       if (parts[0] !== "v1") throw new HttpError(404, "Not found");
       if (req.headers.host?.endsWith(`:${PRIVATE_PORT}`)) movedAt = Date.now();

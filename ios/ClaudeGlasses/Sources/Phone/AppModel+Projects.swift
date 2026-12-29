@@ -442,13 +442,14 @@ extension AppModel {
           let i = settings.code.targets.firstIndex(where: { $0.id == target && $0.serverURL == t.serverURL }) else { return }
     glasses.log.notice("The computer has a new address")
     settings.code.targets[i].serverURL = address
-    moveJobs(on: target, to: there)
+    for r in runs where r.place == .target(target) { findComputer(r) }
     followAlerts(restart: target)
   }
 
-  /// What's going on there stays as it is, and finds the computer at its new address.
-  func moveJobs(on target: String, to client: CodeServerClient) {
-    for r in runs where r.place == .target(target) { ClaudeKit.move(r.run, to: client) }
+  /// A job goes on as it is, and finds its computer where it is now.
+  func findComputer(_ r: RunModel) {
+    guard case .target(let id) = r.place, let there = settings.code.targets.first(where: { $0.id == id }).flatMap(client(for:)) else { return }
+    ClaudeKit.move(r.run, to: there)
   }
 
   /// Whether anything in the cloud can report to a computer of theirs, and how to make it so.

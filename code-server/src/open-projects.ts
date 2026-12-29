@@ -77,10 +77,13 @@ export async function pack(folder = existsSync(join(homedir(), "Downloads")) ? j
 if (isMain(import.meta.url)) {
   const token = pairingToken();
   const say = (s: string) => console.log(s);
+  const helper = (path: string) => fetch(`http://127.0.0.1:${HELPER_PORT}/v1/bridge/${path}`, { method: "POST", headers: { authorization: `Bearer ${bridgeKey(token ?? "")}` } })
+    .then((r) => r.json() as Promise<{ moved?: boolean; blind?: boolean }>).catch(() => ({ moved: false, blind: false }));
   try {
     if (!token) throw new Stopped("No pairing token yet. Set up the server first (deploy/mac/install.sh).");
     if (process.argv[2] === "off") {
       await close();
+      await helper("opened");
       say("Closed. Threads in the cloud can't report to this computer anymore. You can remove the Glasses connector and plugin in the Claude app.");
       process.exit(0);
     }
@@ -89,11 +92,10 @@ if (isMain(import.meta.url)) {
     const s = await prepare();
     if (!s.connector) {
       // The iPhone moves by itself, the next time its app talks to this computer.
-      const moved = () => fetch(`http://127.0.0.1:${HELPER_PORT}/v1/bridge/moved`, { method: "POST", headers: { authorization: `Bearer ${bridgeKey(token)}` } }).then((r) => r.json() as Promise<{ moved?: boolean; blind?: boolean }>).catch(() => ({ moved: false, blind: false }));
       if (process.argv[2] !== "now") {
         say("Open the Claude app for the glasses on your iPhone, so it can pick up this computer's new private address…");
         const until = Date.now() + 5 * 60_000;
-        for (let now = await moved(); !now.moved; now = await moved()) {
+        for (let now = await helper("moved"); !now.moved; now = await helper("moved")) {
           if (now.blind) throw new Stopped("The helper gets no answer from Tailscale, so it can't give your iPhone the new address. Nothing was opened. Its log says why: ~/Library/Logs/claude-code-server.log");
           if (Date.now() > until) throw new Stopped("Your iPhone hasn't picked it up yet, so nothing was opened. Run this again with the app open, or `npm run projects now` and then pair again with `npm run pair`.");
           await new Promise((r) => setTimeout(r, 2000));
@@ -101,7 +103,9 @@ if (isMain(import.meta.url)) {
         say("Your iPhone has it.");
       }
     }
-    const address = await open(), link = connectorLink(address, connectorKey(token)), plugin = await pack().catch(() => undefined);
+    const address = await open();
+    await helper("opened");
+    const link = connectorLink(address, connectorKey(token)), plugin = await pack().catch(() => undefined);
     say(`Open: ${address} takes in reports from your Projects, and nothing else.\n
 Two more steps, in the browser:
 1. The connector. A form opens with everything filled in. Press Add, and keep its name, Glasses.
