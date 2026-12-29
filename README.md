@@ -247,7 +247,8 @@ moment you send it, on the glasses and the iPhone: what's running, what's done a
 and what's **new**. Open one to see how it's doing, or what came out. Files are saved on
 your iPhone. Or ask: *"Claude, how are my jobs doing?"*
 
-Agents need a Claude API key. Without one, ask for slides, a document or research, and your Mac does it on your plan.
+Agents need a Claude API key. If your Mac is awake, a new job goes there first, on your Claude plan, unless you pick the cloud. Without a key, ask for
+slides, a document or research, and your Mac does it.
 
 **Built your own agents?** Anything you deploy to your Anthropic account shows up
 under **Agents → Connect**. Tap it once, then call it by name.
@@ -508,7 +509,7 @@ between.
 | **Plans** | Claude on your Mac, which can read a project but not change it. Without the Mac, the Messages API. | Nothing more |
 | **Slides and docs** | Cowork, in the Claude app on your Mac. The glasses start it. A small local connector lets it report back. | Your Mac, unlocked, with the Claude app |
 | **…when the Mac is asleep, locked or missing** | A Claude Managed Agent with our design kit, plus Anthropic's PowerPoint, Word, Excel and PDF skills. A second Claude reviews the result. The iPhone downloads the file and can upload it to Drive. | Nothing more. Google Drive is optional. |
-| **Agents** | Claude Managed Agents, each in its own cloud sandbox with files, a terminal and the web. Or Claude Code on your Mac, if you pick that in the plan. | Your Claude API key. Connect your own agents if you have them. |
+| **Agents** | Claude Code on your Mac when it's awake, or a Claude Managed Agent in its own cloud sandbox with files, a terminal and the web. The plan says which, and you can change it. Agents you built always run in the cloud. | Your Claude API key. Connect your own agents if you have them. |
 | **Code** | Whichever you pick: a Managed Agent, your Mac, or a VM | A GitHub token, or scan a QR code |
 | **Email** | Chat on your Mac, with the Gmail connector of your Claude account | [One setting on your Mac](code-server/README.md#your-email) |
 | **Claude's voice** | ElevenLabs, called from the iPhone | An ElevenLabs key, on a paid plan |
@@ -634,7 +635,7 @@ wants Claude rather than Meta's AI.
 | ✉️ **Email, if you say so** | Off by default, read-only, and only on your own Mac, through the Gmail connector of your Claude account. Claude looks when you ask about your email. The Claude that reads it can't search the web, send anything or start work on your Mac, so an email can't talk it into that. |
 | 🔑 **Your key stays put** | It's saved in the iPhone Keychain and locked to **this phone**. It never syncs to iCloud. |
 | 📷 **Camera off unless you ask** | Look is off out of the box. When it's on, it opens for a few seconds when you ask, takes one photo, then closes. Nothing else it sees is kept or sent, and the camera never runs in the background. |
-| 🔊 **Its voice, if you say so** | Off until you add an ElevenLabs key. Then what Claude says out loud goes to ElevenLabs to become sound: answers or their first line, also about your email, and the names of jobs, reminders and meetings. Never code or commands. ElevenLabs keeps it under your account's settings there. |
+| 🔊 **Its voice, if you say so** | Off until you add an ElevenLabs key. Then what Claude says out loud goes to ElevenLabs to become sound: answers or their first line, also about your email, what it asks and plans for a job, heads-ups, and the names of jobs, reminders and meetings. Never code or commands. ElevenLabs keeps it under your account's settings there. |
 | 🚫 **Toolkit analytics off** | The app opts out of the Meta developer toolkit's analytics and crash reports. |
 | 🧹 **Nothing piles up** | Chats are never saved: they're gone when the app closes, and Claude starts fresh after 15 quiet minutes. Agent jobs stay on your iPhone until you dismiss them, which also deletes them from your Anthropic account. If that can't be done right then, it tries again later. |
 | 🗑️ **Erase everything** | One button clears the iPhone (notes, memory, keys, sign-ins) and deletes what this app made in your Anthropic account. If anything couldn't be deleted, it says exactly what. Files you saved and Anthropic's own short-term records aren't covered. |
