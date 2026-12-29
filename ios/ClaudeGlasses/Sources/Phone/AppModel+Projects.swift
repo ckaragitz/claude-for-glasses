@@ -19,6 +19,11 @@ extension AppModel {
     }
   }
 
+  /// Every computer has said that it knows no Claude Projects, and Claude can tell which folders there are. Until then it may only be late.
+  var onlyFolders: Bool {
+    canHandOver && !codeProjects.isEmpty && everyBoard.isEmpty && settings.code.targets.allSatisfy { $0.backend != .server || projectSetup[$0.id] != nil }
+  }
+
   func board(_ id: String) -> ProjectBoard? { everyBoard.first { $0.id == id } }
   func thread(_ s: ProjectSpot) -> ProjectThread? { board(s.project)?.thread(s.thread) }
 

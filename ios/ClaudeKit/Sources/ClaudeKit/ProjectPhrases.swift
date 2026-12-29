@@ -30,9 +30,19 @@ public enum ProjectCommand: Sendable, Equatable {
 }
 
 extension VoiceRouter {
+  /// "Show me my projects."
+  private static func meansAllProjects(_ t: String) -> Bool {
+    t.wholeMatch(of: /((show|show me|open|how are) )?(all )?((my|the|all) )?((claude|claud|cloud|clod|clawed) (code )?)?projects( doing| going)?/) != nil
+  }
+
+  /// The same words from someone without Claude Projects are about the folders on their computer, which Claude knows. Unless they say
+  /// Claude's name with it, which the recognizer may write as "cloud".
+  static func asksForFolders(_ t: String, _ ctx: VoiceContext) -> Bool {
+    ctx.onlyFolders && meansAllProjects(t) && !t.contains(/(claude|claud|cloud|clod|clawed) (code )?projects/)
+  }
+
   static func aboutProjects(_ t: String, _ text: String, _ ctx: VoiceContext) -> ProjectCommand? {
-    if ["projects", "my projects", "all projects", "show projects", "show my projects", "show me my projects", "show all my projects", "open projects", "open my projects", "claude projects",
-        "how are my projects", "how are my projects doing", "how are the projects going", "how are my projects going"].contains(t) { return ctx.boards.isEmpty && !ctx.codeReady ? nil : .list }
+    if meansAllProjects(t) { return ctx.boards.isEmpty && !ctx.codeReady ? nil : .list }
     guard !ctx.boards.isEmpty else { return nil }
     if ["what do my projects need", "what do my threads need", "do my projects need me", "do my projects need anything", "do my threads need me", "do any threads need me", "catch me up on my projects", "catch me up on my threads",
         "what's new in my projects", "go through my projects", "go through them", "catch up"].contains(t) { return .catchUp }

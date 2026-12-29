@@ -267,6 +267,39 @@ final class ProjectsTests: XCTestCase {
     c.assistantOn = true
     XCTAssertEqual(VoiceRouter.route("tell Photo Book to add a page", c), .ask("tell Photo Book to add a page"), "in a meeting it's the talk's")
   }
+
+  func testWithoutProjectsTheirFoldersAreMeant() {
+    var none = ctx()
+    none.boards = []
+    none.onlyFolders = true
+    for said in ["my projects", "Show me my projects", "projects", "How are my projects doing?", "show me all my projects"] {
+      XCTAssertEqual(VoiceRouter.route(said, ctx()), .project(.list), said)
+      // The same on every screen: never words for a job, or a new one.
+      for set: (inout VoiceContext) -> Void in [{ _ in }, { $0.runUp = true }, { $0.onCode = true }, { $0.onAgents = true }, { $0.draftOpen = true }] {
+        var c = none
+        set(&c)
+        XCTAssertEqual(VoiceRouter.route(said, c), .ask(said), said)
+      }
+      var late = none
+      late.onlyFolders = false
+      XCTAssertEqual(VoiceRouter.route(said, late), .project(.list), "their computer hasn't said yet, and the page asks it again")
+    }
+    for said in ["Show my Claude projects", "show me my cloud projects", "open Claude Code projects"] {
+      XCTAssertEqual(VoiceRouter.route(said, none), .project(.list), "the page says how to connect them")
+    }
+    none.onlyFolders = false; none.codeReady = false
+    XCTAssertEqual(VoiceRouter.route("my projects", none), .ask("my projects"), "there's no computer that could have any")
+  }
+
+  func testAProjectIsNoChangeToThePlanThatsUp() {
+    func elsewhere(_ said: String) -> Bool {
+      var c = ctx()
+      c.planUp = true
+      return VoiceRouter.plan(said, question: nil).map { VoiceRouter.means(VoiceRouter.route(said, c), ratherThan: $0) } ?? true
+    }
+    for said in ["my projects", "open Photo Book", "catch me up on my projects", "tell Photo Book to add a back cover", "ask Photo Book how far the cover is", "does Print preview need me?", "tell the print thread to hurry"] { XCTAssertTrue(elsewhere(said), said) }
+    for said in ["in Photo Book, make the numbers bigger", "for Photo Book, use the new logo", "have the cover show two photos", "make it blue"] { XCTAssertFalse(elsewhere(said), said) }
+  }
 }
 
 final class ThreadArtTests: XCTestCase {

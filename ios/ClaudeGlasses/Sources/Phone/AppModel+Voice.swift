@@ -477,6 +477,7 @@ extension AppModel {
     let asked = before.projectView == nil ? nil : askInView
     c.options = run?.feed.question?.options ?? asked.flatMap { $0.ask.tool == nil && !$0.ask.late ? $0.ask.options : nil }
     c.boards = boards
+    c.onlyFolders = onlyFolders
     c.projectUp = before.projectView?.spot
     if let v = before.projectView {
       if case .ideas = v { c.ideasUp = true; c.ideasAsked = true }
