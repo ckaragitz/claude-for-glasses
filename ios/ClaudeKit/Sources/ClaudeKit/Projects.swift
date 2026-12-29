@@ -189,7 +189,7 @@ extension ProjectBoard {
 extension CodeServerClient {
   /// Every project with news in the last two weeks, and whether the cloud can report here.
   public func boards() async throws -> (boards: [ProjectBoard], setup: ProjectSetup) {
-    let r = try await send("GET", "/v1/boards"), s = r["setup"]
+    let r = try await send("GET", "/v1/boards", timeout: 15), s = r["setup"]
     return ((r["data"]?.array ?? []).compactMap(ProjectBoard.init),
             ProjectSetup(open: s?["open"]?.bool ?? false, host: s?["host"]?.string, heard: date(s?["heard"]), address: s?["address"]?.string, tunnel: s?["tunnel"]?.string))
   }

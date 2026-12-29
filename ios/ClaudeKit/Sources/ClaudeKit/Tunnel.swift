@@ -56,8 +56,8 @@ enum Ways {
   nonisolated(unsafe) private static var open: [Tunnel: URLSession] = [:]
   nonisolated(unsafe) private static var silent: [Tunnel: Date] = [:]
 
-  /// The way to take right now. When the last look at the computer only found it by its name, that's by its name. Only for a minute,
-  /// because the tunnel may just have been slow, and the name can lead to the wrong place any time.
+  /// The way to take right now. When the tunnel didn't answer the last time, that's by the computer's name. Only for a minute, because
+  /// the tunnel may just have been slow, and the name can lead to the wrong place any time.
   static func now(_ tunnel: Tunnel?, at time: Date = Date()) -> Tunnel? {
     guard let tunnel, let since = lock.withLock({ silent[tunnel] }) else { return tunnel }
     return time.timeIntervalSince(since) < 60 ? nil : tunnel

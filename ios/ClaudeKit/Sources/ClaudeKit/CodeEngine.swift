@@ -506,12 +506,12 @@ public struct CodeServerClient: Sendable {
   }
 
   public func send(_ method: String, _ path: String, body: JSON? = nil, timeout: Double = 60) async throws -> JSON {
-    let req = try request(method, path, body: body, timeout: timeout)
+    let req = try request(method, path, body: body, timeout: timeout), way = Ways.now(tunnel)
     let (data, status): (Data, Int) = try await withCheckedThrowingContinuation { cont in
-      Ways.quiet(Ways.now(tunnel)).dataTask(with: req) { data, response, error in
+      Ways.quiet(way).dataTask(with: req) { data, response, error in
         if let error {
-          // If that was by its name, the next one tries the tunnel again.
-          if let tunnel { Ways.found(tunnel, works: true) }
+          // The next one goes the other way. Something other than a GET can also fail because it takes the computer long.
+          if let tunnel, way == nil || method == "GET" { Ways.found(tunnel, works: way == nil) }
           cont.resume(throwing: CodeModeError("Can't reach your computer: \(error.localizedDescription)"))
           return
         }
