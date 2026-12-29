@@ -29,6 +29,7 @@ stays on the machine running Claude Code.
   Claude Code there with your `CLAUDE.md`, settings and tools.
 - **Pick up an older session** and carry on with all its context. Back at your desk, `claude --resume` shows everything.
 - **Answer chat.** While this computer is awake, chat questions go to `POST /v1/chat` here. It runs a separate, warm Claude Code that can only answer and search the web, saves nothing, and ignores any `ANTHROPIC_API_KEY` so it stays on your plan. Set `CHAT_MODEL` to change the model (`sonnet`). To keep chat on the API key, change Settings → Chat → Answer with.
+- **Read your email**, if you turn that on. [More below](#your-email).
 - **Start a cloud session.** *"In the cloud, …"* hands the task to `claude --cloud`, so it keeps running after the laptop sleeps.
 
 ## Lots of sessions
@@ -49,6 +50,24 @@ Sessions that are already open stay as they are. To link one, quit it and run `c
 
 Background sessions (`claude --bg`) take messages too. One that's working gets yours when it finishes. One that's waiting for a yes or
 no has to be answered at the computer, in `claude agents`.
+
+## Your email
+
+*"Claude, any new emails from Sam?"* Chat on this computer can search and read your Gmail. It's off until you turn it on:
+
+1. Connect Gmail to your Claude account at [claude.ai/customize/connectors](https://claude.ai/customize/connectors), and sign in to Claude Code
+   with that same account. `claude mcp list` then shows **claude.ai Gmail**.
+2. Add `CHAT_GMAIL=1` to `~/.claude-code-server.env` and run `./deploy/mac/install.sh` again.
+
+With more than one computer connected, do this on each. A question goes to the one that answered last, and that one can't pass it on.
+
+It only reads. Four of the connector's tools are allowed by name (search, open a thread, open a message, list labels), so it can't send, move or
+delete anything.
+
+Emails are written by other people, and one may try to give Claude orders. So questions about your email go to a Claude Code of their own. It has
+that one connector and nothing else: no web search, files, commands or other connectors, and it can't pass work on to Claude Code. The one
+that answers everything else searches the web, and is never told what an email said. That also means one question can't do both: ask about the
+email first, then ask for the rest in your own words. Nothing from your email is saved on this computer.
 
 ## Projects in the Claude app
 
@@ -193,6 +212,7 @@ sudo -u claude bash -c 'cd ~/claude-for-glasses/code-server && npm run pair'
 | `PROJECT_NAMES` | `~/.claude-glasses-names.json` | What you call your folders, when it isn't their name: `{"~/code/api2": "Shop"}`. Read again each time. |
 | `GITHUB_TOKEN` | none | Lets it clone private repos. Sent as a header, never written to `.git/config`, and Claude Code doesn't get it. |
 | `CLAUDE_MODEL` | Claude Code's default | Model override. |
+| `CHAT_GMAIL` | off | `1` lets chat search and read your Gmail. See [Your email](#your-email). |
 | `MAX_EFFORT` | `high` | The most that jobs from the glasses may think: `low`, `medium`, `high`, `xhigh` or `max`. Your own Claude Code may be set higher, and still is on this computer. |
 | `APPROVAL_TIMEOUT_S` | `1800` | Seconds to wait for Allow / Deny before it's skipped. Half an hour, since they may have put the glasses down. Claude is told you didn't answer, not that you said no. |
 | `HOST`, `PORT` | `127.0.0.1`, `8787` | Where it listens. Keep it on localhost and expose it with Tailscale. |

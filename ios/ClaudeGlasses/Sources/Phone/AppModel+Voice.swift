@@ -54,6 +54,7 @@ extension AppModel {
 
   /// "Claude, be quiet": the microphone goes off and the display clears until they press the button.
   func goQuiet() {
+    hush()
     stopChat()
     if assisting != nil { return pauseAssistant() }
     quiet = true
@@ -72,6 +73,7 @@ extension AppModel {
     if on {
       guard !onCall else { return }
       onCall = true
+      hush()
       // A longer message is kept, to look over after the call.
       if screen == .listening, draft != nil { gather() }
       if screen == .listening { draft?.words.isEmpty == false ? checkDraft() : cancelListening() }
@@ -108,6 +110,11 @@ extension AppModel {
       return
     }
     if ![.listening, .check].contains(screen) { before = screen }
+    // Claude lets them talk. "Stop" is about its voice then, not about the work that's going on.
+    let over = speaker.speaking, heardItself = speaker.echo != nil
+    cutOff = over && already
+    hush()
+    if talks { voice?.getReady() }
     calledByName = false
     greeting = nil
     listenIntent = intent
@@ -131,7 +138,11 @@ extension AppModel {
     if codeReady { refreshCodeSessions() }
     if let macChat { Task { await macChat.prepare() } }
     updateMicrophone()
-    if !already { glasses.listenAfresh() }
+    if !already {
+      speaker.forgetEcho(soon: true)
+      // What it's in the middle of hearing may still have Claude's own words in it.
+      glasses.listenAfresh(now: over || heardItself)
+    }
     if draft != nil { armDraftDeadline() } else { armListenDeadline(seconds: 12) }
   }
 
@@ -153,6 +164,14 @@ extension AppModel {
   }
 
   func heard(_ text: String, isFinal: Bool) {
+    var text = text
+    // The microphone hears Claude too. Only what they said over it counts.
+    if let own = speaker.echo {
+      let mine = Spoken.wearer(text, over: own)
+      if isFinal { speaker.forgetEcho() }
+      guard let mine else { return }
+      text = mine
+    }
     // The recognizer may write just the name as a word like it. That only counts once it's sure nothing follows.
     let called = VoiceRouter.addressed(text) ?? (isFinal && VoiceRouter.soundsLikeName(text) ? "" : nil)
     if isFinal { glasses.log.notice("Heard speech. Words: \(text.split(separator: " ").count), listening: \(self.screen == .listening), for Claude: \(called != nil)") }
@@ -184,6 +203,7 @@ extension AppModel {
       if listenIntent == .command, partial.split(separator: " ").count > Self.long, isForCode(partial) {
         draft = Draft(intent: .command)
         calledByName = false
+        cutOff = false
         if isFinal { draft?.words = partial; partial = "" }
         return armDraftDeadline()
       }
@@ -210,14 +230,17 @@ extension AppModel {
 
   func cancelListening() {
     listenDeadline?.cancel()
+    cutOff = false
     if screen == .listening { screen = before }
     updateMicrophone()
   }
 
   func finishListening(_ text: String) {
-    let intent = listenIntent
+    let intent = listenIntent, over = cutOff
     cancelListening()
-    submit(text, intent: intent)
+    cutOff = over
+    asSpoken(true) { submit(text, intent: intent) }
+    cutOff = false
   }
 
   // MARK: A longer message
@@ -357,6 +380,8 @@ extension AppModel {
     // Their exact words, and the list they said yes to.
     let list = d.steps.count > 1 ? "\n\nIn short, and checked by me:\n" + d.steps.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n") : ""
     let text = d.words + list
+    bySpeech = true
+    defer { bySpeech = false }
     glasses.log.notice("Sending a longer message. Words: \(d.words.split(separator: " ").count), with a list: \(!list.isEmpty)")
     screen = before == .check || before == .listening ? .home : before
     updateMicrophone()
@@ -412,6 +437,7 @@ extension AppModel {
     c.onCode = [.code, .destinations].contains(before)
     c.onAgents = before == .agents
     c.lookOn = settings.lookEnabled
+    c.talks = talks
     c.agents = settings.agents.map(\.name)
     c.targets = settings.code.targets.map(\.name)
     if codeReady {
@@ -467,6 +493,8 @@ extension AppModel {
         }
       }
     case .make(let kind, let request): make(kind, request)
+    case .stop where cutOff:
+      if run?.feed.isBusy == true { hint = "Say “Claude, stop” again to stop the job." }
     case .stop:
       if let run, run.feed.isBusy { stop(runId: run.id); show(.run(run.id)) } else {
         let answering = chat.isBusy
@@ -494,7 +522,10 @@ extension AppModel {
       let words = name.split(separator: " ").filter { !["the", "my", "one", "session"].contains($0) }.joined(separator: " ")
       hint = "A few match “\(words)”. Say which, or tap it."
     case .help: show(.help)
-    case .showLast: showLast()
+    case .showLast:
+      if showLast(), chat.done, bySpeech { sayAll(chat.text) }
+    case .readAloud: readAloud(text)
+    case .voice(let on): switchVoice(text, on)
     case .textSize(let bigger):
       settings.largeText = bigger
       screen = before

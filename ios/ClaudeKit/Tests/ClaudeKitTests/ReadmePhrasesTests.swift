@@ -60,6 +60,26 @@ final class ReadmePhrasesTests: XCTestCase {
     XCTAssertEqual(try route("Claude, show me that again."), .showLast)
   }
 
+  func testItsOwnVoice() throws {
+    for said in ["read it to me", "read that out loud", "read me the answer out loud", "say that out loud", "read out loud"] {
+      XCTAssertEqual(try route("Claude, \(said).") { $0.talks = true }, .readAloud, said)
+      XCTAssertEqual(try route("Claude, \(said)."), .readAloud, "\(said): it says how to turn it on")
+    }
+    for said in ["read me the rest", "read me the full answer", "read it", "read that"] {
+      XCTAssertEqual(try route("Claude, " + said) { $0.talks = true; $0.answerUp = true }, .readAloud, said)
+    }
+    XCTAssertEqual(try route("Claude, read me the full answer") { $0.answerUp = true }, .view(.full))
+    guard case .readAloud = try route("Claude, read it to me") else { return XCTFail() }
+    XCTAssertEqual(try route("Claude, read it to me") { $0.options = ["Postgres", "Read it to me"] }, .answer("Read it to me"))
+    for said in ["turn your voice off", "voice off", "turn the voice off", "stop talking to me", "don't read your answers out loud"] { XCTAssertEqual(try route("Claude, " + said), .voice(false), said) }
+    for said in ["turn on your voice", "voice on", "talk to me", "read your answers out loud"] { XCTAssertEqual(try route("Claude, " + said), .voice(true), said) }
+    XCTAssertEqual(try route("Claude, stop talking"), .stop)
+    for said in ["read the sign to me", "talk to me about Rome", "is the voice on the radio famous?"] {
+      let c = try route("Claude, " + said)
+      XCTAssertFalse([.readAloud, .voice(true), .voice(false)].contains(c), said)
+    }
+  }
+
   func testSpokenCodeFindsTheOpenTerminal() {
     func s(_ id: String, _ project: String, _ o: CodeSession.Origin) -> CodeSession {
       CodeSession(id: id, title: id, project: project, lastModified: Date(), origin: o, busy: false)

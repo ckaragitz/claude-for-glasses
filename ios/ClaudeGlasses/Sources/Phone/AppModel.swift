@@ -39,6 +39,9 @@ struct AppSettings: Codable, Equatable {
   /// Saying "Claude, …" works without pressing anything while the glasses are connected.
   /// Anything not said to Claude is dropped on the phone.
   var handsFree = true
+  /// How much Claude says out loud on the glasses, once there's an ElevenLabs key, and in which voice.
+  var speech = SpeechMode.short
+  var voiceId = SpeakingVoice.british[0].id
   /// Assistant remembers people, projects and decisions (on this phone only).
   var memory = true
   /// Claude on their own computer may look up what's remembered here. A copy is kept there while this is on.
@@ -77,6 +80,8 @@ struct AppSettings: Codable, Equatable {
     glassesAnimations = (try? c.decodeIfPresent(Bool.self, forKey: .glassesAnimations)) ?? d.glassesAnimations
     stayAwake = (try? c.decodeIfPresent(Bool.self, forKey: .stayAwake)) ?? d.stayAwake
     handsFree = (try? c.decodeIfPresent(Bool.self, forKey: .handsFree)) ?? d.handsFree
+    speech = (try? c.decodeIfPresent(SpeechMode.self, forKey: .speech)) ?? d.speech
+    voiceId = (try? c.decodeIfPresent(String.self, forKey: .voiceId)) ?? d.voiceId
     memory = (try? c.decodeIfPresent(Bool.self, forKey: .memory)) ?? d.memory
     shareMemory = (try? c.decodeIfPresent(Bool.self, forKey: .shareMemory)) ?? d.shareMemory
     agents = (try? c.decodeIfPresent([ConnectedAgent].self, forKey: .agents)) ?? d.agents
@@ -132,6 +137,8 @@ final class RunModel: Identifiable {
   var reopened = false
   /// What it shows is what was written down when it ended. Its computer hasn't said anything yet.
   var fromNotes = false
+  /// The approval or question that was said out loud last, so it's said once.
+  @ObservationIgnored var announced: String?
   /// The answer as it was written down, in case its computer has lost it.
   @ObservationIgnored var notes = ""
   /// How it ended, when that wasn't on its own. Its computer forgets that when the helper starts again.
@@ -190,6 +197,7 @@ final class AppModel {
       if settings.code.targets != oldValue.code.targets { followAlerts() }
       if settings.calendar != oldValue.calendar || settings.headsUps != oldValue.headsUps || settings.memory != oldValue.memory { watchCalendar() }
       if settings.stayAwake != oldValue.stayAwake { updateAwake() }
+      if settings.speech == .off, oldValue.speech != .off { hush() }
       updateMicrophone()
       scheduleRender()
     }
@@ -304,6 +312,15 @@ final class AppModel {
   var quiet = false
   var onCall = false
   var callEnding: Task<Void, Never>?
+  /// Claude's own voice. Nil without an ElevenLabs key.
+  var voice: ElevenLabs?
+  let speaker = Speaker()
+  /// The answer that's being said while it comes in.
+  @ObservationIgnored var answerVoice: SpokenAnswer?
+  /// What's being done right now was asked out loud.
+  @ObservationIgnored var bySpeech = false
+  /// They started talking while Claude was, so "stop" is about the voice.
+  @ObservationIgnored var cutOff = false
   /// The recognizer hasn't settled on whether they're talking to Claude or about Claude.
   var calledByName = false
   /// The words since the last finished phrase, so a stop halfway doesn't lose them.
@@ -399,6 +416,7 @@ final class AppModel {
     reopenRuns()
     watchReminders()
     watchCalendar()
+    speaker.onProblem = { [weak self] in self?.hint = "I can't talk right now. \($0)" }
     calls.onChange = { [weak self] on in self?.callChanged(on) }
     calls.start()
     signal.onBack = { [weak self] in self?.answerWaiting() }
@@ -492,6 +510,7 @@ final class AppModel {
   var workEngine: any AgentStarting { overToday == nil ? agentEngine : (agentEngine as? MacAgents)?.planOnly ?? agentEngine }
 
   func rebuildEngines() {
+    voice = KeyStore.load(.elevenLabs).map { ElevenLabs(key: $0) }
     computers = settings.code.targets.compactMap(client(for:))
     if let key = KeyStore.load() {
       hasKey = true
@@ -650,10 +669,10 @@ final class AppModel {
   }
 
   /// Puts a card away for now, back to whatever it interrupted.
-  func later() {
+  func later(byItself: Bool = false) {
     let back = beforeCard
     beforeCard = .home
-    show(assisting != nil ? .assistant : back == .chat ? .chat : .home)
+    show(assisting != nil ? .assistant : back == .chat ? .chat : .home, byItself: byItself)
   }
 
   /// A card needs a moment on the display before a pinch can allow it. The pinch may have been for what was there before.
@@ -810,10 +829,13 @@ final class AppModel {
 
   // MARK: Navigation
 
-  func show(_ s: GlassesScreen) {
+  /// `byItself` when a card went away without them doing anything.
+  func show(_ s: GlassesScreen, byItself: Bool = false) {
     // Going to a result, or on from it, takes a press. So they've seen it.
     for id in [screen.runId, s.runId] { if let id { saw(id) } }
     if screen == .listening { cancelListening() }
+    // Moving on ends what's being said, but not going from an answer to the rest of it.
+    if !byItself, Self.answer(on: s) == nil || Self.answer(on: s) != Self.answer(on: screen) { hush() }
     // A task that was waiting for somewhere to run goes when they do something else.
     if s != .code, s != .destinations, waitingTask != nil { waitingTask = nil; giveBack() }
     hint = nil
@@ -824,6 +846,15 @@ final class AppModel {
     if assistant?.result != nil, s != .wrapUp { assistant = nil }
     screen = quiet && s == .home ? .quiet : s
     if s == .code { watchBoard() }
+  }
+
+  /// Whose answer a screen shows, short or in full: a job's id, or empty for Chat.
+  private static func answer(on s: GlassesScreen) -> String? {
+    switch s {
+    case .chat, .full(nil): ""
+    case .run(let id), .full(.some(let id)): id
+    default: nil
+    }
   }
 
   /// Puts what they typed back where they typed it.
@@ -940,6 +971,7 @@ final class AppModel {
 
   /// Puts the last question and its answer with the earlier ones.
   private func putAwayTurn() {
+    hush()
     chatTask?.cancel()
     greeting = nil
     if let p = prompt, !chat.text.isEmpty { turns.insert(ChatTurn(prompt: p, photo: photo, feed: chat), at: 0) }
@@ -957,6 +989,7 @@ final class AppModel {
     chat.done = true
     page = 0
     screen = .chat
+    if bySpeech, talks { sayAll(answer) }
   }
 
   /// What to say when something didn't start.
@@ -973,6 +1006,7 @@ final class AppModel {
     chat.apply(.error(message, retryable: retry != nil))
     again = retry
     screen = .chat
+    if bySpeech, talks { sayAll(message) }
   }
 
   /// A job that didn't start. If they've moved on since, it doesn't take the display back.
@@ -990,10 +1024,11 @@ final class AppModel {
     again()
   }
 
-  /// The last answer, wherever they've been since.
-  func showLast() {
+  /// The last answer, wherever they've been since. False when there's none, and that's what it says.
+  @discardableResult
+  func showLast() -> Bool {
     if chat.text.isEmpty, chat.error == nil, !chat.isBusy {
-      guard let last = turns.first else { return tell(nil, "There's no answer to show yet.") }
+      guard let last = turns.first else { tell(nil, "There's no answer to show yet."); return false }
       turns.removeFirst()
       prompt = last.prompt
       photo = last.photo
@@ -1001,6 +1036,7 @@ final class AppModel {
     }
     page = 0
     screen = .chat
+    return true
   }
 
   /// Whether a job is paid for with the key, rather than the plan on their own computer.
@@ -1009,6 +1045,7 @@ final class AppModel {
   }
 
   func stopChat() {
+    hush()
     chatTask?.cancel()
     guard chat.isBusy else { return }
     chat.apply(.done(stopReason: "stopped", elapsedMs: 0))
@@ -1035,7 +1072,9 @@ final class AppModel {
     prompt = text
     photo = image
     page = 0
-    again = { [weak self] in self?.ask(text, photo: image, forCode: forCode, titled: titled) }
+    let aloud = bySpeech
+    if aloud, talks { answerVoice = SpokenAnswer(settings.speech) }
+    again = { [weak self] in self?.asSpoken(aloud) { self?.ask(text, photo: image, forCode: forCode, titled: titled) } }
     chat = Feed(phase: .thinking, phaseLabel: forCode ? "Finding the project" : image == nil ? "Thinking" : "Looking")
     if !quietly { screen = .chat }
     let jpeg = image.flatMap { Self.jpeg($0) }
@@ -1062,7 +1101,8 @@ final class AppModel {
           if let r = passing?.request {
             self.glasses.log.notice("Chat passed it on after \(GlassesController.seconds(since: asked), format: .fixed(precision: 1)) s")
             self.chat = Feed()
-            return self.passOn(r, said: text, listed: listed, titled: titled)
+            self.answerVoice = nil
+            return self.asSpoken(aloud) { self.passOn(r, said: text, listed: listed, titled: titled) }
           }
           if let rest = passing?.rest, !rest.isEmpty { self.chat.apply(.text(rest)) }
         }
@@ -1072,8 +1112,12 @@ final class AppModel {
           UIImpactFeedbackGenerator(style: .soft).impactOccurred()
           self.glasses.log.notice("First words after \(GlassesController.seconds(since: asked), format: .fixed(precision: 1)) s, photo: \(image != nil)")
         }
+        // It looks something up first, so what it said until now wasn't the answer.
+        if case .step = e, self.chat.answer.isEmpty { self.answerVoice?.goesOn() }
+        if case .text = e { self.sayAnswer(done: false) }
         if case .spent(let d) = e { self.spent(d) }
         if case .done = e {
+          self.sayAnswer(done: true)
           self.glasses.log.notice("Answered after \(GlassesController.seconds(since: asked), format: .fixed(precision: 1)) s")
           self.answerLanded += 1
           // They'd already gone on to a later page.
@@ -1091,6 +1135,7 @@ final class AppModel {
         self.waitingQuestion = (text, image, Date())
         self.chat.error = "No signal. I'll answer when you're back online. Timers, reminders and your list still work."
       }
+      if let why = self.chat.error, self.answerVoice != nil { self.answerVoice = nil; self.sayAll(why) }
     }
     chatTask = task
     finishing { await task.value }
@@ -1132,7 +1177,8 @@ final class AppModel {
     guard settings.lookEnabled else { return }
     putAwayTurn()
     prompt = nil
-    again = { [weak self] in self?.look(question: question) }
+    let aloud = bySpeech
+    again = { [weak self] in self?.asSpoken(aloud) { self?.look(question: question) } }
     chat = Feed(phase: .thinking, phaseLabel: "Taking a photo")
     screen = .chat
     chatTask = Task { @MainActor in
@@ -1143,7 +1189,7 @@ final class AppModel {
         guard screen == .chat else { chat = Feed(); return }
         guard let image = UIImage(data: data) else { throw GlassesController.LookError.failed("Unreadable photo") }
         photo = image
-        if let question { ask(question, photo: image) } else { chat = Feed(); screen = .home; listen(.look) }
+        if let question { asSpoken(aloud) { ask(question, photo: image) } } else { chat = Feed(); screen = .home; listen(.look) }
       } catch {
         guard !Task.isCancelled else { return }
         guard screen == .chat else { chat = Feed(); return }
@@ -1327,6 +1373,8 @@ final class AppModel {
             model.resumed = false
             Self.haptic(.success)
             self.notifier.post(kind: "run", id: model.id, category: "done", title: "Done", subtitle: model.title, body: model.detailed ? model.feed.answer : model.feed.text)
+            // One that ended a while ago, like while the app was closed, is in the list. Hearing about it out of the blue would only confuse.
+            if model.ours, took > 1, Date().timeIntervalSince(at) < 120 { self.announce(Spoken.done(self.spokenName(model), model.feed.answer, self.settings.speech)) { model.feed.done } }
             // Celebrate on the glasses unless the wearer is in the middle of something or reading something.
             // One they only watched, or that was started on the computer, stays where it is.
             if self.screen == .run(model.id) { self.playMoment(.done) } else if model.ours, self.canInterrupt, !self.reading {
@@ -1362,9 +1410,13 @@ final class AppModel {
         if free { screen = .approval(model.id) }
         let notice = approvalNotice(a.code)
         notifier.post(kind: "run", id: model.id, request: a.id, category: "approval", title: fullAction(a.action, tool: a.tool), subtitle: model.title, body: notice)
+        if model.announced != a.id { announce(Spoken.needsOK(spokenName(model), a.action)) { model.feed.approval?.id == a.id } }
+        model.announced = a.id
       } else if let q = model.feed.question {
         if free { screen = .question(model.id) }
         notifier.post(kind: "run", id: model.id, request: q.id, category: "question", title: "Claude has a question", subtitle: model.title, body: q.text)
+        if model.announced != q.id { announce(Spoken.question(spokenName(model), q.text, choices: !q.options.isEmpty)) { model.feed.question?.id == q.id } }
+        model.announced = q.id
       }
     }
   }

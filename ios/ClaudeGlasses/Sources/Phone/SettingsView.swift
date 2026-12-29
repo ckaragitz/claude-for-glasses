@@ -42,6 +42,7 @@ struct SettingsView: View {
             Button { Task { voiceRefused = await !model.allowMicrophone() } } label: { Label("Turn on voice", systemImage: "waveform") }
             if voiceRefused { SwiftUI.Text(AskingToggle.microphone).font(.footnote).foregroundStyle(.orange) }
           }
+          NavigationLink { ClaudeVoiceView() } label: { iconRow("speaker.wave.2.fill", Theme.accent, "Claude's voice", voiceStatus) }
           Toggle(isOn: $model.settings.headsUps) { Label("Heads-ups", systemImage: "sparkles") }
           if model.notificationsOn == false {
             Button { if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) } } label: {
@@ -118,10 +119,14 @@ struct SettingsView: View {
                      detail: "Go straight from this iPhone to Anthropic with your key. Anthropic doesn't train on API data by default. If you connect your own computer, chat goes through it while it's awake, on your Claude account, and that account's privacy settings apply. You can change that under Local or Remote.")
           PrivacyRow(icon: "waveform", title: "Your voice",
                      detail: "Turned into text by Meta's speech feature on the glasses side. This app only gets the text. What you say to Claude goes to Claude, and so does what Assistant hears while it's on. Everything else is thrown away on this phone.")
+          PrivacyRow(icon: "speaker.wave.2", title: "Claude's voice",
+                     detail: "Off until you add an ElevenLabs key. Then what Claude says out loud goes to ElevenLabs to become sound: answers or their first line, and names of jobs, reminders and meetings. Never code or commands. ElevenLabs keeps it, under your account's settings there.")
           PrivacyRow(icon: "note.text", title: "Notes and memory",
                      detail: "Saved on this iPhone, encrypted, and left out of backups. What relates to a question or an agent's job goes to Claude with it. If you turn on Use on my computer in Memory, your computer keeps a copy that Claude there can look things up in. Asking for slides or a document from a note sends that note.")
           PrivacyRow(icon: "person.crop.circle", title: "About you and your calendar",
                      detail: "Your name, city and what you do go to Claude with your questions. If you turn the calendar on, the next week goes with questions about your schedule, and Assistant gets the name of the meeting you're in. The app only reads it. What you type in About you is part of your iPhone backup.")
+          PrivacyRow(icon: "envelope", title: "Your email",
+                     detail: "Only if you turn it on on your own computer. Claude there searches and reads your Gmail when you ask about it, and can't send or change anything. With Claude's voice on, what it says about an email goes to ElevenLabs like any other answer.")
           PrivacyRow(icon: "laptopcomputer", title: "Your own computer",
                      detail: "If you connect one, what you send there goes over your private network, and Cowork and Claude Code there use your Claude account.")
           PrivacyRow(icon: "externaldrive", title: "Files agents make",
@@ -155,6 +160,16 @@ struct SettingsView: View {
 }
 
 extension SettingsView {
+  var voiceStatus: String {
+    guard model.voice != nil else { return "Optional. Hear answers on the glasses" }
+    let name = SpeakingVoice.british.first { $0.id == model.settings.voiceId }?.name ?? "Your own voice"
+    return switch model.settings.speech {
+    case .off: "Off"
+    case .short: "\(name), one short line"
+    case .everything: "\(name), whole answers"
+    }
+  }
+
   var aboutStatus: String { [model.settings.situation.name, model.settings.situation.city].filter { !$0.isEmpty }.joined(separator: ", ") + (model.settings.calendar ? " · Calendar on" : "") }
 
   var codeStatus: String {
