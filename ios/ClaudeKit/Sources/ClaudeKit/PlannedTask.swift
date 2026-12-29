@@ -503,13 +503,16 @@ extension VoiceRouter {
     case true?: "|(tell|show) me (what|what's|who|where|when|why|how|which|if|whether)|explain"
     case false?: ""
     }
-    // "When I tap the logo nothing happens" isn't a question.
-    let asks = t.range(of: "^(what|what's|who|who's|when (is|are|was|were|does|do|did|will|has|have|can|should)|when's|where|where's|why|how|how's|which|whose|is|are|was|were|does|do|did|has|have\(say))\\b", options: .regularExpression) != nil
+    // "When I tap the logo nothing happens" and "have new users sign in first" aren't questions.
+    let asks = t.range(of: "^(what|what's|who|who's|(when|where) (is|are|was|were|does|do|did|will|has|have|can|should)|when's|where's|why|how|how's|which|whose|is|are|was|were|does|do|did|has|have (you|we|they|i|there)\(say))\\b", options: .regularExpression) != nil
     // "How about adding a search?" asks for it.
     let wants = t.range(of: #"^(how about|what about|what if|what (i|we) (want|need)|why don't (you|we)|why not|do (it|this|that|the|a|some|my)\b|have (claude|an?|the|it)\b)"#, options: .regularExpression) != nil
     // So does "is it possible to add a search?"
     let able = t.replacingOccurrences(of: "^(is it possible|would it be possible|is there (a|any) way|are you able)( for (you|me|us))? to ", with: "", options: .regularExpression)
-    return asks && !wants && !changes(task) && !changes(able)
+    // "Where it says Sign up it should say Join" tells what should be different. "What should we do next" asks.
+    let should = t.range(of: #"\b(should|must|ought to|has to|needs? (to|work))\b"#, options: .regularExpression) != nil
+      && t.range(of: #"^((what|which|who|when|where|why|how)( \w+)? (should|must|has to|needs? to)|does)\b"#, options: .regularExpression) == nil
+    return asks && !wants && !should && !changes(task) && !changes(able)
   }
 
   /// What comes after "in the photo book project" or "in Photo Book," at the start, and whether it's surely a project. Nil without
