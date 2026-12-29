@@ -977,7 +977,7 @@ test("the phone is told its new address", async () => {
   assert.equal((await setup("mac.example.ts.net")).host, "mac.example.ts.net", "for the network settings in the Claude app");
   assert.ok(!JSON.stringify(await setup("mac.example.ts.net")).includes(key), "the key is only in the plugin");
   // An app that's already open doesn't ask by itself, so it's told.
-  let through = 0;
+  let through = false;
   const boards = new Boards(), heard: string[] = [], other = await listen(makeServer(makeSessions(), undefined, undefined, undefined, undefined, undefined, boards, shared, () => through));
   boards.watch((e) => heard.push(e.type));
   const moved = () => fetch(`${other}/v1/bridge/moved`, { method: "POST", headers: { authorization: `Bearer ${bridgeKey("test-token-1234567890")}` } }).then((r) => r.json());
@@ -985,7 +985,7 @@ test("the phone is told its new address", async () => {
   const comes = (token: string, way?: string) => fetch(`${other}/v1/boards`, { headers: { authorization: `Bearer ${token}`, ...(way ? { "x-glasses-way": way } : {}) } });
   await comes("test-token-1234567890", "tunnel");
   assert.deepEqual(await moved(), { moved: false }, "nobody came through the tunnel, so it found the name after all");
-  through = Date.now();
+  through = true;
   await comes("another-token-0987654321", "tunnel");
   await comes("test-token-1234567890");
   assert.deepEqual(await moved(), { moved: false }, "one that isn't paired, and an older app");
@@ -1121,6 +1121,8 @@ test("it stops before anything that would put the helper or something else at ri
   const plain = readShares(JSON.stringify({ TCP: { 443: { TCPForward: "127.0.0.1:8787" } }, AllowFunnel: { "mac.example.ts.net:443": true } }));
   assert.deepEqual(plain.exposed, [{ address: "https://mac.example.ts.net", to: ["127.0.0.1:8787"], off: "tailscale funnel --tcp=443 off" }], "the helper is open without a web page too");
   assert.deepEqual(readShares(JSON.stringify({ AllowFunnel: { "mac.example.ts.net:443": true } })).exposed, [], "Tailscale keeps this for one that's closed");
+  const window = { Foreground: { a1: { TCP: { 8443: { HTTPS: true } }, Web: { "mac.example.ts.net:8443": { Handlers: { "/": { Proxy: "http://127.0.0.1:8787" } } } }, AllowFunnel: { "mac.example.ts.net:8443": true } } } };
+  await assert.rejects(prepare(async () => JSON.stringify(window)), /whole helper is open/, "also when it's only open as long as a Terminal window");
   const around = async () => JSON.stringify({ TCP: { 10000: { TCPForward: "127.0.0.1:8786", TerminateTLS: "mac.example.ts.net" } }, AllowFunnel: { "mac.example.ts.net:10000": true } });
   await assert.rejects(prepare(around), /whole helper is open[\s\S]*funnel --tls-terminated-tcp=10000 off/, "the iPhone's way in leads there as well");
   const no = fakeTailscale({ 443: { to: "http://127.0.0.1:8787" }, 8443: { to: "http://127.0.0.1:8787" } }, true);

@@ -19,8 +19,9 @@ export function homeOf(s: Shares | undefined): Home | undefined {
   return mine && at ? { name: new URL(mine).hostname, port: PRIVATE_PORT, at } : undefined;
 }
 
-/** `used` hears about every connection that got through. */
-export function makeTunnel(home: () => Promise<Home | undefined>, used: () => void = () => {}): Server {
+/** `count` hears how many connections go through right now. */
+export function makeTunnel(home: () => Promise<Home | undefined>, count: (open: number) => void = () => {}): Server {
+  let open = 0;
   // The setup asks for this, to be sure that it's not something else that Tailscale would share.
   const server = createServer((_req, res) => { res.writeHead(404, { connection: "close", "x-glasses": "tunnel" }).end(); });
   server.on("connect", async (req, socket: Socket, head: Buffer) => {
@@ -40,7 +41,8 @@ export function makeTunnel(home: () => Promise<Home | undefined>, used: () => vo
       socket.write("HTTP/1.1 200 Connection established\r\n\r\n");
       if (head.length) there.write(head);
       socket.pipe(there).pipe(socket);
-      used();
+      count(++open);
+      socket.on("close", () => count(--open));
     });
     there.on("timeout", () => there.destroy());
     there.on("error", () => { if (!through) no("502 Bad Gateway"); });

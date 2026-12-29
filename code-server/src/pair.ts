@@ -56,6 +56,10 @@ if (isMain(import.meta.url)) {
     process.exit(1);
   }
   const s = await shares().catch(() => undefined);
+  if (s?.reports && !s.tunnel) {
+    console.error("Your Projects can report to this computer, and while they can, your iPhone may not find it by its name.\nRun this instead, it shows a code that works: npm run projects");
+    process.exit(1);
+  }
   await showCode(url, token, s?.private.includes(url) && url.endsWith(`:${PRIVATE_PORT}`) ? s.tunnel : undefined);
   console.log(`Point your iPhone's camera at the code to connect the glasses to this computer (${url}).`);
   console.log("Treat it like a password: anyone who scans it can use Claude Code here.");

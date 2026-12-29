@@ -38,13 +38,14 @@ public struct Tunnel: Sendable, Hashable {
 
 /// Connections to their computer. Nothing is written to disk, as everywhere in this app.
 enum Ways {
-  static func settings(_ tunnel: Tunnel?) -> URLSessionConfiguration {
+  /// `alone`: only through the tunnel, to find out whether it works.
+  static func settings(_ tunnel: Tunnel?, alone: Bool = false) -> URLSessionConfiguration {
     let c = URLSessionConfiguration.ephemeral
     #if canImport(Network)
       if let tunnel, let port = NWEndpoint.Port(rawValue: UInt16(tunnel.port)) {
         var way = ProxyConfiguration(httpCONNECTProxy: .hostPort(host: .init(tunnel.host), port: port))
         // The computer can get another address. Then its name may still do.
-        way.allowFailover = true
+        way.allowFailover = !alone
         c.proxyConfigurations = [way]
       }
     #endif

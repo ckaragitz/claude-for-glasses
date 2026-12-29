@@ -438,7 +438,7 @@ extension AppModel {
           // One that's only starting doesn't know its place yet. The computer says it again in a moment. This comes before the first word
           // to the new address, because that's when the computer lets go of the old one.
           starting.isEmpty,
-          let there = CodeServerClient(url: address, token: token, tunnel: tunnel), (try? await there.boards()) != nil,
+          let there = CodeServerClient(url: address, token: token, tunnel: tunnel), await there.works(),
           let i = settings.code.targets.firstIndex(where: { $0.id == target && $0.serverURL == t.serverURL && $0.tunnel == t.tunnel }) else { return }
     glasses.log.notice("There's a new way to the computer")
     // Both at once, because everything that talks to it starts over when it changes.

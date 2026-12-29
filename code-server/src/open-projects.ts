@@ -153,6 +153,8 @@ if (isMain(import.meta.url)) {
     };
     // Before anything changes.
     await standing();
+    // Whoever has the old key is out from here on, whatever comes next.
+    const key = (process.argv[2] === "new-key" ? "" : reportsKey()) || newReportsKey();
     const led = await fetch(`http://127.0.0.1:${TUNNEL_PORT}/`, { signal: AbortSignal.timeout(3000) }).then((r) => r.headers.get("x-glasses") === "tunnel", () => false);
     if (!led) throw new Stopped(`The helper can't use port ${TUNNEL_PORT}, which your iPhone needs to find this computer. Something else may have it: lsof -i :${TUNNEL_PORT}. Close that, restart the helper with deploy/mac/install.sh, then run this again.`);
     const s = await prepare();
@@ -181,7 +183,6 @@ if (isMain(import.meta.url)) {
       // What it asked for at the old address a moment ago still gets its answer.
       if (!s.reports) await new Promise((r) => setTimeout(r, 5000));
     }
-    const key = (process.argv[2] === "new-key" ? "" : reportsKey()) || newReportsKey();
     // It reads the key from its own user's home folder.
     const takes = await fetch(`http://127.0.0.1:${REPORTS_PORT}/${key}/hook`, { signal: AbortSignal.timeout(3000) }).then((r) => r.status === 405, () => false);
     if (!takes) throw new Stopped("The helper doesn't take the key for this. It may run as another user, and this has to run as the same one.");

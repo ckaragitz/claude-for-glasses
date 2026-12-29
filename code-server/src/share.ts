@@ -42,12 +42,17 @@ export interface Shares {
   taken: string[];
 }
 
-interface ServeConfig { Web?: Record<string, { Handlers?: Record<string, { Proxy?: string; Path?: string; Text?: string }> }>; AllowFunnel?: Record<string, boolean>; TCP?: Record<string, { TCPForward?: string; TerminateTLS?: string } | undefined> }
+interface ServeConfig { /** The ones that only last as long as their window is open. */ Foreground?: Record<string, ServeConfig | null>; Web?: Record<string, { Handlers?: Record<string, { Proxy?: string; Path?: string; Text?: string }> }>; AllowFunnel?: Record<string, boolean>; TCP?: Record<string, { TCPForward?: string; TerminateTLS?: string } | undefined> }
 
 /** Reads `tailscale serve status --json`. */
 export function readShares(json: string): Shares {
-  const c = (JSON.parse(json || "{}") ?? {}) as ServeConfig;
-  const out: Shares = { private: [], exposed: [], taken: [] };
+  const all = (JSON.parse(json || "{}") ?? {}) as ServeConfig, out: Shares = { private: [], exposed: [], taken: [] };
+  for (const c of [all, ...Object.values(all.Foreground ?? {})]) if (c) readConfig(c, out);
+  out.private.sort((a, b) => Number(b.endsWith(`:${PRIVATE_PORT}`)) - Number(a.endsWith(`:${PRIVATE_PORT}`)));
+  return out;
+}
+
+function readConfig(c: ServeConfig, out: Shares) {
   for (const [at, web] of Object.entries(c.Web ?? {})) {
     const port = at.split(":").at(-1)!, address = `https://${port === "443" ? at.replace(/:443$/, "") : at}`;
     const handlers = Object.entries(web?.Handlers ?? {});
@@ -63,8 +68,6 @@ export function readShares(json: string): Shares {
     const port = at.split(":").at(-1)!, tcp = c.TCP?.[port];
     if (on && !c.Web?.[at] && tcp?.TCPForward) out.exposed.push({ address: `https://${at.replace(/:443$/, "")}`, to: [tcp.TCPForward], off: `tailscale funnel --${tcp.TerminateTLS ? "tls-terminated-tcp" : "tcp"}=${port} off` });
   }
-  out.private.sort((a, b) => Number(b.endsWith(`:${PRIVATE_PORT}`)) - Number(a.endsWith(`:${PRIVATE_PORT}`)));
-  return out;
 }
 
 /** What to type to share the helper with your own devices. On port 443 it would close the address your Projects report to. */
@@ -85,4 +88,6 @@ export const hookAddress = (address: string, key: string) => `${address}/${key}/
 if (isMain(import.meta.url)) {
   const s = await shares().catch(() => undefined);
   if (!s?.private.length) console.log(shareCommand(!!s?.reports));
+  // Set up before the iPhone had its own way in.
+  else if (s.reports && !s.tunnel) console.log(`tailscale serve --bg --tcp=${TUNNEL_PORT} ${TUNNEL_PORT}`);
 }

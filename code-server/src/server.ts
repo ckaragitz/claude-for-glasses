@@ -208,8 +208,8 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
                            reports: Reporting = mock ? new MockIssues() : new GitHubIssues(),
                            boards = mock ? demoBoards() : new Boards(BOARDS, new ClaudeCloud(env.CLAUDE_BIN)),
                            shared: () => Promise<Shares> = mock ? async () => ({ private: [], exposed: [], taken: [] }) : shares,
-                           /** When the iPhone last came through the tunnel. */
-                           tunneledAt: () => number = () => 0) {
+                           /** Whether anyone's coming through the tunnel. */
+                           tunneled: () => boolean = () => false) {
   boards.tell = (session, text) => sessions.message(session, text, false);
   boards.look = (session) => sessions.standing(session);
   if (!mock) boards.pulls ??= lookUp;
@@ -263,8 +263,8 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
       if (parts[0] === "v1" && parts[1] === "bridge") return await bridge(sessions, memory, boards, { moved, opened }, req, res, parts.slice(2));
       if (!authorized(req)) return send(res, 401, { error: "Pair the app with this server's token" });
       if (parts[0] !== "v1") throw new HttpError(404, "Not found");
-      // The app says when it's set up for that, and the tunnel knows if anyone came through.
-      if (req.headers["x-glasses-way"] === "tunnel" && tunneledAt()) movedAt = Date.now();
+      // The app says when it's set up for that, and the tunnel knows if anyone's in there. Without it, the app got here by the name after all.
+      if (req.headers["x-glasses-way"] === "tunnel" && tunneled()) movedAt = Date.now();
 
       if (parts[1] === "projects" && req.method === "GET") {
         const all = sessions.projects();
@@ -436,8 +436,8 @@ if (isMain(import.meta.url)) {
   // For test harnesses: stop when the parent closes our stdin.
   if (env.EXIT_WITH_PARENT === "1") process.stdin.on("end", () => process.exit(0)).resume();
   const boards = mock ? demoBoards() : new Boards(BOARDS, new ClaudeCloud(env.CLAUDE_BIN));
-  let tunneledAt = 0;
-  const server = makeServer(undefined, undefined, undefined, undefined, undefined, undefined, boards, undefined, () => tunneledAt);
+  let inTunnel = 0;
+  const server = makeServer(undefined, undefined, undefined, undefined, undefined, undefined, boards, undefined, () => inTunnel > 0);
   for (const s of ["SIGTERM", "SIGINT"] as const) process.once(s, () => { boards.save(); process.exit(0); });
   if (!mock) {
     // Only this computer can reach it, until you open it with `npm run projects`.
@@ -451,7 +451,7 @@ if (isMain(import.meta.url)) {
       if (h) known = { at: Date.now(), home: h };
       return h;
     };
-    const tunnel = makeTunnel(home, () => { tunneledAt = Date.now(); });
+    const tunnel = makeTunnel(home, (open) => { inTunnel = open; });
     tunnel.on("error", (e: NodeJS.ErrnoException) => console.error(e.code === "EADDRINUSE" ? `Port ${TUNNEL_PORT} is taken, so your iPhone may not find this computer while your Projects report to it.` : e.message));
     tunnel.listen(TUNNEL_PORT, "127.0.0.1");
   }

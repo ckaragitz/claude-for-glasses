@@ -23,18 +23,19 @@ const say = (port: number, text: string, enough: (s: string) => boolean = () => 
 });
 
 test("the tunnel leads to the helper by this computer's name, both ways", async () => {
-  let gone = 0, used = 0;
+  let gone = 0;
+  const open: number[] = [];
   const helper = await listen(createServer((c) => { c.on("data", (d) => c.write(`you said ${d}`)); c.on("close", () => gone++); }));
-  const port = await listen(makeTunnel(async () => ({ name: "mac.example.ts.net", port: helper, at: "127.0.0.1" }), () => used++));
+  const port = await listen(makeTunnel(async () => ({ name: "mac.example.ts.net", port: helper, at: "127.0.0.1" }), (n) => open.push(n)));
   const { heard, socket } = await say(port, `CONNECT Mac.example.ts.net:${helper} HTTP/1.1\r\nhost: mac.example.ts.net\r\n\r\nhi`, (s) => s.includes("you said"));
   assert.equal(heard, "HTTP/1.1 200 Connection established\r\n\r\nyou said hi");
   const more = new Promise((r) => socket.once("data", (d) => r(String(d))));
   socket.write("again");
   assert.equal(await more, "you said again");
-  assert.equal(used, 1);
   socket.destroy();
   for (let i = 0; i < 200 && !gone; i++) await new Promise((r) => setTimeout(r, 5));
   assert.equal(gone, 1, "hanging up reaches the other end");
+  assert.deepEqual(open, [1, 0]);
 });
 
 test("a slow iPhone gets everything, also when the other end is done", async () => {

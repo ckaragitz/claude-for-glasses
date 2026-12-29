@@ -38,6 +38,14 @@ final class TunnelTests: XCTestCase {
     XCTAssertNil(try JSONDecoder().decode(CodeTarget.self, from: Data(old.utf8)).tunnel)
   }
 
+  func testItWorksOnlyForTheOneItKnows() async throws {
+    let url = try CodeServer.url().absoluteString
+    let known = try XCTUnwrap(CodeServerClient(url: url, token: CodeServer.token)), other = try XCTUnwrap(CodeServerClient(url: url, token: "wrong-token-000000000000"))
+    let yes = await known.works(), no = await other.works()
+    XCTAssertTrue(yes)
+    XCTAssertFalse(no)
+  }
+
   // Only Apple's own networking knows ways like this, so the rest runs on a Mac.
   #if canImport(Network)
     /// The helper's own tunnel (code-server/src/tunnel.ts), to a port here.
@@ -62,8 +70,9 @@ final class TunnelTests: XCTestCase {
       XCTAssertFalse(there, "nobody else knows that name")
 
       let mac = try XCTUnwrap(CodeServerClient(url: "http://\(name):\(port)", token: CodeServer.token, through: way))
-      let awake = await mac.awake()
+      let awake = await mac.awake(), works = await mac.works()
       XCTAssertTrue(awake)
+      XCTAssertTrue(works)
       let boards = try await mac.boards().boards
       XCTAssertFalse(boards.isEmpty)
       // And what comes bit by bit.
@@ -86,8 +95,11 @@ final class TunnelTests: XCTestCase {
     func testWithoutItTheNameStillDoes() async throws {
       // Nobody listens there anymore.
       let mac = try XCTUnwrap(CodeServerClient(url: try CodeServer.url().absoluteString, token: CodeServer.token, through: Tunnel(host: "127.0.0.1", port: 9)))
-      let awake = await mac.awake()
+      let awake = await mac.awake(), works = await mac.works(within: 3)
       XCTAssertTrue(awake)
+      XCTAssertFalse(works, "the app doesn't take a way that doesn't work")
+      let boards = try await mac.boards().boards
+      XCTAssertFalse(boards.isEmpty, "everything else goes on by the name too")
     }
   #endif
 }

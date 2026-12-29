@@ -594,8 +594,31 @@ public struct CodeServerClient: Sendable {
 
   /// A quick look at whether the computer is awake, so nobody waits a minute to find out it isn't.
   public func awake(within seconds: Double = 4) async -> Bool {
+    guard let tunnel else { return await answers(quietSession, "/v1/health", within: seconds) }
+    // The computer can have another address by now. Its name may still do then, and it says where it is.
+    let pause = min(1.5, seconds / 2)
+    return await withTaskGroup(of: Bool.self) { g in
+      g.addTask { await answers(Ways.quiet(tunnel), "/v1/health", within: seconds) }
+      g.addTask {
+        guard (try? await Task.sleep(for: .seconds(pause))) != nil else { return false }
+        return await answers(quietSession, "/v1/health", within: seconds - pause)
+      }
+      for await there in g where there { g.cancelAll(); return true }
+      return false
+    }
+  }
+
+  /// Whether it can be reached exactly this way, and knows this iPhone. The name doesn't help a tunnel out here.
+  public func works(within seconds: Double = 10) async -> Bool {
+    guard let tunnel else { return await answers(quietSession, "/v1/projects", within: seconds) }
+    let session = URLSession(configuration: quietly(Ways.settings(tunnel, alone: true)))
+    defer { session.finishTasksAndInvalidate() }
+    return await answers(session, "/v1/projects", within: seconds)
+  }
+
+  private func answers(_ session: URLSession, _ path: String, within seconds: Double) async -> Bool {
     // This one ends right away when its task is cancelled.
-    guard let probe = try? request("GET", "/v1/health", timeout: seconds), let (_, r) = try? await Ways.quiet(tunnel).data(for: probe) else { return false }
+    guard let probe = try? request("GET", path, timeout: seconds), let (_, r) = try? await session.data(for: probe) else { return false }
     return (r as? HTTPURLResponse)?.statusCode == 200
   }
 
