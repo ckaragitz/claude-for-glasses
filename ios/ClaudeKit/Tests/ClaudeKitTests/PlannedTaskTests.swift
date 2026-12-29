@@ -452,10 +452,10 @@ final class PlannedTaskTests: XCTestCase {
   func testAProjectIsReadOnTheMacFirst() async throws {
     let client = try XCTUnwrap(CodeServerClient(url: CodeServer.url().absoluteString, token: CodeServer.token))
     let names = try await client.projects().map(\.name)
-    let project = try XCTUnwrap(names.first)
+    XCTAssertTrue(names.contains(CodeServer.project), "\(names)")
     let brain = ScriptedBrain([.success(#"{"title":"T","steps":["Guess"],"result":"","note":""}"#)])
     let planner = TaskPlanner(brain: brain, reader: client)
-    var t = PlannedTask("the date is wrong", kind: .code, project: project)
+    var t = PlannedTask("the date is wrong", kind: .code, project: CodeServer.project)
     t.skip()
     let seen = LockedBox<[String]>([])
     let first = try await planner.plan(t, known: nil) { s in seen.value.append(s) }

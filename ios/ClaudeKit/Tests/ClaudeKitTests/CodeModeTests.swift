@@ -12,6 +12,8 @@ enum CodeServer {
   nonisolated(unsafe) static var process: Process?
   nonisolated(unsafe) static var cached: URL?
   static let token = "code-test-token-1234567890"
+  /// The one project it has, in a code folder of its own, so it's the same on every machine.
+  static let project = "photo-book"
 
   static func url() throws -> URL {
     if let u = cached { return u }
@@ -20,6 +22,8 @@ enum CodeServer {
     let tsx = dir.appendingPathComponent("node_modules/.bin/tsx")
     guard FileManager.default.fileExists(atPath: tsx.path) else { throw XCTSkip("Run `npm install` in code-server/") }
     let port = Int.random(in: 20000...40000)
+    let code = FileManager.default.temporaryDirectory.appendingPathComponent("claudekit-code-\(port)")
+    try FileManager.default.createDirectory(at: code.appendingPathComponent(project), withIntermediateDirectories: true)
     let p = Process()
     p.executableURL = tsx
     p.arguments = ["src/server.ts"]
@@ -30,6 +34,8 @@ enum CodeServer {
     env["CODE_SERVER_TOKEN"] = token
     env["PORT"] = String(port)
     env["EXIT_WITH_PARENT"] = "1"
+    env["CODE_ROOTS"] = code.path
+    env["PROJECT_NAMES"] = code.appendingPathComponent("names.json").path
     p.environment = env
     let out = Pipe()
     p.standardOutput = out
