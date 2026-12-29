@@ -557,8 +557,8 @@ extension AppModel {
     for b in settings.brands { try? removeBrand(b.id) }
     runs = []
     for p in plans { putAwayPlan(p.id) }
-    for r in reports { removeReport(r.id) }
     held = nil
+    for r in reports { removeReport(r.id) }
     trail = []
     lastHint = nil
     behind = []

@@ -92,11 +92,16 @@ struct FeedbackDetail: View {
     switch r.stage {
     case .sorting:
       said(r)
-      Section("Is this about the glasses app?") {
+      Section {
         Button("Yes, write it up") { model.aboutThisApp(id) }
         Button("No", role: .destructive) { model.removeReport(id) }
+      } header: {
+        SwiftUI.Text("Is this about the glasses app?")
+      } footer: {
+        SwiftUI.Text("“No” takes it off this list. Tell the job it's for yourself.")
       }
     case .telling:
+      if !r.said.isEmpty { said(r) }
       Section(r.opening) { field(r, "In your own words", "Write it up") }
     case .writing where r.isParked:
       said(r)

@@ -472,7 +472,10 @@ final class AppModel {
     speaker.onProblem = { [weak self] in self?.hint = "I can't talk right now. \($0)" }
     calls.onChange = { [weak self] on in self?.callChanged(on) }
     calls.start()
-    signal.onBack = { [weak self] in self?.answerWaiting() }
+    signal.onBack = { [weak self] in
+      self?.answerWaiting()
+      self?.reportsGoOn()
+    }
     signal.start()
     // Anything an older version left in the shared web cache.
     emptyWebCache()
@@ -660,7 +663,7 @@ final class AppModel {
       awake.stopLater(after: glassesStatus == .closed ? .seconds(4 * 3600) : .seconds(600)) { [weak self] in
         guard let self else { return false }
         // A task in the queue starts once their computer is back, and only while this is awake.
-        return !self.starting.isEmpty || self.plans.contains { !$0.needsYou } || self.runs.contains { $0.ours && !$0.feed.done && $0.feed.error == nil }
+        return !self.starting.isEmpty || self.reportWaits || self.plans.contains { !$0.needsYou } || self.runs.contains { $0.ours && !$0.feed.done && $0.feed.error == nil }
       }
     }
   }

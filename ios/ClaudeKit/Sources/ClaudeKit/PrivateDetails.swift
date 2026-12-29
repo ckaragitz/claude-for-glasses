@@ -15,15 +15,21 @@ public struct PrivateDetails: Sendable {
   public init(names: [String] = [], people: [String] = []) {
     add(names)
     for p in people {
-      let words = Self.words(p)
+      // Typed in a hurry, "sam" is Sam too.
+      let words = Self.words(p).map { $0.prefix(1).uppercased() + $0.dropFirst() }
       // "Anna Berg" is also Anna, and Mrs. Berg.
-      self.people.formUnion(words.filter { $0.count > 1 && $0.first?.isUppercase == true && (!Self.ours($0) || Self.months.contains($0.lowercased())) })
+      self.people.formUnion(words.filter { ($0.count > 1 || Self.caseless($0.first)) && (!Self.ours($0) || Self.months.contains($0.lowercased())) })
       if words.count > 1 { add([p]) }
     }
   }
 
   public mutating func add(_ more: [String]) {
-    for n in more {
+    // "acme/photo-book" is a repository of Acme's, and "~/Dev/photo-book" is a folder. Both are called "photo-book".
+    let parts = more.flatMap { n -> [String] in
+      let at = n.split(separator: "/").map(String.init)
+      return [n] + (at.count > 1 ? [at[at.count - 1]] + (at.count == 2 && n.first != "/" && n.first != "~" ? [at[0]] : []) : [])
+    }
+    for n in parts {
       let words = Self.words(n)
       // A project called "Glasses app" says nothing about anyone, and without those words there'd be no report.
       guard words.joined().count > 1, !words.allSatisfy(Self.ours) else { continue }
@@ -43,9 +49,9 @@ public struct PrivateDetails: Sendable {
     // The longest first, so "Photo Book Two" doesn't leave a "Two".
     for n in names.sorted(by: { $0.count > $1.count }) {
       let words = n.split(separator: " ").map { NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: #"[\s_.\-/]*"#)
-      t = t.replacingOccurrences(of: Self.whole(words), with: Self.leftOut, options: [.regularExpression, .caseInsensitive])
+      t = t.replacingOccurrences(of: Self.whole(words, n), with: Self.leftOut, options: [.regularExpression, .caseInsensitive])
     }
-    for p in people { t = t.replacingOccurrences(of: Self.whole(NSRegularExpression.escapedPattern(for: p)), with: Self.leftOut, options: .regularExpression) }
+    for p in people { t = t.replacingOccurrences(of: Self.whole(NSRegularExpression.escapedPattern(for: p), p), with: Self.leftOut, options: .regularExpression) }
     // Any other name. At the start of a sentence every word has a capital, so there it takes having heard it as one.
     for w in Self.capitalized(in: t).reversed() where !Self.ours(w.word) && (w.inside || capitals.contains(w.word.lowercased())) {
       t.replaceSubrange(w.range, with: Self.leftOut)
@@ -82,7 +88,12 @@ public struct PrivateDetails: Sendable {
     return t
   }
 
-  private static func whole(_ p: String) -> String { #"(?<![\p{L}\p{N}])"# + p + #"(?![\p{L}\p{N}])"# }
+  /// Not in the middle of another word. Scripts without capitals often have no spaces either, so a name there counts anywhere.
+  private static func whole(_ p: String, _ name: String) -> String {
+    (caseless(name.first) ? "" : #"(?<![\p{L}\p{N}])"#) + p + (caseless(name.last) ? "" : #"(?![\p{L}\p{N}])"#)
+  }
+
+  private static func caseless(_ c: Character?) -> Bool { c.map { $0.isLetter && !$0.isUppercase && !$0.isLowercase } ?? false }
 
   /// "photo-book", "PhotoBook" and "Photo Book" are the same two words.
   private static func words(_ s: String) -> [String] {

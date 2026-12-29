@@ -56,7 +56,7 @@ extension AppModel {
     var at = scene()
     at.screen = "The iPhone app"
     at.error = nil
-    let r = FeedbackReport(kind, said: words, scene: at)
+    let r = FeedbackReport(kind, said: words, told: true, scene: at)
     onPhone.insert(r.id)
     reports.insert(r, at: 0)
     writeUp(r.id)
@@ -243,6 +243,7 @@ extension AppModel {
     if up.isEmpty, key == nil {
       change(r.id) { $0.park(overToday ?? (isSetUp ? Unavailable.notConnected : Unavailable.notSetUp).description, for: r.turn) }
       lookForMacs()
+      if isSetUp { tryLater() }
     } else {
       let mine = epoch
       do {
@@ -259,6 +260,7 @@ extension AppModel {
       } catch {
         guard still() else { return }
         change(r.id) { $0.park(Self.why(error, "Couldn't write it up"), for: r.turn) }
+        tryLater()
       }
     }
     writing[r.id] = nil
@@ -363,8 +365,13 @@ extension AppModel {
 
   /// "The app" goes on with the report. Their own work gets what they said, as if there had been no question.
   private func sort(_ id: String, app: Bool) {
-    if app { return aboutThisApp(id) }
-    let words = held?.words ?? "", spoken = held?.spoken == true, message = held?.draft != nil
+    if app {
+      aboutThisApp(id)
+      if let r = report(id), r.stage == .telling { ask(about: r) }
+      return
+    }
+    // Brought up later, it has what they said then.
+    let now = held?.words ?? "", words = now.isEmpty ? report(id)?.said.joined(separator: " ") ?? "" : now, spoken = held?.spoken == true, message = held?.draft != nil
     reports.removeAll { $0.id == id }
     goOn()
     if message { hint = "Say “add more” to put it in your message."; return }
@@ -405,7 +412,9 @@ extension AppModel {
     case .askWhat: ask(about: r)
     case .later: later(id)
     case .drop: dropReport(id)
-    case .goOn: goOn()
+    case .goOn where r.isSettled || r.isParked: goOn()
+    case .goOn: if r.stage == .ready, page < pageCount(of: screen) - 1 { turnPage(1) } else { later(id) }
+    case .tooSoon: hint = "I'm still writing it. You read it before anything goes out."
     case .leave: leave()
     case .log:
       guard same else { hint = "The text changed. Have a look first."; return }
@@ -470,9 +479,7 @@ extension AppModel {
     guard let r = report(id) else { return }
     let inView = reportInView == id
     removeReport(id)
-    guard inView else { return }
-    goOn()
-    guard !r.isEmpty else { return }
+    guard inView, !r.isEmpty else { return }
     hint = "Dropped. Say “undo that” to get it back."
     undo = { [weak self] in
       guard let self else { return "" }
@@ -483,15 +490,28 @@ extension AppModel {
     }
   }
 
+  /// From the iPhone too, so it may be up on the glasses right now.
   func removeReport(_ id: String) {
+    let inView = reportInView == id
     writing.removeValue(forKey: id)?.cancel()
     onPhone.remove(id)
     reports.removeAll { $0.id == id }
     notifier.clear(kind: "feedback", id: id)
+    if inView { goOn() }
   }
 
-  /// What comes up because of something they asked before waits until they're done telling.
-  func reportDone() async { while held != nil, reportInView != nil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(300)) } }
+  /// What comes up because of something they asked before waits until they're done telling, and have seen what became of it.
+  /// "Continue?" can stay up for as long as they like, so it doesn't wait for that.
+  func reportDone() async {
+    func busy() -> Bool {
+      guard held != nil, let r = reportInView.flatMap(report) else { return false }
+      return !(r.isSettled || r.isParked) || ContinuousClock.now - cardSince < .seconds(8)
+    }
+    while busy(), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(300)) }
+  }
+
+  /// One that this iPhone can still do something about, so it stays awake for it.
+  var reportWaits: Bool { isSetUp && reports.contains { $0.isWriting || $0.isParked || $0.goesOut && !$0.byHand } }
 
   // MARK: Onto GitHub
 
@@ -538,7 +558,7 @@ extension AppModel {
         change(id) { $0.notPosted(nil) }
         lookForMacs()
       }
-      postAgainLater()
+      tryLater()
     }
   }
 
@@ -560,13 +580,18 @@ extension AppModel {
     notifier.post(kind: "feedback", id: id, category: "done", title: "Your report isn't on GitHub yet", subtitle: was?.title ?? "", body: "\(why) You can log it yourself in Claude.")
   }
 
-  /// Their computer was asleep or had no internet, or GitHub was down. Less and less often, and only while this app is awake.
-  private func postAgainLater() {
+  /// Their computer was asleep, or something had no internet, or too much to do. Less and less often, and only while this app is awake.
+  private func tryLater() {
     guard postClock == nil else { return }
     postClock = Task { @MainActor [weak self] in
       for wait in [30, 120, 600, 1800, 3600] {
         try? await Task.sleep(for: .seconds(wait))
-        guard let self, !Task.isCancelled, self.reports.contains(where: { $0.goesOut && !$0.byHand }) else { break }
+        guard let self, !Task.isCancelled, self.reports.contains(where: { $0.isParked || $0.goesOut && !$0.byHand }) else { break }
+        // Not the one that's up: "Continue?" would turn into something else right under their thumb.
+        for r in self.reports where r.isParked && self.reportInView != r.id {
+          self.change(r.id) { $0.unpark() }
+          self.writeUp(r.id)
+        }
         for r in self.reports where r.goesOut && !r.byHand { self.post(r.id) }
       }
       self?.postClock = nil

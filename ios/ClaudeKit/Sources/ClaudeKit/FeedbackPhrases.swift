@@ -16,8 +16,10 @@ public enum FeedbackCommand: Sendable, Equatable {
   case later
   /// Never mind the whole report.
   case drop
-  /// Back to what they were doing.
+  /// On with it: back to what they were doing, or to the rest of the text.
   case goOn
+  /// A yes or a no while there's nothing to say it to.
+  case tooSoon
   /// Not back there: home.
   case leave
 }
@@ -26,6 +28,17 @@ extension VoiceRouter {
   /// "I found a bug", "I think there is a bug", "I have an idea for the app": the kind, and what else they said about it.
   /// `sure` is false when it could just as well be about the work that's going on. Nil when it's about something else.
   static func feedback(_ text: String, _ ctx: VoiceContext) -> (kind: FeedbackKind, said: String?, sure: Bool)? {
+    opening(text, ctx).map { ($0.kind, $0.said, $0.sure) }
+  }
+
+  /// "I found a bug in the timer" says where, and not yet what's wrong with it.
+  static func onlyOpens(_ said: String) -> Bool { opening(said, VoiceContext()).map { !$0.told } ?? false }
+
+  /// Whether `said` is the beginning of `all`, or all of it. The end of a sentence can arrive again after it was understood.
+  public static func isStart(_ said: String, of all: String) -> Bool { plain(all).hasPrefix(plain(said)) }
+
+  /// `told` is false while they still have to say what's wrong.
+  private static func opening(_ text: String, _ ctx: VoiceContext) -> (kind: FeedbackKind, said: String?, sure: Bool, told: Bool)? {
     guard !ctx.notFeedback else { return nil }
     let t = plain(text)
     // "No, there's a bug in it" says no to what's up.
@@ -44,21 +57,30 @@ extension VoiceRouter {
     // A problem is only one of the app when they say so.
     else if let r = starts("(\(sounds) )?(\(there)|\(found)) \(one) (problem|issue)|\(log) (\(one) |(this|that)( as)?( a)? )?(problem|issue)|(something's|something is) (wrong|broken|off|not right|not working)"),
             r.range(of: "^(with|in|on) \(Self.thisApp)\\b", options: .regularExpression) != nil { (kind, rest) = (.bug, r) }
-    else if let r = starts("(\(sounds) )?(\(found)|here's|here is|there's) (\(one) )?(\(idea))|\(log) (\(one) |(this|my) |this as an )?(\(idea))|(give|leave|send) (you |them )?(\(one) |my )?feedback|(feature request|feedback)$") { (kind, rest) = (.idea, r) }
+    else if let r = starts("(\(sounds) )?(\(found)|here's|here is|there's) (\(one) )?(\(idea))|\(log) (\(one) |(this|my) |this as an )?(\(idea))|(give|leave|send) (you )?(\(one) |my )?feedback|(feature request|feedback)$") { (kind, rest) = (.idea, r) }
     else { return nil }
 
+    func has(_ p: String, in s: String) -> Bool { s.range(of: p, options: .regularExpression) != nil }
+    // It could be about their work, or about what a meeting is about.
+    let doubt = busy(ctx) || ctx.assistantOn
     // A bug bite, a bug report form.
     if rest.range(of: "^(bites?|bounty|spray|list|tracker|hunt|report|form|fix(es)?)\\b", options: .regularExpression) != nil { return nil }
-    if rest.isEmpty || rest.range(of: "^(please|claude|for you|to (log|report|file|share|add|tell you about)|i (want|need|would like|'d like) to (log|report|file|share)( it)?|now|again)$", options: .regularExpression) != nil { return (kind, nil, true) }
+    if rest.isEmpty || rest.range(of: "^(please|claude|for you|to (log|report|file|share|add|tell you about)|i (want|need|would like|'d like) to (log|report|file|share)( it)?|now|again)$", options: .regularExpression) != nil {
+      // "Send my feedback" may be for whoever the job up there works with.
+      return doubt && has("^\(lead)(give|leave|send) (?!you )", in: t) ? (kind, text, false, false) : (kind, nil, true, false)
+    }
     // "…in the shop project", "…for my presentation": not this app.
     if let r = rest.range(of: "^(with|in|on|for|about|to|of) ", options: .regularExpression) {
       let about = String(rest[r.upperBound...])
-      if about.range(of: "^\(Self.thisApp)( app)?( please)?$", options: .regularExpression) != nil { return (kind, nil, true) }
+      if has("^(my|our) (?!glasses|claude|voice|mic|microphone|timer|reminder|screen|display|wristband|band|settings)", in: about) { return nil }
+      if has("^(\(Self.wholeApp))( please)?$", in: about) { return (kind, nil, true, false) }
       // "Here" and "this" could be the work that's up.
-      if about.range(of: "^\(Self.thisApp)\\b", options: .regularExpression) == nil { return about.range(of: "^(this|that|it|here|there)\\b", options: .regularExpression) != nil && busy(ctx) ? (kind, text, false) : nil }
-      return (kind, text, true)
+      if !has("^\(Self.thisApp)\\b", in: about) { return has("^(this|that|it|here|there)\\b", in: about) && busy(ctx) ? (kind, text, false, true) : nil }
+      // Their own app has settings and a menu too. Nobody else's has a wristband.
+      let certain = has("^\(Self.surelyThis)\\b", in: about) || has("\\b(\(Self.onlyHere))\\b", in: about), whose = has("^\(Self.thisApp)'s\\b", in: about) && ctx.codeReady
+      return (kind, text, certain || !doubt && !whose, !has("^\(Self.thisApp)( app)?( please)?$", in: about))
     }
-    if rest.range(of: #"^(here|there)( (too|again))?$"#, options: .regularExpression) != nil { return (kind, nil, true) }
+    if has(#"^(here|there)( (too|again))?$"#, in: rest) { return (kind, nil, true, false) }
     // "There's a bug, fix it" is an order. "I have an idea, make slides about it" is another one.
     if rest.range(of: #"^(so |and |now |then |please |can you |could you |would you )*(fix|debug|look into|investigate|solve|repair)\b"#, options: .regularExpression) != nil, busy(ctx) || ctx.codeReady { return nil }
     if kind == .idea, rest.range(of: #"^(so |and |now |then |please |can you |could you |let's )*(set|start|make|create|remind|remember|add|build|draft|write|put|turn|open|show|take|ask|tell|have|get|give|send|look)\b"#, options: .regularExpression) != nil {
@@ -66,11 +88,10 @@ extension VoiceRouter {
       later.notFeedback = true
       switch route(rest, later) { case .ask, .followUp, .code, .agent, .look, .lookIsOff, .answer, .confirmByTap: break; default: return nil }
     }
-    if rest.range(of: "\\b(\(Self.onlyHere))\\b", options: .regularExpression) != nil { return (kind, text, true) }
+    if has("\\b(\(Self.onlyHere))\\b", in: rest) { return (kind, text, true, true) }
     // In a meeting, "Claude, there's a bug in how we bill, what do I say?" is for Assistant.
-    if ctx.assistantOn { return nil }
-    if busy(ctx) || ctx.codeReady && rest.range(of: "\\b(\(Self.alsoHere))\\b", options: .regularExpression) == nil { return (kind, text, false) }
-    return (kind, text, true)
+    if ctx.assistantOn, !has("\\bthis app\\b", in: rest) { return nil }
+    return (kind, text, !(doubt || ctx.codeReady && !has("\\b(\(Self.alsoHere))\\b", in: rest)), true)
   }
 
   /// There's work up that a bug could be in.
@@ -78,8 +99,12 @@ extension VoiceRouter {
 
   /// This app, or a part of it, as the thing that has the bug.
   private static let thisApp = "((the|this|your|these|my|claude's|claude|meta|iphone|phone|smart) )*(app|glasses|claude|claude app|glasses app|screen|display|home screen|menu|wearable|mic|microphone|voice|speech|listening|timers?|reminders?|settings|chat|assistant|agents? (screen|list|page)|code (mode|screen|page)|interface|wristband|band|you|yourself|how you|the way you|what you)"
+  /// All of it, so there's nothing in the name to go by.
+  private static let wholeApp = "((the|this|your|these|my|claude's|claude|meta|iphone|phone|smart) )*(app|glasses|claude|claude app|glasses app|interface|wearable|you|yourself)( app)?|this (screen|display)"
+  /// Even with their own work up, nothing there is called this.
+  private static let surelyThis = "(((the|this|these|my|claude's|meta|smart) )*(glasses|glasses app|claude app|wearable|wristband|neural band|mic|microphone|you|yourself|how you|the way you|what you)|your)"
   /// Words nobody says about their own project.
-  private static let onlyHere = "glasses|this app|claude app|neural band|wristband|pinch(ed|ing)?|swip(e|ed|ing)|hands free|your voice|you (said|say|didn't|did not|don't|stopped|stop|keep|kept|froze|misheard|heard|never|answered|cut)|my (glasses|wrist)|in my eye|the lens"
+  private static let onlyHere = "glasses|claude app|neural band|wristband|pinch(ed|ing)?|swip(e|ed|ing)|hands free|your voice|you (said|say|didn't|did not|don't|stopped|stop|keep|kept|froze|misheard|heard|never|answered|cut)|my (glasses|wrist)|in my eye|the lens"
   /// Parts of this app. A project can have some of these too, but with none of its work up, this app is meant.
   private static let alsoHere = "app|screen|display|timers?|reminders?|answers?|microphone|voice|battery|text size|font|notifications?|assistant|agents?|memory"
 
@@ -88,7 +113,9 @@ extension VoiceRouter {
     let text = said.trimmingCharacters(in: .whitespacesAndNewlines), t = normalize(text), whole = plain(text)
     func has(_ p: String) -> Bool { whole.range(of: "^(\(p))$", options: .regularExpression) != nil }
     let please = "( please| now| then| claude)*"
-    if report.isSettled {
+    // With nobody to write it, "Continue?" is up as well.
+    if report.isSettled || report.isParked {
+      if report.isParked, has("(no )?(drop|scrap|delete|cancel|throw away) (it|this|that|the report)\(please)") { return .drop }
       if has("((yes|yeah|yep|sure|ok|okay|alright|great|good|perfect|cool|thanks|thank you|please|continue|carry on|go on|keep going|resume|go back|back|back to it|let's (continue|go on|go back|keep going)|take me back|unpause|do that|go ahead)( |$))+\(please)") { return .goOn }
       if has("(no|nope|nah)( thanks| thank you)?|(no )?(i'm done|that's all|that's it|stop|home|go home|never mind|nevermind|not now|later)\(please)") { return .leave }
       return nil
@@ -96,16 +123,20 @@ extension VoiceRouter {
     if let options = report.stage == .asking ? report.question?.options : nil, let exact = picked(said, from: options) { return .answer(exact) }
     if has("(no )?(never mind|nevermind|forget (it|this|that|about it)|cancel( it| this| that| the report)?|drop (it|this|that)|scrap (it|this|that)|throw it away|delete (it|this|that|the report)|(don't|do not) (log|post|send|file|report) (it|this|that)|stop)\(please)") { return .drop }
     if has("(not now|later|not yet|maybe later|hold on|wait|(keep|save|do) (it|this|that) (for )?later)\(please)") { return .later }
+    if has("((yes|yeah|yep|ok|okay|sure) )*(let's )?(continue|carry on|go on|keep going|move on|resume)( (meanwhile|with (it|that|this|what i was doing)))?\(please)") { return .goOn }
     let log = "(log|post|send|file|submit|report|publish)( (it|this|that|the report))?( to github| on github| in)?"
+    let yes = "(yes|yeah|yep|ok|okay|sure|alright|perfect|great|good|sounds good|looks good|that works|that's (good|right|fine|it))"
     switch report.stage {
     case .sorting, .telling: return isNewQuestion(t) && text.hasSuffix("?") ? nil : .answer(text)
     case .asking:
-      if has("(just )?\(log)( like that| as it is| anyway)?\(please)|(that's|that is) (all|it|everything)|nothing( else)?|no|nope|skip( it| this| that)?|i (don't|do not) (know|remember)|(i'm )?not sure|no idea|(it )?doesn't matter|you decide") { return .skip }
+      if has("(just )?\(log)( like that| as it is| anyway)?\(please)|(that's|that is) (all|it|everything)|nothing( else)?|skip( it| this| that)?|i (don't|do not) (know|remember)|(i'm )?not sure|no idea|(it )?doesn't matter|you decide") { return .skip }
       return isNewQuestion(t) && text.hasSuffix("?") ? nil : .answer(match(text, report.question?.options ?? []))
-    case .writing: return isNewQuestion(t) ? nil : .change(text)
+    case .writing:
+      if has("(\(yes) ?)+\(please)") || has("(\(yes) )*\(log)\(please)") || has("(no|nope|nah)\(please)") { return .tooSoon }
+      return isNewQuestion(t) ? nil : .change(text)
     default: break
     }
-    let yes = "(yes|yeah|yep|ok|okay|sure|alright|perfect|great|good|sounds good|looks good|that works|that's (good|right|fine|it))"
+    if has("(show me |read )?(more|the rest)|read on") { return .goOn }
     if has("(\(yes) )*(and |just |please |you can )*\(log)( like that| as it is)?\(please)") || has("(\(yes) ?)+\(please)") || has("(\(yes) )*(go ahead|do it|go for it)\(please)") { return .log }
     if has("no|nope|nah|change( it| this| that| something)?|make (a|some) changes?|i want (a|some) changes?|not (quite|like that|right)|that's (not right|wrong|not it)|redo( it)?|try again|(edit|adjust|revise|fix)( it| the text)?|different") { return .askWhat }
     return isNewQuestion(t) ? nil : .change(text)

@@ -256,7 +256,10 @@ extension AppModel {
   private func telling(_ text: String, isFinal: Bool) {
     let said = told.isEmpty ? VoiceRouter.addressed(text) ?? text : text
     // The end of what they'd said before Claude asked.
-    if told.isEmpty, case .feedback(_, nil, _) = VoiceRouter.route(said, voiceContext) { return }
+    if told.isEmpty {
+      if case .feedback(_, nil, _) = VoiceRouter.route(said, voiceContext) { return }
+      if let r = listenIntent.feedback.flatMap(report), let first = r.said.first, VoiceRouter.isStart(said, of: first) { return }
+    }
     let now = Self.joined(told, said)
     if isFinal { told = now } else if now == partial { return }
     partial = now
@@ -274,7 +277,10 @@ extension AppModel {
   /// "Claude, I found a bug", in the middle of a longer message. They also talk about bugs of their own there, so it has to be all
   /// they say, or clearly be about this app.
   private func aside(_ text: String) -> Bool {
-    guard let words = VoiceRouter.addressed(text), case .feedback(let kind, let said, true) = VoiceRouter.route(words, voiceContext) else { return false }
+    // As if the work it's for were up: then only what can't be about that is sure.
+    var c = voiceContext
+    c.runUp = true
+    guard let words = VoiceRouter.addressed(text), case .feedback(let kind, let said, true) = VoiceRouter.route(words, c) else { return false }
     partial = ""
     asSpoken(true) { startFeedback(kind, said: said, sure: true, words: words) }
     return true
@@ -302,8 +308,8 @@ extension AppModel {
     guard codeReady else { return false }
     switch VoiceRouter.route(said, voiceContext) {
     case .tellSession: return true
-    // With a plan up it's a change to that, however long it is.
-    case _ where before.planId != nil: return false
+    // With a plan or a report up it's a change to that, however long it is.
+    case _ where before.planId != nil || before.feedbackId != nil: return false
     case .code: return true
     case .followUp: return runInView.map { id in runs.first { $0.id == id }?.isCode == true } ?? false
     default: return false
@@ -502,13 +508,13 @@ extension AppModel {
       if cutOff, !picked, VoiceRouter.onlyHushes(text) { hint = "It's still here. Say “Claude, drop it” if you don't want it."; return }
       if let c = VoiceRouter.plan(text, question: options), picked || !VoiceRouter.means(VoiceRouter.route(text, voiceContext), ratherThan: c) { return follow(c, id) }
     }
-    // The same for a report. It has no field of its own there, so what's typed counts too.
-    if case .feedback(let id) = screen, let r = report(id) {
+    // The same for a report. While Chat's field asks something about it, what's typed there counts too.
+    if case .feedback(let id) = screen, let r = report(id), bySpeech || reportAsks != nil {
       if cutOff, VoiceRouter.onlyHushes(text) { hint = "It's still here. Say “Claude, drop it” if you don't want it."; return }
       let route = VoiceRouter.route(text, voiceContext)
       // "There's a bug in the timer" is what's wrong, or an answer. Once it's written, it's another one.
       var more = false
-      if case .feedback = route { more = [.sorting, .asking].contains(r.stage) }
+      if case .feedback(_, let said, _) = route { more = [.sorting, .asking].contains(r.stage) || r.stage == .telling && said != nil }
       if let c = VoiceRouter.feedback(text, at: r), more || !VoiceRouter.means(route, ratherThan: c) { return follow(c, report: id) }
     }
     let route = VoiceRouter.route(text, voiceContext)

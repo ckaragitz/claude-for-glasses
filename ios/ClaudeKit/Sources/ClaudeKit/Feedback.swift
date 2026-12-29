@@ -35,7 +35,9 @@ public struct FeedbackText: Codable, Sendable, Equatable {
   }
   public var title: String
   public var parts: [Part]
-  public init(title: String, parts: [Part]) { self.title = title; self.parts = parts }
+  /// They wanted it logged as the other kind.
+  public var kind: FeedbackKind?
+  public init(title: String, parts: [Part], kind: FeedbackKind? = nil) { self.title = title; self.parts = parts; self.kind = kind }
 
   /// The same headings as the forms on GitHub.
   public var markdown: String { parts.map { "### \($0.head)\n\n\($0.text)" }.joined(separator: "\n\n") }
@@ -85,14 +87,15 @@ public struct FeedbackReport: Codable, Sendable, Equatable, Identifiable {
   /// and a yes only counts for the text it was said to.
   public private(set) var turn = 0
 
-  public init(_ kind: FeedbackKind, said: String? = nil, sure: Bool = true, scene: FeedbackScene, id: String = UUID().uuidString.lowercased(), at: Date = Date()) {
+  /// `told` when it's all they want to say, however it's worded.
+  public init(_ kind: FeedbackKind, said: String? = nil, sure: Bool = true, told: Bool = false, scene: FeedbackScene, id: String = UUID().uuidString.lowercased(), at: Date = Date()) {
     self.id = id
     self.kind = kind
     self.at = at
     self.scene = scene
     let words = said?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     self.said = words.isEmpty ? [] : [words]
-    stage = words.isEmpty ? .telling : sure ? .writing : .sorting
+    stage = words.isEmpty ? .telling : !sure ? .sorting : !told && VoiceRouter.onlyOpens(words) ? .telling : .writing
   }
 
   /// What it's called on a list.
@@ -112,7 +115,7 @@ public struct FeedbackReport: Codable, Sendable, Equatable, Identifiable {
   /// It's about this app, not about the job on the display.
   public mutating func isAboutThis() {
     guard stage == .sorting else { return }
-    stage = .writing
+    stage = said.first.map(VoiceRouter.onlyOpens) == true ? .telling : .writing
     turn += 1
   }
 
@@ -145,6 +148,7 @@ public struct FeedbackReport: Codable, Sendable, Equatable, Identifiable {
   public mutating func wrote(_ t: FeedbackText, for turn: Int) {
     guard stage == .writing, turn == self.turn else { return }
     text = t
+    kind = t.kind ?? kind
     problem = nil
     isParked = false
     stage = .ready
