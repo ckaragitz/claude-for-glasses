@@ -28,7 +28,7 @@ export async function tailscaleURL(ts: Tailscale = tailscale): Promise<string | 
   if (s?.private[0]) return s.private[0];
   try {
     const dns = (JSON.parse(await ts("status", "--json")) as { Self?: { DNSName?: string } }).Self?.DNSName?.replace(/\.$/, "");
-    return dns ? `https://${dns}${s?.connector ? `:${PRIVATE_PORT}` : ""}` : undefined;
+    return dns ? `https://${dns}${s?.reports ? `:${PRIVATE_PORT}` : ""}` : undefined;
   } catch { return undefined; }
 }
 

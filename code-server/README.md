@@ -89,9 +89,9 @@ A [Project](https://code.claude.com/docs/en/claude-projects) is one Claude you t
 the iPhone show it the same way: the project as a star, its threads around it, and what each of them needs. You can talk to the project
 or to one thread, answer questions, allow or deny, and start the threads it suggests.
 
-Claude has no way for another app to ask how a Project is doing, so its threads report here by themselves. That takes two things in your
-Claude account: the **Glasses** connector, which leads to this computer, and the **glasses-projects** plugin, which makes every thread
-use it. It uses no tokens. Set it up once:
+Claude has no way for another app to ask how a Project is doing, so its threads report here by themselves. That takes an address on this
+computer that they can reach, and the **glasses-projects** plugin in your Claude account, which makes every thread report to it. It uses
+no tokens. Set it up once:
 
 1. Turn on [Funnel](https://tailscale.com/kb/1223/funnel) for this computer if Tailscale asks for it. Then open the address, with the
    glasses app open on your iPhone:
@@ -100,25 +100,33 @@ use it. It uses no tokens. Set it up once:
    npm run projects
    ```
 
-2. A form opens in your browser with everything filled in. Press **Add**, then **Connect** if it asks, and keep the name **Glasses**,
-   because the plugin looks for it. Terminal says when Claude is connected, and opens the next page.
-3. On [claude.ai/customize/plugins](https://claude.ai/customize/plugins), choose **Add**, then **Upload plugin**, and pick
-   `glasses-projects.zip` in your Downloads folder. Write something in a thread, and Terminal says when it has reported.
+2. On [claude.ai/customize/plugins](https://claude.ai/customize/plugins), remove **glasses-projects** if there's one from before. Then
+   choose **Add**, then **Upload plugin**, and pick `glasses-projects.zip` in your Downloads folder. It was made for you and holds the key
+   to your address, so don't pass it on.
+3. Start a new thread in one of your Projects, and Terminal says when it has reported. If nothing comes, the network that your threads
+   run in may not let them reach this computer. In the Claude app, open the project's settings, then **Cloud environment**, pick or add
+   one, and add your address under **Allowed domains**. Terminal shows it, like `your-mac.your-tailnet.ts.net`.
 4. The plugin also comes to Claude Code on this computer, where it has nothing to do and complains about that. Turn it off here:
 
    ```bash
    claude plugin disable glasses-projects@synced
    ```
 
-New threads report right away. One that's already running joins in after your next message to it. If you run `npm run projects` again, it
+If you run `npm run projects` again, it
 says how it stands and goes on with what's missing.
 
-**What's open.** `npm run projects` opens one address on the internet, on port 443, because Claude only calls connectors there. It takes in
-reports and gives back your answers, needs a key that's in the connector's link, and answers 404 to everything else. The rest of this
-server stays private: your iPhone's own address moves to port 8443, by itself. `npm run projects off` closes it again.
+**What's open.** `npm run projects` opens one address on the internet, on port 443. It takes in reports and gives back your answers, needs
+the key that's in your copy of the plugin, and answers 404 to everything else. The rest of this server stays private: your iPhone's own
+address moves to port 8443, by itself. `npm run projects off` closes it again.
+
+Claude can read that key in your threads. Someone who gets hold of it can't start, read or approve anything here, and a yes only goes to
+the request it was given to. They could put news on your glasses that isn't true. And if they know a thread's ids too, they could pass for
+that thread, and get what you tell it from the glasses. `npm run projects new-key` makes a new key and a new plugin, and shuts out the
+old one.
 
 **What a thread sends.** Its title, checklist and messages, what you and the other threads said to it, questions, links to what it made,
-and exactly what a tool would do when it needs your yes. No other code, and no files. It's kept in `~/.claude-glasses-boards.json`, which
+and exactly what a tool would do when it needs your yes. No other code, and no files. Claude Code adds things that aren't used and
+aren't kept, like the last message of a turn and the name of the thread's folder. The rest is kept in `~/.claude-glasses-boards.json`, which
 only your user can read, for two weeks after the last news.
 
 **What to expect:**
@@ -141,7 +149,7 @@ claude-glasses projects
 
 It's `claude remote-control` with Claude Code's [hooks](https://code.claude.com/docs/en/hooks) pointed at this server. Its other options
 work too, such as `claude-glasses projects --permission-mode default` to be asked more often. In a git project, each thread gets its own
-copy of the code. This works without the connector, and then those threads are on the board with your other sessions. Needs Claude Code
+copy of the code. This works without the plugin, and then those threads are on the board with your other sessions. Needs Claude Code
 2.1.321 or newer.
 
 ## Slides, docs and Cowork

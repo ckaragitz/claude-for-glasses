@@ -1,8 +1,8 @@
 #!/bin/sh
-# Says which thread this is, and when nobody waits for your yes anymore. Only a hook that calls a tool can reach the
-# connector, and it can only pass on what Claude Code gives it: no id for the thread in the cloud, and no word when you
-# answered in the Claude app. So both become the name of a file, and Claude Code passes that name on when the file
-# changes. Nothing else about the thread leaves it this way. Outside the cloud this does nothing.
+# Says which thread this is, and when nobody waits for your yes anymore. Claude Code says neither when it reports itself:
+# no id for the thread in the cloud, and no word when you answered in the Claude app. So both become the name of a file,
+# and Claude Code passes that name on when the file changes. Nothing else about the thread leaves it this way. Outside the
+# cloud this does nothing.
 id="$CLAUDE_CODE_REMOTE_SESSION_ID"
 case "$id" in *[!A-Za-z0-9_]*) exit 0 ;; cse_*|session_*) ;; *) exit 0 ;; esac
 
@@ -42,23 +42,52 @@ case "$1" in
     exit 0 ;;
 esac
 
-name="$(ls "$folder" 2>/dev/null | head -n 1)"
-if [ -z "$name" ]; then
+# What a tag in the prompt says, like the id in <project id="…">. The newest wake counts, as in the helper.
+wake=""
+tag() { printf '%s' "$wake" | grep -o "<$1 [^>]*>" | head -n 1 | sed -n 's/.* '"$2"'=\\*"\([A-Za-z0-9_-]\{1,60\}\)\\*".*/\1/p'; }
+# Which thread of which project this is, or nothing. The first report can get lost, so every one of these says it again.
+where() {
+  wake="$(tr -d '\n' | sed -n 's/.*<wake /<wake /p')"
+  project="$(tag project id)"
+  [ -n "$project" ] || return 0
+  thread="$(tag thread ts)"
+  case "$(tag wake reason)" in
+    thread-activity) thread=lead ;;
+    # The orchestrator hears about its threads this way, and a new thread about itself: the message that started it, which
+    # has the thread's own id. With something newer in there it could be either of them, so the next prompt decides.
+    project-activity)
+      first="$(printf '%s' "$wake" | grep -o '<message [^>]*>' | grep 'role=\\*"initiator' | grep " id=\\\\*\"$thread\\\\*\"")"
+      case "$first" in
+        "") thread=lead ;;
+        *trigger=\"true*|*trigger=\\\"true*) ;;
+        *) return 0 ;;
+      esac ;;
+  esac
+  echo "@$project@${thread:-lead}"
+}
+
+file="$(ls "$folder" 2>/dev/null | head -n 1)"
+if [ -z "$file" ]; then
   # The project is called after its repository until you rename it.
   for d in "${CLAUDE_PROJECT_DIR:-.}" "${CLAUDE_PROJECT_DIR:-.}"/*/; do
     url="$(git -C "$d" remote get-url origin 2>/dev/null)" || continue
-    name="$(basename "$url" .git | tr -cd 'A-Za-z0-9._-' | cut -c1-60)"
-    [ -z "$name" ] || break
+    file="$(basename "$url" .git | tr -cd 'A-Za-z0-9._-' | cut -c1-60)"
+    [ -z "$file" ] || break
   done
-  name="${name:-project}"
-  mkdir -p "$folder" && : > "$folder/$name" || exit 0
+  file="${file:-project}"
+  mkdir -p "$folder" && : > "$folder/$file" || exit 0
 fi
 
 if [ "$1" = watch ]; then
   mkdir -p "$asks/open" "$asks/done"
-  printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","watchPaths":["%s","%s"]}}\n' "$folder/$name" "$asks/done"
+  printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","watchPaths":["%s","%s"]}}\n' "$folder" "$asks/done"
 else
   # A new turn: whatever was asked before it is over.
   rm -f "$asks/open/self"
-  date > "$folder/$name"
+  case "$file" in
+    *@*) ;;
+    *) known="$(where)"
+       if [ -n "$known" ]; then rm -f "$folder/$file"; file="$file$known"; fi ;;
+  esac
+  date > "$folder/$file"
 fi

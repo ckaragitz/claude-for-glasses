@@ -1,7 +1,7 @@
 {
   "name": "glasses-projects",
-  "version": "1.0.0",
-  "description": "Shows the threads of your Projects on your smart glasses. Needs the Glasses connector, which leads to your own computer.",
+  "version": "2.0.0",
+  "description": "Shows the threads of your Projects on your smart glasses. `npm run projects` in Claude for Glasses makes your own copy of it.",
   "author": { "name": "Claude for Glasses" },
   "homepage": "https://github.com/ckaragitz/claude-for-glasses/tree/main/code-server#projects-in-the-claude-app"
 }
