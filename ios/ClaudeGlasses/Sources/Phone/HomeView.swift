@@ -965,7 +965,8 @@ struct ExactApproval: View {
   var whole = false
   var box = Theme.raised
   var waits = false
-  var decide: (Bool) -> Void
+  /// Nil when it can only be answered in the Claude app.
+  var decide: ((Bool) -> Void)?
   @State private var opened = false
 
   var body: some View {
@@ -979,11 +980,11 @@ struct ExactApproval: View {
       if let gap = missing(text) { SwiftUI.Text(gap).font(.footnote).foregroundStyle(.orange) }
       HStack(spacing: 10) {
         if start == nil {
-          Button { decide(true) } label: { wide("Allow") }.buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(.black)
+          if let decide { Button { decide(true) } label: { wide("Allow") }.buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(.black) }
         } else {
           Button { withAnimation(.snappy) { opened = true } } label: { wide(lines > 1 ? "Show all \(lines) lines" : "Show all of it") }.buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
         }
-        Button { decide(false) } label: { wide("Deny") }.buttonStyle(.bordered)
+        if let decide { Button { decide(false) } label: { wide("Deny") }.buttonStyle(.bordered) }
       }
       .disabled(waits)
     }

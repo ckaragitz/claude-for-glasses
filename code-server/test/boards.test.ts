@@ -13,7 +13,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 process.env.CODE_SERVER_MOCK = "1";
 process.env.CODE_SERVER_TOKEN = "test-token-1234567890";
 process.env.MOCK_SPEED = "50";
-const { Boards, readPlace, readReset, readSteps, readWake } = await import("../src/boards.ts");
+const { Boards, readPlace, readReset, readSettled, readSteps, readWake } = await import("../src/boards.ts");
 const { makeConnector } = await import("../src/connector.ts");
 const { demoBoards } = await import("../src/demo-boards.ts");
 const { makeServer, makeSessions } = await import("../src/server.ts");
@@ -563,6 +563,44 @@ test("GitHub's answer about a pull request, in our words", () => {
 });
 
 // The connector -------------------------------------------------------------------
+
+test("the plugin says when a request was answered in the Claude app, and nothing else about it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "place-")), at = join(dir, "claude-glasses/cse_01A");
+  const run = (mode: string, more: Record<string, unknown> = {}, id = "cse_01A") => execFileSync("sh", [join(import.meta.dirname, "../projects-plugin/scripts/place.sh"), mode],
+    { input: JSON.stringify({ session_id: "s", ...more, tool_name: "Bash", tool_input: { command: "echo secret", agent_id: "a-9" } }), encoding: "utf8", env: { ...process.env, TMPDIR: dir, CLAUDE_CODE_REMOTE_SESSION_ID: id, CLAUDE_PROJECT_DIR: dir } });
+  const said = (f: string) => readFileSync(`${at}.asks/${f}`, "utf8").length > 0;
+  assert.deepEqual(JSON.parse(run("watch")).hookSpecificOutput.watchPaths, [`${at}/project`, `${at}.asks/own`, `${at}.asks/helpers`]);
+  run("settled");
+  assert.deepEqual([said("own"), said("helpers")], [false, false], "a step without a request is no news");
+  for (const who of [{}, { agent_id: "a-1" }, { agent_id: "a-2" }]) run("asked", who);
+  run("settled", { agent_id: "a-1" });
+  assert.deepEqual([said("own"), said("helpers")], [false, false], "another helper still waits");
+  run("settled", { agent_id: "a-2" });
+  assert.deepEqual([said("own"), said("helpers")], [false, true]);
+  run("settled");
+  assert.equal(said("own"), true);
+  assert.equal(run("watch", {}, ""), "", "outside the cloud it does nothing");
+  assert.throws(() => execFileSync("grep", ["-r", "secret", dir]), "nothing of the command is kept");
+});
+
+test("a request that was answered in the Claude app is gone from the glasses", async () => {
+  let now = 1_800_000_000_000;
+  const boards = new Boards(undefined, undefined, () => now), go = new AbortController().signal, ask = (command: string, helper = false) => boards.permit({ session: "s-one", tool: "Bash", input: { command }, ...(helper ? { helper: true } : {}) }, go, 60_000);
+  const waits = () => boards.list()[0]!.threads[0]!.ask?.detail;
+  boards.report({ event: "UserPromptSubmit", session: "s-one", prompt: wake(message("Go")) });
+  const own = ask("npm test"), helper = ask("npm run lint", true);
+  now += 10_000;
+  const settled = (which: "own" | "helpers") => boards.report({ event: "FileChanged", session: "s-one", settled: which });
+  settled("own");
+  assert.deepEqual([await own, waits()], [undefined, "npm run lint"]);
+  const next = ask("npm run build");
+  settled("own");
+  settled("helpers");
+  assert.deepEqual([await helper, waits()], [undefined, "npm run build"], "news of the last one doesn't take the next one away");
+  boards.decide("chan_1", "cmsg_A", boards.list()[0]!.threads[0]!.ask!.id, true);
+  assert.equal(await next, true);
+  assert.deepEqual([readSettled("/tmp/claude-glasses/cse_01A.asks/own"), readSettled("/tmp/claude-glasses/cse_01A/own")], ["own", undefined]);
+});
 
 const key = connectorKey("test-token-1234567890");
 async function connector(cloud?: { send(id: string, text: string): Promise<void> }) {

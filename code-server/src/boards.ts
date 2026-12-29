@@ -74,6 +74,8 @@ export interface Report {
   message?: string;
   /** Who's reporting, from the plugin: its id in the cloud, and the project's repository. */
   place?: Place;
+  /** Nobody waits for a yes anymore: the thread itself, or all of its helpers. */
+  settled?: "own" | "helpers";
   /** It runs on this computer. */
   here?: boolean;
   cwd?: string;
@@ -250,6 +252,9 @@ export function readSteps(text: string): PlanItem[] {
 }
 
 /** What the plugin puts in the name of a file, because a hook that calls a tool can only pass on what Claude Code gives it. */
+export function readSettled(path: string): Report["settled"] {
+  return /\/claude-glasses\/(?:cse|session)_[A-Za-z0-9]+\.asks\/(own|helpers)$/.exec(path)?.[1] as Report["settled"];
+}
 export function readPlace(path: string): Place | undefined {
   const m = /\/claude-glasses\/((?:cse|session)_[A-Za-z0-9]+)\/([A-Za-z0-9._-]*)$/.exec(path);
   return m ? { cloud: m[1]!, ...(m[2] ? { name: m[2] } : {}) } : undefined;
@@ -427,6 +432,13 @@ export class Boards {
     if (/^(UserPromptSubmit|Stop|StopFailure|Interrupt|SessionEnd)$/.test(r.event)) {
       for (const a of t.permits) if (!a.helper) this.waiting.get(a.id)?.();
       t.permits = t.permits.filter((a) => a.helper && !a.late);
+    }
+    // They were answered in the Claude app. This news takes a moment, so what was asked just now isn't meant.
+    if (r.settled) {
+      const over = t.permits.filter((a) => !!a.helper === (r.settled === "helpers") && a.at < this.now() - 4000);
+      for (const a of over) this.waiting.get(a.id)?.();
+      t.permits = t.permits.filter((a) => !over.includes(a));
+      if (over.length) t.running = true;
     }
     if (r.event === "PostToolUse" && r.tool) this.used(p, t, r.tool, r.input ?? {}, r.output);
     // It carries on, so whatever it waited for in the Claude app is over.

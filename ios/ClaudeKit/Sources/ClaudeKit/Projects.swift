@@ -439,8 +439,9 @@ public struct ProjectWatch: Sendable, Equatable, Codable {
     }
   }
 
-  /// What to say now. `looking` is the project that's in front of them, which needs no alert.
-  public mutating func take(_ boards: [ProjectBoard], now: Date = Date(), looking: String? = nil, wants: ProjectAlerts = ProjectAlerts()) -> [ProjectNews] {
+  /// What to say now. `looking` is the project that's open on their iPhone, which needs no alert. One that's up on the glasses only
+  /// needs one when a thread waits: a card that changes in the corner of an eye is easy to miss.
+  public mutating func take(_ boards: [ProjectBoard], now: Date = Date(), looking: String? = nil, wearing: String? = nil, wants: ProjectAlerts = ProjectAlerts()) -> [ProjectNews] {
     let all = boards.flatMap(Self.news)
     var say: [ProjectNews] = []
     for var n in all {
@@ -452,7 +453,7 @@ public struct ProjectWatch: Sendable, Equatable, Codable {
         say.append(n)
       } else {
         told[n.id] = Told(at: now)
-        if wanted, n.project != looking, n.waits || now.timeIntervalSince(n.at) < Self.fresh { say.append(n) }
+        if wanted, n.project != looking, n.waits || n.project != wearing, n.waits || now.timeIntervalSince(n.at) < Self.fresh { say.append(n) }
       }
     }
     // What's gone is forgotten, but a project that's only missing for a moment isn't.

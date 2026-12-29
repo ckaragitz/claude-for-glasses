@@ -40,11 +40,10 @@ extension AppModel {
     }
   }
 
-  /// The project that's in front of them, on the iPhone or on the glasses. News from it needs no alert.
-  private var lookingAt: String? {
-    if UIApplication.shared.applicationState == .active, let open = projectOpen { return open }
-    return screen.projectView?.spot?.project
-  }
+  /// The project that's open on their iPhone. News from it needs no alert.
+  private var lookingAt: String? { UIApplication.shared.applicationState == .active ? projectOpen : nil }
+  /// The one that's up on the glasses. Without glasses, the screen only stays where it was last.
+  private var wearing: String? { deaf ? nil : screen.projectView?.spot?.project }
 
   var projectsPanel: ProjectsPanel? {
     let all = boards
@@ -125,7 +124,7 @@ extension AppModel {
   /// Says what's new, once, and again when something has waited for ten minutes.
   func projectNews() {
     let all = boards, looking = lookingAt
-    let news = projectWatch.take(all, looking: looking, wants: settings.projectAlerts)
+    let news = projectWatch.take(all, looking: looking, wearing: wearing, wants: settings.projectAlerts)
     UserDefaults.standard.set(try? JSONEncoder().encode(projectWatch), forKey: "projectWatch")
     // What nobody waits for any more leaves the lock screen.
     let waits = Set(all.flatMap { b in b.waiting.map { "\(b.id)|\($0.id)" } })
@@ -238,7 +237,7 @@ extension AppModel {
     }
     let told = ToldPanel(spot: spot, text: said, needMe: needMe, answers: !needMe && thread(spot)?.ask.map { $0.tool == nil } == true), mine = epoch
     projectProblem = nil
-    notifier.clear(kind: "project", id: "\(spot.project)|\(spot.thread)|late")
+    gotThrough(spot)
     toldProject = told
     toldFrom = from
     toldAloud = bySpeech && talks && !quietly
@@ -273,15 +272,26 @@ extension AppModel {
   /// like after an answer on the lock screen.
   private func unsent(_ spot: ProjectSpot, _ words: String?, _ why: String, away: Bool = true) {
     if let words {
-      // What they've typed since stays, after it.
-      let key = "project/\(spot.project)/\(spot.thread)", typed = drafts[key]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      // What they've typed since stays, after it. Words that already came back once don't: they've said something else instead.
+      let key = "project/\(spot.project)/\(spot.thread)"
+      var typed = drafts[key] ?? ""
+      if let old = putBack[key], typed == old || typed.hasPrefix(old + "\n") { typed = String(typed.dropFirst(old.count)) }
+      typed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
       drafts[key] = typed.isEmpty || typed == words ? words : "\(words)\n\(typed)"
+      putBack[key] = words
     }
     projectProblem = (spot, why)
     hint = why
     guard away, UIApplication.shared.applicationState != .active else { return }
     // Beside what the thread wants, which may be on the lock screen too.
-    notifier.post(kind: "project", id: "\(spot.project)|\(spot.thread)|late", category: "done", urgent: true, title: "That didn't get through", body: words == nil ? why : "\(why)\(why.hasSuffix(".") ? "" : ".") Your words are still in the app.")
+    let id = "\(spot.project)|\(spot.thread)|late"
+    projectLate.insert(id)
+    notifier.post(kind: "project", id: id, category: "done", urgent: true, title: "That didn't get through", body: words == nil ? why : "\(why)\(why.hasSuffix(".") ? "" : ".") Your words are still in the app.")
+  }
+
+  /// Then the last one that didn't isn't worth a notification anymore.
+  private func gotThrough(_ spot: ProjectSpot) {
+    if let id = projectLate.remove("\(spot.project)|\(spot.thread)|late") { notifier.clear(kind: "project", id: id) }
   }
 
   func answerThread(_ spot: ProjectSpot, ask: String, with text: String, quietly: Bool = false) {
@@ -320,6 +330,7 @@ extension AppModel {
         guard epoch == mine else { return }
         if projectProblem?.spot == spot { projectProblem = nil }
         notifier.clear(kind: "project", id: "\(spot.project)|\(spot.thread)")
+        gotThrough(spot)
         let up = screen == .projects(.ask(spot)) || screen == .projects(.thread(spot))
         // Off the display before the news of it comes in.
         if up, !quietly || screen == .projects(.ask(spot)) {
@@ -369,7 +380,13 @@ extension AppModel {
 
   /// Their own setting allows it, and they were asked twice.
   func mergeThread(_ spot: ProjectSpot, quietly: Bool = false) {
-    guard settings.mergeFromGlasses || quietly, let p = thread(spot)?.pull, p.canMerge else { return show(.projects(.thread(spot))) }
+    guard settings.mergeFromGlasses || quietly, let p = thread(spot)?.pull, p.canMerge else {
+      let why = thread(spot)?.pull?.checks == .failed ? "A check failed, so nothing was sent." : "It can't be merged now, so nothing was sent."
+      if quietly { return unsent(spot, nil, why) }
+      show(.projects(.thread(spot)))
+      hint = why
+      return
+    }
     tellProject(spot, "I've looked at pull request \(p.number), and it can go in. Merge it once all the checks have passed, please.", quietly: quietly)
   }
 
@@ -479,8 +496,9 @@ extension AppModel {
   func forgetProjects(on target: String? = nil) {
     if let target { boardsOn[target] = nil; projectSetup[target] = nil } else { boardsOn = [:]; projectSetup = [:]; projectWatch = ProjectWatch(); UserDefaults.standard.removeObject(forKey: "projectWatch") }
     if boardsOn.isEmpty { projectClock?.cancel(); toldProject = nil; projectChoices = [] }
-    for id in projectRung { notifier.clear(kind: "project", id: id) }
+    for id in projectRung.union(projectLate) { notifier.clear(kind: "project", id: id) }
     projectRung = []
+    projectLate = []
     if let p = screen.projectView, p.spot.map({ board($0.project) == nil }) != false { show(.home) }
     scheduleRender()
   }

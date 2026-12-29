@@ -56,26 +56,35 @@ extension [ProjectBoard] {
 // MARK: A question on the glasses
 
 extension ProjectThread.Ask {
-  /// One screenful of a question: words of it, its choices, or both.
-  public struct Page: Sendable, Equatable { public var question: String?, options = false, notes = false }
+  /// One screenful of a question: words of it, some of its choices, or both.
+  public struct Page: Sendable, Equatable {
+    public var question: String?, options: Range<Int>, notes: Bool
+    init(question: String? = nil, options: Range<Int> = 0..<0, notes: Bool = false) { self.question = question; self.options = options; self.notes = notes }
+  }
 
   /// Nothing of a question is cut off, because they can't answer what they can't read. Its choices come on a page of their own when
   /// there's no room for them, and what follows from each only when there's room for that too.
   public var pages: [Page] {
-    let q = withoutLinks(text), room = 376, long = Self.rows(q, 36)
-    let asks = 10 + (text.count > 80 ? 36 * long.count : 48 * Self.rows(q, 25).count)
-    func choices(_ notes: Bool) -> Int {
-      options.prefix(4).enumerated().reduce(0) { n, o in
-        let wide = best == o.offset ? 23 : 31, note = notes && self.notes.indices.contains(o.offset) ? self.notes[o.offset] : ""
-        return n + 34 + 36 * Self.rows(o.element, wide).count + (note.isEmpty ? 0 : 28 * Self.rows(note, wide * 5 / 4).count)
-      }
+    // An address can be what it's about, so it's only made short.
+    let q = withoutLinks(text, pulls: true), room = 376, long = Self.rows(q, 36), all = 0..<min(options.count, 4)
+    let asks = 10 + (q.count > 80 ? 36 * long.count : 48 * Self.rows(q, 25).count)
+    func height(_ i: Int, _ notes: Bool) -> Int {
+      let wide = best == i ? 23 : 31, note = notes && self.notes.indices.contains(i) ? self.notes[i] : ""
+      return 34 + 36 * Self.rows(options[i], wide).count + (note.isEmpty ? 0 : 28 * Self.rows(note, wide * 5 / 4).count)
     }
+    func choices(_ notes: Bool) -> Int { all.reduce(0) { $0 + height($1, notes) } }
     let parts = stride(from: 0, to: long.count, by: 10).map { Page(question: long[$0..<min($0 + 10, long.count)].joined(separator: " ")) }
-    if options.isEmpty || late { return parts }
+    if all.isEmpty || late { return parts }
     let notes = self.notes.contains { !$0.isEmpty }
-    if notes, asks + choices(true) <= room { return [Page(question: q, options: true, notes: true)] }
-    if asks + choices(false) <= room { return [Page(question: q, options: true)] }
-    return parts + [Page(options: true, notes: notes && choices(true) <= room)]
+    if notes, asks + choices(true) <= room { return [Page(question: q, options: all, notes: true)] }
+    if asks + choices(false) <= room { return [Page(question: q, options: all)] }
+    if notes, choices(true) <= room { return parts + [Page(options: all, notes: true)] }
+    var out: [Page] = [], from = 0, used = 0
+    for i in all {
+      if i > from, used + height(i, false) > room { out.append(Page(options: from..<i)); (from, used) = (i, 0) }
+      used += height(i, false)
+    }
+    return parts + out + [Page(options: from..<all.upperBound)]
   }
 
   /// About how the display breaks a text into lines of `wide` letters.
@@ -171,13 +180,22 @@ public func ago(_ d: Date, now: Date = Date(), zone: TimeZone = .current) -> Str
   return f.string(from: d)
 }
 
-/// Words for a small screen: without Markdown, and without addresses that nobody reads there.
-public func withoutLinks(_ s: String) -> String {
+/// Words for a small screen: without Markdown, and with addresses made short, because nobody reads or opens them there. A pull request
+/// that has its own card beside them is left out, and with `pulls` it's called by its number.
+public func withoutLinks(_ s: String, pulls: Bool = false) -> String {
   var t = plainInline(s.replacing(/!?\[([^\]]*)\]\([^)]*\)/) { String($0.1) })
   guard t.contains("://") else { return t }
-  t = t.replacing(/\s*[(<]?https?:\/\/[^\s)>\]]*[^\s)>\].,;:!?][)>]?/, with: "")
-  // "Have a look: " with nothing after it.
-  t = t.replacing(/\s*[:,]\s*(?=$|\n)/, with: ".").replacing(/:\s*(?=[.!?])/, with: "")
+  let pull = /https:\/\/github\.com\/[\w.\-]+\/[\w.\-]+\/pull\/(\d+)(?:\/\w*)?/
+  if pulls { t = t.replacing(pull) { "pull request \($0.1)" } } else {
+    let gone = t.replacing(/\s*[(<]?https:\/\/github\.com\/[\w.\-]+\/[\w.\-]+\/pull\/\d+(?:\/\w*)?[)>]?/, with: "")
+    // "Have a look: " with nothing after it.
+    if gone != t { t = gone.replacing(/\s*[:,]\s*(?=$|\n)/, with: ".").replacing(/:\s*(?=[.!?])/, with: "") }
+  }
+  t = t.replacing(/https?:\/\/[^\s)>\]]*[^\s)>\].,;:!?]/) { m in
+    let url = String(m.0), parts = (URLComponents(string: url)?.path ?? "").split(separator: "/")
+    guard let host = domainOf(url) else { return "a link" }
+    return parts.isEmpty ? host : parts.count == 1 ? "\(host)/\(parts[0])" : "\(host)/…/\(parts.last!)"
+  }
   return t.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 

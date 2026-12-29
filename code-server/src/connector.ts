@@ -10,7 +10,7 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
-import { readPlace, SETTLED, type Boards, type Report } from "./boards.ts";
+import { readPlace, readSettled, SETTLED, type Boards, type Report } from "./boards.ts";
 
 /** A prompt can hold a pasted log. More than this isn't a report. */
 const MOST_BYTES = 4_000_000;
@@ -37,10 +37,10 @@ const bagIn = (s?: string) => { const v = parsed(s); return v && typeof v === "o
 /** What a hook sent. Claude Code turns objects into text on the way. */
 export function readReport(a: z.infer<z.ZodObject<typeof shape>>): Report | undefined {
   if (!/^[A-Za-z0-9][\w-]{5,119}$/.test(a.session)) return undefined;
-  const input = bagIn(a.input), place = a.place ? readPlace(a.place) : undefined;
+  const input = bagIn(a.input), place = a.place ? readPlace(a.place) : undefined, settled = a.place ? readSettled(a.place) : undefined;
   return {
     event: a.event, session: a.session,
-    ...(a.prompt ? { prompt: a.prompt } : {}), ...(a.tool ? { tool: a.tool } : {}), ...(place ? { place } : {}),
+    ...(a.prompt ? { prompt: a.prompt } : {}), ...(a.tool ? { tool: a.tool } : {}), ...(place ? { place } : {}), ...(settled ? { settled } : {}),
     ...(input ? { input } : {}), ...(a.output ? { output: parsed(a.output) } : {}),
     ...(given(a.kind) ? { kind: a.kind } : {}), ...(given(a.message) ? { message: a.message } : {}),
   };

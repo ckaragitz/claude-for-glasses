@@ -88,7 +88,7 @@ struct NeedCard: View {
   @ViewBuilder private func approval(_ a: ProjectThread.Ask) -> some View {
     SwiftUI.Text(plainInline(a.text)).font(.subheadline)
     if a.late {
-      CodeText(code: opens ? opening(of: a.detail ?? "") ?? a.detail ?? "" : a.detail ?? "", lang: codeLang(tool: a.tool), size: 13).padding(12).background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+      ExactApproval(text: a.detail ?? "", tool: a.tool, whole: !opens).id(a.id)
       inClaude
     } else {
       ExactApproval(text: a.detail ?? "", tool: a.tool, whole: !opens, waits: model.deciding.contains(a.id)) { model.decideThread(spot, ask: a.id, allow: $0, quietly: true) }.id(a.id)

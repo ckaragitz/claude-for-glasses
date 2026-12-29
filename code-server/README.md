@@ -124,6 +124,9 @@ only your user can read, for two weeks after the last news.
 - Your words reach a thread that's working as soon as it stops for a moment. One that has finished is woken up with
   `claude --cloud`, so this computer has to be awake and signed in to the same account.
 - A yes or no from the glasses works for almost ten minutes. After that the thread takes it in the Claude app.
+- When you answer in the Claude app first, the request leaves the glasses once that step is done. Until then, a no from the glasses comes
+  too late to stop it.
+- While this computer sleeps, a thread waits a few seconds with each report, then goes on without it.
 - Nothing from before the setup shows up, and a thread that waits for something the Claude app asks by itself only says that it waits.
 - New Projects and their settings are made in the Claude app.
 

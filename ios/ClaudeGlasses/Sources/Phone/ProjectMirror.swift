@@ -107,7 +107,7 @@ extension HudMirror {
       header(b.name, active: t.state == .working)
       who(b, t, t.status())
       ScrollView(showsIndicators: false) {
-        SwiftUI.Text(withoutLinks(t.stopped ?? t.last?.text ?? t.note)).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+        SwiftUI.Text(withoutLinks(t.stopped ?? t.last?.text ?? t.note, pulls: true)).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
       }
       hints
       HStack(spacing: 10) {
@@ -165,13 +165,13 @@ extension HudMirror {
     return VStack(alignment: .leading, spacing: 12) {
       header(b.name, active: false, trailing: t.pull.map { "#\($0.number)" })
       who(b, t, t.status())
-      SwiftUI.Text("Merge it?").font(Theme.title(24))
-      SwiftUI.Text("The thread does the merging, and only when the checks pass.").font(.footnote).foregroundStyle(Theme.secondary)
+      SwiftUI.Text(t.pull?.canMerge == true ? "Merge it?" : "Not yet").font(Theme.title(24))
+      SwiftUI.Text(t.pull?.canMerge == true ? "The thread does the merging, and only when the checks pass." : t.pull?.checks == .failed ? "A check failed, so it can't go in yet." : "It can't go in anymore.").font(.footnote).foregroundStyle(Theme.secondary)
       Spacer(minLength: 0)
       hints
       HStack(spacing: 10) {
-        hudButton("Not yet", "clock", primary: true) { act.show(.projects(.thread(spot))) }
-        hudButton("Yes, merge", "checkmark") { act.project(.merge(spot)) }
+        hudButton(t.pull?.canMerge == true ? "Not yet" : "OK", "clock", primary: true) { act.show(.projects(.thread(spot))) }
+        if t.pull?.canMerge == true { hudButton("Yes, merge", "checkmark") { act.project(.merge(spot)) } }
       }
     }
   }

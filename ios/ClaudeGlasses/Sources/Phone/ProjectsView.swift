@@ -106,12 +106,13 @@ struct OpenInClaude: View {
 
 /// Puts it on the glasses, and shows that it did.
 struct ShowOnGlasses: View {
+  @Environment(AppModel.self) private var model
   var action: () -> Void
   @State private var done = false
 
   var body: some View {
     Button { action(); done = true } label: { SwiftUI.Image(systemName: done ? "checkmark" : "eyeglasses").contentTransition(.symbolEffect(.replace)) }
-      .accessibilityLabel(done ? "It's on your glasses" : "Show on glasses")
+      .disabled(model.deaf).accessibilityLabel(done ? "It's on your glasses" : "Show on glasses").accessibilityHint(model.deaf ? "Your glasses aren't connected" : "")
       .sensoryFeedback(.success, trigger: done) { $1 }
       .task(id: done) {
         guard done else { return }
@@ -257,7 +258,7 @@ struct ProjectList: View {
     .buttonStyle(.plain)
     .contextMenu {
       Button { if pinned { model.settings.pinnedProjects.remove(b.id) } else { model.settings.pinnedProjects.insert(b.id) } } label: { Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin") }
-      if !off { Button { model.show(.projects(.one(b.id))) } label: { Label("Show on glasses", systemImage: "eyeglasses") } }
+      if !off, !model.deaf { Button { model.show(.projects(.one(b.id))) } label: { Label("Show on glasses", systemImage: "eyeglasses") } }
       Button { model.onGlasses(b.id, off) } label: { Label(off ? "Use on my glasses" : "Keep off my glasses", systemImage: off ? "eye" : "eye.slash") }
     }
   }
@@ -577,7 +578,7 @@ struct ProjectLive: View {
           ThreadCircle(thread, size: 30)
           VStack(alignment: .leading, spacing: 3) {
             SwiftUI.Text(thread.title).font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondary).lineLimit(1)
-            SwiftUI.Text(withoutLinks(says)).font(.subheadline).lineLimit(4).multilineTextAlignment(.leading)
+            SwiftUI.Text(withoutLinks(says, pulls: true)).font(.subheadline).lineLimit(4).multilineTextAlignment(.leading)
           }
           Spacer(minLength: 0)
           SwiftUI.Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondary)

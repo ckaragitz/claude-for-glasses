@@ -457,6 +457,10 @@ final class AppModel {
   @ObservationIgnored var projectClock: Task<Void, Never>?
   /// Notifications about something that waits for them.
   @ObservationIgnored var projectRung: Set<String> = []
+  /// Words that didn't get through and went back into their field, so that the next ones that don't take their place.
+  @ObservationIgnored var putBack: [String: String] = [:]
+  /// Notifications about words that didn't get through.
+  @ObservationIgnored var projectLate: Set<String> = []
   /// What they said to a project last, how that project was before, and whether its answer is said out loud.
   var toldProject: ToldPanel?
   @ObservationIgnored var toldFrom: ProjectBoard?
@@ -894,9 +898,11 @@ final class AppModel {
   }
 
   func renderNow() {
-    if requestInView != pagedRequest {
-      pagedRequest = requestInView
-      if requestInView != nil {
+    // Another one starts on its first page, also when it's a question: its choices alone don't say what it asks.
+    let asks = requestInView ?? askInView?.ask.id
+    if asks != pagedRequest {
+      pagedRequest = asks
+      if asks != nil {
         cardSince = .now
         if page != 0 { page = 0 }
       }
@@ -988,13 +994,13 @@ final class AppModel {
     case .run, .full: return true
     case .plan(let id): return task(id)?.stage == .ready
     case .feedback(let id): return report(id)?.stage == .ready
-    case .projects(let v): return requestInView != nil || [.all, .catchUp].contains(v) || { if case .threads = v { true } else { false } }()
+    case .projects(let v): return requestInView != nil || askInView != nil && pageCount(of: screen) > 1 || [.all, .catchUp].contains(v) || { if case .threads = v { true } else { false } }()
     default: return [.chat, .wrapUp, .alert, .code, .agents].contains(screen) || requestInView != nil
     }
   }
 
   /// Left and right go between the buttons of something they have to decide on.
-  private var choosingNow: Bool { screen.planId != nil || screen.feedbackId != nil || requestInView != nil }
+  private var choosingNow: Bool { screen.planId != nil || screen.feedbackId != nil || requestInView != nil || askInView?.ask.late == false }
 
   /// The approval on the display right now, by its own id. While listening, it's the one underneath.
   var requestInView: String? {

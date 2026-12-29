@@ -529,6 +529,10 @@ let bigAsk = ProjectThread.Ask(id: "q2", text: "The old photos are smaller than 
 write("115c-thread-asks-long", "A long question comes first", asking(0, bigAsk))
 write("115d-thread-asks-choices", "and all of its choices after it", asking(1, bigAsk))
 write("115e-thread-asks-notes", "What follows from each choice", asking(0, .init(id: "q3", text: "Sharpen the small photos, or leave them out?", options: ["Sharpen them", "Leave them out"], notes: ["They look better, and it takes a minute longer.", "The book gets shorter."], best: 0, at: Date() - 60)))
+let wordy = ProjectThread.Ask(id: "q4", text: "Should the new shop go to https://staging.example.com first, or straight to https://www.example.com/shop?", options: ["To the test address, so you can look at it on your phone first", "Straight to the shop, because the old one is broken anyway", "To the shop at night, when almost nobody is there", "Wait with it until the photos are in"])
+write("115f-thread-asks-wordy", "Four long choices take two pages", asking(1, wordy))
+write("115g-thread-asks-wordy-end", "and the last of them has its own", asking(2, wordy))
+write("115h-thread-asks-address", "An address in a question is short, and still there", asking(0, wordy))
 write("116-thread-approval", "A yes or no", projects(.ask(ProjectSpot("shop", "keys"))))
 write("116b-thread-approval-long", "All of it has to be read", projects(.ask(ProjectSpot("shop", "keys")), [ProjectBoard(id: "shop", name: "Shop Checkout", threads: [thread("keys", "Move sign-in to passkeys", .needs) { $0.ask = .init(id: "p1", text: "Write server/passkeys.ts", tool: "Write", detail: (["server/passkeys.ts"] + (1...14).map { "export const step\($0) = \"does part \($0) of the work\"" }).joined(separator: "\n")) }])]))
 write("117-thread-review", "Ready for review", projects(.thread(ProjectSpot("book", "upload"))) { $0.merging = true })
@@ -540,6 +544,7 @@ let access = "Claude has no access to the photo-share repository on GitHub, so i
 write("120b-thread-stopped-long", "And what to do about it", projects(.thread(ProjectSpot("book", "share")), [photoBook([thread("share", "Share a book by link", .needs) { $0.stopped = access }])]))
 let failing = thread("share", "Share a book by link", .review) { $0.pull = .init(url: "https://github.com/example/photo-book/pull/12", number: 12, checks: .failed, files: 6); $0.said = [.init(you: false, text: "You can share an album now. Have a look: https://github.com/example/photo-book/pull/12")] }
 write("117b-thread-review-failed", "Nothing to merge while a check fails", projects(.thread(ProjectSpot("book", "share")), [photoBook([failing])]) { $0.merging = true })
+write("118b-thread-merge-failed", "A check failed in the meantime", projects(.merge(ProjectSpot("book", "share")), [photoBook([failing])]))
 write("121-ideas", "Suggested threads", projects(.ideas("book"), [photoBook([upload]) { $0.ideas = [.init(title: "Page numbers in the index", note: "Small, about one file"), .init(title: "Fonts for the back cover", note: "Needs the new font files"), .init(title: "Test with 200 photos", note: "Finds out where it gets slow")] }]))
 write("122-catch-up", "Everything that waits, one at a time", projects(.catchUp))
 write("123-moment", "The moment a thread needs them", projects(.moment(ProjectSpot("book", "cover"))))

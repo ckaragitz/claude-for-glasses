@@ -132,6 +132,8 @@ final class ProjectsTests: XCTestCase {
   func testNoAlertForWhatTheyLookAtOrDontWant() {
     var w = ProjectWatch(), quiet = ProjectAlerts()
     XCTAssertEqual(w.take([book], now: now, looking: "chan_book"), [])
+    var glasses = ProjectWatch()
+    XCTAssertEqual(glasses.take([book], now: now, wearing: "chan_book").map(\.waits), [true], "what waits is said, also while its project is up on the glasses")
     XCTAssertEqual(w.take([book], now: now + 5), [], "they saw it")
     XCTAssertEqual(w.next([book], now: now + 900, looking: "chan_book"), now + 960, "once they look away, and not all the time until then")
     quiet.needs = false
@@ -373,17 +375,21 @@ final class ThreadArtTests: XCTestCase {
     XCTAssertEqual(withoutLinks("It's **ready** (\(pr)). Have a look."), "It's ready. Have a look.")
     XCTAssertEqual(withoutLinks("[Pull request 12](\(pr)) is ready, see \(pr)."), "Pull request 12 is ready, see.")
     XCTAssertEqual(withoutLinks("At 9:30: nothing"), "At 9:30: nothing")
+    XCTAssertEqual(withoutLinks("Deploy to https://staging.example.com or https://www.example.com/shop/main?"), "Deploy to staging.example.com or example.com/…/main?")
+    XCTAssertEqual(withoutLinks("Merge \(pr) first?", pulls: true), "Merge pull request 12 first?")
   }
 
   func testALongQuestionIsReadToItsEnd() {
     let short = ProjectThread.Ask(id: "a", text: "Sharpen them?", options: ["Yes", "No"], notes: ["Takes a minute.", ""])
-    XCTAssertEqual(short.pages, [.init(question: "Sharpen them?", options: true, notes: true)])
+    XCTAssertEqual(short.pages, [.init(question: "Sharpen them?", options: 0..<2, notes: true)])
     let words = (1...60).map { "word\($0)" }.joined(separator: " "), four = (1...4).map { "Choice \($0) that takes up more than one whole line" }
     let long = ProjectThread.Ask(id: "b", text: words, options: four, notes: four), pages = long.pages
     XCTAssertGreaterThan(pages.count, 2)
     XCTAssertEqual(pages.compactMap(\.question).joined(separator: " "), words, "not a word is missing")
-    XCTAssertEqual(pages.map(\.options), Array(repeating: false, count: pages.count - 1) + [true])
-    XCTAssertEqual(ProjectThread.Ask(id: "c", text: words).pages.contains { $0.options }, false)
+    XCTAssertEqual(pages.flatMap { Array($0.options) }, [0, 1, 2, 3], "and every choice is there, in order")
+    XCTAssertEqual(pages.last?.options, 3..<4, "four that take two lines each don't fit on one page")
+    XCTAssertTrue(pages.allSatisfy { ($0.question == nil) != $0.options.isEmpty })
+    XCTAssertTrue(ProjectThread.Ask(id: "c", text: words).pages.allSatisfy(\.options.isEmpty))
     XCTAssertEqual(ProjectThread.Ask(id: "d", text: "").pages.count, 1)
   }
 
