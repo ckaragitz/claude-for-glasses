@@ -274,6 +274,7 @@ extension AppModel {
     let since = library.awaySince ?? .distantPast
     var out = runs.filter(\.feed.needsYou).map { "**Needs you:** \($0.title)" }
     out += plans.filter(\.needsYou).map { "**\($0.stage == .asking ? "Has a question" : "Plan to look at"):** \($0.title)" }
+    out += reports.filter(\.needsYou).map { "**\($0.stage == .ready ? "Report to read" : "Report to finish"):** \($0.title)" }
     out += alerts.filter { $0.attention.kind != .finished }.map { "**\($0.attention.headline):** \($0.attention.title)" }
     out += runs.filter { ($0.ended ?? .distantPast) > since && !$0.feed.needsYou }.map { "**\(GlassesScreens.outcome($0.feed)):** \($0.title)" }
     out += rung.values.filter { $0.at > since }.sorted { $0.at < $1.at }.map { "**Went off:** \($0.title), \($0.at.formatted(date: .omitted, time: .shortened))" }
@@ -556,6 +557,10 @@ extension AppModel {
     for b in settings.brands { try? removeBrand(b.id) }
     runs = []
     for p in plans { putAwayPlan(p.id) }
+    held = nil
+    for r in reports { removeReport(r.id) }
+    trail = []
+    lastHint = nil
     behind = []
     sending = nil
     alerts = []
@@ -583,11 +588,13 @@ extension AppModel {
       library = Library.load()
       // Nothing could be read before the first unlock, the key and settings included.
       if let s = Self.savedSettings() { settings = s }
+      glasses.recall(unknown: false)
       rebuildEngines()
       followAlerts()
       recoverDraft()
       reopenRuns()
       reopenPlans()
+      reopenReports()
       watchReminders()
     }
     if glassesStatus != .connected { glasses.reconnect() }
@@ -595,6 +602,7 @@ extension AppModel {
     updateAwake()
     // It may be another day, with its own limit for the key.
     thinkWithKey()
+    reportsGoOn()
     watchCalendar()
     // It may have stopped trying over something that's been fixed since, like credit.
     if let assisting, assistant?.problem != nil, assistant?.checkingIn == false { Task { await assisting.pause(false) } }

@@ -101,6 +101,8 @@ extension AppModel {
 
   /// Start listening on the glasses for a spoken request. `already` when they're in the middle of saying it.
   func listen(_ intent: ListenIntent, already: Bool = false) {
+    // The button, while Claude waits to hear what went wrong.
+    if intent == .command, !already, let r = screen.feedbackId.flatMap(report), r.stage == .telling { return listen(.feedback(r.id, asks: r.opening)) }
     glasses.log.notice("Talk. Connected: \(!self.deaf), microphone allowed: \(self.microphoneAllowed), on: \(self.glasses.isListening), quiet: \(self.quiet)")
     if quiet { quiet = false; screen = .home }
     // Nothing would hear them, so say so instead of looking like it's listening.
@@ -121,6 +123,8 @@ extension AppModel {
     // To Claude Code, people say longer things. So it waits until they send it.
     draft = Self.takesLong(intent, runs) ? Draft(intent: intent) : nil
     requestWhenAsked = requestInView
+    reportWhenAsked = before.feedbackId.flatMap(report).map { (id: $0.id, turn: $0.turn) }
+    told = ""
     planWhenAsked = if case .plan(let id) = before { task(id).map { (id: id, turn: $0.turn) } } else { nil }
     partial = ""
     hint = nil
@@ -182,10 +186,14 @@ extension AppModel {
     }
     if screen == .check {
       // Only what belongs to the list. Anything else wasn't for Claude.
-      if isFinal, let c = VoiceRouter.draft(text), c.message.isEmpty { draftCommand(c.does) }
+      if isFinal, let c = VoiceRouter.draft(text), c.message.isEmpty { draftCommand(c.does) } else if isFinal { _ = aside(text) }
       return
     }
-    if screen == .listening, draft != nil { return dictated(text, isFinal: isFinal) }
+    if screen == .listening, draft != nil {
+      if isFinal, aside(text) { return }
+      return dictated(text, isFinal: isFinal)
+    }
+    if screen == .listening, let r = listenIntent.feedback.flatMap(report), r.stage == .telling { return telling(text, isFinal: isFinal) }
     if screen == .listening {
       // They may say "Claude" out of habit after pressing the button.
       let before = partial
@@ -244,6 +252,40 @@ extension AppModel {
     cutOff = false
   }
 
+  /// What went wrong takes more than one breath, so it ends once they've been quiet for a moment.
+  private func telling(_ text: String, isFinal: Bool) {
+    let said = told.isEmpty ? VoiceRouter.addressed(text) ?? text : text
+    // The end of what they'd said before Claude asked.
+    if told.isEmpty {
+      if case .feedback(_, nil, _) = VoiceRouter.route(said, voiceContext) { return }
+      if let r = listenIntent.feedback.flatMap(report), let first = r.said.first, VoiceRouter.isStart(said, of: first) { return }
+    }
+    let now = Self.joined(told, said)
+    if isFinal { told = now } else if now == partial { return }
+    partial = now
+    guard !now.isEmpty else { return }
+    listenDeadline?.cancel()
+    listenDeadline = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(VoiceRouter.unfinished(now) ? 6 : 3))
+      guard let self, !Task.isCancelled, self.screen == .listening else { return }
+      // Its final version must not run again.
+      if self.told != self.partial { self.settledAt = Date() }
+      self.finishListening(self.partial)
+    }
+  }
+
+  /// "Claude, I found a bug", in the middle of a longer message. They also talk about bugs of their own there, so it has to be all
+  /// they say, or clearly be about this app.
+  private func aside(_ text: String) -> Bool {
+    // As if the work it's for were up: then only what can't be about that is sure.
+    var c = voiceContext
+    c.runUp = true
+    guard let words = VoiceRouter.addressed(text), case .feedback(let kind, let said, true) = VoiceRouter.route(words, c) else { return false }
+    partial = ""
+    asSpoken(true) { startFeedback(kind, said: said, sure: true, words: words) }
+    return true
+  }
+
   // MARK: A longer message
 
   /// From this many words, a request for Claude Code is a longer one.
@@ -264,10 +306,13 @@ extension AppModel {
   /// Whether what they're saying goes to Claude Code.
   private func isForCode(_ said: String) -> Bool {
     guard codeReady else { return false }
-    switch VoiceRouter.route(said, voiceContext) {
+    var c = voiceContext
+    // "There's a bug, when I press save…", said to a job. In a longer message they see where it goes before it does.
+    if before.feedbackId == nil, case .feedback(_, _, false) = VoiceRouter.route(said, c) { c.notFeedback = true }
+    switch VoiceRouter.route(said, c) {
     case .tellSession: return true
-    // With a plan up it's a change to that, however long it is.
-    case _ where before.planId != nil: return false
+    // With a plan or a report up it's a change to that, however long it is.
+    case _ where before.planId != nil || before.feedbackId != nil: return false
     case .code: return true
     case .followUp: return runInView.map { id in runs.first { $0.id == id }?.isCode == true } ?? false
     default: return false
@@ -357,7 +402,7 @@ extension AppModel {
   }
 
   /// What it came down to, to look over before it goes. Their own words are there until the list is.
-  private func checkDraft() {
+  func checkDraft() {
     guard var d = draft, !d.words.isEmpty else { return }
     listenDeadline?.cancel()
     let reader = settings.code.active.flatMap(client(for:))
@@ -431,6 +476,8 @@ extension AppModel {
     c.checkingIn = assistant?.checkingIn == true
     c.options = run?.feed.question?.options
     c.runUp = run != nil
+    c.planUp = before.planId != nil
+    c.notFeedback = notFeedback
     c.reminderUp = before == .reminder && ringing != nil
     c.offerUp = offer != nil && [.wrapUp, .headsUp].contains(before)
     c.answerUp = [.chat, .full(nil)].contains(before) && chat.done && !chat.text.isEmpty
@@ -464,7 +511,19 @@ extension AppModel {
       if cutOff, !picked, VoiceRouter.onlyHushes(text) { hint = "It's still here. Say “Claude, drop it” if you don't want it."; return }
       if let c = VoiceRouter.plan(text, question: options), picked || !VoiceRouter.means(VoiceRouter.route(text, voiceContext), ratherThan: c) { return follow(c, id) }
     }
-    switch VoiceRouter.route(text, voiceContext) {
+    // The same for a report. While Chat's field asks something about it, what's typed there counts too.
+    if case .feedback(let id) = screen, let r = report(id), bySpeech || reportAsks != nil {
+      if cutOff, VoiceRouter.onlyHushes(text) { hint = "It's still here. Say “Claude, drop it” if you don't want it."; return }
+      let route = VoiceRouter.route(text, voiceContext)
+      // "There's a bug in the timer" is what's wrong, or an answer. Once it's written, it's another one.
+      var more = false
+      if case .feedback(_, let said, _) = route { more = [.sorting, .asking].contains(r.stage) || r.stage == .telling && said != nil }
+      if let c = VoiceRouter.feedback(text, at: r), more || !VoiceRouter.means(route, ratherThan: c) { return follow(c, report: id) }
+    }
+    let route = VoiceRouter.route(text, voiceContext)
+    didStep(route.step)
+    switch route {
+    case .feedback(let kind, let said, let sure): startFeedback(kind, said: said, sure: sure, words: text)
     case .approve(let yes):
       guard let asked = requestWhenAsked else { return }
       if let run { decide(runId: run.id, approvalId: asked, allow: yes) } else { settleAlert(asked, allow: yes) }
@@ -541,7 +600,9 @@ extension AppModel {
     case .textSize(let bigger):
       settings.largeText = bigger
       screen = before
-      if before != .chat { tell(text, bigger ? "Bigger text is on. Say “smaller text” to go back." : "Back to regular text.") }
+      // Its pages are others now, and a yes needs all of them read.
+      if before.feedbackId != nil { page = 0; cardSince = .now }
+      else if before != .chat { tell(text, bigger ? "Bigger text is on. Say “smaller text” to go back." : "Back to regular text.") }
     case .lookIsOff: tell(text, Self.lookIsOff)
     case .keepGoing: keepGoing()
     case .remind(let r): remind(text, r)

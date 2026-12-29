@@ -13,6 +13,7 @@ import { MockRunner } from "./mock.ts";
 import { ideas, outline } from "./aside.ts";
 import { ClaudeCloud } from "./cloud.ts";
 import { ClaudeDesktop } from "./cowork.ts";
+import { GitHubIssues, MockIssues, report, type Reporting } from "./feedback.ts";
 import { isMain } from "./main.ts";
 import { askClaudeApp, linkMemory } from "./memory-link.ts";
 import { Memory } from "./memory.ts";
@@ -181,7 +182,8 @@ const said = (b: Record<string, unknown>) => (Array.isArray(b.history) ? b.histo
 export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? new MockChats() : new Chats({ ...(env.CHAT_MODEL ? { model: env.CHAT_MODEL } : {}), mail: env.CHAT_GMAIL === "1" }),
                            memory = new Memory(mock ? undefined : expand(env.MEMORY_FILE ?? "~/.claude-glasses-memory.json")),
                            claude = mock ? { linkMemory: async () => ({ code: true, restart: false }), askClaudeApp: async () => "sent" as const } : { linkMemory, askClaudeApp },
-                           planner: Planning = mock ? new MockPlanner() : new ProjectPlanner(env.PLAN_MODEL ? { model: env.PLAN_MODEL } : {})) {
+                           planner: Planning = mock ? new MockPlanner() : new ProjectPlanner(env.PLAN_MODEL ? { model: env.PLAN_MODEL } : {}),
+                           reports: Reporting = mock ? new MockIssues() : new GitHubIssues()) {
   // A phone that lost the reply asks again with the same id, and gets the session it already started.
   const starts = new Map<string, Promise<SessionSummary>>();
   const once = (key: string | undefined, start: () => Promise<SessionSummary>) => {
@@ -243,6 +245,8 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
         res.end();
         return;
       }
+      // A bug or an idea about the glasses, which the wearer has read and said yes to.
+      if (parts[1] === "feedback" && !parts[2] && req.method === "POST") return send(res, 201, await reports.log(report(await body(req))));
       if (parts[1] === "outline" && req.method === "POST") {
         const said = str((await body(req)).text);
         if (!said) throw new HttpError(400, "Say what to do");

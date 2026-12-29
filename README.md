@@ -38,6 +38,7 @@ That's the whole interface. While the glasses are connected to the app, say
 | *"Claude, what did I miss?"* | Whatever came in while you were busy |
 | *"Claude, save that"* | The answer goes in your notes, on your iPhone |
 | *"Claude, read it to me"* | You hear the whole answer, once Claude has [its own voice](#-it-talks-if-you-like) |
+| *"Claude, I found a bug"* | What you were doing waits while you [tell it what's wrong](#-found-a-bug-tell-it) |
 | *"Claude, go quiet"* | The view clears and the microphone goes off |
 | *"Claude, what can I say?"* | Ideas, right in your view |
 
@@ -402,6 +403,30 @@ glasses, and an iPhone notification with **Allow**, **Deny** or **Reply** built 
 </td>
 </tr>
 </table>
+
+## 🐞 Found a bug? Tell it
+
+<table>
+<tr>
+<td width="25%"><img src="docs/simulation/native/95b-feedback-heard.glass.png" alt="What went wrong? “my timer ran out while I was reading an answer and nothing rang”"></td>
+<td width="25%"><img src="docs/simulation/native/98-feedback-question.glass.png" alt="One question: Does it happen every time, or only now and then? Three answers to pick from"></td>
+<td width="25%"><img src="docs/simulation/native/99b-feedback-ready-end.glass.png" alt="The last page of what goes on GitHub, with Log it, Change and Later"></td>
+<td width="25%"><img src="docs/simulation/native/100-feedback-logged.glass.png" alt="Logged as #41. Continue? Back to “The weather in Lisbon”"></td>
+</tr>
+</table>
+
+Say *"Claude, I found a bug"* or *"Claude, I have an idea"* on any screen. What you were doing waits, and jobs keep running.
+
+1. **Tell it in your own words.** Claude asks one more question at most, and adds the screen you were on, your last few steps and the
+   app's version.
+2. **Read exactly what goes out.** It becomes an [issue on GitHub](https://github.com/ckaragitz/claude-for-glasses/issues), which
+   everyone can read. So Claude leaves out names, projects, and what you talked about, and your iPhone checks that again.
+3. ***"Log it"***, or say what should be different. Nothing goes out before you say so, and with Assistant on it takes a tap.
+4. **Continue?** *"Yes"* puts back what you were doing, just the way it was.
+
+Your computer logs it, with the GitHub account you're signed in to there. If it's asleep, the report waits on your iPhone and goes out
+once it's back. Without a computer, your iPhone opens GitHub with the report filled in. Something that may be about security never goes
+on that page: it stays on your iPhone, and Claude tells you. They're all in **Settings → Feedback**, where you can also type one.
 
 ## 📱 The iPhone feels like an iPhone
 

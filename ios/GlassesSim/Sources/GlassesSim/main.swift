@@ -421,6 +421,48 @@ lists.runs += [planning { planned(&$0) }.runs[0], planning(kind: .job(.slides), 
 lists.runs[lists.runs.count - 3].handed = true
 write("91-plan-jobs", "Plans and queued tasks on the list", lists)
 write("92-plan-board", "The same on the Code board", planning(.code) { planned(&$0); _ = $0.approve(turn: $0.turn, whenBack) })
+// "Claude, I found a bug": what was up waits, and nothing goes out before they've read it.
+let where_ = FeedbackScene(screen: "An answer in Chat", steps: ["set a timer", "asked Claude something"], setup: "App 1.0 (1), iOS 27.3.1, real glasses, Chat on Local")
+let bugText = FeedbackText(title: "The timer doesn't ring while an answer is up", parts: [
+  .init("What happened", "The wearer set a timer and then asked a question. The timer ran out while the answer was on the display, and nothing rang."),
+  .init("What should have happened", "The timer should ring over an answer."),
+  .init("Where", "Screen: An answer in Chat. Just before: set a timer, then asked Claude something. App 1.0 (1), iOS 27.3.1, real glasses, Chat on Local. A bug, logged from the app (0f3a9c21)."),
+])
+@MainActor func reporting(_ kind: FeedbackKind = .bug, said: String? = "my timer ran out and nothing rang", sure: Bool = true, screen: GlassesScreen = .feedback("0f3a9c21"), back: String? = "“The weather in Lisbon”", computer: String? = "My Mac",
+                          away: Bool = false, large: Bool = false, page: Int = 0, _ change: (inout FeedbackReport) -> Void) -> GlassesSnapshot {
+  var r = FeedbackReport(kind, said: said, sure: sure, scene: where_, id: "0f3a9c21")
+  change(&r)
+  var s = snap(screen)
+  s.largeText = large
+  s.page = page
+  s.feedback = FeedbackPanel(report: r, back: back, computer: computer, away: away)
+  return s
+}
+func wrote(_ r: inout FeedbackReport) { r.wrote(bugText, for: r.turn) }
+func yes(_ r: inout FeedbackReport) { wrote(&r); _ = r.approve(turn: r.turn) }
+let everyTime = Asked("Does it happen every time, or only now and then?", options: ["Every time", "Now and then", "Only this once"])
+var telling = reporting(said: nil, screen: .listening) { _ in }
+telling.listenIntent = .feedback("0f3a9c21", asks: "What went wrong?")
+write("95-feedback-listening", "“Claude, I found a bug”", telling)
+telling.partialTranscript = "my timer ran out while I was reading an answer and nothing rang"
+write("95b-feedback-heard", "They say it in their own words", telling)
+write("95c-feedback-telling", "Nothing was heard, so there's a button", reporting(said: nil) { _ in })
+write("96-feedback-sorting", "It could be about their own work", reporting(said: "there's a bug, the save button does nothing", sure: false) { _ in })
+write("97-feedback-writing", "Claude writes it up", reporting { _ in })
+write("98-feedback-question", "One question at most", reporting { $0.ask(everyTime, for: $0.turn) })
+var replying = reporting(screen: .listening) { $0.ask(everyTime, for: $0.turn) }
+replying.listenIntent = .feedback("0f3a9c21", asks: everyTime.text)
+write("98b-feedback-answer", "Its answers while it listens", replying)
+write("99-feedback-ready", "Exactly what everyone can read", reporting { wrote(&$0) })
+write("99b-feedback-ready-end", "The rest of it, and the yes", reporting(page: 9) { wrote(&$0) })
+for n in 0..<4 { write("99c-feedback-large-\(n + 1)", "The same in bigger text", reporting(large: true, page: n) { wrote(&$0) }) }
+write("100-feedback-logged", "It's on GitHub. Back to what they were doing", reporting { yes(&$0); $0.posted(41, "https://github.com") })
+write("100b-feedback-logged-home", "They were on the home screen", reporting(back: nil) { yes(&$0); $0.posted(41, "https://github.com") })
+write("100c-feedback-logging", "On its way", reporting { yes(&$0) })
+write("100d-feedback-asleep", "Their Mac is off, so it waits", reporting(away: true) { yes(&$0) })
+write("100e-feedback-by-hand", "No Mac to log it, so it's on the iPhone", reporting(computer: nil) { yes(&$0); $0.notPosted("No computer", byHand: true) })
+write("100f-feedback-held", "A security hole stays off the public page", reporting { $0.hold(for: $0.turn) })
+write("100g-feedback-parked", "Nobody could write it up", reporting(away: true) { $0.park("Not connected", for: $0.turn) })
 movie("ask", show("01-home", for: 1.25) + saying("what's the weather this afternoon", snap(.listening)) + arriving(weather, snap(.chat, prompt: "What's the weather this afternoon?"))
   + saying("a shell command to find big files", snap(.listening)) + arriving(code, snap(.chat, prompt: "A shell command to find big files")))
 movie("look", saying("what grass is this", snap(.listening, intent: .look, photo: lookPhoto)) + show("10-look-answer", for: 3))

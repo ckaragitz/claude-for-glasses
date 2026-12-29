@@ -135,10 +135,18 @@ struct SettingsView: View {
                      detail: "Each kit's logo and template stay on this iPhone until an agent makes something with that kit. Then they're added to your own Anthropic account. Removing them here removes them there.")
           PrivacyRow(icon: "chevron.left.forwardslash.chevron.right", title: "GitHub",
                      detail: "If you add a token, it's kept in the iPhone's Keychain and in a vault in your own Anthropic account. Anthropic uses it to reach the repositories you list. The agent never sees it.")
+          PrivacyRow(icon: "ladybug", title: "Feedback you log",
+                     detail: "Goes on a GitHub page that everyone can read, logged by your own computer with the account signed in there. Claude leaves out names, projects and what you talked about, this iPhone checks again, and you read the exact text before it goes. What you said yourself only goes to Claude, and is deleted here once the report is logged.")
           PrivacyRow(icon: "chart.bar.xaxis", title: "Meta toolkit analytics",
                      detail: "Turned off in this app (no usage or crash reports from the toolkit).")
           PrivacyRow(icon: "eyeglasses", title: "Your glasses themselves",
                      detail: "Still run Meta's software. Check privacy settings in the Meta AI app, and say “Hey Meta, open Claude” to use Claude instead of Meta AI.")
+        }
+
+        Section {
+          NavigationLink { FeedbackView() } label: {
+            iconRow("ladybug.fill", Theme.accent, "Feedback", model.reports.contains(where: \.needsYou) ? "A report is waiting for you" : "Say “Claude, I found a bug”, or write it here")
+          }
         }
 
         Section { NavigationLink { EraseView() } label: { Label("Erase everything", systemImage: "trash").foregroundStyle(.red) } }

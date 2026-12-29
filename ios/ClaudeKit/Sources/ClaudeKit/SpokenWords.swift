@@ -182,6 +182,12 @@ public enum Spoken {
     return ["The plan for \(called(name)) is ready."] + what.filter { !$0.isEmpty }.map { ".!?".contains($0.last!) ? $0 : $0 + "." } + ["Want me to start?"]
   }
 
+  /// A report about this app. That it goes out with "log it" is only on the display: the microphone hears this too.
+  public static func feedback(_ question: String, choices: Bool) -> [String] {
+    ["About your report."] + sentences(question, done: true).prefix(2).map { clipped($0) } + (choices ? ["The choices are on your display."] : [])
+  }
+  public static func feedbackReady() -> [String] { ["Your report is on your display, just as everyone will read it."] }
+
   public static func waiting(_ name: String) -> [String] { ["\(called(name)) is waiting for you."] }
 
   public static func reminder(_ r: Reminder) -> [String] { [aloud(r.isTimer ? r.title : "Reminder: \(r.title)")] }

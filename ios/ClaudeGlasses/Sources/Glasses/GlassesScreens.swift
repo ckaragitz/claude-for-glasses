@@ -58,6 +58,7 @@ enum GlassesScreens {
     case .approval(let id): s.run(id).map { approval($0, act, tick: s.tick, hint: s.hint, page: s.page) } ?? agents(s, act)
     case .question(let id): s.run(id).map { question($0, act, tick: s.tick, hint: s.hint) } ?? agents(s, act)
     case .plan(let id): s.run(id).flatMap { r in r.planned.map { plan(s, r, $0, act) } } ?? agents(s, act)
+    case .feedback: s.feedback.map { feedback(s, $0, act) } ?? home(s, act)
     case .alert: alert(s, act)
     case .help: help(s, act)
     case .reminder: reminder(s, act)
@@ -380,7 +381,7 @@ enum GlassesScreens {
     else if case .plan(let id) = s.listenIntent, let q = s.run(id)?.planned?.task.question?.asked {
       about = q.text
       choices = q.options.prefix(4).map { head($0, 40) }.joined(separator: " · ")
-    }
+    } else if s.listenIntent.feedback != nil, s.feedback?.report.stage == .asking { choices = (s.feedback?.report.question?.options ?? []).map { head($0, 40) }.joined(separator: " · ") }
     return FlexBox(direction: .column, spacing: 18, padding: EdgeInsets(all: 24)) {
       header("Listening", trailing: s.code != nil && s.mode == .code ? s.code?.label : nil, image: mark(for: s.mode, s.tick))
       if s.listenIntent == .look, let photo = s.photo {
