@@ -513,7 +513,8 @@ public struct CodeServerClient: Sendable {
       let task = Task {
         var delay: UInt64 = 2_000_000_000
         while !Task.isCancelled {
-          if await health(), let s = try? open(request("GET", "/v1/events")) {
+          // A computer that's asleep doesn't say so, it only stays silent.
+          if await awake(within: Retry.patience), await health(), let s = try? open(request("GET", "/v1/events")) {
             do {
               c.yield(.online(true))
               for try await e in s {
@@ -524,8 +525,7 @@ public struct CodeServerClient: Sendable {
           }
           if Task.isCancelled { break }
           c.yield(.online(false))
-          try? await Task.sleep(nanoseconds: delay)
-          delay = min(delay * 2, 60_000_000_000)
+          if await Retry.wait(delay) { delay = min(delay * 2, 60_000_000_000) }
         }
         c.finish()
       }
@@ -888,8 +888,11 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
         } catch {
           // Dropped connection (phone slept, network changed): reconnect and catch up.
         }
-        try? await Task.sleep(nanoseconds: delay)
-        delay = min(delay * 2, 30_000_000_000)
+        while !Task.isCancelled {
+          if await Retry.wait(delay) { delay = min(delay * 2, 30_000_000_000) }
+          // A computer that's asleep doesn't say so, it only stays silent. Asking it first is quicker than waiting for the stream.
+          if await client.awake(within: Retry.patience) { break }
+        }
       }
   }
 
