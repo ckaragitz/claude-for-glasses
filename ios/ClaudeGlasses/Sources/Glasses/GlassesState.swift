@@ -157,6 +157,8 @@ enum ListenIntent: Equatable, Sendable {
   case feedback(String, asks: String)
   /// Something for a project's orchestrator, or for one of its threads. `name` is what that's called.
   case project(ProjectSpot, name: String)
+  /// The answer to what it asked, and only to that.
+  case answerThread(ProjectSpot, name: String, ask: String, asks: String)
 
   var prompt: String {
     switch self {
@@ -171,18 +173,19 @@ enum ListenIntent: Equatable, Sendable {
     case .plan: "What should be different?"
     case .feedback(_, let asks): asks
     case .project(let spot, let name): spot.isLead ? "What should \(name) do?" : "What should “\(name)” know or do?"
+    case .answerThread(_, _, _, let asks): plainInline(asks)
     }
   }
 
   /// The task it's about, when that isn't running yet.
   var planned: String? { if case .plan(let id) = self { id } else { nil } }
   var feedback: String? { if case .feedback(let id, _) = self { id } else { nil } }
-  var project: ProjectSpot? { if case .project(let spot, _) = self { spot } else { nil } }
+  var project: ProjectSpot? { switch self { case .project(let spot, _), .answerThread(let spot, _, _, _): spot; default: nil } }
 
   var mode: Mode {
     switch self {
     case .agentTask: .agents
-    case .codeTask, .codePickup, .project: .code
+    case .codeTask, .codePickup, .project, .answerThread: .code
     default: .chat
     }
   }

@@ -535,7 +535,7 @@ let back = thread("back", "Photo on the back cover", .working)
 let since = Date() - 60
 let after = photoBook([cover, upload, preview, back], says: "Print preview does the page numbers too.") { $0.told = [.init(from: ProjectBoard.lead, to: "preview", text: "Make the page numbers bigger.")] }
 let words = "Put a photo on the back cover too, and make the page numbers bigger."
-write("124-told", "What the project made of it", projects(.told(ProjectSpot("book")), [after]) { $0.told = ToldPanel(spot: ProjectSpot("book"), text: words, at: since, sending: false, answer: ProjectAnswer(from: book, to: after, since: since)) })
+write("124-told", "What the project made of it", projects(.told(ProjectSpot("book")), [after]) { $0.told = ToldPanel(spot: ProjectSpot("book"), text: words, at: since, sending: false, answer: ProjectAnswer(from: book, to: after)) })
 write("124b-told-sending", "On its way", projects(.told(ProjectSpot("book"))) { $0.told = ToldPanel(spot: ProjectSpot("book"), text: words) })
 write("124c-told-thread", "A thread that's in the middle of something", projects(.told(ProjectSpot("book", "preview"))) { $0.told = ToldPanel(spot: ProjectSpot("book", "preview"), text: "Show two pages side by side, like an open book.", sending: false, later: true) })
 write("125-need-me", "Need me?", projects(.told(ProjectSpot("book", "preview"))) { $0.told = ToldPanel(spot: ProjectSpot("book", "preview"), text: "Do you need anything from me?", sending: false, later: true, needMe: true) })

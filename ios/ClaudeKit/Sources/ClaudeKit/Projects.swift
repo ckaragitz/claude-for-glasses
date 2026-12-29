@@ -462,12 +462,14 @@ public struct ProjectWatch: Sendable, Equatable, Codable {
 public struct ProjectAnswer: Sendable, Equatable {
   public var new: [ProjectThread], told: [ProjectThread], says: String?
 
-  public init(from old: ProjectBoard, to now: ProjectBoard, since: Date) {
-    let before = Set(old.threads.map(\.id))
+  /// By what's new, so it doesn't matter whose clock is right.
+  public init(from old: ProjectBoard, to now: ProjectBoard, for thread: String = ProjectBoard.lead) {
+    func last(_ b: ProjectBoard) -> ProjectThread.Said? { b.thread(thread)?.last }
+    says = last(now) == last(old) ? nil : last(now)?.text
+    guard thread == ProjectBoard.lead else { new = []; told = []; return }
+    let before = Set(old.threads.map(\.id)), to = Set(now.told.filter { $0.from == ProjectBoard.lead && !old.told.contains($0) }.map(\.to))
     new = now.threads.filter { !before.contains($0.id) }
-    let to = Set(now.told.filter { $0.from == ProjectBoard.lead && $0.at >= since }.map(\.to))
     told = now.threads.filter { before.contains($0.id) && to.contains($0.id) }
-    says = now.lead.last.flatMap { $0.at >= since ? $0.text : nil }
   }
 
   /// "1 new thread, 1 told". Nil while there's nothing yet.

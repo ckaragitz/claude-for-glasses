@@ -180,6 +180,8 @@ public struct VoiceContext: Sendable {
   /// Its suggested threads are up, or a pull request that can be merged.
   public var ideasUp = false
   public var mergeUp = false
+  /// They were just asked if they're sure about that.
+  public var mergeAsked = false
   public init() {}
 }
 

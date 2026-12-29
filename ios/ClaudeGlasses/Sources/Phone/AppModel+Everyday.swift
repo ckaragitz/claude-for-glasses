@@ -275,6 +275,7 @@ extension AppModel {
     var out = runs.filter(\.feed.needsYou).map { "**Needs you:** \($0.title)" }
     out += plans.filter(\.needsYou).map { "**\($0.stage == .asking ? "Has a question" : "Plan to look at"):** \($0.title)" }
     out += reports.filter(\.needsYou).map { "**\($0.stage == .ready ? "Report to read" : "Report to finish"):** \($0.title)" }
+    out += boards.catchUp.map { "**\($0.thread.id == ProjectBoard.lead ? $0.board.name : $0.thread.title):** \($0.thread.why), in \($0.board.name)" }
     out += alerts.filter { $0.attention.kind != .finished }.map { "**\($0.attention.headline):** \($0.attention.title)" }
     out += runs.filter { ($0.ended ?? .distantPast) > since && !$0.feed.needsYou }.map { "**\(GlassesScreens.outcome($0.feed)):** \($0.title)" }
     out += rung.values.filter { $0.at > since }.sorted { $0.at < $1.at }.map { "**Went off:** \($0.title), \($0.at.formatted(date: .omitted, time: .shortened))" }
@@ -564,6 +565,7 @@ extension AppModel {
     behind = []
     sending = nil
     alerts = []
+    forgetProjects()
     memoryOffers = []
     newConversation()
     turns = []

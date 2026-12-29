@@ -71,7 +71,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: Self.ids("reminder", id))
   }
 
-  func post(kind: String, id: String, request: String = "", category: String, title: String, subtitle: String = "", body: String) {
+  func post(kind: String, id: String, request: String = "", category: String, urgent: Bool? = nil, title: String, subtitle: String = "", body: String) {
     let c = UNMutableNotificationContent()
     c.title = title
     c.subtitle = subtitle
@@ -79,7 +79,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     c.categoryIdentifier = category
     c.threadIdentifier = id
     c.sound = .default
-    if category != "done" { c.interruptionLevel = .timeSensitive }
+    if urgent ?? (category != "done") { c.interruptionLevel = .timeSensitive }
     c.userInfo = ["kind": kind, "id": id, "request": request]
     UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "\(kind).\(id)", content: c, trigger: nil))
   }

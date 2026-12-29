@@ -156,10 +156,15 @@ final class ProjectsTests: XCTestCase {
     var after = book
     after.threads.append(thread("cmsg_9", "Photo on the back cover", .working))
     after.told = [.init(from: ProjectBoard.lead, to: "cmsg_3", text: "Bigger numbers", at: now), .init(from: "cmsg_2", to: "lead", text: "Done", at: now)]
-    let a = ProjectAnswer(from: book, to: after, since: now - 5)
+    let a = ProjectAnswer(from: book, to: after)
     XCTAssertEqual(a.headline, "1 new thread, 1 told")
     XCTAssertEqual(a.told.map(\.title), ["Print preview"])
-    XCTAssertNil(ProjectAnswer(from: book, to: book, since: now - 5).headline)
+    XCTAssertNil(a.says)
+    XCTAssertNil(ProjectAnswer(from: book, to: book).headline)
+    after.threads[2].said = [.init(you: true, text: "Need me?", at: now), .init(you: false, text: "No, I'm fine.", at: now)]
+    let own = ProjectAnswer(from: book, to: after, for: "cmsg_3")
+    XCTAssertEqual(own.says, "No, I'm fine.")
+    XCTAssertNil(own.headline, "a thread's answer is about itself")
   }
 
   // MARK: Out loud

@@ -20,6 +20,10 @@ struct AppSettings: Codable, Equatable {
   var budgetCents = 500
   /// The most all of it may cost in a day, in cents. Zero is no limit.
   var dailyCents = 0
+  /// Which news from their projects are worth a notification.
+  var projectAlerts = ProjectAlerts()
+  /// A Merge button for a thread's pull request on the glasses. It always asks once more.
+  var mergeFromGlasses = false
   /// A word before a meeting, an offer to remind them of a promise, and a good morning.
   var headsUps = true
   /// Who and where they are, if they've said.
@@ -71,6 +75,8 @@ struct AppSettings: Codable, Equatable {
     autoApproveComputer = (try? c.decodeIfPresent(Bool.self, forKey: .autoApproveComputer)) ?? d.autoApproveComputer
     budgetCents = (try? c.decodeIfPresent(Int.self, forKey: .budgetCents)) ?? d.budgetCents
     dailyCents = (try? c.decodeIfPresent(Int.self, forKey: .dailyCents)) ?? d.dailyCents
+    projectAlerts = (try? c.decodeIfPresent(ProjectAlerts.self, forKey: .projectAlerts)) ?? d.projectAlerts
+    mergeFromGlasses = (try? c.decodeIfPresent(Bool.self, forKey: .mergeFromGlasses)) ?? d.mergeFromGlasses
     headsUps = (try? c.decodeIfPresent(Bool.self, forKey: .headsUps)) ?? d.headsUps
     situation = (try? c.decodeIfPresent(Situation.self, forKey: .situation)) ?? d.situation
     calendar = (try? c.decodeIfPresent(Bool.self, forKey: .calendar)) ?? d.calendar
@@ -437,6 +443,28 @@ final class AppModel {
   /// More than one session could be meant: the few to pick from, and what to say to the one they pick.
   var choosing: (ids: [String], task: String?)? { didSet { scheduleRender() } }
 
+  /// Claude Projects, by the computer that hears from their threads.
+  var boardsOn: [String: [ProjectBoard]] = [:]
+  var projectSetup: [String: ProjectSetup] = [:]
+  /// What they've been told already.
+  @ObservationIgnored var projectWatch = UserDefaults.standard.data(forKey: "projectWatch").flatMap { try? JSONDecoder().decode(ProjectWatch.self, from: $0) } ?? ProjectWatch()
+  @ObservationIgnored var projectLoads: [String: Task<Void, Never>] = [:]
+  @ObservationIgnored var projectClock: Task<Void, Never>?
+  /// Notifications about something that waits for them.
+  @ObservationIgnored var projectRung: Set<String> = []
+  /// What they said to a project last, how that project was before, and whether its answer is said out loud.
+  var toldProject: ToldPanel?
+  @ObservationIgnored var toldFrom: ProjectBoard?
+  @ObservationIgnored var toldAloud = false
+  /// A yes or no that's on its way.
+  var deciding: Set<String> = []
+  /// More than one goes by the name they said.
+  var projectChoices: [ProjectSpot] = []
+  /// The project that's open on the iPhone, and where a notification leads.
+  @ObservationIgnored var projectOpen: String?
+  var projectGo: ProjectSpot?
+  var projectProblem: String?
+
   // Moments the phone UI animates on (each bump triggers its animation once).
   var answerLanded = 0
   var approvalsRaised = 0
@@ -731,6 +759,7 @@ final class AppModel {
     case .wrapUp where assisting != nil: if assistant?.writing != true { assistant?.problem = nil; screen = .assistant }
     case .chat, .run, .agents, .code: show(assistant?.result == nil && assistant != nil ? .assistant : .home)
     case .destinations: show(.code)
+    case .projects(let v): backInProjects(v)
     case .reminder: settleReminder(again: false)
     default: show(.home)
     }
@@ -740,6 +769,11 @@ final class AppModel {
   func later(byItself: Bool = false) {
     let back = beforeCard
     beforeCard = .home
+    // A project they were looking at, but not one more card.
+    if assisting == nil, let v = back.projectView, !v.isCard {
+      if case .thread(let s) = v, thread(s)?.ask != nil { return show(.projects(.one(s.project)), byItself: byItself) }
+      return show(back, byItself: byItself)
+    }
     show(assisting != nil ? .assistant : back == .chat ? .chat : .home, byItself: byItself)
   }
 
@@ -801,6 +835,10 @@ final class AppModel {
       feedback: { [weak self] id, press in
         self?.glasses.log.notice("Pressed a button on a report")
         self?.press(report: id, press)
+      },
+      project: { [weak self] in
+        self?.glasses.log.notice("Pressed a button on a project")
+        self?.press($0)
       })
   }
 
@@ -828,6 +866,7 @@ final class AppModel {
     s.ringing = ringing
     s.feedback = (screen == .listening ? before : screen).feedbackId.flatMap(report).map { panel(for: $0) }
     s.canRetry = chat.retryable && again != nil
+    s.projects = projectsPanel
     return s
   }
 
@@ -926,6 +965,7 @@ final class AppModel {
     if assistant?.result != nil, s != .wrapUp { assistant = nil }
     screen = quiet && s == .home ? .quiet : s
     if s == .code { watchBoard() }
+    if s == .projects(.all) { loadProjects() }
   }
 
   /// Whose answer a screen shows, short or in full: a job's id, or empty for Chat.
@@ -942,6 +982,7 @@ final class AppModel {
     case .run, .full: return true
     case .plan(let id): return task(id)?.stage == .ready
     case .feedback(let id): return report(id)?.stage == .ready
+    case .projects(let v): return requestInView != nil || [.all, .catchUp].contains(v) || { if case .threads = v { true } else { false } }()
     default: return [.chat, .wrapUp, .alert, .code, .agents].contains(screen) || requestInView != nil
     }
   }
@@ -955,6 +996,7 @@ final class AppModel {
     // Only once it's really on the display: a yes can't be for something they haven't seen.
     case .approval(let id): runs.first { $0.id == id }?.feed.approval?.id
     case .alert: alerts.first.flatMap { $0.attention.kind == .approval ? $0.id : nil }
+    case .projects: askInView.flatMap { $0.ask.tool != nil && !$0.ask.late ? $0.ask.id : nil }
     default: nil
     }
   }
@@ -972,6 +1014,14 @@ final class AppModel {
     case .approval(let id): runs.first { $0.id == id }?.feed.approval.map { approvalPages($0.code, lang: codeLang(tool: $0.tool)).count } ?? 1
     case .plan(let id): task(id).flatMap { $0.stage == .ready ? GlassesScreens.planPages(panel(for: $0), large: settings.largeText).steps.count : nil } ?? 1
     case .feedback(let id): report(id).flatMap { $0.stage == .ready ? GlassesScreens.feedbackPages($0.text, large: settings.largeText).count : nil } ?? 1
+    case .projects(let v):
+      switch v {
+      case .all: projectsPanel.map(GlassesScreens.projectPages) ?? 1
+      case .threads(let p): board(p).map(GlassesScreens.threadPages) ?? 1
+      case .catchUp: max(1, boards.catchUp.count)
+      case .ask(let s), .thread(let s): thread(s)?.ask.flatMap { a in a.tool.map { max(1, approvalPages(a.detail, lang: codeLang(tool: $0)).count) } } ?? 1
+      default: 1
+      }
     case .alert: alerts.first.flatMap { $0.attention.kind == .approval ? approvalPages($0.attention.text, lang: codeLang(tool: $0.attention.tool)).count : nil } ?? 1
     default: 1
     }
@@ -1025,6 +1075,13 @@ final class AppModel {
       guard let r = report(id) else { screen = .home; return }
       guard !text.isEmpty else { screen = .feedback(id); return }
       follow(VoiceRouter.feedback(text, at: r) ?? (r.stage == .ready ? .change(text) : .answer(text)), report: id)
+    case .project(let spot, _):
+      guard !text.isEmpty else { screen = before; return }
+      tellProject(spot, text)
+    case .answerThread(let spot, _, let ask, _):
+      guard !text.isEmpty else { screen = .projects(.ask(spot)); return }
+      let options = thread(spot)?.ask?.options ?? []
+      answerThread(spot, ask: ask, with: VoiceRouter.picked(text, from: options) ?? text)
     case .agentTask:
       guard !text.isEmpty else { screen = .agents; return }
       startAgent(text)
@@ -1391,6 +1448,7 @@ final class AppModel {
     // A card that's being read stays put, so nobody allows one thing and gets another.
     if requestInView != nil || [.alert, .reminder, .headsUp, .check, .starting].contains(screen) { return false }
     if case .question(let id) = screen, runs.contains(where: { $0.id == id && $0.feed.question != nil }) { return false }
+    if askInView != nil || screen.projectView?.isCard == true { return false }
     if case .plan(let id) = screen, task(id)?.needsYou == true { return false }
     // They're telling Claude about something else. After that, "Continue?" may stay up for as long as it likes.
     if let r = screen.feedbackId.flatMap(report), !(r.isSettled || r.isParked) || ContinuousClock.now - screenSince < .seconds(120) { return false }

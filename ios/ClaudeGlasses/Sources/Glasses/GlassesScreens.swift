@@ -384,6 +384,7 @@ enum GlassesScreens {
     else if case .plan(let id) = s.listenIntent, let q = s.run(id)?.planned?.task.question?.asked {
       about = q.text
       choices = q.options.prefix(4).map { head($0, 40) }.joined(separator: " · ")
+    } else if case .answerThread(let spot, _, let ask, _) = s.listenIntent, let a = s.projects?.boards.thread(spot)?.ask, a.id == ask { choices = a.options.map { head($0, 40) }.joined(separator: " · ")
     } else if s.listenIntent.feedback != nil, s.feedback?.report.stage == .asking { choices = (s.feedback?.report.question?.options ?? []).map { head($0, 40) }.joined(separator: " · ") }
     return FlexBox(direction: .column, spacing: 18, padding: EdgeInsets(all: 24)) {
       header("Listening", trailing: s.code != nil && s.mode == .code ? s.code?.label : nil, image: mark(for: s.mode, s.tick))

@@ -134,6 +134,7 @@ extension AppModel {
     settings.code.remove(id)
     if !settings.code.targets.contains(where: { $0.backend == .agent }) { KeyStore.delete(.github) }
     alerts.removeAll { $0.targetId == id }
+    forgetProjects(on: id)
     online[id] = nil
     stopWaiting(for: id)
     reportsGoOn()
@@ -578,8 +579,9 @@ extension AppModel {
     switch a {
     case .online(let on):
       if online[target] != on { online[target] = on }
-      if on { refreshCodeSessions(); syncMemory(with: target); woke(target); reportsGoOn(fresh: true) }
+      if on { loadProjects(target); refreshCodeSessions(); syncMemory(with: target); woke(target); reportsGoOn(fresh: true) }
     case .memory: syncMemory(with: target)
+    case .board(let id): projectChanged(id, on: target)
     case .cleared(let id):
       refreshCodeSessions()
       guard alerts.contains(where: { $0.id == id }) else { return }
@@ -590,6 +592,8 @@ extension AppModel {
     case .needsYou(let x):
       refreshCodeSessions()
       // A session that's open here already shows its own cards.
+      // One that belongs to a project says what it's done there, next to its threads.
+      if x.kind == .finished || x.kind == .waiting, boards.contains(where: { $0.threads.contains { $0.session == x.sessionId } }) { return }
       guard !runs.contains(where: { $0.id == x.sessionId }), !alerts.contains(where: { $0.id == x.id }) else { return }
       let item = AlertItem(targetId: target, attention: x)
       // Things that block come before things that are finished.
@@ -671,6 +675,7 @@ extension AppModel {
       case "assistant": self.show(self.assisting == nil ? .home : .assistant)
       case "answer": self.showLast()
       case "memory": self.memoryOpen = true
+      case "project": self.answerProject(id, request, reply)
       case "feedback":
         guard case .say(let text) = reply, !text.isEmpty else { self.feedbackOpen = true; return }
         // Only for the question that was in the notification.

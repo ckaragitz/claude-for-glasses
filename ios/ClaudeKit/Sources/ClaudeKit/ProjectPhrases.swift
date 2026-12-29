@@ -41,6 +41,8 @@ extension VoiceRouter {
       if ["do you need me", "need me", "do you need anything", "do you need anything from me", "does it need me", "does it need anything", "does it need anything from me", "are you waiting for me", "are you waiting on me"].contains(t) { return .needMe(here) }
       if ctx.ideasUp, ["start all", "start them all", "start all of them", "start them", "start both", "yes start all", "yes start them", "yes start them all", "yes", "yes please", "go ahead", "do it", "do them all"].contains(t) { return .startAll }
       if ctx.mergeUp, ["merge", "merge it", "merge that", "merge this", "yes merge", "yes merge it", "merge the pull request", "go ahead and merge", "go ahead and merge it", "ship it", "land it"].contains(t) { return .merge }
+      if ctx.mergeAsked, ["yes", "yes please", "yep", "sure", "go ahead", "do it", "yes do it"].contains(t) { return .merge }
+      if ctx.mergeAsked, ["no", "not yet", "no thanks", "don't", "don't merge", "don't merge it", "wait"].contains(t) { return .open(here) }
     }
 
     let said = text.replacingOccurrences(of: "’", with: "'")

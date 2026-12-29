@@ -36,6 +36,9 @@ enum ProjectView: Equatable, Sendable {
     }
   }
 
+  /// It came up by itself, or asks something. There's no going back to one of those.
+  var isCard: Bool { switch self { case .ask, .moment, .merge, .which: true; default: false } }
+
   /// For a report that anyone can read, so without names.
   var called: String {
     switch self {
@@ -97,6 +100,24 @@ enum ProjectPress: Equatable, Sendable {
 }
 
 extension GlassesScreens {
+  /// What a screen shows of the projects. Nothing is drawn again while this stays the same.
+  static func visible(_ screen: GlassesScreen, _ boards: [ProjectBoard]) -> [String] {
+    func look(_ t: ProjectThread) -> String { "\(t.id)\(t.title)\(ThreadLook(t))" }
+    func all(_ t: ProjectThread?) -> [String] {
+      guard let t else { return [] }
+      return [look(t), t.status(), t.last?.text ?? t.note, "\(t.steps)", "\(String(describing: t.ask))", "\(String(describing: t.pull))", t.stopped ?? "", "\(t.hears)"]
+    }
+    guard let v = screen.projectView else { return screen == .home ? [boards.status] + boards.flatMap { $0.dots(5).map(\.rawValue) } : [] }
+    guard let spot = v.spot, let b = boards.first(where: { $0.id == spot.project }) else {
+      return boards.flatMap { b in [b.id, b.name, b.status()] + b.dots(3).map(\.rawValue) } + (v == .catchUp ? boards.catchUp.flatMap { all($0.thread) } : [])
+    }
+    switch v {
+    case .one, .ideas, .told where spot.isLead: return [b.name, b.tally ?? "", "\(b.ideas)", "\(String(describing: b.resting?.until))"] + all(b.lead) + b.branches().map { if case .thread(let t) = $0 { look(t) } else if case .rest(let r) = $0 { r.map(look).joined() } else { "" } }
+    case .threads: return [b.name] + b.sorted.flatMap { [look($0), $0.status()] }
+    default: return [b.name] + all(b.thread(spot.thread)) + [b.word(to: spot.thread)?.text ?? ""]
+    }
+  }
+
   @MainActor
   static func projects(_ s: GlassesSnapshot, _ v: ProjectView, _ act: GlassesActions) -> FlexBox {
     let p = s.projects ?? ProjectsPanel()
