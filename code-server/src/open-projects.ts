@@ -99,7 +99,9 @@ To add them again, here's the connector's link, which you should keep to yoursel
    ${link}
    ${file}\n`);
   }
-  const again = "Nothing yet, so this stops waiting. The address stays open. Run this again to go on from here.";
+  const again = `Nothing yet, so this stops waiting. The address stays open. Run this again to go on from here.
+If Glasses isn't connected in the Claude app anymore, add it with this link, and keep the link to yourself:
+   ${link}`;
   if (!first.connected) {
     say(`1. The connector. A page opens with everything filled in. Press Add, then Connect if it asks, and keep its name, Glasses.
    If it doesn't open, use this link. Keep it to yourself:
