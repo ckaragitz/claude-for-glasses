@@ -412,11 +412,10 @@ extension AppModel {
   private static func project(of id: String, in sessions: [CodeSession]) -> String { sessions.first { $0.id == id }?.project ?? "" }
 
   private var spokenSessions: [SpokenSession] {
-    var s = snapshot
-    s.code?.only = nil
-    return GlassesScreens.board(s).map { row in
+    onBoard.map { row in
       let session = codeSessions.first { $0.id == row.id }
-      return SpokenSession(id: row.id, title: row.title, project: session?.project ?? "", open: session.map { $0.inPlay && ![.open, .background].contains($0.origin) } ?? (row.state != .earlier))
+      return SpokenSession(id: row.id, title: row.title, project: project(of: row.id, titled: row.title), open: session.map { $0.inPlay && ![.open, .background].contains($0.origin) } ?? (row.state != .earlier),
+                           finished: row.state == .done)
     }
   }
 

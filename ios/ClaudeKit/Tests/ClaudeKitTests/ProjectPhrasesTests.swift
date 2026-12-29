@@ -18,6 +18,55 @@ final class ProjectPhrasesTests: XCTestCase {
     for s in said { XCTAssertEqual(VoiceRouter.route(s, ctx([])), .code(s, cloud: false), s + " (no sessions at all)") }
   }
 
+  /// A finished job doesn't get new work without a plan, and `.code` is what's planned.
+  func testAProjectWhereEverythingHasFinishedGetsANewTask() {
+    let done = SpokenSession(id: "p", title: "Speed up search", project: "shop-api", finished: true), other = SpokenSession(id: "d", title: "Dark mode", project: "family-site")
+    let more = SpokenSession(id: "q", title: "Webhook retries", project: "shop-api", finished: true), busy = SpokenSession(id: "w", title: "Checkout totals", project: "shop-api")
+    let short = ["in shop-api, fix the checkout bug", "with shop-api, can you fix the checkout bug", "for the shop-api integration, can you fix the checkout bug", "fix the checkout bug in the shop project"]
+    for s in said + short {
+      XCTAssertEqual(VoiceRouter.route(s, ctx([done, other])), .code(s, cloud: false), s)
+      XCTAssertEqual(VoiceRouter.route(s, ctx([done, more, other])), .code(s, cloud: false), s + " (doesn't ask which finished one)")
+      XCTAssertEqual(VoiceRouter.route(s, ctx([done, busy, other])), .tellSession("w", "fix the checkout bug"), s + " (one is still working there)")
+    }
+    // Said without a comma, or about it instead of in it.
+    var c = ctx([SpokenSession(id: "b", title: "Dim the lights", project: "Beach House", finished: true)]); c.projects = ["Beach House"]
+    for s in ["in beach house add a night mode", "tell me what's in the Beach House project"] { XCTAssertEqual(VoiceRouter.route(s, c), .code(s, cloud: false), s) }
+  }
+
+  func testAFinishedJobThatsNamedGoesOn() {
+    let c = ctx([SpokenSession(id: "p", title: "Speed up search", project: "shop-api", finished: true), SpokenSession(id: "q", title: "Webhook retries", project: "shop-api", finished: true)])
+    for s in ["tell the webhook one to add a test", "for the webhook retries, can you add a test", "in the shop-api webhook session, add a test"] {
+      XCTAssertEqual(VoiceRouter.route(s, c), .tellSession("q", "add a test"), s)
+    }
+    XCTAssertEqual(VoiceRouter.route("tell the shop-api one to add a test", c), .whichSession("the shop-api one", ["p", "q"], task: "add a test"), "they said it's a session they mean")
+    XCTAssertEqual(VoiceRouter.route("how's the webhook one going?", c), .openSession("q"))
+  }
+
+  func testAFinishedJobOnTheDisplay() {
+    var c = ctx([SpokenSession(id: "p", title: "Speed up search", project: "shop-api", finished: true), SpokenSession(id: "d", title: "Dark mode", project: "family-site", finished: true)])
+    c.projects = ["shop-api", "family-site"]; c.runUp = true; c.runDone = true; c.runProject = "shop-api"
+    let same = "in the shop-api project, add a test"
+    XCTAssertEqual(VoiceRouter.route(same, c), .followUp(same), "it's about the one they see")
+    for s in ["in the family-site project, add a test", "with family-site, can you add a test"] { XCTAssertEqual(VoiceRouter.route(s, c), .code(s, cloud: false), s) }
+    c.runProject = nil
+    XCTAssertEqual(VoiceRouter.route(same, c), .code(same, cloud: false), "an agent's job is on the display")
+  }
+
+  func testAProjectOfOneWordWhileAJobIsUp() {
+    var c = ctx([]); c.projects = ["recipes", "App", "shop-api"]; c.runUp = true; c.runProject = "shop-api"
+    for done in [false, true] {
+      c.runDone = done
+      for s in ["in recipes, fix the date bug", "In Recipes fix the date bug", "for recipes add a search box"] { XCTAssertEqual(VoiceRouter.route(s, c), .code(s, cloud: false), s) }
+      for s in ["in the recipes, fix the dates too", "in general, make it shorter", "in recipe cards, use a bigger font", "in recipes", "in app purchases should stay off", "add recipes to the menu"] {
+        XCTAssertEqual(VoiceRouter.route(s, c), .followUp(s), s)
+      }
+    }
+    c.runProject = "recipes"
+    XCTAssertEqual(VoiceRouter.route("in recipes, fix the date bug", c), .followUp("in recipes, fix the date bug"))
+    c.runProject = "shop-api"; c.approvalUp = true
+    XCTAssertEqual(VoiceRouter.route("in recipes, fix the date bug", c), .ask("in recipes, fix the date bug"))
+  }
+
   func testOtherProjectsAreLeftAlone() {
     for s in ["for the school project, what should I write about?", "in the Manhattan Project, who was in charge?", "for my science project, find a good volcano recipe"] {
       XCTAssertEqual(VoiceRouter.route(s, ctx([])), .ask(s), s)

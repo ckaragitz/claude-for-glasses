@@ -51,6 +51,13 @@ extension VoiceRouter {
     }.max { $0.count < $1.count }
   }
 
+  /// "In recipes, fix the date bug": a project whose name is one word. That word can mean something else too, so nothing goes there
+  /// by this alone. It's only a reason not to take the request for the job on the display, and to let Chat work out where it belongs.
+  static func mayName(_ request: String, _ projects: [String]) -> String? {
+    guard let m = spoken(request).joined(separator: " ").firstMatch(of: /^(?:in|for|on) ([a-z0-9']+) ./), !kinds.contains(String(m.1)) else { return nil }
+    return projects.first { spoken($0) == [String(m.1)] }
+  }
+
   /// Whether this needs their computer. `projects` are the names of the folders Claude Code can work in there.
   static func needsComputer(_ request: String, projects: [String]) -> Bool {
     let t = spoken(request).joined(separator: " ")

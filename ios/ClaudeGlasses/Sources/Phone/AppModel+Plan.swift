@@ -27,8 +27,8 @@ extension AppModel {
 
   // MARK: A new one
 
-  /// The one way in for anything that's more than a question. `place` is where they said it should run.
-  func plan(_ words: String, as kind: PlannedTask.Kind, project: String? = nil, session: String? = nil, place: Place? = nil, notes: String? = nil, titled: String? = nil) {
+  /// The one way in for anything that's more than a question. `place` is where they said it should run, and `on` where the session is.
+  func plan(_ words: String, as kind: PlannedTask.Kind, project: String? = nil, session: String? = nil, on: String? = nil, place: Place? = nil, notes: String? = nil, titled: String? = nil) {
     // It may have been looking for the right project until now.
     let mark = starting.first { $0.title == titled ?? Self.brief(words) }, was = settle(mark), given = handing || mark?.handed == true
     handing = false
@@ -36,7 +36,7 @@ extension AppModel {
     guard isSetUp else { return tell(words, Unavailable.notSetUp.description) }
     // With only a key, and nothing left to spend today, nobody can even write the plan.
     if computers.isEmpty, let over = overToday { return tell(words, over) }
-    var t = PlannedTask(words, kind: kind, title: titled, project: project, session: session, on: settings.code.active?.id, place: place ?? VoiceRouter.place(in: words))
+    var t = PlannedTask(words, kind: kind, title: titled, project: project, session: session, on: on ?? settings.code.active?.id, place: place ?? VoiceRouter.place(in: words))
     if kind == .code, project == nil { t.project = VoiceRouter.project(in: words, codeProjects.map(\.name)) }
     t.handed = given && kind == .code
     t.notes = notes
@@ -84,12 +84,14 @@ extension AppModel {
 
   /// Everything there is to run it on right now.
   private func around(_ t: PlannedTask) -> Around {
-    let all = settings.code.targets, active = settings.code.active?.id
-    let first = all.filter { $0.id == active } + all.filter { $0.id != active }
+    let all = settings.code.targets
+    // What goes on in a session goes where that is.
+    let at = all.first { t.session(on: $0.id) != nil } ?? settings.code.active
+    let first = all.filter { $0.id == at?.id } + all.filter { $0.id != at?.id }
     let macs = first.filter { $0.backend == .server && $0.serverURL != "demo" }.map { Around.Computer(id: $0.id, name: $0.name, awake: online[$0.id] != false) }
     let coders = first.filter { $0.backend == .agent && ($0.ownAgent != nil || !$0.repos.isEmpty) }.map { Around.Coder(id: $0.id, name: $0.name, repos: $0.repos) }
     // Code goes where they've set it up. Everything else goes by Local and Remote.
-    let away = t.kind == .code ? settings.code.active?.backend == .agent : order(for: .files).first == .remote
+    let away = t.kind == .code ? at?.backend == .agent : order(for: .files).first == .remote
     return Around(computers: macs, coders: coders, key: hasKey && overToday == nil, remoteFirst: away)
   }
 
@@ -135,8 +137,16 @@ extension AppModel {
   /// Who and where they are, and what's remembered that bears on it.
   private func known(for t: PlannedTask) -> String? {
     let who = settings.situation
-    let all = [who == Situation() ? nil : who.text(), settings.memory ? library.memory.context(for: t.words, asking: true) : nil].compactMap { $0 }
+    let all = [who == Situation() ? nil : who.text(), t.session.flatMap { whatHappened(in: $0) }, settings.memory ? library.memory.context(for: t.words, asking: true) : nil].compactMap { $0 }
     return all.isEmpty ? nil : all.joined(separator: "\n\n")
+  }
+
+  /// What the session it goes to did until now. "Make it blue too" says nothing without that.
+  private func whatHappened(in session: String) -> String? {
+    let run = runs.first { $0.id == session }, listed = codeSessions.first { $0.id == session }
+    guard let title = listed?.title ?? run?.title else { return nil }
+    let said = run?.feed.answer.isEmpty == false ? run?.feed.answer : listed?.note
+    return "This goes on in a session that worked on “\(title)”." + (said.map { " What it said last: \($0.prefix(600))" } ?? "")
   }
 
   /// Still the same task, at the same point, once Claude is done thinking.
@@ -408,6 +418,16 @@ extension AppModel {
     case .code where spot.target == nil: startJob(t, .agent, on: nil, quietly: quietly)
     case .code:
       guard let target, let engine = engine(for: target) else { return didntStart(id, CodeModeError("\(spot.name) isn't set up any more."), inView: !quietly) }
+      // A coding agent has no list to find the session in. It's told through the job that's here.
+      if target.backend == .agent, let session = t.session(on: target.id) {
+        guard let r = runs.first(where: { $0.id == session }) else { return didntStart(id, SessionGone(), inView: !quietly) }
+        guard !r.feed.needsYou else { return didntStart(id, CodeModeError("That job is waiting for you. Answer it first."), inView: !quietly) }
+        putAwayPlan(id)
+        r.handed = r.handed || t.handed
+        send(t.told, to: r, titled: t.title)
+        if !quietly { screen = .run(r.id) }
+        return
+      }
       // Only their own words can name the project. The plan has other names in it.
       let mac = client(for: target), told = t.told, words = t.words, project = spot.repo ?? t.project, title = t.title
       let inCloud = spot.kind == .cloud && target.backend == .server

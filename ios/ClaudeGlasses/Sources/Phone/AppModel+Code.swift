@@ -245,11 +245,36 @@ extension AppModel {
       show(.plan(id))
       return follow(.change(text), id)
     }
-    if let r = runs.first(where: { $0.id == id }) {
+    let run = runs.first { $0.id == id }, listed = codeSessions.first { $0.id == id }
+    // It has finished, so this is a new task. That's planned first, and then goes on in the same session.
+    if !isDemo, let row = onBoard.first(where: { $0.id == id }), [.done, .earlier].contains(row.state) {
+      // One that's open on the computer can't be told anything. Its computer says so right away.
+      if let s = listed, s.origin != .open { return startCode(text, project: s.project.isEmpty ? nil : s.project, session: s, titled: titled) }
+      // It's somewhere else than where code goes now, or its place has no list.
+      if listed == nil, let run, case .target(let on)? = run.place, !VoiceRouter.onlyAsks(text) {
+        let project = self.project(of: id, titled: run.title)
+        return plan(text, as: .code, project: project.isEmpty ? nil : project, session: id, on: on, titled: titled)
+      }
+    }
+    if let r = run {
       if handing { r.handed = true; handing = false }
       return submit(text, intent: .followUp(runId: id), titled: titled)
     }
-    if let s = codeSessions.first(where: { $0.id == id }) { pickUp(s, with: text, titled: titled) }
+    if let listed { pickUp(listed, with: text, titled: titled) }
+  }
+
+  /// Every session on the board, also while the glasses show only the few they were asked about.
+  var onBoard: [CodeRow] {
+    var s = snapshot
+    s.code?.only = nil
+    return GlassesScreens.board(s)
+  }
+
+  /// The project a session is in. Somewhere else than where code goes now, only its title says.
+  func project(of id: String, titled title: String) -> String {
+    if let s = codeSessions.first(where: { $0.id == id }) { return s.project }
+    let known = codeProjects.map(\.name) + settings.code.targets.flatMap(\.repos).map { shortName($0) }
+    return known.first { title.hasPrefix("\($0): ") } ?? ""
   }
 
   func stopSession(_ id: String) {
@@ -367,7 +392,8 @@ extension AppModel {
         // Talking to a session that's already on screen continues it.
         let old = runs.firstIndex(where: { $0.id == run.id }).map { runs.remove(at: $0) }
         let m = RunModel(run: run, mode: .code, place: .target(target))
-        m.handed = old?.handed == true || handed
+        // An agent's job stays on the list under Agents.
+        m.handed = old.map { $0.handed || !$0.isCode } == true || handed
         m.feed.contact = Date()
         m.ours = sent != nil
         m.asked = sent?.title

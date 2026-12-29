@@ -969,25 +969,30 @@ final class AppModel {
       // It's waiting on an answer, and this isn't one.
       if r.feed.needsYou { screen = r.feed.approval != nil ? .approval(id) : .question(id); return }
       if let over = overToday, usesKey(r) { return tell(text, over) }
-      r.asked = titled ?? Self.brief(text)
-      r.sent = Date()
-      r.ours = true
-      r.patient = false
-      r.fresh = false
-      r.reason = nil
-      r.feed = Feed(phase: .thinking, phaseLabel: "Sending")
+      send(text, to: r, titled: titled)
       screen = .run(id)
-      finishing {
-        // Written down first, so it's picked up again if the app closes now.
-        await self.record(r)
-        await r.run.send(text)
-      }
     case .codeTask:
       guard !text.isEmpty else { screen = .code; return }
       sendTask(text, titled: titled)
     case .codePickup(let sid):
       guard !text.isEmpty, let session = codeSessions.first(where: { $0.id == sid }) else { screen = .code; return }
       pickUp(session, with: text, titled: titled)
+    }
+  }
+
+  /// More to do for a job that's here.
+  func send(_ text: String, to r: RunModel, titled: String? = nil) {
+    r.asked = titled ?? Self.brief(text)
+    r.sent = Date()
+    r.ours = true
+    r.patient = false
+    r.fresh = false
+    r.reason = nil
+    r.feed = Feed(phase: .thinking, phaseLabel: "Sending")
+    finishing {
+      // Written down first, so it's picked up again if the app closes now.
+      await self.record(r)
+      await r.run.send(text)
     }
   }
 
