@@ -525,9 +525,10 @@ extension AppModel {
     if case .feedback(let id) = screen, let r = report(id), bySpeech || reportAsks != nil {
       if cutOff, VoiceRouter.onlyHushes(text) { hint = "It's still here. Say “Claude, drop it” if you don't want it."; return }
       let route = VoiceRouter.route(text, voiceContext)
-      // "There's a bug in the timer" is what's wrong, or an answer. Once it's written, it's another one.
-      var more = false
-      if case .feedback(_, let said, _) = route { more = [.sorting, .asking].contains(r.stage) || r.stage == .telling && said != nil }
+      // One of its options is the answer, whatever else it could mean. "There's a bug in the timer" is what's wrong, or an answer. Once
+      // it's written, it's another one.
+      var more = r.stage == .asking && r.question.flatMap { VoiceRouter.picked(text, from: $0.options) } != nil
+      if case .feedback(_, let said, _) = route { more = more || [.sorting, .asking].contains(r.stage) || r.stage == .telling && said != nil }
       if let c = VoiceRouter.feedback(text, at: r), more || !VoiceRouter.means(route, ratherThan: c, said: text) { return follow(c, report: id) }
     }
     let route = VoiceRouter.route(text, voiceContext)
