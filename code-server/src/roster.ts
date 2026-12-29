@@ -136,11 +136,14 @@ export function latest(lines: string, most = 14): Now {
   return { steps: steps.slice(-most), plan: plan.items, ...(since ? { since } : {}) };
 }
 
-/** Something typed at Claude Code itself, or what came out of it. It has tags of its own for those. */
-function isCommand(m: { type: string; message: unknown }): boolean {
+const TAGS = /^\s*<(command-(name|message|args)|local-command-\w+|bash-(input|stdout|stderr)|task-notification|system-reminder)>/;
+const FILLER = /^\s*(This session is being continued from a previous conversation|No response requested\b)/;
+
+/** A command such as /exit and what came out of it, the summary that /compact leaves, or a filler. */
+function isItsOwn(m: { type: string; message: unknown }): boolean {
   const content = (m.message as { content?: unknown } | undefined)?.content;
   const text = Array.isArray(content) ? content.find((c) => c?.type === "text")?.text : content;
-  return m.type === "user" && typeof text === "string" && /^\s*<(command-(name|message|args)|local-command-\w+|bash-(input|stdout|stderr))>/.test(text);
+  return typeof text === "string" && (m.type === "user" && TAGS.test(text) || FILLER.test(text));
 }
 
 export class ClaudeRoster implements Roster {
@@ -167,8 +170,8 @@ export class ClaudeRoster implements Roster {
   }
 
   async cutOff(sessionId: string, cwd: string): Promise<boolean> {
-    // A command such as /exit isn't a question, so what counts is what came before it.
-    const last = (await getSessionMessages(sessionId, { dir: cwd }).catch(() => [])).filter((m) => m.type !== "system" && !m.parent_tool_use_id && !isCommand(m)).at(-1);
+    // What Claude Code puts in by itself isn't a question or an answer, so what counts is what came before it.
+    const last = (await getSessionMessages(sessionId, { dir: cwd }).catch(() => [])).filter((m) => m.type !== "system" && !m.parent_tool_use_id && !isItsOwn(m)).at(-1);
     if (last?.type !== "assistant") return !!last;
     const { model, stop_reason } = (last.message ?? {}) as { model?: unknown; stop_reason?: unknown };
     // Claude Code writes down its own errors ("API Error: …") as if Claude had said them.

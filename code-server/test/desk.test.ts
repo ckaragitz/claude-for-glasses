@@ -125,12 +125,15 @@ test("a job that was cut off isn't told as done", async () => {
     const command = { role: "user", content: "<command-name>/exit</command-name>" };
     const printed = { role: "user", content: "<local-command-stdout>Bye!</local-command-stdout>" };
     const broke = { ...says("stop_sequence", { type: "text", text: "API Error: 529 Overloaded" }), model: "<synthetic>" };
+    const filler = { ...broke, content: [{ type: "text", text: "No response requested." }] };
+    const summary = { role: "user", content: "This session is being continued from a previous conversation that ran out of context. It made a deck." };
     const html = { role: "user", content: "<div> is in the wrong place, fix it" };
     const cases: Array<[string, object[], string]> = [
       ["answered", [ask, step, result, answer], "end_turn"], ["left with /exit", [ask, answer, command], "end_turn"],
       ["stopped after a step", [ask, step, result], "closed"], ["stopped in a step", [ask, step], "closed"], ["never answered", [ask, answer, ask], "closed"],
       ["stopped, then left with /exit", [ask, step, result, command, printed], "closed"], ["Claude couldn't be reached", [ask, step, result, broke], "closed"],
-      ["asked about a tag, never answered", [ask, answer, html], "closed"],
+      ["asked about a tag, never answered", [ask, answer, html], "closed"], ["answered, then left with nothing to add", [ask, answer, command, filler], "end_turn"],
+      ["answered, then /compact", [ask, answer, summary, command, printed], "end_turn"],
     ];
     for (const [n, [what, said, end]] of cases.entries()) {
       const id = `00000000-0000-4000-9000-${String(n).padStart(12, "0")}`;

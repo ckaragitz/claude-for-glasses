@@ -1315,11 +1315,13 @@ final class AppModel {
           // Its computer says when that was. It may have been while this app was closed.
           let at = model.feed.heard ?? Date()
           let later = at > (model.ended.map { $0 + 30 } ?? model.started - 5), missed = model.reopened && later
+          let latest = at >= model.ended ?? at
           model.ended = max(model.ended ?? at, at)
           // Its computer only knows that it was cut off, or not even that. That they stopped it is known here.
-          if reason == "closed" || reason == "end_turn" && !later, let known = model.reason, known != "closed" { model.feed.stopReason = known }
+          if reason == "closed" || reason == "end_turn" && !later, let known = model.reason { model.feed.stopReason = known }
           let ending = model.feed.stopReason
-          model.reason = ending == "end_turn" ? nil : ending
+          // When all of it is told again, how an earlier turn ended says nothing about the last one.
+          if latest { model.reason = GlassesScreens.stopped(model.feed) ? ending : nil }
           if model.feed.error == nil { model.feed.phaseLabel = GlassesScreens.outcome(model.feed) }
           if [.approval(model.id), .question(model.id), .desktop(model.id)].contains(self.screen) { self.screen = .run(model.id) }
           self.suggest(model)
