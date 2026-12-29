@@ -44,7 +44,8 @@ enum Ways {
     #if canImport(Network)
       if let tunnel, let port = NWEndpoint.Port(rawValue: UInt16(tunnel.port)) {
         var way = ProxyConfiguration(httpCONNECTProxy: .hostPort(host: .init(tunnel.host), port: port))
-        // The computer can get another address. Then its name may still do.
+        // The computer can get another address. Then its name may still do. Apple's networking goes on to that by itself only when
+        // something there says no, and not when nothing answers. That's what `now` is for.
         way.allowFailover = !alone
         c.proxyConfigurations = [way]
       }

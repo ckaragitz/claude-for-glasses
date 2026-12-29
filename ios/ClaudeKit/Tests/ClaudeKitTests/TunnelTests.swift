@@ -103,27 +103,40 @@ final class TunnelTests: XCTestCase {
       XCTAssertFalse(leads)
     }
 
+    func testANameThatLeadsToTheWrongPlaceDoesntMatter() async throws {
+      let port = try XCTUnwrap(CodeServer.url().port), wrong = try other("wrong", String(port))
+      defer { wrong.process.terminate() }
+      let led = try other(wrong.host, String(port)), url = "http://\(wrong.host):\(port)"
+      defer { led.process.terminate() }
+      let straight = try XCTUnwrap(CodeServerClient(url: url, token: CodeServer.token))
+      let mac = try XCTUnwrap(CodeServerClient(url: url, token: CodeServer.token, through: Tunnel(host: led.host, port: led.port)))
+      let there = await straight.awake(), awake = await mac.awake(), works = await mac.works()
+      XCTAssertFalse(there)
+      XCTAssertTrue(awake)
+      XCTAssertTrue(works)
+      _ = try await mac.boards()
+    }
+
     func testWithoutItTheNameStillDoes() async throws {
       let door = try other("door", String(try XCTUnwrap(CodeServer.url().port)))
       defer { door.process.terminate() }
-      XCTAssertNotEqual(door.host, "127.0.0.1")
-      let name = "http://\(door.host):\(door.port)", clock = ContinuousClock()
-      // One says no at once, and the other one never says a word.
+      let clock = ContinuousClock()
+      // One says no at once. The other one never says a word, and then Apple's networking doesn't go on to the name by itself.
       for way in [Tunnel(host: "127.0.0.1", port: 9), Tunnel(host: "192.0.2.1", port: 8786)] {
-        let mac = try XCTUnwrap(CodeServerClient(url: name, token: CodeServer.token, through: way))
+        let mac = try XCTUnwrap(CodeServerClient(url: "http://\(door.host):\(door.port)", token: CodeServer.token, through: way))
         let works = await mac.works(within: 3)
         XCTAssertFalse(works, "\(way): the app doesn't take a way that doesn't work")
         var awake = false
         let looked = await clock.measure { awake = await mac.awake() }
         XCTAssertTrue(awake, "\(way)")
         XCTAssertLessThan(looked, .seconds(3), "\(way)")
-        let took = try await clock.measure { _ = try await mac.boards() }
-        XCTAssertLessThan(took, .seconds(2), "\(way): what comes next goes by the name")
+        let next = try await clock.measure { _ = try await mac.boards() }
+        XCTAssertLessThan(next, .seconds(2), "\(way): what comes next goes by the name")
         // When nobody has looked, the first one may fail, and the second one doesn't.
         Ways.found(way, works: true)
-        let first = await clock.measure { _ = try? await mac.send("GET", "/v1/projects", timeout: 3) }
-        let second = try await clock.measure { _ = try await mac.send("GET", "/v1/projects", timeout: 3) }
-        print("Without the tunnel at \(way.host): seen after \(looked), first \(first), second \(second)")
+        _ = try? await mac.send("GET", "/v1/projects", timeout: 2)
+        let second = try await clock.measure { _ = try await mac.send("GET", "/v1/projects", timeout: 2) }
+        XCTAssertLessThan(second, .seconds(2), "\(way)")
       }
     }
   #endif
