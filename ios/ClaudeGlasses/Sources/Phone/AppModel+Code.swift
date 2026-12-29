@@ -134,6 +134,7 @@ extension AppModel {
     settings.code.remove(id)
     if !settings.code.targets.contains(where: { $0.backend == .agent }) { KeyStore.delete(.github) }
     alerts.removeAll { $0.targetId == id }
+    forgetProjects(on: id)
     online[id] = nil
     stopWaiting(for: id)
     reportsGoOn()
@@ -233,11 +234,17 @@ extension AppModel {
 
   /// The next one that needs them, after the one they're on.
   func nextSession() {
-    let on = screen == .listening ? before : screen, here = on.runId ?? on.planId
-    let rows = GlassesScreens.board(snapshot), needing = rows.filter { $0.state == .needs }
-    let after = needing.firstIndex { $0.id == here }.map { $0 + 1 } ?? 0
-    if let next = (needing[after...] + needing[..<after]).first(where: { $0.id != here }) { return openSession(next.id) }
-    show(.code)
+    let on = screen == .listening ? before : screen, spot = on.projectView?.spot
+    let sessions = GlassesScreens.board(snapshot).filter { $0.state == .needs }.map(\.id)
+    // A Project's thread that works on this computer can be both.
+    let threads = boards.flatMap { b in b.waiting.filter { t in t.session.map { !sessions.contains($0) } ?? true }.map { ProjectSpot(b.id, $0.id) } }
+    let needing: [(id: String, spot: ProjectSpot?)] = sessions.map { ($0, nil) } + threads.map { ("\($0.project)/\($0.thread)", $0) }
+    let here = on.runId ?? on.planId ?? spot.map { "\($0.project)/\($0.thread)" }, after = needing.firstIndex { $0.id == here }.map { $0 + 1 } ?? 0
+    if let next = (needing[after...] + needing[..<after]).first(where: { $0.id != here }) {
+      if let s = next.spot { openThread(s) } else { openSession(next.id) }
+      return
+    }
+    show(spot == nil ? .code : .projects(.all))
     hint = needing.isEmpty ? "Nothing needs you right now." : "That's the only one that needs you."
   }
 
@@ -580,8 +587,10 @@ extension AppModel {
     switch a {
     case .online(let on):
       if online[target] != on { online[target] = on }
-      if on { refreshCodeSessions(); syncMemory(with: target); woke(target); reportsGoOn(fresh: true) }
+      if on { loadProjects(target); refreshCodeSessions(); syncMemory(with: target); woke(target); reportsGoOn(fresh: true) }
     case .memory: syncMemory(with: target)
+    case .board(let id): projectChanged(id, on: target)
+    case .boards: loadProjects(target)
     case .cleared(let id):
       refreshCodeSessions()
       guard alerts.contains(where: { $0.id == id }) else { return }
@@ -592,6 +601,8 @@ extension AppModel {
     case .needsYou(let x):
       refreshCodeSessions()
       // A session that's open here already shows its own cards.
+      // One that belongs to a project says what it's done there, next to its threads.
+      if x.kind == .finished || x.kind == .waiting, everyBoard.contains(where: { $0.threads.contains { $0.session == x.sessionId } }) { return }
       guard !runs.contains(where: { $0.id == x.sessionId }), !alerts.contains(where: { $0.id == x.id }) else { return }
       let item = AlertItem(targetId: target, attention: x)
       // Things that block come before things that are finished.
@@ -604,7 +615,7 @@ extension AppModel {
       Self.haptic(urgent ? .warning : .success)
       if let early = pendingReplies.removeValue(forKey: x.id), Date().timeIntervalSince(early.at) < 120 { return reply(early.reply, to: item) }
       let notice = x.kind == .approval ? approvalNotice(x.text) : x.text
-      notifier.post(kind: "alert", id: x.id, request: x.requestId ?? "", category: x.kind == .approval ? "approval" : urgent ? "question" : "done",
+      notifier.post(kind: "alert", id: x.id, request: x.requestId ?? "", category: x.kind == .approval ? "approval" : urgent ? "question" : "done", banner: urgent && unseen,
                     title: x.headline, subtitle: [x.project, x.title].filter { !$0.isEmpty }.joined(separator: ": "), body: notice)
       // One that only finished was started somewhere else, so it's shown and not said.
       let name = x.project.isEmpty ? x.title : x.project
@@ -673,6 +684,7 @@ extension AppModel {
       case "assistant": self.show(self.assisting == nil ? .home : .assistant)
       case "answer": self.showLast()
       case "memory": self.memoryOpen = true
+      case "project": await self.answerProject(id, request, reply)
       case "feedback":
         guard case .say(let text) = reply, !text.isEmpty else { self.feedbackOpen = true; return }
         // Only for the question that was in the notification.

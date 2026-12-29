@@ -47,7 +47,8 @@ export class ClaudeCloud implements Cloud {
   }
 
   async send(id: string, text: string): Promise<void> {
-    await run(this.bin, ["-p", text, "--cloud", id, "--output-format", "json"], { timeout: 60_000 });
+    // Words that start with a dash would be read as an option.
+    await run(this.bin, ["-p", text.replace(/^-/, " -"), "--cloud", id, "--output-format", "json"], { timeout: 60_000 });
   }
 }
 

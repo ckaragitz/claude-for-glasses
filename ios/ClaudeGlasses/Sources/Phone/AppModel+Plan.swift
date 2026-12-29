@@ -251,7 +251,7 @@ extension AppModel {
     let q = t.question?.asked, name = t.project ?? t.title
     if !free || glassesStatus != .connected {
       let steps = t.plan.map { $0.steps.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n") }
-      notifier.post(kind: "plan", id: t.id, request: String(t.turn), category: "question", title: q != nil ? "Claude has a question" : t.plan == nil || t.problem != nil ? "This needs a look" : "The plan is ready",
+      notifier.post(kind: "plan", id: t.id, request: String(t.turn), category: "question", banner: unseen, title: q != nil ? "Claude has a question" : t.plan == nil || t.problem != nil ? "This needs a look" : "The plan is ready",
                     subtitle: t.title, body: q?.text ?? t.problem ?? steps ?? t.words)
     }
     announce(q.map { Spoken.question(name, $0.text, choices: !$0.options.isEmpty) } ?? Spoken.plan(name, t.plan, settings.speech)) { [weak self] in self?.task(t.id)?.turn == t.turn }

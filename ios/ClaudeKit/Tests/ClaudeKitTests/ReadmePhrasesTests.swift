@@ -94,6 +94,14 @@ final class ReadmePhrasesTests: XCTestCase {
     XCTAssertTrue(VoiceRouter.onlyAsks("what's left to do in the shop project?"))
   }
 
+  func testProjectPhrases() throws {
+    let book = ProjectBoard(id: "book", name: "Photo Book", threads: [ProjectThread(id: "p", title: "Print preview", state: .working)]), lead = ProjectSpot("book")
+    XCTAssertEqual(try route("Claude, tell Photo Book to add page numbers") { $0.boards = [book] }, .project(.tell(lead, "add page numbers")))
+    XCTAssertEqual(try route("Claude, what needs me?") { $0.boards = [book] }, .nextSession)
+    XCTAssertEqual(try route("Claude, does Print preview need me?") { $0.boards = [book] }, .project(.needMe(ProjectSpot("book", "p"))))
+    XCTAssertEqual(try route("Claude, start all of them") { $0.boards = [book]; $0.projectUp = lead; $0.ideasUp = true }, .project(.startAll))
+  }
+
   func testSpokenCodeFindsTheOpenTerminal() {
     func s(_ id: String, _ project: String, _ o: CodeSession.Origin) -> CodeSession {
       CodeSession(id: id, title: id, project: project, lastModified: Date(), origin: o, busy: false)

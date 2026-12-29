@@ -168,7 +168,7 @@ function outcome(said: unknown, command = ""): string | undefined {
 }
 
 /** The text in a tool's result, however it's wrapped. */
-function textIn(said: unknown): string {
+export function textIn(said: unknown): string {
   if (typeof said === "string") return said;
   if (Array.isArray(said)) return said.map((b) => (b?.type === "text" ? String(b.text) : "")).join("\n");
   const r = said as { stdout?: unknown; stderr?: unknown } | undefined;

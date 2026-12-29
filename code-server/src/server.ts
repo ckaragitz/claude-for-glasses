@@ -17,9 +17,14 @@ import { GitHubIssues, MockIssues, report, type Reporting } from "./feedback.ts"
 import { isMain } from "./main.ts";
 import { askClaudeApp, linkMemory } from "./memory-link.ts";
 import { Memory } from "./memory.ts";
+import { Boards, LEAD } from "./boards.ts";
+import { answerFor, makeConnector } from "./connector.ts";
+import { demoBoards } from "./demo-boards.ts";
+import { lookUp } from "./pulls.ts";
 import { ClaudeRoster } from "./roster.ts";
 import { idleSeconds } from "./presence.ts";
-import { bridgeKey } from "./secrets.ts";
+import { bridgeKey, connectorKey } from "./secrets.ts";
+import { CONNECTOR_PORT, connectorLink, PRIVATE_PORT, shares, type Shares } from "./share.ts";
 import { HttpError, Sessions, type Config, type SessionSummary } from "./sessions.ts";
 
 const env = process.env;
@@ -38,6 +43,8 @@ const expand = (p: string) => p.replace(/^~(?=$|\/)/, homedir());
 const roots = (env.CODE_ROOTS ?? (mock ? "" : "~/code")).split(",").map((s) => s.trim()).filter(Boolean).map(expand);
 
 /** Folders the wearer calls something else: {"~/code/api2": "Shop"}. Read again when the file changes. */
+/** Not ~/.claude-glasses-projects.json: that one belongs to `claude-glasses projects`. */
+const BOARDS = expand(env.BOARDS_FILE ?? "~/.claude-glasses-boards.json");
 const NAMES = expand(env.PROJECT_NAMES ?? "~/.claude-glasses-names.json");
 let named: { at: number; names: Record<string, string> } = { at: 0, names: {} };
 export function names(file = NAMES): Record<string, string> {
@@ -116,7 +123,7 @@ function send(res: ServerResponse, status: number, data: unknown) {
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : undefined);
 
 /** Routes for Claude on this machine. They use the bridge key, which can't approve anything. */
-async function bridge(sessions: Sessions, memory: Memory, req: IncomingMessage, res: ServerResponse, [id, action]: string[]) {
+async function bridge(sessions: Sessions, memory: Memory, boards: Boards, moved: () => boolean, req: IncomingMessage, res: ServerResponse, [id, action]: string[]) {
   // Terminals are always on this machine, never across the network.
   if (req.headers["x-forwarded-for"] || !/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(req.headers.host ?? "") || req.headers.origin) {
     throw new HttpError(403, "Only for terminals on this machine");
@@ -129,8 +136,15 @@ async function bridge(sessions: Sessions, memory: Memory, req: IncomingMessage, 
     const h = await body(req, 20_000_000);
     const gone = new AbortController();
     res.on("close", () => gone.abort());
-    return send(res, 200, await sessions.thread(h, gone.signal));
+    const event = String(h.hook_event_name ?? ""), kind = h.notification_type ?? h.error, why = h.last_assistant_message;
+    const words = boards.report({ event, session: String(h.session_id ?? ""), here: true, ...(typeof h.cwd === "string" ? { cwd: h.cwd } : {}),
+      ...(typeof h.prompt === "string" ? { prompt: h.prompt } : {}), ...(typeof h.tool_name === "string" ? { tool: h.tool_name } : {}),
+      ...(h.tool_input && typeof h.tool_input === "object" ? { input: h.tool_input as Record<string, unknown> } : {}), output: h.tool_response,
+      ...(typeof kind === "string" ? { kind } : {}), ...(event === "StopFailure" && typeof why === "string" ? { message: why } : {}) });
+    return send(res, 200, answerFor(event, words, await sessions.thread(h, gone.signal)));
   }
+  // Whether the iPhone has moved to its new address, before the old one closes (open-projects.ts).
+  if (id === "moved" && req.method === "POST") return send(res, 200, { moved: moved() });
   if (id === "cowork" && req.method === "POST") {
     const b = await body(req);
     const code = String(b.session ?? "").trim();
@@ -183,7 +197,22 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
                            memory = new Memory(mock ? undefined : expand(env.MEMORY_FILE ?? "~/.claude-glasses-memory.json")),
                            claude = mock ? { linkMemory: async () => ({ code: true, restart: false }), askClaudeApp: async () => "sent" as const } : { linkMemory, askClaudeApp },
                            planner: Planning = mock ? new MockPlanner() : new ProjectPlanner(env.PLAN_MODEL ? { model: env.PLAN_MODEL } : {}),
-                           reports: Reporting = mock ? new MockIssues() : new GitHubIssues()) {
+                           reports: Reporting = mock ? new MockIssues() : new GitHubIssues(),
+                           boards = mock ? demoBoards() : new Boards(BOARDS, new ClaudeCloud(env.CLAUDE_BIN)),
+                           shared: () => Promise<Shares> = mock ? async () => ({ private: [], exposed: [], taken: [] }) : shares) {
+  boards.tell = (session, text) => sessions.message(session, text, false);
+  boards.look = (session) => sessions.standing(session);
+  if (!mock) boards.pulls ??= lookUp;
+  // Asking Tailscale takes a moment, and the answer hardly ever changes.
+  let known: { at: number; shares: Promise<Shares | undefined> } | undefined;
+  const sharing = () => (known && known.at > Date.now() - 30_000 ? known : (known = { at: Date.now(), shares: shared().catch(() => undefined) })).shares;
+  let movedAt = 0, nudged = 0;
+  /** Whether the iPhone uses its new address. If not, it's told that there's one, because an open app doesn't ask by itself. */
+  const moved = () => {
+    const yes = movedAt > Date.now() - 24 * 3600_000;
+    if (!yes && nudged < Date.now() - 10_000) { nudged = Date.now(); known = undefined; boards.nudge(); }
+    return yes;
+  };
   // A phone that lost the reply asks again with the same id, and gets the session it already started.
   const starts = new Map<string, Promise<SessionSummary>>();
   const once = (key: string | undefined, start: () => Promise<SessionSummary>) => {
@@ -196,14 +225,26 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
     setTimeout(() => starts.delete(key), 15 * 60_000).unref();
     return p;
   };
+  /** What's left to set up, and the iPhone's own address when it has a better one. */
+  const setup = async (host: string) => {
+    const s = await sharing(), to = s?.private.find((p) => p.endsWith(`:${PRIVATE_PORT}`));
+    return {
+      open: !!s?.connector, ...(boards.heardAt ? { heard: boards.heardAt } : {}),
+      ...(s?.connector ? { link: connectorLink(s.connector, connectorKey(token)) } : {}),
+      ...(to && host && !host.endsWith(`:${PRIVATE_PORT}`) && to === `https://${host.split(":")[0]}:${PRIVATE_PORT}` ? { address: to } : {}),
+    };
+  };
   return createServer(async (req, res) => {
     try {
       const url = new URL("http://x" + (req.url ?? "/")); // in here, because a strange address throws
+      // Never from the internet, even if someone shares the wrong port by mistake. The connector is the part that's open.
+      if (req.headers["tailscale-funnel-request"]) return send(res, 404, { error: "Not found" });
       const parts = url.pathname.split("/").filter(Boolean); // v1, sessions, :id, action
       if (url.pathname === "/v1/health") return send(res, 200, { ok: true, mock });
-      if (parts[0] === "v1" && parts[1] === "bridge") return await bridge(sessions, memory, req, res, parts.slice(2));
+      if (parts[0] === "v1" && parts[1] === "bridge") return await bridge(sessions, memory, boards, moved, req, res, parts.slice(2));
       if (!authorized(req)) return send(res, 401, { error: "Pair the app with this server's token" });
       if (parts[0] !== "v1") throw new HttpError(404, "Not found");
+      if (req.headers.host?.endsWith(`:${PRIVATE_PORT}`)) movedAt = Date.now();
 
       if (parts[1] === "projects" && req.method === "GET") {
         const all = sessions.projects();
@@ -214,7 +255,8 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
       if (parts[1] === "events" && req.method === "GET") {
         let stop = () => {};
         const write = events(req, res, () => stop());
-        const hangUp = [sessions.watch(write), memory.watch(write)];
+        const look = setInterval(() => void boards.checkPulls(), 120_000);
+        const hangUp = [sessions.watch(write), memory.watch(write), boards.watch(write), () => clearInterval(look)];
         stop = () => hangUp.forEach((h) => h());
         return;
       }
@@ -270,6 +312,32 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
         }
         // Has the Claude app here send what it remembers about them.
         if (parts[2] === "ask" && req.method === "POST") return send(res, 200, { outcome: await claude.askClaudeApp() });
+        throw new HttpError(404, "Not found");
+      }
+      // Claude Projects: the orchestrator and threads of each.
+      if (parts[1] === "boards") {
+        const [, , board, what] = parts;
+        if (req.method === "GET") void boards.checkPulls();
+        if (!board && req.method === "GET") return send(res, 200, { data: boards.list(), setup: await setup(req.headers.host ?? "") });
+        if (!board) throw new HttpError(405, "Method not allowed");
+        if (!what && req.method === "GET") return send(res, 200, boards.get(board));
+        if (!what && req.method === "DELETE") { boards.forget(board); return send(res, 200, { ok: true }); }
+        if (!what && req.method === "PUT") {
+          const name = str((await body(req)).name);
+          if (!name) throw new HttpError(400, "Missing name");
+          boards.rename(board, name);
+          return send(res, 200, boards.get(board));
+        }
+        if (what === "decisions" && req.method === "POST") {
+          const b = await body(req), ask = str(b.ask);
+          if (!ask || typeof b.allow !== "boolean") throw new HttpError(400, "Say what you allow");
+          return send(res, 200, { board: boards.decide(board, str(b.to) ?? LEAD, ask, b.allow) });
+        }
+        if (what === "messages" && req.method === "POST") {
+          const b = await body(req), text = str(b.text);
+          if (!text) throw new HttpError(400, "Say something");
+          return send(res, 200, await boards.say(board, str(b.to) ?? LEAD, text));
+        }
         throw new HttpError(404, "Not found");
       }
       if (parts[1] !== "sessions") throw new HttpError(404, "Not found");
@@ -347,13 +415,21 @@ if (isMain(import.meta.url)) {
   const host = env.HOST ?? "127.0.0.1";
   // For test harnesses: stop when the parent closes our stdin.
   if (env.EXIT_WITH_PARENT === "1") process.stdin.on("end", () => process.exit(0)).resume();
-  const server = makeServer();
+  const boards = mock ? demoBoards() : new Boards(BOARDS, new ClaudeCloud(env.CLAUDE_BIN));
+  const server = makeServer(undefined, undefined, undefined, undefined, undefined, undefined, boards);
+  for (const s of ["SIGTERM", "SIGINT"] as const) process.once(s, () => { boards.save(); process.exit(0); });
+  if (!mock) {
+    // Only this computer can reach it, until you open it with `npm run projects`.
+    const connector = makeConnector(boards, connectorKey(token)), at = Number(env.CONNECTOR_PORT ?? CONNECTOR_PORT);
+    connector.on("error", (e: NodeJS.ErrnoException) => console.error(e.code === "EADDRINUSE" ? `Port ${at} is taken, so your Projects in the cloud can't report here.` : e.message));
+    connector.listen(at, "127.0.0.1");
+  }
   server.on("error", (e: NodeJS.ErrnoException) => {
     console.error(e.code === "EADDRINUSE" ? `Port ${port} is already in use. The server may already be running.` : e.message);
     process.exit(1);
   });
   server.listen(port, host, () => {
     console.log(`Claude Code server on http://${host}:${port}${mock ? " (demo mode)" : ""}`);
-    if (host === "127.0.0.1") console.log("Expose it to your phone privately, e.g. `tailscale serve --bg " + port + "`.");
+    if (host === "127.0.0.1") console.log("Only this computer can reach it so far. `npm run pair` says how to share it with your iPhone, privately.");
   });
 }

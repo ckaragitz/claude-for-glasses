@@ -59,6 +59,7 @@ enum GlassesScreens {
     case .question(let id): s.run(id).map { question($0, act, tick: s.tick, hint: s.hint) } ?? agents(s, act)
     case .plan(let id): s.run(id).flatMap { r in r.planned.map { plan(s, r, $0, act) } } ?? agents(s, act)
     case .feedback: s.feedback.map { feedback(s, $0, act) } ?? home(s, act)
+    case .projects(let v): projects(s, v, act)
     case .alert: alert(s, act)
     case .help: help(s, act)
     case .reminder: reminder(s, act)
@@ -305,7 +306,8 @@ enum GlassesScreens {
       : s.handsFree ? "Just say it, or press the action button" : "Press the action button to talk")
     let top = s.waiting ?? s.runs.first { $0.feed.isBusy && !$0.waits } ?? s.runs.first(where: \.fresh) ?? s.runs.first(where: \.waits)
     // With a job up there and three tiles, there's no room for a big title: the display cuts off what doesn't fit, from the top.
-    let full = (top != nil || s.alert != nil) && s.code != nil
+    let projects = s.projects.flatMap { $0.boards.isEmpty ? nil : $0 }
+    let full = (top != nil || s.alert != nil) && (s.code != nil || projects != nil)
     return FlexBox(direction: .column, spacing: full ? 8 : 12, padding: EdgeInsets(all: 24)) {
       FlexBox(direction: .row, spacing: 14, crossAlignment: .center) {
         mark(starburst)
@@ -341,6 +343,7 @@ enum GlassesScreens {
         .padding(14).background(.card).alignSelf(.stretch)
         .onTap { Task { @MainActor in open(r, act) } }
       }
+      if let projects { projectsTile(projects, s, act) }
       tile(.assistant, s.assistant == nil ? "Assistant" : "Assistant is on", s.assistant == nil ? "Think out loud, or bring me to a meeting" : "Back to your board", s.tick) {
         if s.assistant == nil { act.startAssistant() } else { act.show(.assistant) }
       }
@@ -351,7 +354,7 @@ enum GlassesScreens {
       } else {
         tile(.agents, "Agents", tally(s.agentRuns) ?? (s.agentNames.isEmpty ? "Hand off a job" : head(s.agentNames.prefix(3).joined(separator: " · "), 42)), s.tick) { act.show(.agents) }
       }
-      if let code = s.code {
+      if projects == nil, let code = s.code {
         tile(.code, "Code", code.offline ? "\(code.label) is asleep" : tally(board(s)) ?? "On \(code.label)", s.tick) { act.show(.code) }
       }
       ButtonGroup(alignment: .start) {
@@ -381,6 +384,7 @@ enum GlassesScreens {
     else if case .plan(let id) = s.listenIntent, let q = s.run(id)?.planned?.task.question?.asked {
       about = q.text
       choices = q.options.prefix(4).map { head($0, 40) }.joined(separator: " · ")
+    } else if case .answerThread(let spot, _, let ask, _) = s.listenIntent, let a = s.projects?.boards.thread(spot)?.ask, a.id == ask { choices = a.options.map { head($0, 40) }.joined(separator: " · ")
     } else if s.listenIntent.feedback != nil, s.feedback?.report.stage == .asking { choices = (s.feedback?.report.question?.options ?? []).map { head($0, 40) }.joined(separator: " · ") }
     return FlexBox(direction: .column, spacing: 18, padding: EdgeInsets(all: 24)) {
       header("Listening", trailing: s.code != nil && s.mode == .code ? s.code?.label : nil, image: mark(for: s.mode, s.tick))
@@ -1302,8 +1306,11 @@ enum GlassesScreens {
     let said = [s.draft?.words ?? "", s.partialTranscript].filter { !$0.isEmpty }.joined(separator: " ")
     var about = s.draft?.intent.prompt ?? ""
     if case .followUp(let id)? = s.draft?.intent, let r = s.run(id) { about = "What should \(name(r)) do next?" }
+    // Who hears it matters most: the orchestrator, or only that thread.
+    var to: String?
+    if case .project(let spot, let name)? = s.draft?.intent { to = "\(spot.isLead ? "To" : "Only to") \(head(name, 26))" }
     return FlexBox(direction: .column, spacing: 16, padding: EdgeInsets(all: 24)) {
-      header("Listening · take your time", image: mark(for: .code, s.tick))
+      header(to ?? "Listening · take your time", trailing: to == nil ? nil : "Take your time", image: mark(for: .code, s.tick))
       Text("Pausing won't send it.", style: .meta, color: .secondary)
       if said.isEmpty { Text(about, style: .heading) } else { Text(tail(said, s.largeText ? 120 : 210), style: said.count > 90 && !s.largeText ? .body : .heading) }
       if let wave = (s.partialTranscript.isEmpty ? calmWave : liveWave)[s.tick % 24] { Image(image: wave, sizePreset: .fill) }
@@ -1326,6 +1333,7 @@ enum GlassesScreens {
     let d = s.draft ?? Draft(intent: .codeTask)
     var to = d.project
     if case .followUp(let id) = d.intent, let r = s.run(id) { to = name(r) }
+    if case .project(_, let name) = d.intent { to = head(name, 26) }
     return FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
       header("Before I send it", trailing: to, image: mark(for: .code))
       if let title = d.title {
@@ -1339,7 +1347,7 @@ enum GlassesScreens {
       } else {
         Text("“\(tail(d.words, s.largeText ? 140 : 280))”", style: .body)
       }
-      for c in note(s.hint ?? (d.title != nil ? "Claude Code gets your exact words too." : d.reading ? "Making a short list of it…" : "It goes to Claude Code the way you said it.")) { c }
+      for c in note(s.hint ?? (d.title != nil ? "Claude Code gets your exact words too." : d.reading ? "Making a short list of it…" : "It goes to \(d.intent.project == nil ? "Claude Code" : to ?? "the project") the way you said it.")) { c }
       ButtonGroup(alignment: .start) {
         Button(label: "Send", iconName: .checkmark) { Task { @MainActor in act.draft(.send) } }.actionRole(.primary)
         Button(label: "Add more", style: .secondary, iconName: .speechBubble) { Task { @MainActor in act.draft(.more) } }

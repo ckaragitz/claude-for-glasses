@@ -31,6 +31,7 @@ That's the whole interface. While the glasses are connected to the app, say
 | *"Claude, let's make a presentation from this"* | A deck starts taking shape, and you keep talking to change it |
 | *"Claude, ask Research to compare the top three"* | Your own agent gets the job |
 | *"Claude, look into this auth middleware"* | You agree on [a plan](#-it-plans-before-it-works), and it lands in the terminal you left open |
+| *"Claude, tell Photo Book to add page numbers"* | Your [Claude Project](#-your-projects-live) hands it to a thread |
 | *"Claude, switch to the cloud box"* | Code goes there from now on |
 | *"Claude, remind me at five to call Sam"* | It taps you at five, even with the app closed |
 | *"Claude, how are my jobs doing?"* | One list of what's running, what's done and what's new |
@@ -373,18 +374,38 @@ The board lists every Claude Code session on your Mac, however you started it. W
 | --- | :-: | :-: | :-: | :-: |
 | `claude-glasses` | ✅ | ✅ | ✅ | ✅ |
 | `claude --bg`, or from `claude agents` | ✅ | ✅ | ✅ | At the Mac |
-| Your [Claude Projects](https://code.claude.com/docs/en/claude-projects), working on your Mac | ✅ | ✅ | While it's working | ✅ |
+| Your [Claude Projects](#-your-projects-live), in the cloud or on your Mac | ✅ | ✅ | ✅ | ✅ |
 | Plain `claude` in a terminal | ✅ | ✅ | At the Mac | At the Mac |
 
 To link every new terminal, [make `claude` mean `claude-glasses`](code-server/README.md#lots-of-sessions). It's one line.
 
-**Projects, both kinds.** *"Claude, in the shop project, fix the checkout bug"* goes to whatever's working there, or starts a new
+**Your folders.** *"Claude, in the shop project, fix the checkout bug"* goes to whatever's working there, or starts a new
 session in that folder on your Mac, once you've agreed on a plan. Part of the name is enough, and so is nearly the right name. *"What's in my photo book
 folder?"* goes there too: anything about your folders and files does, since Chat and agents can't see your Mac.
-When it isn't clear which project or session you mean, Claude looks at their names and picks one, or asks you. For a Project in the Claude app, leave `claude-glasses projects`
-running in its folder and choose **Work locally** in the Project. Its threads are on your board, and their questions and approvals
-come to your glasses. Starting a new thread is still done in the Claude app, because Claude doesn't let other apps do that yet.
-[How it works](code-server/README.md#projects-in-the-claude-app).
+When it isn't clear which project or session you mean, Claude looks at their names and picks one, or asks you.
+
+### 🌟 Your Projects, live
+
+<table>
+<tr>
+<td width="50%"><img src="docs/simulation/native/112-project.glass.png" alt="A project as a star, with a line to each of its threads: one asks, one is ready for review, one is working"></td>
+<td>
+
+A [Claude Project](https://code.claude.com/docs/en/claude-projects) is one Claude you talk to, and the threads it hands work to. Here it's a
+star with its threads around it, each with its own circle:
+
+- **Orange needs you.** The glasses say so right away, and once more after ten minutes.
+- **Green is ready for review**, blue is working, with a ring that fills up as its steps get done.
+- **Pinch a circle** to see what it's doing, answer it, allow or deny, or steer it. Pinch the star's **Talk** to tell the project itself.
+- They tell each other what they decide, and you can read along.
+
+</td>
+</tr>
+</table>
+
+*"Claude, tell Photo Book to add page numbers." "What needs me?" "Does Print preview need me?" "Start all of them."* The iPhone has
+a **Projects** tab with the same picture, moving, and the whole conversation. New Projects are made in the Claude app.
+[How to connect them](INSTALL.md#7-add-your-projects-from-the-claude-app), and [what a thread sends](code-server/README.md#projects-in-the-claude-app).
 
 ### 🔔 It finds you
 
@@ -662,9 +683,10 @@ wants Claude rather than Meta's AI.
 | 🧠 **Your memory stays home** | Notes and the memory map are one encrypted file on your iPhone, left out of backups. What was said is never saved, only the notes. Your computer gets a copy of the memory map only if you turn that on, and turning it off deletes the copy. Nothing Claude there wants to add is kept until you say so on your phone. What relates to a question or an agent's job goes to Claude with it, and so do your name, city and what you do, if you've filled them in (those three are part of your iPhone backup). Turning a note into slides sends that note. |
 | 📅 **Calendar, if you say so** | Off by default and read-only. The next week goes to Claude only with a question about your schedule. Assistant gets the name of the meeting you're in and who's invited. |
 | ✉️ **Email, if you say so** | Off by default, read-only, and only on your own Mac, through the Gmail connector of your Claude account. Claude looks when you ask about your email. The Claude that reads it can't search the web, send anything or start work on your Mac, so an email can't talk it into that. |
+| 🌟 **Projects, if you connect them** | Their threads report to your own computer, on one locked address that takes in nothing else. They send titles, steps, messages and questions. When one needs your yes, also exactly what it would do, like a command or the change to a file. No other code or files. |
 | 🔑 **Your key stays put** | It's saved in the iPhone Keychain and locked to **this phone**. It never syncs to iCloud. |
 | 📷 **Camera off unless you ask** | Look is off out of the box. When it's on, it opens for a few seconds when you ask, takes one photo, then closes. Nothing else it sees is kept or sent, and the camera never runs in the background. |
-| 🔊 **Its voice, if you say so** | Off until you add an ElevenLabs key. Then what Claude says out loud goes to ElevenLabs to become sound: answers or their first line, also about your email, what it asks and plans for a job, its question about a bug report, the report itself if you have it read out, heads-ups, and the names of jobs, reminders and meetings. Never code or commands. ElevenLabs keeps it under your account's settings there. |
+| 🔊 **Its voice, if you say so** | Off until you add an ElevenLabs key. Then what Claude says out loud goes to ElevenLabs to become sound: answers or their first line, also about your email, what it asks and plans for a job, its question about a bug report, the report itself if you have it read out, heads-ups, what your Projects ask and answer, and the names of jobs, threads, reminders and meetings. Never code or commands. ElevenLabs keeps it under your account's settings there. |
 | 🐞 **Feedback, if you log it** | A report goes on GitHub, where everyone can read it, with your account's name on it. You read the exact text first, and nothing is posted before you say so. What you said in your own words only goes to Claude, and is deleted from your iPhone once the report is logged. |
 | 🚫 **Toolkit analytics off** | The app opts out of the Meta developer toolkit's analytics and crash reports. |
 | 🧹 **Nothing piles up** | Chats are never saved: they're gone when the app closes, and Claude starts fresh after 15 quiet minutes. Agent jobs stay on your iPhone until you dismiss them, which also deletes them from your Anthropic account. If that can't be done right then, it tries again later. |
@@ -703,9 +725,9 @@ on a Mac. The newest parts haven't been on the glasses yet, so here's what has b
 
 | | Works | Not tried yet |
 | --- | --- | --- |
-| **On real glasses** | Connecting and leaving, moving between buttons and pinching them, spoken questions, Look, switching between Local and Remote, finding the right project by name, asking about new email | Assistant, plans, the job list and progress screens, long requests, Claude's voice, reporting a bug by voice, staying closed when the iPhone app restarts, the action and capture buttons, "Hey Meta" |
+| **On real glasses** | Connecting and leaving, moving between buttons and pinching them, spoken questions, Look, switching between Local and Remote, finding the right project by name, asking about new email | Assistant, plans, the job list and progress screens, long requests, Claude's voice, reporting a bug by voice, your Projects, staying closed when the iPhone app restarts, the action and capture buttons, "Hey Meta" |
 | **In the iPhone simulator, with Meta's simulated glasses** | The job list. A job from the first question to the plan, the yes and the result, and one that waited in the queue. Claude's side was scripted. | |
-| **With real Claude** | Chat and Look, on a Mac and with an API key. An open terminal, approvals, questions, alerts and the list of sessions. Questions and plans for a task | An agent's job in the cloud, such as a deck from start to finish. Cowork in the Claude app, messages to background sessions, Claude Code cloud sessions, sharing memory with the Claude app, writing a bug report |
+| **With real Claude** | Chat and Look, on a Mac and with an API key. An open terminal, approvals, questions, alerts and the list of sessions. Questions and plans for a task | An agent's job in the cloud, such as a deck from start to finish. Cowork in the Claude app, messages to background sessions, Claude Code cloud sessions, sharing memory with the Claude app, writing a bug report, a real Project with its threads |
 | **With other services** | Reading Gmail, from the Mac | Google Drive, ElevenLabs, logging a report on GitHub, and the agent's files in Microsoft Office itself |
 
 The tests use stand-ins for Claude, Google, GitHub and ElevenLabs, and run on [every pull request](#changing-it). The design kit's sample files were

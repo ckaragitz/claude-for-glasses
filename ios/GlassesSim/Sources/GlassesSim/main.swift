@@ -463,6 +463,107 @@ write("100d-feedback-asleep", "Their Mac is off, so it waits", reporting(away: t
 write("100e-feedback-by-hand", "No Mac to log it, so it's on the iPhone", reporting(computer: nil) { yes(&$0); $0.notPosted("No computer", byHand: true) })
 write("100f-feedback-held", "A security hole stays off the public page", reporting { $0.hold(for: $0.turn) })
 write("100g-feedback-parked", "Nobody could write it up", reporting(away: true) { $0.park("Not connected", for: $0.turn) })
+// Claude Projects: made-up ones, so nothing private gets into a picture.
+func thread(_ id: String, _ title: String, _ state: ProjectThread.State, _ change: (inout ProjectThread) -> Void = { _ in }) -> ProjectThread {
+  var t = ProjectThread(id: id, title: title, state: state)
+  t.at = Date() - 240
+  change(&t)
+  return t
+}
+let cover = thread("cover", "Cover shows the wrong day", .needs) {
+  $0.ask = .init(id: "a1", text: "Which day should the cover show?", options: ["The day of the photos", "The day of the order"], best: 0, at: Date() - 240)
+}
+let upload = thread("upload", "Faster photo upload", .review) {
+  $0.said = [.init(you: false, text: "Photos go up three at a time now. A book of 60 takes 20 seconds. It was a minute.")]
+  $0.pull = .init(url: "https://github.com/example/photo-book/pull/48", number: 48, title: "Faster photo upload", checks: .passed, files: 4)
+}
+let preview = thread("preview", "Print preview", .working) {
+  $0.session = "here"
+  $0.steps = [PlanItem("Turn pages with a swipe", .done), PlanItem("Zoom with two fingers", .done), PlanItem("Run all the tests", now: "Running all the tests", .doing), PlanItem("Open a pull request")]
+}
+func photoBook(_ threads: [ProjectThread], says: String? = "One answer from you, then the cover is done. The rest is on track.", _ change: (inout ProjectBoard) -> Void = { _ in }) -> ProjectBoard {
+  var b = ProjectBoard(id: "book", name: "Photo Book", threads: threads)
+  if let says { b.lead.said = [.init(you: false, text: says)] }
+  b.at = Date() - 30
+  change(&b)
+  return b
+}
+let stoppedOne = thread("share", "Share a book by link", .needs) { $0.stopped = "Claude has no access to the photo-share repository on GitHub." }
+let doneOnes = (0..<5).map { thread("done\($0)", ["Fix the title font", "Photo captions", "Add dark mode", "Test on old phones", "Rename the album page"][$0], .done) }
+let book = photoBook([cover, upload, preview] + doneOnes)
+let shopKey = thread("keys", "Move sign-in to passkeys", .needs) {
+  $0.ask = .init(id: "p1", text: "Adds a column for passkeys. Only on the test server.", at: Date() - 240, tool: "Bash", detail: "npm run db:migrate -- --env test")
+}
+var shop = ProjectBoard(id: "shop", name: "Shop Checkout", threads: [shopKey, thread("cards", "Save cards for later", .working)])
+shop.at = Date() - 240
+var trail = ProjectBoard(id: "trail", name: "Trail Map", threads: [thread("a", "Offline maps", .working), thread("b", "Search for trails", .working)])
+trail.at = Date() - 3600
+@MainActor func projects(_ v: ProjectView, _ boards: [ProjectBoard] = [book, shop, trail], page: Int = 0, _ change: (inout ProjectsPanel) -> Void = { _ in }) -> GlassesSnapshot {
+  var s = snap(.projects(v), page: page, code: panel), p = ProjectsPanel(boards: boards, others: "3 on your Mac")
+  change(&p)
+  s.projects = p
+  return s
+}
+var home = projects(.all)
+home.screen = .home
+write("110-projects-home", "Home, with projects that need them", home)
+write("111-projects", "Every project, with a dot for each thread", projects(.all))
+write("111b-projects-none", "Before any of them reported in", projects(.all, []) { $0.others = nil })
+write("112-project", "A project: its star, and its threads to press", projects(.one("book")))
+write("112b-project-two", "With two threads", projects(.one("shop")))
+write("112c-project-one", "With one, and nothing it needs", projects(.one("solo"), [ProjectBoard(id: "solo", name: "Kitchen Timer", threads: [thread("s", "Louder alarm", .landing) { $0.pull = .init(url: "", number: 7, checks: .running) }])]))
+write("112d-project-ideas", "It suggests threads", projects(.one("book"), [photoBook([upload, preview]) { $0.ideas = [.init(title: "Page numbers in the index", note: "Small, about one file"), .init(title: "Fonts for the back cover", note: "Needs the new font files"), .init(title: "Test with 200 photos", note: "Finds out where it gets slow")] }]))
+write("112e-project-resting", "Waiting for the plan's limit", projects(.one("book"), [photoBook([thread("1", "Cover shows the wrong day", .resting) { $0.until = Date() + 7200 }, thread("2", "Print preview", .resting) { $0.until = Date() + 7200 }, thread("3", "Photo on the back cover", .resting) { $0.until = Date() + 7200 }])]))
+write("112f-project-empty", "Without threads", projects(.one("book"), [photoBook([], says: "Hi! What should we build?")]))
+write("112g-project-lead-asks", "The orchestrator asks something", projects(.one("book"), [photoBook([upload, preview]) { $0.lead.state = .needs; $0.lead.ask = .init(id: "l", text: "Should I start with the cover or the index?") }]))
+write("112h-project-more", "Six threads, and three of them wait", projects(.one("book"), [photoBook([cover, thread("a", "Move sign-in to passkeys", .needs) { $0.ask = shopKey.ask }, stoppedOne, upload, preview, thread("b", "Rest", .resting)])]))
+write("113-threads", "The same as a list", projects(.threads("book")))
+write("114-thread", "A thread at work", projects(.thread(ProjectSpot("book", "preview")), [photoBook([cover, upload, preview]) { $0.told = [.init(from: ProjectBoard.lead, to: "preview", text: "Pages are 8 by 10 inches now.")] }]))
+write("114b-thread-steps", "The same without news from the orchestrator", projects(.thread(ProjectSpot("book", "preview"))))
+write("115-thread-asks", "A question", projects(.ask(ProjectSpot("book", "cover"))))
+write("115b-lead-asks", "The orchestrator's own question", projects(.ask(ProjectSpot("book")), [photoBook([upload]) { $0.lead.state = .needs; $0.lead.ask = .init(id: "l", text: "The print shop changed its paper sizes. I can fit the photos to the new pages, or keep the old size and leave a white edge. What would you like?") }]))
+let bigAsk = ProjectThread.Ask(id: "q2", text: "The old photos are smaller than a page of the book. Should I make them bigger, put four of them on a page, or leave them out and tell you which ones?",
+  options: ["Make them bigger with the new tool", "Put four of them on one page", "Leave them out and make a list of all of them", "Ask me about each one"],
+  notes: ["They look a little soft, and it takes an hour.", "The book gets 6 pages shorter.", "You can add them again later.", ""], best: 0, at: Date() - 120)
+@MainActor func asking(_ page: Int, _ a: ProjectThread.Ask) -> GlassesSnapshot { projects(.ask(ProjectSpot("book", "cover")), [photoBook([thread("cover", "Cover shows the wrong day", .needs) { $0.ask = a }])], page: page) }
+write("115c-thread-asks-long", "A long question comes first", asking(0, bigAsk))
+write("115d-thread-asks-choices", "and all of its choices after it", asking(1, bigAsk))
+write("115e-thread-asks-notes", "What follows from each choice", asking(0, .init(id: "q3", text: "Sharpen the small photos, or leave them out?", options: ["Sharpen them", "Leave them out"], notes: ["They look better, and it takes a minute longer.", "The book gets shorter."], best: 0, at: Date() - 60)))
+let wordy = ProjectThread.Ask(id: "q4", text: "Should the new shop go to https://staging.example.com first, or straight to https://www.example.com/shop?", options: ["To the test address, so you can look at it on your phone first", "Straight to the shop, because the old one is broken anyway", "To the shop at night, when almost nobody is there", "Wait with it until the photos are in"])
+write("115f-thread-asks-wordy", "Four long choices take two pages", asking(1, wordy))
+write("115g-thread-asks-wordy-end", "and the last of them has its own", asking(2, wordy))
+write("115h-thread-asks-address", "An address in a question is short, and still there", asking(0, wordy))
+write("116-thread-approval", "A yes or no", projects(.ask(ProjectSpot("shop", "keys"))))
+write("116b-thread-approval-long", "All of it has to be read", projects(.ask(ProjectSpot("shop", "keys")), [ProjectBoard(id: "shop", name: "Shop Checkout", threads: [thread("keys", "Move sign-in to passkeys", .needs) { $0.ask = .init(id: "p1", text: "Write server/passkeys.ts", tool: "Write", detail: (["server/passkeys.ts"] + (1...14).map { "export const step\($0) = \"does part \($0) of the work\"" }).joined(separator: "\n")) }])]))
+write("117-thread-review", "Ready for review", projects(.thread(ProjectSpot("book", "upload"))) { $0.merging = true })
+write("118-thread-merge", "Merging asks once more", projects(.merge(ProjectSpot("book", "upload"))))
+write("119-thread-landing", "After the yes", projects(.thread(ProjectSpot("book", "share")), [photoBook([thread("share", "Share a book by link", .landing) { $0.pull = .init(url: "", number: 49, checks: .running) }])]))
+let stopped = thread("share", "Share a book by link", .needs) { $0.stopped = "Claude has no access to the photo-share repository on GitHub." }
+write("120-thread-stopped", "It stopped, and why", projects(.thread(ProjectSpot("book", "share")), [photoBook([stopped, upload])]))
+let access = "Claude has no access to the photo-share repository on GitHub, so it can't open a pull request there. Open github.com/apps/claude, choose Configure, and add the repository. Then say “try again”, and the thread goes on where it stopped. Nothing it did so far is lost."
+write("120b-thread-stopped-long", "And what to do about it", projects(.thread(ProjectSpot("book", "share")), [photoBook([thread("share", "Share a book by link", .needs) { $0.stopped = access }])]))
+let failing = thread("share", "Share a book by link", .review) { $0.pull = .init(url: "https://github.com/example/photo-book/pull/12", number: 12, checks: .failed, files: 6); $0.said = [.init(you: false, text: "You can share an album now. Have a look: https://github.com/example/photo-book/pull/12")] }
+write("117b-thread-review-failed", "Nothing to merge while a check fails", projects(.thread(ProjectSpot("book", "share")), [photoBook([failing])]) { $0.merging = true })
+write("118b-thread-merge-failed", "A check failed in the meantime", projects(.merge(ProjectSpot("book", "share")), [photoBook([failing])]))
+write("121-ideas", "Suggested threads", projects(.ideas("book"), [photoBook([upload]) { $0.ideas = [.init(title: "Page numbers in the index", note: "Small, about one file"), .init(title: "Fonts for the back cover", note: "Needs the new font files"), .init(title: "Test with 200 photos", note: "Finds out where it gets slow")] }]))
+write("122-catch-up", "Everything that waits, one at a time", projects(.catchUp))
+write("123-moment", "The moment a thread needs them", projects(.moment(ProjectSpot("book", "cover"))))
+write("123b-moment-yes", "The same for a yes or no", projects(.moment(ProjectSpot("shop", "keys"))))
+let back = thread("back", "Photo on the back cover", .working)
+let since = Date() - 60
+let after = photoBook([cover, upload, preview, back], says: "Print preview does the page numbers too.") { $0.told = [.init(from: ProjectBoard.lead, to: "preview", text: "Make the page numbers bigger.")] }
+let words = "Put a photo on the back cover too, and make the page numbers bigger."
+write("124-told", "What the project made of it", projects(.told(ProjectSpot("book")), [after]) { $0.told = ToldPanel(spot: ProjectSpot("book"), text: words, at: since, sending: false, answer: ProjectAnswer(from: book, to: after)) })
+write("124b-told-sending", "On its way", projects(.told(ProjectSpot("book"))) { $0.told = ToldPanel(spot: ProjectSpot("book"), text: words) })
+write("124c-told-thread", "A thread that's in the middle of something", projects(.told(ProjectSpot("book", "preview"))) { $0.told = ToldPanel(spot: ProjectSpot("book", "preview"), text: "Show two pages side by side, like an open book.", sending: false, later: true) })
+write("125-need-me", "Need me?", projects(.told(ProjectSpot("book", "preview"))) { $0.told = ToldPanel(spot: ProjectSpot("book", "preview"), text: "Do you need anything from me?", sending: false, later: true, needMe: true) })
+write("126-which", "More than one has that name", projects(.which) { $0.choices = [ProjectSpot("book"), ProjectSpot("book", "preview"), ProjectSpot("book", "upload")] })
+var saying = projects(.one("book"))
+saying.screen = .listening
+saying.draft = Draft(intent: .project(ProjectSpot("book"), name: "Photo Book"), words: "Put a photo on the back cover too, and make the page numbers bigger. They're hard to read in print.")
+write("127-tell-project", "To the orchestrator", saying)
+saying.draft = Draft(intent: .project(ProjectSpot("book", "preview"), name: "Print preview"), words: "Show two pages side by side, like an open book.")
+write("127b-tell-thread", "To one thread", saying)
 movie("ask", show("01-home", for: 1.25) + saying("what's the weather this afternoon", snap(.listening)) + arriving(weather, snap(.chat, prompt: "What's the weather this afternoon?"))
   + saying("a shell command to find big files", snap(.listening)) + arriving(code, snap(.chat, prompt: "A shell command to find big files")))
 movie("look", saying("what grass is this", snap(.listening, intent: .look, photo: lookPhoto)) + show("10-look-answer", for: 3))
@@ -475,5 +576,7 @@ movie("assistant", show("25-assistant", "26-assistant-nudge", "27-assistant-wrap
 movie("everyday", saying("brief me", snap(.listening)) + show("34-brief", "35-promises", "33-remind-set", "32-reminder", for: 2.5))
 movie("ahead", show("40-morning", "41-heads-up", "42-offer", "43-on-a-call", "45-quiet", for: 2.8))
 movie("away", show("23-alert", "23b-alert-long", "23c-alert-end", "18c-code-offline", "18b-code-switch", for: 2.5))
+// Only these, to look at one part quickly.
+if let only = ProcessInfo.processInfo.environment["ONLY"], !only.isEmpty { scenes = scenes.filter { $0.0.range(of: only, options: .regularExpression) != nil } }
 try! scenes.map { "\($0.0)\t\($0.1)" }.joined(separator: "\n").write(toFile: "\(out)/scenes.tsv", atomically: true, encoding: .utf8)
 print("wrote \(scenes.count) scenes")

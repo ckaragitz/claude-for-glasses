@@ -27,6 +27,7 @@ stays on the machine running Claude Code.
 - **Hear from it.** When any session needs an OK, has a question or finishes, it shows up on the glasses and the phone.
 - **Start a session.** *"In claude-for-glasses, figure out why the intro clip stutters."* It picks the project you named, then runs
   Claude Code there with your `CLAUDE.md`, settings and tools.
+- **Follow your Projects.** Every thread of your [Projects in the Claude app](#projects-in-the-claude-app), also the ones in the cloud.
 - **Pick up an older session** and carry on with all its context. Back at your desk, `claude --resume` shows everything.
 - **Answer chat.** While this computer is awake, chat questions go to `POST /v1/chat` here. It runs a separate, warm Claude Code that can only answer and search the web, saves nothing, and ignores any `ANTHROPIC_API_KEY` so it stays on your plan. Set `CHAT_MODEL` to change the model (`sonnet`). To keep chat on the API key, change Settings → Chat → Answer with.
 - **Plan first.** Before a new task runs, Claude Code reads the project and writes a short plan you say yes to. It can only read, only in
@@ -84,26 +85,62 @@ the server looks for that first, so the same one is never logged twice.
 
 ## Projects in the Claude app
 
-A [Project](https://code.claude.com/docs/en/claude-projects) splits work into threads, and a thread can run on your own computer. To
-have those on your glasses, open a terminal in the project's folder and leave this running:
+A [Project](https://code.claude.com/docs/en/claude-projects) is one Claude you talk to, and the threads it hands work to. The glasses and
+the iPhone show it the same way: the project as a star, its threads around it, and what each of them needs. You can talk to the project
+or to one thread, answer questions, allow or deny, and start the threads it suggests.
+
+Claude has no way for another app to ask how a Project is doing, so its threads report here by themselves. That takes two things in your
+Claude account: the **Glasses** connector, which leads to this computer, and the **glasses-projects** plugin, which makes every thread
+use it. It uses no tokens. Set it up once:
+
+1. Turn on [Funnel](https://tailscale.com/kb/1223/funnel) for this computer if Tailscale asks for it. Then open the address, with the
+   glasses app open on your iPhone:
+
+   ```bash
+   npm run projects
+   ```
+
+2. A form opens in your browser with everything filled in. Press **Add**, and keep the name **Glasses**, because the plugin looks for it.
+3. On [claude.ai/customize/plugins](https://claude.ai/customize/plugins), choose **Add**, then **Upload plugin**, and pick
+   `glasses-projects.zip` in your Downloads folder.
+4. The plugin also comes to Claude Code on this computer, where it has nothing to do and complains about that. Turn it off here:
+
+   ```bash
+   claude plugin disable glasses-projects@synced
+   ```
+
+New threads report right away. One that's already running joins in after your next message to it.
+
+**What's open.** `npm run projects` opens one address on the internet, on port 443, because Claude only calls connectors there. It takes in
+reports and gives back your answers, needs a key that's in the connector's link, and answers 404 to everything else. The rest of this
+server stays private: your iPhone's own address moves to port 8443, by itself. `npm run projects off` closes it again.
+
+**What a thread sends.** Its title, checklist and messages, what you and the other threads said to it, questions, links to what it made,
+and exactly what a tool would do when it needs your yes. No other code, and no files. It's kept in `~/.claude-glasses-boards.json`, which
+only your user can read, for two weeks after the last news.
+
+**What to expect:**
+
+- Your words reach a thread that's working as soon as it stops for a moment. One that has finished is woken up with
+  `claude --cloud`, so this computer has to be awake and signed in to the same account.
+- A yes or no from the glasses works for almost ten minutes. After that the thread takes it in the Claude app.
+- When you answer in the Claude app first, the request leaves the glasses once that step is done. Until then, a no from the glasses comes
+  too late to stop it.
+- While this computer sleeps, a thread waits a few seconds with each report, then goes on without it.
+- Nothing from before the setup shows up, and a thread that waits for something the Claude app asks by itself only says that it waits.
+- New Projects and their settings are made in the Claude app.
+
+**Threads on this computer.** A thread can also work here, in your own folder. Leave this running there, and choose **Work locally** from
+the Project's **+** menu:
 
 ```bash
 claude-glasses projects
 ```
 
-Then, in the Project, choose **Work locally** from the **+** menu and pick that folder. Its threads join the board. You hear when one
-needs an OK, has a question or finishes, and you can answer from the glasses or in the Claude app, whichever comes first. What you say
-to one that's working reaches it when it's about to stop. In a git project, each thread gets its own copy of the code.
-
-It's `claude remote-control` with Claude Code's [hooks](https://code.claude.com/docs/en/hooks) pointed at this server. Its other
-options work too, such as `claude-glasses projects --permission-mode default` to be asked more often. Needs Claude Code 2.1.321 or newer.
-
-What it can't do:
-
-- **Start a new thread, or message the Project itself.** Claude has no way for another app to do that. Naming the project starts an
-  ordinary session in its folder instead.
-- **See threads that run in the cloud.** Those stay in the Claude app.
-- **Wake a finished thread.** Carry on with it in the Claude app.
+It's `claude remote-control` with Claude Code's [hooks](https://code.claude.com/docs/en/hooks) pointed at this server. Its other options
+work too, such as `claude-glasses projects --permission-mode default` to be asked more often. In a git project, each thread gets its own
+copy of the code. This works without the connector, and then those threads are on the board with your other sessions. Needs Claude Code
+2.1.321 or newer.
 
 ## Slides, docs and Cowork
 
@@ -163,6 +200,9 @@ tailscale serve --bg 8787
 ```
 
 If that says "command not found", you have the Mac app: use `/Applications/Tailscale.app/Contents/MacOS/Tailscale serve --bg 8787`.
+
+Once your [Projects](#projects-in-the-claude-app) are connected, that address belongs to them. Sharing it again then takes
+`tailscale serve --bg --https=8443 8787`, and `npm run pair` tells you when you need it.
 
 Then show the pairing code and point your iPhone's camera at it:
 
@@ -254,6 +294,10 @@ All calls need `Authorization: Bearer <CODE_SERVER_TOKEN>`.
 | `GET /v1/memory`, `PUT /v1/memory` `{about, facts}`, `DELETE /v1/memory` | What Claude here wants to add, the copy `recall` reads, and deleting that copy |
 | `POST /v1/memory/settled` `{ids?}` | Those were kept or dropped on the phone |
 | `POST /v1/memory/ask` | Have the Claude app send what it remembers |
+| `GET /v1/boards`, `GET /v1/boards/:id` | Your Projects with their threads, and whether the cloud can report here |
+| `POST /v1/boards/:id/messages` `{to, text}` | Say something to a Project (`lead`) or one of its threads. `when` is `later` when it's in the middle of something. |
+| `POST /v1/boards/:id/decisions` `{to, ask, allow}` | Answer a thread's Allow / Deny. 409 when it asks for something else by now. |
+| `PUT /v1/boards/:id` `{name}`, `DELETE /v1/boards/:id` | Call it something else on the glasses, or take it off until there's news |
 | `POST /v1/sessions/:id/interrupt` | Stop the current turn |
 | `DELETE /v1/sessions/:id` | Stop it and drop it from the glasses. The transcript stays. |
 

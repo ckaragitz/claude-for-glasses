@@ -213,6 +213,7 @@ extension VoiceCommand {
     case .capture: "added a photo to the notes"
     case .nudge: "asked what to say in a meeting"
     case .make: "asked for a document"
+    case .project: "said something to a project"
     case .stop: "said stop"
     case .home, .next, .back, .showAgents, .showCode, .nextSession, .openSession, .whichSession, .view: "moved between screens by voice"
     case .dictate: "started a long message"

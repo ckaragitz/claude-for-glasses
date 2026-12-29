@@ -31,6 +31,7 @@ struct SettingsView: View {
           }
           Toggle(isOn: $model.settings.memory) { Label("Remember people and projects", systemImage: "point.3.connected.trianglepath.dotted") }
           NavigationLink { CodeSetupView() } label: { setupRow(.code, "Code", codeStatus) }
+          NavigationLink { ProjectSettingsView() } label: { iconRow("square.stack.3d.up.fill", Theme.accent, "Projects", model.everyBoard.isEmpty ? CloudThreadsView.status(model.projectHelp) : model.everyBoard.map(\.name).joined(separator: ", ")) }
         } header: {
           SwiftUI.Text("My Claude")
         }
@@ -120,7 +121,7 @@ struct SettingsView: View {
           PrivacyRow(icon: "waveform", title: "Your voice",
                      detail: "Turned into text by Meta's speech feature on the glasses side. This app only gets the text. What you say to Claude goes to Claude, and so does what Assistant hears while it's on. Everything else is thrown away on this phone.")
           PrivacyRow(icon: "speaker.wave.2", title: "Claude's voice",
-                     detail: "Off until you add an ElevenLabs key. Then what Claude says out loud goes to ElevenLabs to become sound: answers or their first line, what it asks and plans for a job, its question about a report, the report if you have it read out, heads-ups, and names of jobs, reminders and meetings. Never code or commands. ElevenLabs keeps it, under your account's settings there.")
+                     detail: "Off until you add an ElevenLabs key. Then what Claude says out loud goes to ElevenLabs to become sound: answers or their first line, what it asks and plans for a job, its question about a report, the report if you have it read out, heads-ups, what your Projects ask and answer, and names of jobs, threads, reminders and meetings. Never code or commands. ElevenLabs keeps it, under your account's settings there.")
           PrivacyRow(icon: "note.text", title: "Notes and memory",
                      detail: "Saved on this iPhone, encrypted, and left out of backups. What relates to a question or an agent's job goes to Claude with it. If you turn on Use on my computer in Memory, your computer keeps a copy that Claude there can look things up in. Asking for slides or a document from a note sends that note.")
           PrivacyRow(icon: "person.crop.circle", title: "About you and your calendar",
@@ -129,6 +130,8 @@ struct SettingsView: View {
                      detail: "Only if you turn it on on your own computer. Claude there searches and reads your Gmail when you ask about it, and can't send or change anything. With Claude's voice on, what it says about an email goes to ElevenLabs like any other answer.")
           PrivacyRow(icon: "laptopcomputer", title: "Your own computer",
                      detail: "If you connect one, what you send there goes over your private network, and Cowork and Claude Code there use your Claude account.")
+          PrivacyRow(icon: "square.stack.3d.up", title: "Your Claude projects",
+                     detail: "Only if you connect them. Their threads report to your own computer: titles, steps, messages, questions and links to what they made. When one needs your yes, also exactly what it would do, like a command or the change to a file. No other code or files. Your computer keeps the last two weeks, and this iPhone keeps none of it.")
           PrivacyRow(icon: "externaldrive", title: "Files agents make",
                      detail: "Saved on this iPhone. They go to your Google Drive only if you connect it, and this app can only see files it put there.")
           PrivacyRow(icon: "paintpalette", title: "Brand kits",

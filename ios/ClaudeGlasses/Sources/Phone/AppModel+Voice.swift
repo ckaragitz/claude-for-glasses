@@ -295,7 +295,7 @@ extension AppModel {
 
   private static func takesLong(_ intent: ListenIntent, _ runs: [RunModel]) -> Bool {
     switch intent {
-    case .codeTask, .codePickup: true
+    case .codeTask, .codePickup, .project: true
     case .followUp(let id): runs.first { $0.id == id }?.isCode == true
     default: false
     }
@@ -310,7 +310,7 @@ extension AppModel {
     // "There's a bug, when I press save…", said to a job. In a longer message they see where it goes before it does.
     if before.feedbackId == nil, case .feedback(_, _, false) = VoiceRouter.route(said, c) { c.notFeedback = true }
     switch VoiceRouter.route(said, c) {
-    case .tellSession: return true
+    case .tellSession, .project(.tell): return true
     // With a plan or a report up it's a change to that, however long it is.
     case _ where before.planId != nil || before.feedbackId != nil: return false
     case .code: return true
@@ -438,6 +438,7 @@ extension AppModel {
       switch VoiceRouter.route(d.words, voiceContext) {
       case .code(_, let cloud): cloud ? say(text, cloud: true, titled: d.title) : sendTask(text, project: d.project, titled: d.title)
       case .tellSession(let id, _): tellSession(id, text, titled: d.title)
+      case .project(.tell(let spot, _)): tellProject(spot, text)
       case .followUp:
         if let id = runInView { submit(text, intent: .followUp(runId: id), titled: d.title) } else { sendTask(text, project: d.project, titled: d.title) }
       default: command(d.words)
@@ -473,7 +474,16 @@ extension AppModel {
     c.approvalUnread = now != nil && page < pageCount(of: before) - 1
     c.runDone = run?.feed.isBusy == false && run?.feed.needsYou == false
     c.checkingIn = assistant?.checkingIn == true
-    c.options = run?.feed.question?.options
+    let asked = before.projectView == nil ? nil : askInView
+    c.options = run?.feed.question?.options ?? asked.flatMap { $0.ask.tool == nil && !$0.ask.late ? $0.ask.options : nil }
+    c.boards = boards
+    c.projectUp = before.projectView?.spot
+    if let v = before.projectView {
+      if case .ideas = v { c.ideasUp = true; c.ideasAsked = true }
+      if case .one(let p) = v { c.ideasUp = board(p)?.ideas.isEmpty == false }
+      if case .merge = v { c.mergeAsked = true }
+      c.mergeUp = settings.mergeFromGlasses && v.spot.flatMap(thread)?.pull?.canMerge == true && v.spot.flatMap(thread)?.state == .review
+    }
     c.runUp = run != nil
     c.planUp = before.planId != nil
     c.notFeedback = notFeedback
@@ -525,11 +535,13 @@ extension AppModel {
     case .feedback(let kind, let said, let sure): startFeedback(kind, said: said, sure: sure, words: text)
     case .approve(let yes):
       guard let asked = requestWhenAsked else { return }
-      if let run { decide(runId: run.id, approvalId: asked, allow: yes) } else { settleAlert(asked, allow: yes) }
+      if let run { decide(runId: run.id, approvalId: asked, allow: yes) }
+      else if let spot = before.projectView?.spot { screen = before; decideThread(spot, ask: asked, allow: yes) }
+      else { settleAlert(asked, allow: yes) }
     case .confirmByTap:
       let changed = requestInView != requestWhenAsked
       screen = before
-      let choosing = run?.feed.question != nil && requestInView == nil
+      let choosing = (run?.feed.question != nil || askInView != nil) && requestInView == nil
       hint = choosing ? "Other people may be talking, so tap your answer."
         : !changed ? (assisting == nil ? "Say “allow it”, or tap Allow." : "Other people may be talking, so tap Allow to be sure.")
         : requestInView == nil ? "That one was already settled." : "That request changed. Check it and tap Allow."
@@ -538,6 +550,7 @@ extension AppModel {
       hint = "There's more to read. Say “Claude, next”, then allow it."
     case .answer(let a):
       if let run, let q = run.feed.question { answer(runId: run.id, questionId: q.id, with: a) }
+      else if let asked = askInView { screen = before; answerThread(asked.spot, ask: asked.ask.id, with: a) }
     case .ask(let q):
       if let assisting, assistant?.checkingIn != true { Task { await assisting.hear(q, toClaude: true) } }
       ask(q)
@@ -565,6 +578,8 @@ extension AppModel {
     case .make(let kind, let request): make(kind, request)
     case .stop where cutOff:
       if run?.feed.isBusy == true { hint = "Say “Claude, stop” again to stop the job." }
+    case .stop where before.projectView?.spot.map { !$0.isLead && thread($0)?.state == .working } == true:
+      if let spot = before.projectView?.spot { screen = before; stopThread(spot) }
     case .stop:
       if let run, run.feed.isBusy { stop(runId: run.id); show(.run(run.id)) } else {
         let answering = chat.isBusy
@@ -591,6 +606,7 @@ extension AppModel {
       choosing = (ids, task)
       let words = name.split(separator: " ").filter { !["the", "my", "one", "session"].contains($0) }.joined(separator: " ")
       hint = "A few match “\(words)”. Say which, or tap it."
+    case .project(let c): project(c)
     case .help: show(.help)
     case .showLast:
       if showLast(), chat.done, bySpeech { sayAll(chat.text) }

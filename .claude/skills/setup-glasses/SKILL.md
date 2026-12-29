@@ -18,6 +18,10 @@ Keep these out of the conversation:
 - **The pairing code.** `npm run pair` prints a code that works like a password, so have them run it in a separate Terminal window. Don't run it
   yourself, and don't open `~/.claude-code-server.env` or `~/.claude-glasses-projects.json`.
 
+- **The connector link.** `npm run projects` prints one with a key in it, so have them run it in a separate Terminal window too. It opens an
+  address on the internet: say so, and what it takes in, before they do. The iPhone app has to be open while it runs. Then check with
+  `tailscale funnel status` that only port 443 is public, and that it leads to 8788, not 8787.
+
 Also have them run in their own Terminal window: `claude-glasses projects` (it has to stay open) and anything that asks for their password.
 
 Before you touch files they have: if `~/claude-glasses` exists but isn't a git clone, ask before replacing it. Check `~/.zshrc` for the alias before

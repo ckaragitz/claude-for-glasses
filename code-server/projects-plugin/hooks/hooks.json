@@ -1,0 +1,96 @@
+{
+  "description": "Tells the Glasses connector what a Project's threads say, ask and plan, and brings back your answers. Costs no tokens.",
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/place.sh\" watch", "timeout": 5 }] }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/place.sh\" touch", "timeout": 5 },
+          {
+            "type": "mcp_tool", "server": "Glasses", "tool": "report", "timeout": 4,
+            "input": { "event": "${hook_event_name}", "session": "${session_id}", "prompt": "${prompt}" }
+          }
+        ]
+      }
+    ],
+    "FileChanged": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool", "server": "Glasses", "tool": "report", "timeout": 4,
+            "input": { "event": "${hook_event_name}", "session": "${session_id}", "place": "${file_path}" }
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "mcp__hearthbot__(?!no_reply_needed|react|unreact|read_|show_).*",
+        "hooks": [
+          {
+            "type": "mcp_tool", "server": "Glasses", "tool": "report", "timeout": 4,
+            "input": { "event": "${hook_event_name}", "session": "${session_id}", "tool": "${tool_name}", "input": "${tool_input}", "output": "${tool_response}" }
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool", "server": "Glasses", "tool": "report", "timeout": 10,
+            "input": { "event": "${hook_event_name}", "session": "${session_id}" }
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "matcher": "^(?!AskUserQuestion$|ExitPlanMode$).+",
+        "hooks": [
+          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/place.sh\" asked", "timeout": 5 },
+          {
+            "type": "mcp_tool", "server": "Glasses", "tool": "ask", "timeout": 600,
+            "input": { "session": "${session_id}", "tool": "${tool_name}", "input": "${tool_input}", "helper": "${agent_id}" }
+          }
+        ]
+      }
+    ],
+    "PostToolBatch": [
+      { "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/place.sh\" settled", "timeout": 5 }] }
+    ],
+    "SubagentStop": [
+      { "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/place.sh\" settled", "timeout": 5 }] }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool", "server": "Glasses", "tool": "report", "timeout": 4,
+            "input": { "event": "${hook_event_name}", "session": "${session_id}", "kind": "${error}", "message": "${last_assistant_message}" }
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          { "type": "mcp_tool", "server": "Glasses", "tool": "report", "timeout": 4, "input": { "event": "${hook_event_name}", "session": "${session_id}" } }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "matcher": "quota_auto_resume_fired|quota_auto_resume_stale|quota_auto_resume_disabled",
+        "hooks": [
+          {
+            "type": "mcp_tool", "server": "Glasses", "tool": "report", "timeout": 4,
+            "input": { "event": "${hook_event_name}", "session": "${session_id}", "kind": "${notification_type}" }
+          }
+        ]
+      }
+    ]
+  }
+}

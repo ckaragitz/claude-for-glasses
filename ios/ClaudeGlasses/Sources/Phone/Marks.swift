@@ -32,6 +32,26 @@ extension View {
   /// A card on the page: a plain system surface.
   func card(_ radius: CGFloat = 20) -> some View { background(Theme.surface, in: RoundedRectangle(cornerRadius: radius, style: .continuous)) }
 
+  /// What floats at the bottom stands on the page's own color, so the words that scroll under it don't shine through.
+  func bottomBar() -> some View {
+    background {
+      VStack(spacing: 0) {
+        LinearGradient(colors: [Theme.background.opacity(0), Theme.background], startPoint: .top, endPoint: .bottom).frame(height: 22)
+        Theme.background
+      }
+      .padding(.top, -22).ignoresSafeArea().allowsHitTesting(false)
+    }
+  }
+
+  /// What scrolls up goes behind a plain top edge, not between the buttons there.
+  @ViewBuilder func hidesUnderTheTop() -> some View {
+    #if compiler(>=6.2)
+    if #available(iOS 26, *) { scrollEdgeEffectStyle(.hard, for: .top) } else { self }
+    #else
+    self
+    #endif
+  }
+
   /// For controls that float over the page. Liquid Glass where the iPhone has it, and a system material where it doesn't.
   @ViewBuilder func floating(_ radius: CGFloat = 26) -> some View {
     let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
