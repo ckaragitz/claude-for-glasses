@@ -615,7 +615,7 @@ extension AppModel {
       Self.haptic(urgent ? .warning : .success)
       if let early = pendingReplies.removeValue(forKey: x.id), Date().timeIntervalSince(early.at) < 120 { return reply(early.reply, to: item) }
       let notice = x.kind == .approval ? approvalNotice(x.text) : x.text
-      notifier.post(kind: "alert", id: x.id, request: x.requestId ?? "", category: x.kind == .approval ? "approval" : urgent ? "question" : "done",
+      notifier.post(kind: "alert", id: x.id, request: x.requestId ?? "", category: x.kind == .approval ? "approval" : urgent ? "question" : "done", banner: urgent && unseen,
                     title: x.headline, subtitle: [x.project, x.title].filter { !$0.isEmpty }.joined(separator: ": "), body: notice)
       // One that only finished was started somewhere else, so it's shown and not said.
       let name = x.project.isEmpty ? x.title : x.project

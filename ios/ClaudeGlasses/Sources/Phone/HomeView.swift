@@ -70,6 +70,7 @@ struct HomeView: View {
       announce(plainInline(model.chat.text))
     }
     .onChange(of: model.chat.error) { _, e in if let e { announce(e) } }
+    .onChange(of: typing || keyboardUp) { _, now in model.typing = now }
     .onChange(of: model.approvalsRaised) {
       // The one that came up just now. Others may have been waiting for longer.
       guard let id = model.raised else { return }

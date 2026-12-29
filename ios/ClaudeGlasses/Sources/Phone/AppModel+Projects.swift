@@ -122,8 +122,8 @@ extension AppModel {
     projectNews(answer: says)
   }
 
-  /// Says what's new, once, and again when something has waited for ten minutes. `answer` is what a thread says to the
-  /// words they just spoke, so it's read out. When that's a question, the news of it reads all of it, and once is enough.
+  /// Says what's new, once, and again when something has waited for ten minutes. `answer` is what a thread says to the words they just
+  /// spoke, so it's read out. When that's a question, it's read once: by the news of it, or here when they want to hear all of it.
   func projectNews(answer: (spot: ProjectSpot, text: String)? = nil) {
     let all = boards, looking = lookingAt
     let news = projectWatch.take(all, looking: looking, wearing: wearing, wants: settings.projectAlerts)
@@ -131,8 +131,10 @@ extension AppModel {
     // What nobody waits for any more leaves the lock screen.
     let waits = Set(all.flatMap { b in b.waiting.map { "\(b.id)|\($0.id)" } })
     for id in projectRung where !waits.contains(id) { notifier.clear(kind: "project", id: id); projectRung.remove(id) }
-    if let a = answer, !news.contains(where: { $0.kind == .question && ProjectSpot($0.project, $0.thread) == a.spot && plainInline(a.text).hasPrefix($0.text.prefix(80)) }) { sayAll(a.text) }
-    for n in news { say(n) }
+    let same = answer.flatMap { a in news.first { $0.kind == .question && ProjectSpot($0.project, $0.thread) == a.spot && plainInline(a.text).hasPrefix($0.text.prefix(80)) } }
+    let whole = same == nil || settings.speech == .everything
+    if let a = answer, whole { sayAll(a.text) }
+    for n in news { say(n, aloud: !whole || n != same) }
     projectClock?.cancel()
     guard let next = projectWatch.next(all, looking: looking, wants: settings.projectAlerts) else { return }
     projectClock = Task { @MainActor [weak self] in
@@ -142,7 +144,7 @@ extension AppModel {
     }
   }
 
-  private func say(_ n: ProjectNews) {
+  private func say(_ n: ProjectNews, aloud: Bool = true) {
     let spot = ProjectSpot(n.project, n.thread), key = "\(n.project)|\(n.thread)", ask = thread(spot)?.ask
     let notice = n.kind == .approval ? approvalNotice(ask?.detail) : n.text
     let category = switch n.kind {
@@ -159,6 +161,7 @@ extension AppModel {
     let name = spot.isLead ? n.projectName : n.title
     switch n.kind {
     case .approval: announce(Spoken.needsOK(name)) { [weak self] in self?.thread(spot)?.ask?.id == ask?.id }
+    case .question where !aloud: break
     case .question: announce(Spoken.question(name, n.text, choices: ask?.options.isEmpty == false)) { [weak self] in self?.thread(spot)?.ask?.id == ask?.id }
     case .stopped: announce(["\(name) stopped, and needs you."]) { [weak self] in self?.thread(spot)?.stopped != nil }
     case .review, .message, .turn: break

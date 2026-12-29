@@ -608,6 +608,13 @@ test("a request that was answered in the Claude app is gone from the glasses", a
   assert.equal(thread().ask?.detail, "npm run test:all");
   boards.decide("chan_1", "cmsg_A", thread().ask!.id, true);
   assert.equal(await second, true);
+  const list = ask("cat ../notes/a.md");
+  now += 1500;
+  const other = ask("git log -3");
+  assert.equal(thread().ask?.detail, "cat ../notes/a.md", "what only reads can run side by side, so this one may still wait");
+  now += 5000;
+  settled(4900);
+  assert.deepEqual([await list, await other, thread().ask], [undefined, undefined, undefined]);
   const soon = ask("npm run check");
   now += 700;
   settled(1000);

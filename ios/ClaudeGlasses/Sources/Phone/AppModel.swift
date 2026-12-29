@@ -457,6 +457,10 @@ final class AppModel {
   @ObservationIgnored var projectClock: Task<Void, Never>?
   /// Notifications about something that waits for them.
   @ObservationIgnored var projectRung: Set<String> = []
+  /// They're typing on the iPhone, so the app stays on the tab it's on.
+  @ObservationIgnored var typing = false
+  /// Then a card that would come up on another tab needs a banner, unless it's on their glasses.
+  var unseen: Bool { typing && deaf }
   /// What's in a thread's field because it didn't get through, as it was put there.
   @ObservationIgnored var putBack: [String: String] = [:]
   /// What they said to a project last, how that project was before, and whether its answer is said out loud.
@@ -1599,12 +1603,12 @@ final class AppModel {
       if let a = model.feed.approval {
         if free { screen = .approval(model.id) }
         let notice = approvalNotice(a.code)
-        notifier.post(kind: "run", id: model.id, request: a.id, category: "approval", title: fullAction(a.action, tool: a.tool), subtitle: model.title, body: notice)
+        notifier.post(kind: "run", id: model.id, request: a.id, category: "approval", banner: unseen, title: fullAction(a.action, tool: a.tool), subtitle: model.title, body: notice)
         if model.announced != a.id { announce(Spoken.needsOK(spokenName(model), a.action)) { model.feed.approval?.id == a.id } }
         model.announced = a.id
       } else if let q = model.feed.question {
         if free { screen = .question(model.id) }
-        notifier.post(kind: "run", id: model.id, request: q.id, category: "question", title: "Claude has a question", subtitle: model.title, body: q.text)
+        notifier.post(kind: "run", id: model.id, request: q.id, category: "question", banner: unseen, title: "Claude has a question", subtitle: model.title, body: q.text)
         if model.announced != q.id { announce(Spoken.question(spokenName(model), q.text, choices: !q.options.isEmpty)) { model.feed.question?.id == q.id } }
         model.announced = q.id
       }
