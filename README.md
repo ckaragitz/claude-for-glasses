@@ -673,7 +673,7 @@ on a Mac. The newest parts haven't been on the glasses yet, so here's what has b
 
 | | Works | Not tried yet |
 | --- | --- | --- |
-| **On real glasses** | Connecting and leaving, moving between buttons and pinching them, spoken questions, Look, switching between Local and Remote, finding the right project by name | Assistant, plans, the job list and progress screens, long requests, Claude's voice, a question about email, the action and capture buttons, "Hey Meta" |
+| **On real glasses** | Connecting and leaving, moving between buttons and pinching them, spoken questions, Look, switching between Local and Remote, finding the right project by name, asking about new email | Assistant, plans, the job list and progress screens, long requests, Claude's voice, the action and capture buttons, "Hey Meta" |
 | **In the iPhone simulator, with Meta's simulated glasses** | The job list. A job from the first question to the plan, the yes and the result, and one that waited in the queue. Claude's side was scripted. | |
 | **With real Claude** | Chat and Look, on a Mac and with an API key. An open terminal, approvals, questions, alerts and the list of sessions. Questions and plans for a task | An agent's job in the cloud, such as a deck from start to finish. Cowork in the Claude app, messages to background sessions, Claude Code cloud sessions, sharing memory with the Claude app |
 | **With other services** | Reading Gmail, from the Mac | Google Drive, ElevenLabs, and the agent's files in Microsoft Office itself |

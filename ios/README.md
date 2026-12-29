@@ -161,9 +161,9 @@ differ in fonts and spacing. Check on the glasses, or with the simulated-glasses
 preview in the app.
 
 **On real hardware:** the app runs on an iPhone 16 Pro Max (iOS 27.3.1) with Meta Ray-Ban Display glasses, built in Xcode 27.3
-against DAT 1.2.0. Connecting, leaving, moving between buttons, pinching them, asking a question by voice, Look, switching between Local and Remote
-and finding the right project by name work there. Assistant, plans, the job list and progress screens, long requests, Claude's voice, a question about
-email, the action and capture buttons and "Hey Meta, open Claude" haven't been tried on them yet. The [main README](../README.md#%EF%B8%8F-for-builders) has the whole list.
+against DAT 1.2.0. Connecting, leaving, moving between buttons, pinching them, asking a question by voice, Look, switching between Local and Remote,
+finding the right project by name and asking about new email work there. Assistant, plans, the job list and progress screens, long requests, Claude's voice,
+the action and capture buttons and "Hey Meta, open Claude" haven't been tried on them yet. The [main README](../README.md#%EF%B8%8F-for-builders) has the whole list.
 
 ClaudeKit, the glasses screens and the app's logic (`AppModel*.swift`) compile on Linux with Swift 6. The SwiftUI views have been
 type-checked there too, against stand-ins for Apple's frameworks and Meta's real 1.2.0 interfaces.
