@@ -73,7 +73,7 @@ final class GlassesController {
   /// This session got as far as the display.
   private var shown = false
   /// The wearer left, so nothing here may take the display back on its own.
-  private(set) var closed = GlassesController.leftLately {
+  private var closed = GlassesController.leftLately {
     didSet { if !closed { UserDefaults.standard.removeObject(forKey: Self.leftKey) } }
   }
   private static let leftKey = "leftGlasses"
@@ -82,6 +82,8 @@ final class GlassesController {
   private static var leftLately: Bool {
     (UserDefaults.standard.object(forKey: leftKey) as? Date).map { Date().timeIntervalSince($0) < 8 * 3600 } ?? false
   }
+  /// They had left when this app started.
+  private(set) var leftBefore = GlassesController.leftLately
   /// What happened, never what was said.
   let log = Logger(subsystem: "ClaudeGlasses", category: "glasses")
 
@@ -122,7 +124,10 @@ final class GlassesController {
         guard let self else { return }
         switch state {
         case .registered:
-          if self.session == nil { self.status = self.closed ? .closed : .waitingForGlasses }
+          guard self.session == nil else { continue }
+          self.status = self.closed ? .closed : .waitingForGlasses
+          // The glasses may have turned up before this, when it couldn't connect yet.
+          if !self.closed, picker.activeDevice != nil { self.connect() }
         case .registering: self.status = .registering
         case .available, .unavailable: self.status = .needsRegistration
         @unknown default: break
@@ -191,6 +196,15 @@ final class GlassesController {
   }
 
   // MARK: Session
+
+  /// After the iPhone was restarted nothing can be read until it's unlocked, so it isn't known whether they had left.
+  /// `unknown` keeps Claude off the glasses until then, unless they ask for it.
+  func recall(unknown: Bool) {
+    guard session == nil, unknown || closed else { return }
+    leftBefore = !unknown && Self.leftLately
+    closed = unknown || leftBefore
+    if [.closed, .waitingForGlasses].contains(status) { status = closed ? .closed : .waitingForGlasses }
+  }
 
   /// Back on the home screen: gives the display back, and leaves it that way.
   func close() {

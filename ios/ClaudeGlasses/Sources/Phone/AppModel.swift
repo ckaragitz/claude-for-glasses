@@ -297,6 +297,7 @@ final class AppModel {
   let signal = SignalWatcher()
   let calls = CallWatcher()
   let awake = StayAwake()
+  private var wokeForLeft = false
   /// Goes up when everything is erased, so work that was already under way doesn't bring any of it back.
   var epoch = 0
   /// What "undo that" takes back.
@@ -591,10 +592,9 @@ final class AppModel {
       self.openOnGlasses(listening: true)
     }
     glasses.onInput = { [weak self] input in self?.handle(input) }
+    if library.locked { glasses.recall(unknown: true) }
     glasses.start()
     if settings.simulatedGlasses { glasses.useSimulatedGlasses() }
-    // They left before this app was restarted. "Hey Meta" has to reach it all the same.
-    else if glasses.closed, settings.stayAwake { awake.start() }
   }
 
   func updateAwake() {
@@ -602,6 +602,11 @@ final class AppModel {
     else if glassesStatus == .connected { awake.start() }
     // They left for another app. "Hey Meta, open the Claude app" only gets through while this one is awake.
     else {
+      // Also when they left before this app was restarted.
+      if glassesStatus == .closed, glasses.leftBefore, !wokeForLeft {
+        wokeForLeft = true
+        awake.start()
+      }
       awake.stopLater(after: glassesStatus == .closed ? .seconds(4 * 3600) : .seconds(600)) { [weak self] in
         guard let self else { return false }
         return !self.starting.isEmpty || self.runs.contains { $0.ours && !$0.feed.done && $0.feed.error == nil }
