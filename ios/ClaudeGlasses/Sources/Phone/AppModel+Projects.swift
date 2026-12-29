@@ -103,6 +103,8 @@ extension AppModel {
     boardsOn[target] = all
     let now = boards
     if var told = toldProject, let from = toldFrom, let b = now.first(where: { $0.id == told.spot.project }) {
+      // It has stopped since, so it has what they said, also when it said nothing new.
+      if told.later, let t = b.thread(told.spot.thread), [.idle, .review, .landing, .done].contains(t.state) { told.later = false; toldProject = told }
       let new = ProjectAnswer(from: from, to: b, for: told.spot.thread)
       if new != told.answer, new.says != nil || new.headline != nil {
         let first = told.answer?.says == nil && new.says != nil

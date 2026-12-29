@@ -271,7 +271,7 @@ struct HomeView: View {
       SwiftUI.Text(snap.greeting ?? hello).font(small ? .title2.bold() : .largeTitle.bold())
       SwiftUI.Text(snap.hint ?? snap.greetingLine ?? (snap.handsFree ? "Just say “Claude,” and ask." : "Press the action button, or type below."))
         .font(.body).foregroundStyle(Theme.secondary)
-      if snap.waiting != nil || snap.alert != nil { HudMirror(snap: snap, act: model.actions).nudge.padding(.top, 8) }
+      if snap.waiting != nil || snap.alert != nil { HudMirror(snap: snap, act: model.actions).nudge { mode = model.snapshot.mode }.padding(.top, 8) }
     }
     .multilineTextAlignment(.center).frame(maxWidth: .infinity)
     .padding(.top, small ? 8 : 90).padding(.bottom, small ? 4 : 70)

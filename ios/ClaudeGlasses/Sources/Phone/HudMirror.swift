@@ -122,7 +122,7 @@ struct HudMirror: View {
             .font(.footnote).foregroundStyle(Theme.secondary)
         }
       }
-      if snap.waiting != nil || snap.alert != nil { nudge }
+      if snap.waiting != nil || snap.alert != nil { nudge() }
       Spacer(minLength: 0)
       HStack(spacing: 10) {
         tile(.assistant, "Assistant") { if snap.assistant == nil { act.startAssistant() } else { act.show(.assistant) } }
@@ -153,9 +153,10 @@ struct HudMirror: View {
   }
 
   /// Something is waiting, without covering what's on screen.
-  var nudge: some View {
+  /// `opened` brings up its tab. When the glasses show it already, nothing changes there that would.
+  func nudge(_ opened: @escaping () -> Void = {}) -> some View {
     let run = snap.waiting
-    return Button { act.show(run.map(GlassesScreens.screen(for:)) ?? .alert) } label: {
+    return Button { act.show(run.map(GlassesScreens.screen(for:)) ?? .alert); opened() } label: {
       HStack(spacing: 10) {
         SwiftUI.Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Theme.accent)
         VStack(alignment: .leading, spacing: 1) {
@@ -312,7 +313,7 @@ struct HudMirror: View {
       ForEach(Array(b.todos.suffix(2).enumerated()), id: \.offset) { _, t in line("arrow.right.circle", t.owner.isEmpty ? t.text : "\(t.owner): \(t.text)") }
       if b.suggestion.isEmpty { ForEach(b.points.prefix(3), id: \.self) { line("circle.fill", $0) } }
       if snap.waiting != nil || snap.alert?.kind == .approval || snap.alert?.kind == .question {
-        nudge
+        nudge()
       } else if !b.suggestion.isEmpty {
         VStack(alignment: .leading, spacing: 4) {
           SwiftUI.Text("YOU COULD SAY").font(.caption2.weight(.bold)).tracking(1).foregroundStyle(tint)
