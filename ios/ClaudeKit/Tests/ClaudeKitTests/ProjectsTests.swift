@@ -149,6 +149,15 @@ final class ProjectsTests: XCTestCase {
     quiet.turns = true
     w = ProjectWatch()
     XCTAssertEqual(w.take([shop], now: now, wants: quiet).map(\.headline), ["Print receipts finished a turn"])
+    // The orchestrator's result is one message, also once its turn is over.
+    w = ProjectWatch()
+    var lead = shop
+    lead.lead.state = .working
+    lead.lead.said = [.init(you: false, text: "All done.", at: now)]
+    XCTAssertEqual(w.take([lead], now: now).map(\.kind), [.message])
+    lead.lead.state = .review
+    XCTAssertEqual(w.take([lead], now: now + 30), [])
+    w = ProjectWatch()
     // The orchestrator writes to them.
     var b = shop
     b.lead.said = [.init(you: false, text: "All done", at: now)]
@@ -202,6 +211,13 @@ final class ProjectsTests: XCTestCase {
       ("Catch me up on my projects", .catchUp),
     ]
     for (said, c) in want { XCTAssertEqual(VoiceRouter.route(said, ctx()), .project(c), said) }
+    // Names as people write them, and as they say them.
+    var odd = ctx()
+    odd.boards = [ProjectBoard(id: "app", name: "MyApp for iOS", threads: [thread("i", "iPhone layout", .working), thread("g", "GitHub sign-in", .working), thread("p", "PhotoGrid", .working)])]
+    for (said, id) in [("open the iPhone layout thread", "i"), ("open iphone layout", "i"), ("open the GitHub thread", "g"), ("open the photo grid thread", "p"), ("open photogrid", "p")] {
+      XCTAssertEqual(VoiceRouter.route(said, odd), .project(.open(ProjectSpot("app", id))), said)
+    }
+    XCTAssertEqual(VoiceRouter.route("open my app for ios", odd), .project(.open(ProjectSpot("app"))))
     // Two threads start with "Print".
     guard case .project(.which(_, let which)) = VoiceRouter.route("tell the print thread to hurry", ctx()) else { return XCTFail() }
     XCTAssertEqual(which.count, 2)

@@ -21,6 +21,8 @@ export interface BoardAsk {
   detail?: string;
   /** Too late to answer from here. It still waits in the Claude app. */
   late?: boolean;
+  /** One of the thread's own helpers wants it, and the thread can carry on or stop meanwhile. */
+  helper?: boolean;
 }
 /** Something a thread made or links to. A file has no address of its own, so it opens in its thread. */
 export interface Made { kind: "file" | "page" | "link"; title: string; url?: string; at: number }
@@ -76,7 +78,7 @@ export interface Report {
 }
 export interface Place { cloud: string; name?: string }
 /** What a thread wants an OK for: the tool, and everything it would be given. */
-export interface Wants { session: string; tool: string; input?: Record<string, unknown> }
+export interface Wants { session: string; tool: string; input?: Record<string, unknown>; helper?: boolean }
 
 /** `id` is the message's own. `heard` means that only the orchestrator told us about it, and it may have been shortened. */
 interface Words extends Said { id?: string; heard?: boolean }
@@ -113,11 +115,13 @@ interface Thread {
   /** It reports from the cloud. */
   away?: boolean;
 }
-interface Project { id: string; name: string; named: boolean; lead: Thread; threads: Record<string, Thread>; told: Told[]; ideas: Idea[]; ideasAt?: number; /** Messages of yours that were passed on, so each one is only news once. */ passed: string[]; at: number }
+interface Project { id: string; name: string; named: boolean; /** Its name is what its repository is called, which says more than a folder here. */ placed?: boolean; lead: Thread; threads: Record<string, Thread>; told: Told[]; ideas: Idea[]; ideasAt?: number; /** Messages of yours that were passed on, so each one is only news once. */ passed: string[]; at: number }
 interface Seat { project?: string; thread?: string; place?: Place; at: number }
 interface Kept { projects: Record<string, Project>; seats: Record<string, Seat>; /** When a thread in the cloud last reported in. */ heard?: number }
 
 export const LEAD = "lead";
+export type BoardEvent = { type: "board"; id: string } | { type: "boards" };
+const NAMELESS = "Project";
 const HOUR = 3600_000, DAY = 24 * HOUR;
 /** A turn can be quiet for long. After this, nobody's working anymore. */
 const QUIET = 4 * HOUR;
@@ -275,7 +279,7 @@ const idIn = (output: unknown, key: string) => new RegExp(`"${key}"\\s*:\\s*"([\
 
 export class Boards {
   private kept: Kept = { projects: bag(), seats: bag() };
-  private watchers = new Set<(e: { type: "board"; id: string }) => void>();
+  private watchers = new Set<(e: BoardEvent) => void>();
   private saving: NodeJS.Timeout | undefined;
 
   /** Without a file it lasts as long as the server does. */
@@ -297,7 +301,11 @@ export class Boards {
           if (t.session) { delete t.session; t.running = false; }
         }
       }
+      // What's old goes, also when nothing reports anymore.
+      this.tidy();
+      this.save();
     } catch { /* nothing yet, or damaged: threads report in again */ }
+    setInterval(() => { this.tidy(); this.save(); }, DAY).unref();
   }
 
   /** Reaches a thread on this computer. Set by the server, because sessions come first. */
@@ -310,8 +318,8 @@ export class Boards {
   get heardAt() { return this.kept.heard ?? 0; }
   private hears() { this.kept.heard = this.now(); }
   private strangers = new Map<string, Seat>();
-  private waiting = new Map<string, (yes: boolean) => void>();
-  private asked = new Map<string, number>();
+  private waiting = new Map<string, (yes?: boolean) => void>();
+  private asked = new Map<string, { at: number; pull?: Pull }>();
 
   // For the phone -------------------------------------------------------------
 
@@ -321,10 +329,13 @@ export class Boards {
 
   get(id: string): Board { return this.view(this.project(id)); }
 
-  watch(on: (e: { type: "board"; id: string }) => void): () => void {
+  watch(on: (e: BoardEvent) => void): () => void {
     this.watchers.add(on);
     return () => { this.watchers.delete(on); };
   }
+
+  /** Has the iPhone ask for everything again, also this computer's address. */
+  nudge() { for (const w of this.watchers) w({ type: "boards" }); }
 
   rename(id: string, name: string) {
     const p = this.project(id);
@@ -401,7 +412,8 @@ export class Boards {
     this.strangers.delete(r.session);
     this.kept.seats[r.session] = seat;
 
-    const p = this.open(seat.project, seat.place?.name ?? r.cwd?.split("/").filter(Boolean).pop());
+    // Claude Code gives some threads their own copy of the folder, a few folders down.
+    const p = this.open(seat.project, seat.place?.name ?? r.cwd?.split("/.claude/worktrees/")[0]!.split("/").filter(Boolean).pop(), !!seat.place?.name);
     const t = seat.thread === LEAD ? p.lead : this.thread(p, seat.thread);
     if (seat.place) t.cloud = seat.place.cloud;
     // A thread in the cloud can have a helper on this computer that carries its id. The thread speaks for itself.
@@ -409,6 +421,11 @@ export class Boards {
     if (r.here) t.session = r.session; else if (seat.place) { t.away = true; delete t.session; }
     t.at = t.own = this.now();
     if (wake) this.began(p, t, wake);
+    // Its turn can't be over, or a new one begin, while it still waits for a yes. So that was given in the Claude app.
+    if (/^(UserPromptSubmit|Stop|StopFailure|Interrupt|SessionEnd)$/.test(r.event)) {
+      for (const a of t.permits) if (!a.helper) this.waiting.get(a.id)?.();
+      t.permits = t.permits.filter((a) => a.helper && !a.late);
+    }
     if (r.event === "PostToolUse" && r.tool) this.used(p, t, r.tool, r.input ?? {}, r.output);
     // It carries on, so whatever it waited for in the Claude app is over.
     if (!/^(FileChanged|Notification|SessionEnd)$/.test(r.event)) { t.permits = t.permits.filter((a) => !a.late); delete t.stopped; delete t.rests; }
@@ -434,7 +451,7 @@ export class Boards {
     if (!p || !t || gone.aborted) return Promise.resolve(undefined);
     // All of it, so nothing gets a yes unseen. When we can't tell what it is, a yes has to come in the Claude app.
     const detail = w.input && exactTarget(w.tool, w.input), about = w.tool === "Bash" ? flat(str(w.input?.description)) : "";
-    const ask: BoardAsk = { id: `ok-${randomUUID()}`, text: cut(about || toolWants(w.tool), 300), options: [], tool: cut(w.tool, 80), at: this.now(), ...(detail ? { detail } : {}), ...(w.input ? {} : { late: true }) };
+    const ask: BoardAsk = { id: `ok-${randomUUID()}`, text: cut(about || toolWants(w.tool), 300), options: [], tool: cut(w.tool, 80), at: this.now(), ...(detail ? { detail } : {}), ...(w.input ? {} : { late: true }), ...(w.helper ? { helper: true } : {}) };
     // It got to the next one, so the last one was answered in the Claude app. Unless it asks for several at once.
     t.permits = [...t.permits.filter((a) => !a.late || a.at > this.now() - 5000), ask].slice(-MOST.permits);
     t.at = t.own = this.now();
@@ -445,12 +462,13 @@ export class Boards {
         clearTimeout(timer);
         gone.removeEventListener("abort", lost);
         this.waiting.delete(ask.id);
-        if (yes === undefined) ask.late = true; else { t.permits = t.permits.filter((a) => a !== ask); t.running = true; }
+        // Cut off on the way, or it waited too long: we can't tell, so it stays up until the thread goes on.
+        if (yes === undefined && gone.reason !== SETTLED) ask.late = true; else t.permits = t.permits.filter((a) => a !== ask);
+        if (yes !== undefined) t.running = true;
         this.changed(p);
         resolve(yes);
       };
-      // Answered in the Claude app, or cut off on the way. We can't tell, so it stays up until the thread goes on.
-      const lost = () => over(), timer = setTimeout(over, ms).unref();
+      const lost = () => over(), timer = setTimeout(() => over(), ms).unref();
       gone.addEventListener("abort", lost);
       this.waiting.set(ask.id, over);
     });
@@ -643,9 +661,10 @@ export class Boards {
     return p;
   }
 
-  private open(id: string, called?: string): Project {
-    const p = (this.kept.projects[id] ??= { id, name: "Project", named: false, lead: fresh(LEAD, "Orchestrator", this.now()), threads: bag(), told: [], ideas: [], passed: [], at: this.now() });
-    if (!p.named && called && !PLAIN.test(called)) p.name = cut(nice(called), 60);
+  private open(id: string, called?: string, placed = false): Project {
+    const p = (this.kept.projects[id] ??= { id, name: NAMELESS, named: false, lead: fresh(LEAD, "Orchestrator", this.now()), threads: bag(), told: [], ideas: [], passed: [], at: this.now() });
+    // The first name stays, so threads in different folders don't take turns.
+    if (!p.named && called && !PLAIN.test(called) && (p.name === NAMELESS || (placed && !p.placed))) { p.name = cut(nice(called), 60); p.placed = placed; }
     p.at = this.now();
     return p;
   }
@@ -683,16 +702,25 @@ export class Boards {
   /** Pull requests change without a thread saying so: checks pass, or someone merges. Asked while someone's looking. */
   async checkPulls(every = 90_000): Promise<void> {
     if (!this.pulls) return;
+    const by = new Map<string, { p: Project; t: Thread }[]>();
     const open = Object.values(this.kept.projects).flatMap((p) => Object.values(p.threads).map((t) => ({ p, t, url: this.pr(t) })))
       .filter(({ t, url }) => url && !t.resolved && t.at > this.now() - 7 * DAY && !(t.pull?.url === url && t.pull.state === "merged"));
-    for (const { p, t, url } of open.sort((a, b) => b.t.at - a.t.at).slice(0, 20)) {
-      if ((this.asked.get(url!) ?? 0) > this.now() - every) continue;
-      this.asked.set(url!, this.now());
-      const pull = await this.pulls(url!).catch(() => undefined);
-      if (!pull || JSON.stringify(pull) === JSON.stringify(t.pull)) continue;
-      if (pull.over || pull.state !== t.pull?.state) t.over = pull.over ?? this.now();
-      t.pull = pull;
-      this.changed(p);
+    // Several threads can talk about the same one.
+    for (const { p, t, url } of open.sort((a, b) => b.t.at - a.t.at)) by.set(url!, [...(by.get(url!) ?? []), { p, t }]);
+    for (const [url, all] of [...by].slice(0, 20)) {
+      let known = this.asked.get(url);
+      if (!known || known.at <= this.now() - every) {
+        this.asked.set(url, known = { ...known, at: this.now() });
+        const pull = await this.pulls(url).catch(() => undefined);
+        if (pull) known.pull = pull;
+      }
+      const pull = known.pull;
+      for (const { p, t } of all) {
+        if (!pull || JSON.stringify(pull) === JSON.stringify(t.pull)) continue;
+        if (pull.over || pull.state !== t.pull?.state) t.over = pull.over ?? this.now();
+        t.pull = pull;
+        this.changed(p);
+      }
     }
     if (this.asked.size > 200) this.asked.clear();
   }
@@ -736,6 +764,8 @@ export class Boards {
   }
 }
 
+/** Why a call for an OK ended: Claude Code took it back, because it was answered in the Claude app. */
+export const SETTLED = "settled";
 const UNNAMED = "New thread";
 const fresh = (id: string, title: string, at: number): Thread => ({ id, title, named: id === LEAD, running: false, resolved: false, closed: [], permits: [], made: [], steps: [], said: [], next: [], since: at, at });
 

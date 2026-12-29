@@ -468,7 +468,8 @@ final class AppModel {
   /// The project that's open on the iPhone, and where a notification leads.
   @ObservationIgnored var projectOpen: String?
   var projectGo: ProjectSpot?
-  var projectProblem: String?
+  /// What went wrong with the last thing they did there.
+  var projectProblem: (spot: ProjectSpot, text: String)?
 
   // Moments the phone UI animates on (each bump triggers its animation once).
   var answerLanded = 0

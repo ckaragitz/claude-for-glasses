@@ -328,7 +328,7 @@ struct ProjectField<Lead: View>: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      if let problem = model.projectProblem { SwiftUI.Text(problem).font(.footnote).foregroundStyle(.orange).padding(.horizontal, 14) }
+      if let problem = model.projectProblem, problem.spot == spot { SwiftUI.Text(problem.text).font(.footnote).foregroundStyle(.orange).padding(.horizontal, 14) }
       else if let line = became { SwiftUI.Text(line).font(.footnote).foregroundStyle(Theme.secondary).padding(.horizontal, 14).transition(.opacity) }
       if listening { hearing } else {
         HStack(spacing: 6) {

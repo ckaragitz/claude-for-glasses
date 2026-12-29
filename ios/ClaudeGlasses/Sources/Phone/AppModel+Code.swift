@@ -590,6 +590,7 @@ extension AppModel {
       if on { loadProjects(target); refreshCodeSessions(); syncMemory(with: target); woke(target); reportsGoOn(fresh: true) }
     case .memory: syncMemory(with: target)
     case .board(let id): projectChanged(id, on: target)
+    case .boards: loadProjects(target)
     case .cleared(let id):
       refreshCodeSessions()
       guard alerts.contains(where: { $0.id == id }) else { return }

@@ -23,9 +23,9 @@ extension AppModel {
   func thread(_ s: ProjectSpot) -> ProjectThread? { board(s.project)?.thread(s.thread) }
 
   /// The computer that heard from it last, which also passes on what they say.
-  private func projectClient(_ project: String) -> CodeServerClient? {
+  private func projectClient(_ project: String) -> (client: CodeServerClient, on: String)? {
     guard let b = board(project), let on = boardsOn.first(where: { $0.value.contains(b) })?.key else { return nil }
-    return settings.code.targets.first { $0.id == on }.flatMap(client(for:))
+    return settings.code.targets.first { $0.id == on }.flatMap(client(for:)).map { ($0, on) }
   }
 
   /// "Photo Book" for the orchestrator, or the thread's own title.
@@ -230,7 +230,8 @@ extension AppModel {
   func tellProject(_ spot: ProjectSpot, _ text: String, needMe: Bool = false, quietly: Bool = false) {
     let said = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !said.isEmpty else { return }
-    guard let from = board(spot.project), thread(spot) != nil, let client = projectClient(spot.project) else {
+    guard let from = board(spot.project), thread(spot) != nil, let (client, on) = projectClient(spot.project) else {
+      if quietly { return unsent(spot, said, "That project isn't there anymore, so nothing was sent.") }
       show(.projects(.all))
       hint = "That project isn't there anymore."
       return
@@ -249,36 +250,44 @@ extension AppModel {
           toldProject?.sending = false
           toldProject?.later = !r.now
         }
-        replace(r.board)
+        replace(r.board, on: on)
         scheduleRender()
       } catch {
         guard epoch == mine else { return }
         let why = Self.why(error, "Your words didn't reach \(called(spot))")
         if toldProject?.at == told.at { toldProject = nil }
-        // Nothing they said is lost.
-        drafts["project/\(spot.project)/\(spot.thread)"] = said
         if screen == .projects(.told(spot)) { screen = .projects(spot.isLead ? .one(spot.project) : .thread(spot)) }
-        projectProblem = why
-        hint = why
-        if quietly { lost(spot, why) }
+        unsent(spot, said, why, away: quietly)
         scheduleRender()
       }
     }
   }
 
   /// What the helper just sent back is newer than what's here.
-  private func replace(_ b: ProjectBoard) {
-    guard let on = boardsOn.first(where: { $0.value.contains { $0.id == b.id } })?.key else { return }
-    take((boardsOn[on] ?? []).map { $0.id == b.id ? b : $0 }, from: on)
+  private func replace(_ b: ProjectBoard, on target: String) {
+    take((boardsOn[target] ?? []).map { $0.id == b.id ? b : $0 }, from: target)
+  }
+
+  /// Nothing they said is lost: it's back in the field, with the reason. `away` when they may not be looking at the app or the glasses,
+  /// like after an answer on the lock screen.
+  private func unsent(_ spot: ProjectSpot, _ words: String?, _ why: String, away: Bool = true) {
+    if let words { drafts["project/\(spot.project)/\(spot.thread)"] = words }
+    projectProblem = (spot, why)
+    hint = why
+    guard away, UIApplication.shared.applicationState != .active else { return }
+    notifier.post(kind: "project", id: "\(spot.project)|\(spot.thread)", category: "done", urgent: true, title: "That didn't get through", body: words == nil ? why : "\(why)\(why.hasSuffix(".") ? "" : ".") Your words are still in the app.")
   }
 
   func answerThread(_ spot: ProjectSpot, ask: String, with text: String, quietly: Bool = false) {
     guard let now = thread(spot)?.ask else {
-      if !quietly { show(.projects(spot.isLead ? .one(spot.project) : .thread(spot))); hint = "That one was already settled." }
+      if quietly { return unsent(spot, text, "That one was already settled, so nothing was sent.") }
+      show(.projects(spot.isLead ? .one(spot.project) : .thread(spot)))
+      hint = "That one was already settled."
       return
     }
     guard now.id == ask else {
-      if !quietly { show(.projects(.ask(spot))) }
+      if quietly { return unsent(spot, text, "That question changed, so nothing was sent.") }
+      show(.projects(.ask(spot)))
       hint = "That question changed. Have another look."
       return
     }
@@ -288,9 +297,11 @@ extension AppModel {
 
   /// Yes or no. Only ever to the one that was on the display.
   func decideThread(_ spot: ProjectSpot, ask: String, allow: Bool, quietly: Bool = false) {
-    guard let client = projectClient(spot.project), let now = thread(spot)?.ask, now.id == ask, now.tool != nil else {
-      if !quietly { openThread(spot, byItself: true) }
-      hint = thread(spot)?.ask == nil ? "That one was already settled." : "That request changed. Check it and tap Allow."
+    guard let (client, on) = projectClient(spot.project), let now = thread(spot)?.ask, now.id == ask, now.tool != nil else {
+      let gone = thread(spot)?.ask == nil
+      if quietly { return unsent(spot, nil, gone ? "That one was already settled, so nothing was sent." : "That request changed, so nothing was sent. Open the app to check it.") }
+      openThread(spot, byItself: true)
+      hint = gone ? "That one was already settled." : "That request changed. Check it and tap Allow."
       return
     }
     if deciding.contains(ask) { return }
@@ -301,25 +312,23 @@ extension AppModel {
       do {
         let b = try await client.decide(spot.project, spot.thread, ask: ask, allow: allow)
         guard epoch == mine else { return }
+        if projectProblem?.spot == spot { projectProblem = nil }
         notifier.clear(kind: "project", id: "\(spot.project)|\(spot.thread)")
         let up = screen == .projects(.ask(spot)) || screen == .projects(.thread(spot))
         // Off the display before the news of it comes in.
         if up, !quietly || screen == .projects(.ask(spot)) {
           beforeCard = .home
           let next = b.waiting.first { $0.ask?.id != ask && $0.id != spot.thread }
-          replace(b)
+          replace(b, on: on)
           if back == .chat { show(.chat) } else if let next { openThread(ProjectSpot(spot.project, next.id), byItself: true); beforeCard = back } else {
             show(.projects(.one(spot.project)))
             hint = allow ? "Allowed. \(called(spot)) goes on." : "Denied. \(called(spot)) knows."
           }
-        } else { replace(b) }
+        } else { replace(b, on: on) }
       } catch {
         guard epoch == mine else { return }
         // Don't let it look settled when it wasn't.
-        let why = Self.why(error, "That didn't reach \(called(spot))")
-        projectProblem = why
-        hint = why
-        if quietly { lost(spot, why) }
+        unsent(spot, nil, Self.why(error, "That didn't reach \(called(spot))"), away: quietly)
         loadProjects()
       }
       scheduleRender()
@@ -350,7 +359,7 @@ extension AppModel {
 
   /// Their own setting allows it, and they were asked twice.
   func mergeThread(_ spot: ProjectSpot, quietly: Bool = false) {
-    guard settings.mergeFromGlasses || quietly, let p = thread(spot)?.pull, p.state == .open else { return show(.projects(.thread(spot))) }
+    guard settings.mergeFromGlasses || quietly, let p = thread(spot)?.pull, p.state == .open, !p.draft else { return show(.projects(.thread(spot))) }
     tellProject(spot, "I've looked at pull request \(p.number), and it can go in. Merge it once all the checks have passed, please.", quietly: quietly)
   }
 
@@ -407,21 +416,23 @@ extension AppModel {
   }
 
   func renameProject(_ id: String, to name: String) {
-    guard let client = projectClient(id) else { return }
+    guard let (client, _) = projectClient(id) else { return }
+    projectProblem = nil
     Task { @MainActor in
-      do { try await client.rename(id, to: name) } catch { projectProblem = Self.why(error, "Couldn't change the name") }
+      do { try await client.rename(id, to: name) } catch { projectProblem = (ProjectSpot(id), Self.why(error, "Couldn't change the name")) }
       loadProjects()
     }
   }
 
   func forgetProject(_ id: String) {
-    guard let client = projectClient(id) else { return }
+    guard let (client, _) = projectClient(id) else { return }
+    projectProblem = nil
     Task { @MainActor in
       do {
         try await client.forget(id)
         for (t, all) in boardsOn { take(all.filter { $0.id != id }, from: t) }
         if screen.projectView?.spot?.project == id { show(.projects(.all)) }
-      } catch { projectProblem = Self.why(error, "Couldn't take it off") }
+      } catch { projectProblem = (ProjectSpot(id), Self.why(error, "Couldn't take it off")) }
     }
   }
 
@@ -440,9 +451,8 @@ extension AppModel {
     }
     if thread(spot) == nil, !here {
       if case .open = reply { return show(.projects(.all)) }
-      let why = "Your answer didn't reach it."
-      projectProblem = why
-      return lost(spot, why)
+      let words: String? = if case .say(let t) = reply { t } else { nil }
+      return unsent(spot, words, "Your answer didn't reach it. Open the app to try again.")
     }
     switch reply {
     case .open:
@@ -453,12 +463,6 @@ extension AppModel {
     case .deny: decideThread(spot, ask: request, allow: false, quietly: true)
     case .say(let t): answerThread(spot, ask: request, with: t, quietly: true)
     }
-  }
-
-  /// They answered on the lock screen and put the iPhone away, so that's where they hear that it didn't work.
-  private func lost(_ spot: ProjectSpot, _ why: String) {
-    guard UIApplication.shared.applicationState != .active else { return }
-    notifier.post(kind: "project", id: "\(spot.project)|\(spot.thread)", category: "done", urgent: true, title: "That didn't get through", body: "\(why)\(why.hasSuffix(".") ? "" : ".") Open the app to try again.")
   }
 
   func forgetProjects(on target: String? = nil) {

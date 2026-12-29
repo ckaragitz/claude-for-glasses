@@ -592,6 +592,8 @@ public enum CodeAlert: Sendable, Equatable {
   case memory
   /// Something changed in this project.
   case board(String)
+  /// Everything about their projects is worth asking for again, like this computer's new address.
+  case boards
 }
 
 /// Something Claude Code wants the wearer to know about while they're away from the keyboard.
@@ -631,6 +633,7 @@ public struct Attention: Sendable, Equatable, Identifiable {
 
 func codeAlert(_ e: JSON) -> CodeAlert? {
   if e["type"]?.string == "memory" { return .memory }
+  if e["type"]?.string == "boards" { return .boards }
   guard let id = e["id"]?.string else { return nil }
   switch e["type"]?.string {
   case "board": return .board(id)

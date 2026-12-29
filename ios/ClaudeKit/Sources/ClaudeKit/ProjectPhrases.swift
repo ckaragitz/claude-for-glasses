@@ -95,18 +95,21 @@ extension VoiceRouter {
   /// "project" after it, a part is enough. `sure` when the sentence already says that a project's name comes there.
   static func spots(called name: String, sure: Bool, _ ctx: VoiceContext) -> [ProjectSpot] {
     var said = plain(name.replacingOccurrences(of: "-", with: " ")).split(separator: " ").map(String.init)
-    if let f = said.first, ["the", "my"].contains(f) { said.removeFirst() }
+    let article = said.first.flatMap { ["the", "my"].contains($0) ? said.removeFirst() : nil } ?? ""
     var kind = ""
     if let l = said.last, ["project", "thread", "one"].contains(l), said.count > 1 { kind = l; said.removeLast() }
     guard !said.isEmpty, said.contains(where: { $0.count > 1 }) else { return [] }
-    let key = said.joined(separator: " ")
-    func words(_ s: String) -> [String] { plain(s.replacingOccurrences(of: "([a-z0-9])([A-Z])", with: "$1 $2", options: .regularExpression).replacingOccurrences(of: "-", with: " ")).split(separator: " ").map(String.init) }
+    // Without the spaces, because "MyApp" and "iPhone" are written as they are and said as one word or two.
+    let keys: Set = [said.joined(), article + said.joined()]
+    func words(_ s: String) -> [[String]] {
+      [s.replacingOccurrences(of: "([a-z0-9])([A-Z])", with: "$1 $2", options: .regularExpression), s].map { plain($0.replacingOccurrences(of: "-", with: " ")).split(separator: " ").map(String.init) }
+    }
 
     if kind != "thread" {
-      let same = ctx.boards.filter { words($0.name).joined(separator: " ") == key }
+      let same = ctx.boards.filter { words($0.name).contains { keys.contains($0.joined()) } }
       if !same.isEmpty { return same.map { ProjectSpot($0.id) } }
       if kind == "project" {
-        let part = ctx.boards.filter { b in Set(said).isSubset(of: words(b.name)) }
+        let part = ctx.boards.filter { b in words(b.name).contains { Set(said).isSubset(of: $0) } }
         return part.map { ProjectSpot($0.id) }
       }
       if sure { return [] }
@@ -118,9 +121,12 @@ extension VoiceRouter {
     var same: [ProjectSpot] = [], part: [ProjectSpot] = []
     for b in boards {
       for t in b.threads where t.state != .done || b.id == ctx.projectUp?.project {
-        let title = words(t.title), main = Set(title.filter { !filler.contains($0) })
-        if title.joined(separator: " ") == key { same.append(ProjectSpot(b.id, t.id)) }
-        else if !content.isEmpty, Set(content).isSubset(of: main), !kind.isEmpty || content.count > 1 && content.count * 2 >= main.count { part.append(ProjectSpot(b.id, t.id)) }
+        let title = words(t.title)
+        if title.contains(where: { keys.contains($0.joined()) }) { same.append(ProjectSpot(b.id, t.id)) }
+        else if !content.isEmpty, title.contains(where: { w in
+          let main = Set(w).subtracting(filler)
+          return Set(content).isSubset(of: main) && (!kind.isEmpty || content.count > 1 && content.count * 2 >= main.count)
+        }) { part.append(ProjectSpot(b.id, t.id)) }
       }
       if b.id == ctx.projectUp?.project, let hits = [same, part].first(where: { !$0.isEmpty }) { return hits }
     }

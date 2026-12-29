@@ -52,7 +52,7 @@
         "hooks": [
           {
             "type": "mcp_tool", "server": "Glasses", "tool": "ask", "timeout": 600,
-            "input": { "session": "${session_id}", "tool": "${tool_name}", "input": "${tool_input}" }
+            "input": { "session": "${session_id}", "tool": "${tool_name}", "input": "${tool_input}", "helper": "${agent_id}" }
           }
         ]
       }

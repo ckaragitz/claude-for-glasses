@@ -206,7 +206,13 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
   // Asking Tailscale takes a moment, and the answer hardly ever changes.
   let known: { at: number; shares: Promise<Shares | undefined> } | undefined;
   const sharing = () => (known && known.at > Date.now() - 30_000 ? known : (known = { at: Date.now(), shares: shared().catch(() => undefined) })).shares;
-  let movedAt = 0;
+  let movedAt = 0, nudged = 0;
+  /** Whether the iPhone uses its new address. If not, it's told that there's one, because an open app doesn't ask by itself. */
+  const moved = () => {
+    const yes = movedAt > Date.now() - 24 * 3600_000;
+    if (!yes && nudged < Date.now() - 10_000) { nudged = Date.now(); known = undefined; boards.nudge(); }
+    return yes;
+  };
   // A phone that lost the reply asks again with the same id, and gets the session it already started.
   const starts = new Map<string, Promise<SessionSummary>>();
   const once = (key: string | undefined, start: () => Promise<SessionSummary>) => {
@@ -235,7 +241,7 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
       if (req.headers["tailscale-funnel-request"]) return send(res, 404, { error: "Not found" });
       const parts = url.pathname.split("/").filter(Boolean); // v1, sessions, :id, action
       if (url.pathname === "/v1/health") return send(res, 200, { ok: true, mock });
-      if (parts[0] === "v1" && parts[1] === "bridge") return await bridge(sessions, memory, boards, () => movedAt > Date.now() - 24 * 3600_000, req, res, parts.slice(2));
+      if (parts[0] === "v1" && parts[1] === "bridge") return await bridge(sessions, memory, boards, moved, req, res, parts.slice(2));
       if (!authorized(req)) return send(res, 401, { error: "Pair the app with this server's token" });
       if (parts[0] !== "v1") throw new HttpError(404, "Not found");
       if (req.headers.host?.endsWith(`:${PRIVATE_PORT}`)) movedAt = Date.now();

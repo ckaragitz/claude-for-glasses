@@ -610,6 +610,75 @@ test("the connector holds a call for an OK until you answer, and gives it back l
   assert.equal((await waits()).late, true);
 });
 
+test("a request that Claude Code takes back is gone from the glasses", async () => {
+  const one = await connector(), { boards, base } = one;
+  // Two threads at once, whose calls have the same number.
+  const client = new Client({ name: "test", version: "1" });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/${key}/mcp`)));
+  const ask = (c: InstanceType<typeof Client>, session: string, signal: AbortSignal) => c.callTool({ name: "ask", arguments: { session, tool: "Bash", input: '{"command":"npm test"}' } }, undefined, { signal }).catch(() => "taken back");
+  const states = () => boards.list()[0]!.threads.map((t) => t.state);
+  const until = async (want: string) => { for (let i = 0; i < 200 && states().join() !== want; i++) await new Promise((r) => setTimeout(r, 5)); assert.equal(states().join(), want); };
+  boards.report({ event: "UserPromptSubmit", session: "s-one-1", prompt: wake(message("Go")) });
+  boards.report({ event: "UserPromptSubmit", session: "s-two-2", prompt: wake(message("Go"), "cmsg_B") });
+  const first = new AbortController(), second = new AbortController(), asked = [ask(one.client, "s-one-1", first.signal), ask(client, "s-two-2", second.signal)];
+  await until("needs,needs");
+  second.abort();
+  await until("needs,working");
+  first.abort();
+  await until("working,working");
+  assert.deepEqual(await Promise.all(asked), ["taken back", "taken back"]);
+});
+
+test("a turn that's over waits for no OK, except its helpers'", async () => {
+  const { as, boards, thread } = project();
+  const t = as("s-one");
+  t.begins(wake(message("Go")));
+  const own = t.asks("npm test");
+  const helper = boards.permit({ session: "s-one", tool: "Bash", input: { command: "npm run lint" }, helper: true }, new AbortController().signal, 60_000);
+  t.stops();
+  assert.equal(await own, undefined);
+  assert.equal(thread()!.ask!.detail, "npm run lint");
+  boards.decide("chan_1", "cmsg_A", thread()!.ask!.id, true);
+  assert.equal(await helper, true);
+});
+
+test("a project is called what its repository is, not a thread's own copy of it", () => {
+  const { as, boards } = project();
+  const here = (session: string, cwd: string, thread: string) => boards.report({ event: "UserPromptSubmit", session, here: true, cwd, prompt: wake(message("Go"), thread) });
+  here("s-mac", "/code/shop-api/.claude/worktrees/quiet-otter", "cmsg_B");
+  assert.equal(boards.list()[0]!.name, "Shop api");
+  as("s-one").begins(wake(message("Go")));
+  as("s-one").is("cse_01A", "shop-checkout");
+  assert.equal(boards.list()[0]!.name, "Shop checkout");
+  here("s-mac2", "/code/other", "cmsg_C");
+  assert.equal(boards.list()[0]!.name, "Shop checkout");
+});
+
+test("two threads can talk about the same pull request", async () => {
+  const { as, boards } = project();
+  const url = "https://github.com/example/photo-book/pull/7";
+  let asked = 0;
+  boards.pulls = async (u) => { asked++; return { url: u, number: 7, title: "Photos", state: "open" }; };
+  for (const [s, id] of [["s-one", "cmsg_A"], ["s-two", "cmsg_B"]] as const) {
+    as(s).begins(wake(message("Go"), id));
+    as(s).uses("post_message", { text: `See ${url}`, update_type: "progress" });
+    as(s).stops();
+  }
+  await boards.checkPulls();
+  assert.deepEqual([boards.list()[0]!.threads.map((t) => t.state), asked], [["review", "review"], 1]);
+});
+
+test("what's old goes from the file, also when nothing reports anymore", () => {
+  const file = join(mkdtempSync(join(tmpdir(), "boards-")), "projects.json");
+  let now = 1_800_000_000_000;
+  const one = new Boards(file, undefined, () => now);
+  one.report({ event: "UserPromptSubmit", session: "s-one", prompt: wake(message("A secret plan")) });
+  one.save();
+  now += 15 * 24 * 3600_000;
+  new Boards(file, undefined, () => now);
+  assert.ok(!readFileSync(file, "utf8").includes("secret plan"));
+});
+
 test("anyone without the address gets nothing", async () => {
   const { base } = await connector();
   const post = (path: string, init: RequestInit = {}) => fetch(base + path, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: "{}", ...init }).then((r) => r.status);
@@ -686,6 +755,11 @@ test("the phone is told its new address, and the connector's link holds the secr
   assert.equal(link.searchParams.get("connectorUrl"), `https://mac.example.ts.net/${key}/mcp`);
   assert.equal(link.searchParams.get("connectorName"), "Glasses");
   assert.equal(connectorLink("https://x", "k").includes("test-token"), false);
+  // An app that's already open doesn't ask by itself, so it's told.
+  const boards = new Boards(), heard: string[] = [], other = await listen(makeServer(makeSessions(), undefined, undefined, undefined, undefined, undefined, boards, shared));
+  boards.watch((e) => heard.push(e.type));
+  const moved = () => fetch(`${other}/v1/bridge/moved`, { method: "POST", headers: { authorization: `Bearer ${bridgeKey("test-token-1234567890")}` } }).then((r) => r.json());
+  assert.deepEqual([await moved(), await moved(), heard], [{ moved: false }, { moved: false }, ["boards"]]);
 });
 
 // Opening it ----------------------------------------------------------------------

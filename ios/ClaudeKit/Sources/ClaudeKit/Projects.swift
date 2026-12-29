@@ -193,8 +193,8 @@ extension CodeServerClient {
 
   /// Your words, for the orchestrator or a thread. `now` is false when it gets them as soon as it stops for a moment.
   public func tell(_ project: String, _ thread: String, _ text: String) async throws -> (board: ProjectBoard, now: Bool) {
-    // Claude Code on the computer starts up for this.
-    let r = try await send("POST", "/v1/boards/\(project)/messages", body: ["to": .string(thread), "text": .string(text)], timeout: 60)
+    // Claude Code on the computer starts up for this, and has a minute before the words take another way.
+    let r = try await send("POST", "/v1/boards/\(project)/messages", body: ["to": .string(thread), "text": .string(text)], timeout: 120)
     guard let b = r["board"].flatMap(ProjectBoard.init) else { throw CodeModeError("That didn't reach it. Try again.") }
     return (b, r["when"]?.string != "later")
   }
@@ -421,6 +421,8 @@ public struct ProjectWatch: Sendable, Equatable, Codable {
         if let a = t.ask { return [one(a.tool == nil ? .question : .approval, a.id, a.text, a.at)] }
         if let s = t.stopped { return [one(.stopped, String(Int((t.stoppedAt ?? t.at).timeIntervalSince1970)), s, t.stoppedAt ?? t.at)] }
         return []
+      // The orchestrator only writes to them, also when its message is a result.
+      case .review where t.id == ProjectBoard.lead: return t.last.map { [one(.message, String(when), $0.text, $0.at)] } ?? []
       case .review: return [one(.review, t.pull.map { "#\($0.number)" } ?? String(when), t.last?.text ?? t.note, t.last?.at ?? t.at)]
       case .idle:
         guard let l = t.last else { return [] }

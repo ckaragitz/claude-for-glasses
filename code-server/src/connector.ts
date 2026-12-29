@@ -6,11 +6,11 @@
 // approve or change anything on this computer, so that's the most a leaked address could be used for: reports that aren't
 // true. Your yes only goes to the call that asked for it.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { z } from "zod";
-import { readPlace, type Boards, type Report } from "./boards.ts";
+import { readPlace, SETTLED, type Boards, type Report } from "./boards.ts";
 
 /** A prompt can hold a pasted log. More than this isn't a report. */
 const MOST_BYTES = 4_000_000;
@@ -24,7 +24,7 @@ const shape = {
   prompt: text, tool: z.string().max(200).optional(), input: text, output: text, place: z.string().max(1000).optional(),
   kind: z.string().max(60).optional(), message: z.string().max(20_000).optional(),
 };
-const wants = { session: shape.session, tool: z.string().max(200).describe("What it wants to use"), input: text };
+const wants = { session: shape.session, tool: z.string().max(200).describe("What it wants to use"), input: text, helper: z.string().max(200).optional() };
 /** What Claude Code leaves in place when the tool has no such thing. */
 const given = (s?: string) => (s && !/^\$\{[\w.]+\}$/.test(s) && s !== "undefined" && s !== "null" ? s : undefined);
 
@@ -80,7 +80,7 @@ function mcp(boards: Boards, gone: AbortSignal, hold: number) {
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   }, async (a) => {
     const input = bagIn(a.input);
-    const yes = await boards.permit({ session: a.session, tool: a.tool, ...(input ? { input } : {}) }, gone, hold);
+    const yes = await boards.permit({ session: a.session, tool: a.tool, ...(input ? { input } : {}), ...(given(a.helper) ? { helper: true } : {}) }, gone, hold);
     return { content: [{ type: "text" as const, text: JSON.stringify(decisionFor(yes)) }] };
   });
   return s;
@@ -105,6 +105,12 @@ const no = (res: ServerResponse, status: number, message: string) => {
 
 export function makeConnector(boards: Boards, key: string, hold = HOLD): Server {
   let minute = 0, calls = 0;
+  // A call that's taken back is told so in another request. Request ids start over in every session, so it takes both.
+  const held = new Map<AbortController, { line: string; id: unknown }>();
+  const settled = (line: string, id: unknown) => {
+    const hits = [...held].filter(([, h]) => h.id === id && (!line || h.line === line));
+    if (hits.length === 1) hits[0]![0].abort(SETTLED);
+  };
   const server = createServer(async (req, res) => {
     try {
       const [k = "", what, ...more] = (req.url ?? "/").split("?")[0]!.split("/").filter(Boolean);
@@ -117,11 +123,15 @@ export function makeConnector(boards: Boards, key: string, hold = HOLD): Server 
       if (++calls > MOST_CALLS) return no(res, 429, "Too many reports");
       const body = await read(req);
       if (body === undefined) return no(res, 400, "Bad request");
+      const rpc = (Array.isArray(body) ? {} : body ?? {}) as { method?: unknown; id?: unknown; params?: { name?: unknown; requestId?: unknown } }, line = String(req.headers["mcp-session-id"] ?? "");
+      if (rpc.method === "initialize") res.setHeader("mcp-session-id", randomUUID());
+      if (rpc.method === "notifications/cancelled") settled(line, rpc.params?.requestId);
       // An OK can take minutes. A stream with a sign of life keeps everything in between from hanging up.
-      const slow = (body as { params?: { name?: unknown } } | null)?.params?.name === "ask", gone = new AbortController();
+      const slow = rpc.params?.name === "ask", gone = new AbortController();
+      if (slow) held.set(gone, { line, id: rpc.id });
       const s = mcp(boards, gone.signal, hold), t = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: !slow });
       const alive = slow ? setInterval(() => { if (res.headersSent && !res.writableEnded) res.write(": waiting\n\n"); }, 15_000) : undefined;
-      res.on("close", () => { clearInterval(alive); gone.abort(); void t.close(); void s.close(); });
+      res.on("close", () => { clearInterval(alive); held.delete(gone); gone.abort(); void t.close(); void s.close(); });
       await s.connect(t);
       await t.handleRequest(req, res, body);
     } catch (e) {
