@@ -54,11 +54,15 @@ enum Ways {
 
   private static let lock = NSLock()
   nonisolated(unsafe) private static var open: [Tunnel: URLSession] = [:]
-  nonisolated(unsafe) private static var silent: Set<Tunnel> = []
+  nonisolated(unsafe) private static var silent: [Tunnel: Date] = [:]
 
-  /// The way to take right now. When the last look at the computer only found it by its name, that's by its name.
-  static func now(_ tunnel: Tunnel?) -> Tunnel? { tunnel.flatMap { t in lock.withLock { silent.contains(t) } ? nil : t } }
-  static func found(_ tunnel: Tunnel, works: Bool) { lock.withLock { if works { silent.remove(tunnel) } else { silent.insert(tunnel) } } }
+  /// The way to take right now. When the last look at the computer only found it by its name, that's by its name. Only for a minute,
+  /// because the tunnel may just have been slow, and the name can lead to the wrong place any time.
+  static func now(_ tunnel: Tunnel?, at time: Date = Date()) -> Tunnel? {
+    guard let tunnel, let since = lock.withLock({ silent[tunnel] }) else { return tunnel }
+    return time.timeIntervalSince(since) < 60 ? nil : tunnel
+  }
+  static func found(_ tunnel: Tunnel, works: Bool) { lock.withLock { silent[tunnel] = works ? nil : Date() } }
 
   /// One for each, because it keeps its connections for the next request.
   static func quiet(_ tunnel: Tunnel?) -> URLSession {

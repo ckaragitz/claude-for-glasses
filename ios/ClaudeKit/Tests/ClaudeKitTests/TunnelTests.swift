@@ -51,6 +51,7 @@ final class TunnelTests: XCTestCase {
     XCTAssertEqual(Ways.now(one), one)
     Ways.found(one, works: false)
     XCTAssertEqual([Ways.now(one), Ways.now(other), Ways.now(nil)], [nil, other, nil])
+    XCTAssertEqual(Ways.now(one, at: Date() + 61), one, "it may only have been slow")
     Ways.found(one, works: true)
     XCTAssertEqual(Ways.now(one), one)
   }

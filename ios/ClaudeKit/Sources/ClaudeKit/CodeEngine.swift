@@ -509,7 +509,12 @@ public struct CodeServerClient: Sendable {
     let req = try request(method, path, body: body, timeout: timeout)
     let (data, status): (Data, Int) = try await withCheckedThrowingContinuation { cont in
       Ways.quiet(Ways.now(tunnel)).dataTask(with: req) { data, response, error in
-        if let error { cont.resume(throwing: CodeModeError("Can't reach your computer: \(error.localizedDescription)")); return }
+        if let error {
+          // If that was by its name, the next one tries the tunnel again.
+          if let tunnel { Ways.found(tunnel, works: true) }
+          cont.resume(throwing: CodeModeError("Can't reach your computer: \(error.localizedDescription)"))
+          return
+        }
         cont.resume(returning: (data ?? Data(), (response as? HTTPURLResponse)?.statusCode ?? 0))
       }.resume()
     }
