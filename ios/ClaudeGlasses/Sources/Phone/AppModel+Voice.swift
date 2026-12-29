@@ -457,11 +457,10 @@ extension AppModel {
   private static func project(of id: String, in sessions: [CodeSession]) -> String { sessions.first { $0.id == id }?.project ?? "" }
 
   private var spokenSessions: [SpokenSession] {
-    var s = snapshot
-    s.code?.only = nil
-    return GlassesScreens.board(s).map { row in
+    onBoard.map { row in
       let session = codeSessions.first { $0.id == row.id }
-      return SpokenSession(id: row.id, title: row.title, project: session?.project ?? "", open: session.map { $0.inPlay && ![.open, .background].contains($0.origin) } ?? (row.state != .earlier))
+      return SpokenSession(id: row.id, title: row.title, project: project(of: row.id, titled: row.title), open: session.map { $0.inPlay && ![.open, .background].contains($0.origin) } ?? (row.state != .earlier),
+                           finished: row.state == .done)
     }
   }
 
@@ -494,7 +493,7 @@ extension AppModel {
     if codeReady {
       c.sessions = spokenSessions
       c.projects = codeProjects.map(\.name)
-      c.runProject = run.flatMap { r in codeSessions.first { $0.id == r.id }?.project }
+      c.runProject = run.flatMap { r in r.isCode ? project(of: r.id, titled: r.title) : codeSessions.first { $0.id == r.id }?.project }.flatMap { $0.isEmpty ? nil : $0 }
     }
     return c
   }
@@ -544,7 +543,7 @@ extension AppModel {
       ask(q)
     case .look(let q): look(question: q)
     case .agent(let task, let name): startAgent(task, with: settings.agents.first { $0.name == name })
-    case .code(let task, let cloud): say(task, cloud: cloud)
+    case .code(let task, let cloud): say(task, cloud: cloud, seeing: run?.id)
     case .followUp(let t):
       guard let id = run?.id ?? draftId else { return ask(t) }
       submit(t, intent: .followUp(runId: id))

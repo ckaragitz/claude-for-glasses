@@ -281,6 +281,18 @@ final class PlannedTaskTests: XCTestCase {
     XCTAssertEqual(around(awake: true, remote: true).spots(for: t).first?.kind, .computer)
   }
 
+  func testATaskForACodingAgentsSessionGoesOnThere() {
+    let coders = [Around.Coder(id: "a", name: "Work agent", repos: ["me/shop-api"]), Around.Coder(id: "b", name: "Home agent", repos: ["me/photo-book"])]
+    var t = PlannedTask("add a search box", kind: .code, project: "photo-book", session: "s", on: "b")
+    for awake in [true, false] {
+      let spots = around(awake: awake, coders: coders, remote: true).spots(for: t)
+      XCTAssertEqual(spots.first?.target, "b")
+      XCTAssertEqual(spots.first?.detail, "In the same session, with your API key")
+    }
+    t.loseSession()
+    XCTAssertEqual(around(awake: true, coders: coders, remote: true).spots(for: t).first, Spot(.cloud, target: "b", name: "Home agent", detail: "With your API key", repo: "me/photo-book"))
+  }
+
   func testAQueuedTaskCanStillGoToTheCloud() {
     var t = ready()
     let queue = Spot(.queue, target: "m", name: "My Mac", detail: ""), cloud = Spot(.cloud, name: "Cloud", detail: "")

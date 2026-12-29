@@ -351,7 +351,7 @@ extension Around {
       if let (coder, repo) = coder(for: task), up == nil || remoteFirst {
         // They didn't name one, so they have to be able to see which it is.
         let which = task.project == nil ? repo.map { ", in \(shortName($0))" } ?? "" : ""
-        away.append(Spot(.cloud, target: coder.id, name: coder.name, detail: (up == nil && !computers.isEmpty ? "Now, with your API key" : "With your API key") + which, repo: repo))
+        away.append(Spot(.cloud, target: coder.id, name: coder.name, detail: (task.session(on: coder.id) != nil ? "In the same session, with your API key" : up == nil && !computers.isEmpty ? "Now, with your API key" : "With your API key") + which, repo: repo))
       }
       // Claude Code's own cloud is started from the computer. It takes the project from GitHub, and stays on the plan.
       else if let up { away.append(Spot(.cloud, target: up.id, name: "Cloud", detail: "Keeps going when \(up.name) sleeps")) }
@@ -365,6 +365,8 @@ extension Around {
   /// The coding agent that has this project, and what the project is called there.
   private func coder(for task: PlannedTask) -> (Coder, repo: String?)? {
     guard key else { return nil }
+    // It goes on where it was.
+    if let c = coders.first(where: { task.session(on: $0.id) != nil }) { return (c, nil) }
     for c in coders {
       let repo = if let project = task.project { sameProject(project, in: c.repos) } else { namedProject(task.words, from: c.repos) }
       if let repo { return (c, repo) }

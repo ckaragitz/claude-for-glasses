@@ -97,6 +97,8 @@ public protocol AgentRunning: AnyObject, Sendable {
   func answer(_ questionId: String, with text: String) async
   func interrupt() async
   func send(_ text: String) async
+  /// The same, but it throws when it didn't get there, instead of the job ending with an error. Without any answer, nobody knows.
+  func tell(_ text: String) async throws
   /// Puts it away. False if its copy on Anthropic's side couldn't be deleted yet.
   @discardableResult func dismiss() async -> Bool
   /// The session to pick up again after the app was closed.
@@ -111,6 +113,7 @@ public protocol AgentRunning: AnyObject, Sendable {
 }
 
 extension AgentRunning {
+  public func tell(_ text: String) async throws { await send(text) }
   public func sessionId() async -> String? { nil }
   public func collectAgain() async {}
   public func reconnect() async {}
@@ -786,6 +789,12 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
   }
 
   public func send(_ text: String) async {
+    do { try await tell(text) } catch {
+      emit(.error((error as? ClaudeAPIError)?.description ?? error.localizedDescription, retryable: true))
+    }
+  }
+
+  public func tell(_ text: String) async throws {
     do { try await take(Self.message(text)) } catch let e as ClaudeAPIError where e.status == 400 && e.message.lowercased().contains("budget") {
       await state.hold(text)
       await askForMore()
@@ -795,7 +804,7 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
         if await state.claimFollower() { Task { await self.follow(first: nil) } }
         return
       }
-      emit(.error((error as? ClaudeAPIError)?.description ?? error.localizedDescription, retryable: true))
+      throw error
     }
   }
 
