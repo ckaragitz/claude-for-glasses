@@ -56,7 +56,11 @@ struct HomeView: View {
         pickedPhoto = nil
       }
     }
-    .onChange(of: model.answerLanded) { announce(plainInline(model.chat.text)) }
+    .onChange(of: model.answerLanded) {
+      // It was a question for Chat, so nothing is going to start.
+      stays = false
+      announce(plainInline(model.chat.text))
+    }
     .onChange(of: model.chat.error) { _, e in if let e { announce(e) } }
     .onChange(of: model.approvalsRaised) {
       // The one that came up just now. Others may have been waiting for longer.
@@ -104,7 +108,7 @@ struct HomeView: View {
 
   private func follow(_ old: Shown, _ now: Shown) {
     let moved = old.mode != now.mode || behind
-    // What they sent only begins, so it doesn't take them off the tab they've picked since. Whatever comes after that does.
+    // What they sent only begins, so it doesn't take them off the tab they've picked since. The change of tab waits for what's next.
     if stays, begins(old, now) {
       behind = moved
       return
@@ -117,7 +121,9 @@ struct HomeView: View {
 
   private func begins(_ old: Shown, _ now: Shown) -> Bool {
     switch now.screen {
-    case .chat, .starting: return true
+    // When it couldn't start, Chat says why, and that comes up.
+    case .chat: return model.chat.isBusy
+    case .starting: return true
     case .plan: return !now.asks
     case .run:
       if case .plan = old.screen { return true }
