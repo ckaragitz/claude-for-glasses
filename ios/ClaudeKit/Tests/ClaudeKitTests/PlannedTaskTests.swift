@@ -319,6 +319,19 @@ final class PlannedTaskTests: XCTestCase {
     XCTAssertEqual(around(awake: true, coders: [coder]).spots(for: t).map(\.id), ["computer:m", "cloud:m"])
   }
 
+  func testAnOpenSessionIsOnlyUsedOnItsOwnComputer() {
+    var t = PlannedTask("fix the cover", kind: .code, project: "Photo Book", session: "s1", on: "m")
+    XCTAssertEqual(t.session(on: "m"), "s1")
+    XCTAssertNil(t.session(on: "other"))
+    XCTAssertEqual(around(awake: true).spots(for: t).first?.detail, "In the session that's open there")
+    // They switched to another one since.
+    let other = Around(computers: [.init(id: "other", name: "Studio", awake: true), .init(id: "m", name: "My Mac", awake: true)], key: false)
+    XCTAssertEqual(other.spots(for: t).first?.detail, "On your Claude plan")
+    XCTAssertEqual(t.session(on: "m"), "s1", "and it's still there when they switch back")
+    t.loseSession()
+    XCTAssertEqual(around(awake: true).spots(for: t).first?.detail, "On your Claude plan")
+  }
+
   func testACodingAgentWorksInTheRepoThatWasOnTheButton() throws {
     let coder = Around.Coder(id: "c", name: "Coding agent", repos: ["sam/shop-api", "sam/photo-book"])
     func cloud(_ words: String, _ project: String?) -> Spot? { around(awake: nil, coders: [coder]).spots(for: PlannedTask(words, kind: .code, project: project)).first }

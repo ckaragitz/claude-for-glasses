@@ -75,6 +75,8 @@ public struct PlannedTask: Codable, Sendable, Equatable, Identifiable {
   public var project: String?
   /// The session that's open in that project, which it goes to.
   public var session: String?
+  /// The computer that session is on, by its id.
+  public var sessionOn: String?
   /// They said where: "on my Mac", or "in the cloud".
   public var place: Place?
   /// Given to an agent, though it's about a project and Claude Code does it.
@@ -96,7 +98,7 @@ public struct PlannedTask: Codable, Sendable, Equatable, Identifiable {
   /// turn is dropped, and a yes only counts for the plan it was said to.
   public private(set) var turn = 0
 
-  public init(_ words: String, kind: Kind, title: String? = nil, project: String? = nil, session: String? = nil, place: Place? = nil,
+  public init(_ words: String, kind: Kind, title: String? = nil, project: String? = nil, session: String? = nil, on sessionOn: String? = nil, place: Place? = nil,
               id: String = "plan-\(UUID().uuidString)", at: Date = Date()) {
     self.id = id
     self.words = words
@@ -105,6 +107,7 @@ public struct PlannedTask: Codable, Sendable, Equatable, Identifiable {
     self.title = title ?? titleFor(words)
     self.project = project
     self.session = session
+    self.sessionOn = session == nil ? nil : sessionOn
     self.place = place
   }
 
@@ -206,6 +209,9 @@ public struct PlannedTask: Codable, Sendable, Equatable, Identifiable {
     waitsFor = nil
     turn += 1
   }
+
+  /// The session it goes to on this computer. On another one it starts a new session.
+  public func session(on computer: String) -> String? { sessionOn == computer ? session : nil }
 
   /// The session it was for is gone, so from here on it would start a new one.
   public mutating func loseSession() { session = nil }
@@ -334,7 +340,7 @@ extension Around {
     let up = computers.first { $0.awake }
     var here: [Spot] = [], away: [Spot] = []
     if let up {
-      here.append(Spot(.computer, target: up.id, name: up.name, detail: task.session != nil && up.id == computers.first?.id ? "In the session that's open there" : "On your Claude plan"))
+      here.append(Spot(.computer, target: up.id, name: up.name, detail: task.session(on: up.id) != nil ? "In the session that's open there" : "On your Claude plan"))
     } else if let mac = computers.first {
       here.append(Spot(.queue, target: mac.id, name: mac.name, detail: "Starts when \(mac.name) is back"))
     }

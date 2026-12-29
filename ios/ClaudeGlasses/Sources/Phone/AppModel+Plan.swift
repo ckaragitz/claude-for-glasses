@@ -36,7 +36,7 @@ extension AppModel {
     guard isSetUp else { return tell(words, Unavailable.notSetUp.description) }
     // With only a key, and nothing left to spend today, nobody can even write the plan.
     if computers.isEmpty, let over = overToday { return tell(words, over) }
-    var t = PlannedTask(words, kind: kind, title: titled, project: project, session: session, place: place ?? VoiceRouter.place(in: words))
+    var t = PlannedTask(words, kind: kind, title: titled, project: project, session: session, on: settings.code.active?.id, place: place ?? VoiceRouter.place(in: words))
     if kind == .code, project == nil { t.project = VoiceRouter.project(in: words, codeProjects.map(\.name)) }
     t.handed = given && kind == .code
     t.notes = notes
@@ -411,8 +411,7 @@ extension AppModel {
       // Only their own words can name the project. The plan has other names in it.
       let mac = client(for: target), told = t.told, words = t.words, project = spot.repo ?? t.project, title = t.title
       let inCloud = spot.kind == .cloud && target.backend == .server
-      // The one they were shown, on the computer they use or the one it was queued for.
-      let session = !inCloud && (target.id == settings.code.active?.id || t.waitsFor == target.id) ? t.session : nil
+      let session = inCloud ? nil : t.session(on: target.id)
       open(told, on: target.id, sending: Sending(title: title, project: t.project, handed: t.handed), plan: id, quietly: quietly) {
         if let mac, !(await mac.awake(within: 3)) { throw Asleep(target: target.id, name: target.name) }
         if inCloud { return try await engine.start(told, at: .cloud, project: project, said: words) }

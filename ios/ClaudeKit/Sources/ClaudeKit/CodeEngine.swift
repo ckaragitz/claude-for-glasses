@@ -214,10 +214,12 @@ public func pickProject(_ task: String, from projects: [String], explicit: Strin
 }
 
 /// The one that's called this, also when it's written another way there: PhotoBook is "sam/photo-book".
+/// Both are real names, so nothing is allowed for that a recognizer gets wrong: cloud-tools isn't claude-tools.
 func sameProject(_ name: String, in projects: [String]) -> String? {
-  func said(_ s: String) -> String { VoiceRouter.spoken(shortName(s)).joined() }
-  return projects.first { $0.caseInsensitiveCompare(name) == .orderedSame } ?? projects.first { shortName($0).caseInsensitiveCompare(name) == .orderedSame }
-    ?? (name.contains("/") ? nil : projects.first { said($0) == said(name) })
+  func letters(_ s: String) -> String { shortName(s).lowercased().filter { $0.isLetter || $0.isNumber } }
+  if let exact = projects.first(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) ?? projects.first(where: { shortName($0).caseInsensitiveCompare(name) == .orderedSame }) { return exact }
+  let wanted = letters(name)
+  return name.contains("/") || wanted.isEmpty ? nil : projects.first { letters($0) == wanted }
 }
 
 /// The project whose name appears in the task (longest match), or nil when none is named.

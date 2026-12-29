@@ -263,10 +263,12 @@ extension AppModel {
 
   /// Whether what they're saying goes to Claude Code.
   private func isForCode(_ said: String) -> Bool {
-    // With a plan up it's a change to that, however long it is.
-    guard codeReady, before.planId == nil else { return false }
+    guard codeReady else { return false }
     switch VoiceRouter.route(said, voiceContext) {
-    case .code, .tellSession: return true
+    case .tellSession: return true
+    // With a plan up it's a change to that, however long it is.
+    case _ where before.planId != nil: return false
+    case .code: return true
     case .followUp: return runInView.map { id in runs.first { $0.id == id }?.isCode == true } ?? false
     default: return false
     }
@@ -457,11 +459,10 @@ extension AppModel {
     // With a plan or its question up, what they say is about that. Except "set a timer", and things like that.
     // What they type in Chat is for Chat: a plan has a field of its own on the iPhone.
     if bySpeech, case .plan(let id) = screen, let t = task(id) {
+      let options = t.question?.asked.options, picked = options.flatMap { VoiceRouter.picked(text, from: $0) } != nil
       // Claude was reading it out, so this is about the voice. The task stays.
-      if cutOff, VoiceRouter.onlyHushes(text) { hint = "It's still here. Say “Claude, drop it” if you don't want it."; return }
-      let options = t.question?.asked.options
-      if let c = VoiceRouter.plan(text, question: options),
-         options.flatMap({ VoiceRouter.picked(text, from: $0) }) != nil || !VoiceRouter.means(VoiceRouter.route(text, voiceContext), ratherThan: c) { return follow(c, id) }
+      if cutOff, !picked, VoiceRouter.onlyHushes(text) { hint = "It's still here. Say “Claude, drop it” if you don't want it."; return }
+      if let c = VoiceRouter.plan(text, question: options), picked || !VoiceRouter.means(VoiceRouter.route(text, voiceContext), ratherThan: c) { return follow(c, id) }
     }
     switch VoiceRouter.route(text, voiceContext) {
     case .approve(let yes):
