@@ -91,8 +91,8 @@ public actor MacChat: ChatAnswering {
 
     var why: String?, capped = false
     var places = route(Work.of(text, photo: photo != nil, web: web))
-    // Only their computer can read their email, so that goes first even when the other is quicker.
-    if Work.isMail(text), let at = places.firstIndex(of: .local) { places.insert(places.remove(at: at), at: 0) }
+    // Only their computer can read their email, so that goes first even when the other is quicker. "What else did it say" goes there too.
+    if Work.isMail(text) || said.last?.mail == true, let at = places.firstIndex(of: .local) { places.insert(places.remove(at: at), at: 0) }
     for (n, place) in places.enumerated() {
       if Task.isCancelled { return }
       switch place {

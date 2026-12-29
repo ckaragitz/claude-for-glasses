@@ -70,15 +70,52 @@ export async function findGmail(start: Start, base: Options, waitMs = 20_000, ev
   return seen ? GMAIL_SIGN_IN : NO_GMAIL;
 }
 
-/** Whether a question is plainly about their own mail. For any other, Claude says so itself, with `[[mail]]`. */
-export const asksMail = (question: string) =>
-  /\b(my|any|new|unread|latest|last|recent) (\w+ )?(e-?mails?|mails?|inbox|gmail)\b|\b(in|on|check|search|open|read) (my )?(gmail|inbox)\b|\be-?mails? from\b|\b(e-?mailed|mailed) me\b/i.test(question)
-  && !/\b(write|draft|compose|send|reply|forward|delete|archive)\b/i.test(question);
+const READS_MAIL = new RegExp([
+  // "any new emails from Sam", but not "the new email template".
+  /\b(my|any|new|unread|latest|last|recent) ((?!in |on )\w+ )?(e-?mails?|mails?|inbox|gmail)\b(?=\s*($|[?.!,;]|(from|about|today|tonight|yesterday|this|since|yet|now|right now|that|and|or|in|again|i|do|did|have|say|says|said)\b))/,
+  /\b(check|search|open|read) (my )?(gmail|inbox)\b/, /\b(in|on) my (gmail|inbox)\b/, /\be-?mails? from\b/, /\b(e-?mailed|mailed) me\b/,
+].map((r) => r.source).join("|"), "i");
+/** Then it's about writing one, about work on code, or about how something works. */
+const NOT_READING = /\b(write|draft|compose|send|reply|forward|delete|archive|fix|build|add|change|update|implement|refactor|code|bug|template)\b|\bhow (do|can|could|should|would) (i|you|we)\b/i;
+
+/**
+ * Whether a question is plainly about their own mail. The Claude that reads mail can do nothing else, so one that may be about
+ * something else goes to the other Claude, which says so itself, with `[[mail]]`.
+ */
+export const asksMail = (question: string) => READS_MAIL.test(question) && !NOT_READING.test(question);
 
 /** What the Claude that searches the web is told. Its whole answer is then this mark, and the question goes to the one that reads mail. */
 export const MAIL_MARK = "[[mail]]";
 export const MAIL_HINT = `
 - Their Gmail can be searched and read, though not by you directly. When the answer is in their own email, or they ask more about something that came from it, your whole answer is ${MAIL_MARK} with nothing before or after it, and you never say you can't read email. Only reading works: when they want something sent, answered, moved or deleted, say in one sentence that you can't do that yet.`;
+
+/** Finds that mark in an answer that comes in pieces. It lets through what's before it, and nothing after. */
+export class MailWatch {
+  found = false;
+  private held = "";
+  private begun = false;
+  take(piece: string): string {
+    if (this.found) return "";
+    const text = this.held + piece;
+    const at = text.search(/\[\[mail\]\]/i);
+    this.found = at >= 0;
+    // An end that may still become the mark waits for the next piece. So does an answer that hasn't really started.
+    let end = this.found ? at : text.length;
+    if (!this.found) for (let n = Math.min(end, MAIL_MARK.length - 1); n > 0; n--) {
+      if (MAIL_MARK.startsWith(text.slice(-n).toLowerCase())) { end -= n; break; }
+    }
+    if (!this.begun && !text.slice(0, end).trim()) end = 0;
+    this.begun ||= end > 0;
+    this.held = this.found ? "" : text.slice(end);
+    return text.slice(0, end);
+  }
+  /** What was still waiting when the answer ended. */
+  rest(): string {
+    const text = this.held;
+    this.held = "";
+    return text;
+  }
+}
 
 /** What it's told an earlier answer was. */
 export const HIDDEN = "(I answered this from their email. What it said isn't shown here.)";
