@@ -123,6 +123,10 @@ export function describeTool(name: string, input: Input): Described {
     case "TodoWrite":
       return d("check", "Updating the plan", "Updated the plan");
     default:
+      if (/^mcp__\w*gmail__(search|list|get)_/i.test(name)) {
+        const q = clip(str(input.query));
+        return /__get_/.test(name) ? d("file", "Reading an email", "Read an email") : d("search", "Searching your email", "Searched your email", q, { small: q });
+      }
       if (name.startsWith("mcp__")) {
         const [, server, tool] = name.split("__");
         const what = tool?.replaceAll("_", " ");

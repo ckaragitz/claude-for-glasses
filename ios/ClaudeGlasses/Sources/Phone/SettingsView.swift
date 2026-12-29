@@ -125,6 +125,8 @@ struct SettingsView: View {
                      detail: "Saved on this iPhone, encrypted, and left out of backups. What relates to a question or an agent's job goes to Claude with it. If you turn on Use on my computer in Memory, your computer keeps a copy that Claude there can look things up in. Asking for slides or a document from a note sends that note.")
           PrivacyRow(icon: "person.crop.circle", title: "About you and your calendar",
                      detail: "Your name, city and what you do go to Claude with your questions. If you turn the calendar on, the next week goes with questions about your schedule, and Assistant gets the name of the meeting you're in. The app only reads it. What you type in About you is part of your iPhone backup.")
+          PrivacyRow(icon: "envelope", title: "Your email",
+                     detail: "Only if you turn it on on your own computer. Claude there searches and reads your Gmail when you ask about it, and can't send or change anything. With Claude's voice on, what it says about an email goes to ElevenLabs like any other answer.")
           PrivacyRow(icon: "laptopcomputer", title: "Your own computer",
                      detail: "If you connect one, what you send there goes over your private network, and Cowork and Claude Code there use your Claude account.")
           PrivacyRow(icon: "externaldrive", title: "Files agents make",
