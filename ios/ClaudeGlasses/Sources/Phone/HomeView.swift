@@ -7,6 +7,10 @@ struct HomeView: View {
   @Environment(AppModel.self) private var model
   @State private var draft = ""
   @State private var mode: Mode = .chat
+  /// They picked this tab while what they sent was being answered or starting.
+  @State private var stays = false
+  /// The glasses have gone on to another tab since, and the phone hasn't yet.
+  @State private var behind = false
   @State private var showSettings = false
   @State private var pickedPhoto: PhotosPickerItem?
   /// Waiting in the composer for a question about it.
@@ -27,7 +31,7 @@ struct HomeView: View {
   }
 
   var body: some View {
-    TabView(selection: $mode) {
+    TabView(selection: tab) {
       ForEach(Mode.allCases, id: \.self) { m in
         page(m).tabItem { Label(name(m), systemImage: symbol(m)) }.tag(m).badge(waiting(m))
       }
@@ -41,8 +45,7 @@ struct HomeView: View {
     }
     .sheet(item: Binding(get: { model.pairing }, set: { model.pairing = $0 })) { PairingSheet(link: $0) }
     // The phone follows whatever the glasses are doing.
-    // Not while they're typing: the field would go from under their fingers.
-    .onChange(of: model.snapshot.mode) { _, now in if model.screen != .home, !keyboardUp { mode = now } }
+    .onChange(of: shown, follow)
     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
     // A scanned code matters more than the settings it was scanned from.
@@ -57,7 +60,11 @@ struct HomeView: View {
         pickedPhoto = nil
       }
     }
-    .onChange(of: model.answerLanded) { announce(plainInline(model.chat.text)) }
+    .onChange(of: model.answerLanded) {
+      // It was a question for Chat, so nothing is going to start.
+      stays = false
+      announce(plainInline(model.chat.text))
+    }
     .onChange(of: model.chat.error) { _, e in if let e { announce(e) } }
     .onChange(of: model.approvalsRaised) {
       // The one that came up just now. Others may have been waiting for longer.
@@ -78,6 +85,56 @@ struct HomeView: View {
     .animation(.easeOut(duration: 0.3), value: model.screen == .listening)
     .onChange(of: phase, initial: true) { _, now in if now == .active { nextUp = model.nextUp() } }
     .onChange(of: model.screen) { _, now in if now == .home { nextUp = model.nextUp() } }
+  }
+
+  /// What decides the tab.
+  private struct Shown: Equatable {
+    var screen: GlassesScreen
+    var mode: Mode
+    /// It's a plan with a question for them, or ready for their yes.
+    var asks = false
+  }
+
+  private var shown: Shown {
+    let snap = model.snapshot
+    guard case .plan(let id) = snap.screen else { return Shown(screen: snap.screen, mode: snap.mode) }
+    return Shown(screen: snap.screen, mode: snap.mode, asks: snap.run(id)?.feed.needsYou == true)
+  }
+
+  private var tab: Binding<Mode> {
+    Binding {
+      mode
+    } set: { picked in
+      mode = picked
+      stays = model.screen == .starting || model.screen == .chat && model.chat.isBusy
+      behind = false
+    }
+  }
+
+  private func follow(_ old: Shown, _ now: Shown) {
+    let moved = old.mode != now.mode || behind
+    // What they sent only begins, so it doesn't take them off the tab they've picked since. The change of tab waits for what's next.
+    if stays, begins(old, now) {
+      behind = moved
+      return
+    }
+    stays = false
+    behind = false
+    // Not while they're typing: the field would go from under their fingers.
+    if moved, now.screen != .home, !keyboardUp { mode = now.mode }
+  }
+
+  private func begins(_ old: Shown, _ now: Shown) -> Bool {
+    switch now.screen {
+    // When it couldn't start, Chat says why, and that comes up.
+    case .chat: return model.chat.isBusy
+    case .starting: return true
+    case .plan: return !now.asks
+    case .run:
+      if case .plan = old.screen { return true }
+      return old.screen == .starting
+    default: return false
+    }
   }
 
   /// One tab: what the glasses show when it's about this, then what belongs here, and a field in thumb's reach.
@@ -429,6 +486,8 @@ struct HomeView: View {
     keyboardUp = false
     if let photo { model.submit(text.isEmpty ? "What's in this photo?" : text, intent: .ask, photo: photo) } else { model.submit(text, intent: .command) }
     // The answer may be on another tab.
+    stays = false
+    behind = false
     if model.screen != .home { mode = model.snapshot.mode }
   }
 
