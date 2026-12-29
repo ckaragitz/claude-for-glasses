@@ -3,10 +3,17 @@
 // It opens one address on the internet that leads to the connector and nothing else, and moves the private address your
 // iPhone uses to another port, because the Claude app only calls connectors on 443. `npm run projects off` closes it.
 import { execFile } from "node:child_process";
+import { existsSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { isMain } from "./main.ts";
 import { pairingToken } from "./pair.ts";
 import { bridgeKey, connectorKey } from "./secrets.ts";
 import { CONNECTOR_PORT, connectorLink, HELPER_PORT, PRIVATE_PORT, shares, tailscale, type Shares, type Tailscale } from "./share.ts";
+
+const PLUGINS = "https://claude.ai/customize/plugins";
 
 export class Stopped extends Error {}
 
@@ -58,6 +65,15 @@ export async function close(ts: Tailscale = tailscale) {
   if (!after.taken.length && !after.exposed.some((e) => !new URL(e.address).port)) await ts("serve", "--bg", String(HELPER_PORT));
 }
 
+/** The plugin as one file, the way claude.ai takes it. */
+export async function pack(folder = existsSync(join(homedir(), "Downloads")) ? join(homedir(), "Downloads") : homedir()): Promise<string> {
+  const file = join(folder, "glasses-projects.zip");
+  // An older one would keep what isn't in the plugin anymore.
+  rmSync(file, { force: true });
+  await promisify(execFile)("zip", ["-qrX", file, ".", "-x", "*.DS_Store"], { cwd: fileURLToPath(new URL("../projects-plugin", import.meta.url)) });
+  return file;
+}
+
 if (isMain(import.meta.url)) {
   const token = pairingToken();
   const say = (s: string) => console.log(s);
@@ -84,9 +100,17 @@ if (isMain(import.meta.url)) {
         say("Your iPhone has it.");
       }
     }
-    const address = await open(), link = connectorLink(address, connectorKey(token));
-    say(`Open: ${address} takes in reports from your Projects, and nothing else.\n\nLast step, in the Claude app: a form opens with everything filled in. Press Add, and leave the name as it is.\nIf it doesn't open, use this link. Keep it to yourself:\n${link}\n`);
-    if (process.platform === "darwin") execFile("open", [link], () => {});
+    const address = await open(), link = connectorLink(address, connectorKey(token)), plugin = await pack().catch(() => undefined);
+    say(`Open: ${address} takes in reports from your Projects, and nothing else.\n
+Two more steps, in the browser:
+1. The connector. A form opens with everything filled in. Press Add, and keep its name, Glasses.
+   If it doesn't open, use this link. Keep it to yourself:
+   ${link}
+2. The plugin. On ${PLUGINS} choose Add, then Upload plugin, and pick
+   ${plugin ?? "code-server/projects-plugin, as a zip file"}\n
+Claude Code on this computer gets the plugin too, and has no use for it. Turn it off here once it's added:
+   claude plugin disable glasses-projects@synced\n`);
+    if (process.platform === "darwin") for (const page of [PLUGINS, link]) execFile("open", [page], () => {});
   } catch (e) {
     console.error(e instanceof Stopped ? e.message : `Tailscale said no: ${e instanceof Error ? e.message : e}`);
     process.exit(1);

@@ -2,6 +2,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -19,7 +20,7 @@ const { makeServer, makeSessions } = await import("../src/server.ts");
 const { connectorKey, bridgeKey } = await import("../src/secrets.ts");
 const { readPull } = await import("../src/pulls.ts");
 const { connectorLink, readShares } = await import("../src/share.ts");
-const { close, open, prepare, Stopped } = await import("../src/open-projects.ts");
+const { close, open, pack, prepare, Stopped } = await import("../src/open-projects.ts");
 
 const servers: Server[] = [];
 after(() => { for (const s of servers) { s.closeAllConnections(); s.close(); } });
@@ -621,4 +622,12 @@ test("the demo project answers", async () => {
   await boards.say("chan_demo", "lead", "Make the cover blue");
   for (let i = 0; i < 100 && !boards.get("chan_demo").lead.said.some((s) => s.text.startsWith("Got it")); i++) await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(boards.get("chan_demo").lead.said.slice(-2).map((s) => s.who), ["you", "claude"]);
+});
+
+test("the plugin is packed the way claude.ai takes it", async () => {
+  const file = await pack(mkdtempSync(join(tmpdir(), "plugin-")));
+  await pack(join(file, ".."));
+  const names = execFileSync("unzip", ["-Z1", file], { encoding: "utf8" }).split("\n");
+  for (const f of [".claude-plugin/plugin.json", "hooks/hooks.json", "scripts/place.sh"]) assert.ok(names.includes(f), f);
+  assert.equal(names.filter((n) => n.endsWith("plugin.json")).length, 1);
 });
