@@ -489,9 +489,9 @@ export class Sessions {
       ...(state === "done" && cutShort(l) ? { cut: true as const } : {}), ...(note ? { note } : {}), ...(l.url ? { url: l.url } : {}) };
   }
 
-  /** Starts a new Claude Code session in a project. */
-  async create(prompt: string, project: string | undefined, auto: boolean, about?: string, title?: string): Promise<SessionSummary> {
-    return this.begin(prompt, await this.resolveProject(project, prompt), auto, title, about);
+  /** Starts a new Claude Code session in a project. `said` is where that's named, when the prompt has more in it than their own words. */
+  async create(prompt: string, project: string | undefined, auto: boolean, about?: string, title?: string, said = prompt): Promise<SessionSummary> {
+    return this.begin(prompt, await this.resolveProject(project, said), auto, title, about);
   }
 
   /** Starts something that isn't about a project, in a new folder of its own. What it makes there goes to the phone. */
@@ -532,9 +532,9 @@ export class Sessions {
   }
 
   /** Starts a session on Anthropic's servers, which carries on when this computer sleeps. */
-  async createInCloud(prompt: string, project: string | undefined): Promise<SessionSummary> {
+  async createInCloud(prompt: string, project: string | undefined, said = prompt): Promise<SessionSummary> {
     if (!this.cfg.cloud) throw new HttpError(400, "Cloud sessions aren't set up on this machine");
-    const cwd = await this.resolveProject(project, prompt);
+    const cwd = await this.resolveProject(project, said);
     const s = await this.cfg.cloud.start(prompt, cwd).catch((e: Error) => { throw new HttpError(502, e.message); });
     const l = new Live(s.id, titleFor(prompt), cwd, "cloud", true);
     l.url = s.url;

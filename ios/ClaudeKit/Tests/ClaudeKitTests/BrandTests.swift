@@ -108,40 +108,4 @@ final class BrandTests: XCTestCase {
     let acme = try await FakeAPI.requests().last { $0["path"]?.string == "/v1/skills" }?["body"]?["files"]?.array?.compactMap(\.string) ?? []
     XCTAssertFalse(acme.contains { $0.contains("template") }, "one kit's files never go with another's")
   }
-
-  func testTheAnswerStartsTheWork() async throws {
-    let answers = LockedBox<[String]>([])
-    let run = AskFirstRun(title: "Q3", ask: "Is this for work or personal?", options: ["Work", "Personal"]) { a in
-      answers.value.append(a)
-      return (try await DemoAgents(speed: 200, autoApprove: true).start("a deck", with: nil), "Your Mac is asleep, so an agent is making this")
-    }
-    var feed = Feed()
-    var note: String?
-    for await e in run.events {
-      feed.apply(e)
-      if case .question(let q) = e {
-        XCTAssertEqual(feed.question?.options, ["Work", "Personal"])
-        await run.answer(q.id, with: "Work")
-        await run.answer(q.id, with: "Personal")
-      }
-      if case .note(let n) = e, note == nil { note = n }
-      if case .done = e { break }
-    }
-    XCTAssertEqual(answers.value, ["Work"], "a second tap doesn't start it twice")
-    XCTAssertNil(feed.question)
-    XCTAssertEqual(note, "Your Mac is asleep, so an agent is making this")
-    await run.dismiss()
-  }
-
-  func testStoppingBeforeAnsweringStartsNothing() async throws {
-    let started = LockedBox(false)
-    let run = AskFirstRun(title: "Q3", ask: "?", options: ["Work"]) { _ in
-      started.value = true
-      return (try await DemoAgents().start("x", with: nil), nil)
-    }
-    await run.interrupt()
-    await run.answer("first", with: "Work")
-    XCTAssertFalse(started.value)
-    await run.dismiss()
-  }
 }

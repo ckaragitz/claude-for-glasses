@@ -286,17 +286,21 @@ extension AppModel {
 
   // MARK: Making things together
 
-  /// Slides, documents, flyers and anything "in Cowork" open a Cowork session in the Claude app on the wearer's
-  /// Mac, and stay open for changes. An agent does the rest, and stands in when
-  /// the Mac is asleep, locked or not connected.
+  /// Slides, documents, flyers and anything "in Cowork". On the wearer's Mac they open a Cowork session in the Claude app,
+  /// and stay open for changes. Claude Code or an agent makes them when that can't be.
   func make(_ kind: Handoff, _ request: String, from note: SavedNote? = nil) {
     let live = assisting
-    if workers(for: .files).isEmpty, let over = overToday { return tell(request, over) }
     // The last meeting's notes only go along when that's what they mean.
     let meant = request.range(of: #"\b(this|these|that|those|it|notes?|meeting|we (said|talked|discussed))\b"#, options: [.regularExpression, .caseInsensitive]) != nil
     let source = note ?? lastNote.flatMap { meant && Date().timeIntervalSince($0.date) < 900 ? $0 : nil }
+    // It's planned first. Cowork asks on their Mac before it sends anything, so asking for that by name goes right there.
+    guard kind == .cowork || isDemo else {
+      // Only the notes leave a session, never what people said.
+      if source == nil, let live { Task { plan(request, as: .job(kind), notes: await live.notesSoFar()) } } else { plan(request, as: .job(kind), notes: source?.text) }
+      return
+    }
     let title = titleFor(request)
-    let agents = workEngine, mine = epoch
+    let agents = agentEngine, mine = epoch
     if assistant?.result != nil { assistant = nil }
     offer = nil
     offered = nil
@@ -307,31 +311,12 @@ extension AppModel {
       // Only the notes leave a session, never what people said.
       if let source { notes = source.text } else { notes = await live?.notesSoFar() }
       do {
-        let brands = settings.brands
-        let making = [.slides, .document, .design].contains(kind)
-        let choice = BrandChoice(request, from: brands)
-        let run: any AgentRunning
-        var note: String?
-        var place: RunRecord.Place?
-        // The place isn't known until they've answered, and by then the card is on screen.
-        let card = Card()
-        if making, !brands.isEmpty, choice == .unclear {
-          let q = BrandChoice.question(for: brands)
-          run = AskFirstRun(title: title, ask: q.text, options: q.options) { [weak self] answer in
-            guard let self else { throw CancellationError() }
-            let (brand, also) = BrandChoice.answer(answer, from: brands)
-            let b = try await self.begin(kind, also.map { "\(request) (\($0))" } ?? request, notes: notes, brand: brand, personal: brand == nil, with: agents)
-            await MainActor.run { card.model?.place = b.place }
-            return (b.run, b.note)
-          }
-        } else {
-          var brand: Brand?
-          if case .use(let b) = choice, kind != .agent { brand = b }
-          (run, note, place) = try await begin(kind, request, notes: notes, brand: brand, personal: choice == .none, with: agents)
-        }
+        let choice = BrandChoice(request, from: settings.brands)
+        var brand: Brand?
+        if case .use(let b) = choice, kind != .agent { brand = b }
+        let (run, note, place) = try await begin(kind, request, about: request, notes: notes, brand: brand, personal: choice == .none, inCowork: kind == .cowork, with: agents)
         guard epoch == mine else { _ = await run.dismiss(); return }
         let m = RunModel(run: run, mode: kind == .agent ? .agents : .assistant, title: title, place: place)
-        card.model = m
         if let note { m.feed.apply(.note(note)) }
         m.asked = title
         m.sent = mark.since
@@ -351,14 +336,12 @@ extension AppModel {
     }
   }
 
-  @MainActor private final class Card { weak var model: RunModel? }
-
   /// Starts the work in Cowork, or with an agent. The note says why it isn't in Cowork.
-  private func begin(_ kind: Handoff, _ request: String, notes: String?, brand: Brand?, personal: Bool,
-                     with agents: any AgentStarting) async throws -> (run: any AgentRunning, note: String?, place: RunRecord.Place) {
+  /// `request` is all they said about it, and `words` only what they asked for.
+  func begin(_ kind: Handoff, _ request: String, about words: String, notes: String?, brand: Brand?, personal: Bool, inCowork: Bool,
+             with agents: any AgentStarting) async throws -> (run: any AgentRunning, note: String?, place: RunRecord.Place) {
     var why: String?
-    // Asking for Cowork by name is asking for their Mac.
-    if kind == .cowork || !workers(for: .files).isEmpty {
+    if inCowork {
       switch await startCowork(makePrompt(kind, request: request, notes: notes, inCowork: true, brand: brand, personal: personal)) {
       case .started(let r, let target): return (r, nil, .target(target))
       case .unavailable(let reason): why = reason
@@ -367,7 +350,7 @@ extension AppModel {
     if kind == .cowork {
       throw CodeModeError(why.map { "\($0), so Cowork can't open. Ask for slides, a document or a flyer and I'll make it another way." } ?? "Cowork needs your Mac. Connect it in Settings, My Mac.")
     }
-    let task = makePrompt(kind, request: request, notes: notes, inCowork: false, brand: brand, personal: personal) + aboutThem(for: request)
+    let task = makePrompt(kind, request: request, notes: notes, inCowork: false, brand: brand, personal: personal) + aboutThem(for: words)
     let run = if let rubric = makeRubric(kind, brand: brand) { try await agents.make(task, rubric: rubric, brand: brand?.id) } else { try await agents.start(task) }
     let note = why.map { "\($0), so \(computer(of: run) == nil ? "an agent" : "Claude Code") is doing this" }
     return (run, note, place(of: run))
