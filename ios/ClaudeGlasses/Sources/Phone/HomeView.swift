@@ -7,6 +7,8 @@ struct HomeView: View {
   @Environment(AppModel.self) private var model
   @State private var draft = ""
   @State private var mode: Mode = .chat
+  /// They chose this tab themselves, so it stays until something new begins.
+  @State private var picked = false
   @State private var showSettings = false
   @State private var pickedPhoto: PhotosPickerItem?
   /// Waiting in the composer for a question about it.
@@ -27,7 +29,7 @@ struct HomeView: View {
   }
 
   var body: some View {
-    TabView(selection: $mode) {
+    TabView(selection: Binding(get: { mode }, set: { mode = $0; picked = true })) {
       ForEach(Mode.allCases, id: \.self) { m in
         page(m).tabItem { Label(name(m), systemImage: symbol(m)) }.tag(m).badge(waiting(m))
       }
@@ -39,7 +41,7 @@ struct HomeView: View {
     .sheet(item: Binding(get: { model.pairing }, set: { model.pairing = $0 })) { PairingSheet(link: $0) }
     // The phone follows whatever the glasses are doing.
     // Not while they're typing: the field would go from under their fingers.
-    .onChange(of: model.snapshot.mode) { _, now in if model.screen != .home, !keyboardUp { mode = now } }
+    .onChange(of: model.snapshot.mode) { _, now in if model.screen != .home, !keyboardUp, !picked || model.screen == .listening { mode = now } }
     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
     // A scanned code matters more than the settings it was scanned from.
@@ -72,7 +74,10 @@ struct HomeView: View {
     .animation(.spring(duration: 0.45), value: showsLens)
     .animation(.easeOut(duration: 0.3), value: model.screen == .listening)
     .onChange(of: phase, initial: true) { _, now in if now == .active { nextUp = model.nextUp() } }
-    .onChange(of: model.screen) { _, now in if now == .home { nextUp = model.nextUp() } }
+    .onChange(of: model.screen) { _, now in
+      if now == .home { nextUp = model.nextUp() }
+      if now == .home || now == .listening { picked = false }
+    }
   }
 
   /// One tab: what the glasses show when it's about this, then what belongs here, and a field in thumb's reach.
@@ -424,6 +429,7 @@ struct HomeView: View {
     keyboardUp = false
     if let photo { model.submit(text.isEmpty ? "What's in this photo?" : text, intent: .ask, photo: photo) } else { model.submit(text, intent: .command) }
     // The answer may be on another tab.
+    picked = false
     if model.screen != .home { mode = model.snapshot.mode }
   }
 
