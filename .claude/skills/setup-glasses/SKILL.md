@@ -16,7 +16,7 @@ Keep these out of the conversation:
 
 - **API keys, passwords and ID photos.** The Claude API key goes from the browser straight into the iPhone app.
 - **The pairing code.** `npm run pair` prints a code that works like a password, so have them run it in a separate Terminal window. Don't run it
-  yourself, and don't open `~/.claude-code-server.env` or `~/.claude-glasses-projects.json`.
+  yourself, and don't open `~/.claude-code-server.env`, `~/.claude-glasses-reports-key` or `~/.claude-glasses-projects.json`.
 
 - **The Projects plugin.** `npm run projects` puts `glasses-projects.zip` in Downloads, with a key in it. Don't open it, and have them run
   that in a separate Terminal window too. It opens an address on the internet: say so, and what it takes in, before they do. The iPhone app has to be open while it runs. Then check with

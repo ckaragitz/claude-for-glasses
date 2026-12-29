@@ -146,11 +146,12 @@ async function bridge(sessions: Sessions, memory: Memory, boards: Boards, phone:
   // Whether the iPhone has moved to its new address, before the old one closes (open-projects.ts).
   if (id === "moved" && req.method === "POST") return send(res, 200, await phone.moved());
   if ((id === "opened" || id === "closed") && req.method === "POST") {
-    if (id === "closed") boards.closed();
+    if (id === "closed") boards.closed(); else boards.behind(reportsKey());
     phone.opened();
     return send(res, 200, { ok: true });
   }
-  if (id === "projects" && req.method === "GET") return send(res, 200, { heard: boards.heardAt });
+  // `direct`: reports come straight from the plugin. An older helper wanted a connector for that.
+  if (id === "projects" && req.method === "GET") return send(res, 200, { heard: boards.heardAt, direct: true });
   if (id === "cowork" && req.method === "POST") {
     const b = await body(req);
     const code = String(b.session ?? "").trim();
@@ -435,7 +436,7 @@ if (isMain(import.meta.url)) {
   for (const s of ["SIGTERM", "SIGINT"] as const) process.once(s, () => { boards.save(); process.exit(0); });
   if (!mock) {
     // Only this computer can reach it, until you open it with `npm run projects`.
-    const reports = makeReports(boards, reportsKey(token)), at = Number(env.REPORTS_PORT ?? REPORTS_PORT);
+    const reports = makeReports(boards, reportsKey), at = Number(env.REPORTS_PORT ?? REPORTS_PORT);
     reports.on("error", (e: NodeJS.ErrnoException) => console.error(e.code === "EADDRINUSE" ? `Port ${at} is taken, so your Projects in the cloud can't report here.` : e.message));
     reports.listen(at, "127.0.0.1");
   }

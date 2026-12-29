@@ -1,16 +1,17 @@
 // `npm run projects`: lets the threads of your Projects report to this computer, also when they run in the cloud.
 //
 // It opens one address on the internet that takes in reports and nothing else (reports.ts), and moves the private address
-// your iPhone uses to another port. Then it makes the plugin that sends them. `npm run projects off` closes it.
+// your iPhone uses to another port. Then it makes the plugin that sends them. `npm run projects off` closes it, and
+// `npm run projects new-key` makes a new key, so nobody gets in with an older plugin.
 import { execFile } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { isMain } from "./main.ts";
 import { pairingToken } from "./pair.ts";
-import { bridgeKey, reportsKey } from "./secrets.ts";
+import { bridgeKey, newReportsKey, reportsKey } from "./secrets.ts";
 import { HELPER_PORT, hookAddress, PRIVATE_PORT, REPORTS_PORT, shares, tailscale, type Shares, type Tailscale } from "./share.ts";
 
 const PLUGINS = "https://claude.ai/customize/plugins";
@@ -67,26 +68,30 @@ export async function close(ts: Tailscale = tailscale) {
 
 /** The plugin as one file, the way claude.ai takes it, with the address that its reports go to. That holds the key, so the file is private. */
 export async function pack(address: string, folder = existsSync(join(homedir(), "Downloads")) ? join(homedir(), "Downloads") : homedir()): Promise<string> {
-  const file = join(folder, "glasses-projects.zip"), copy = mkdtempSync(join(tmpdir(), "glasses-projects-"));
+  // Only you can look into a folder that's made this way.
+  const file = join(folder, "glasses-projects.zip"), all = mkdtempSync(join(tmpdir(), "glasses-projects-")), copy = join(all, "plugin"), zip = join(all, "plugin.zip");
   try {
     cpSync(fileURLToPath(new URL("../projects-plugin", import.meta.url)), copy, { recursive: true, filter: (f) => !f.endsWith(".DS_Store") });
     const hooks = join(copy, "hooks/hooks.json");
     writeFileSync(hooks, readFileSync(hooks, "utf8").replaceAll("https://glasses.invalid/hook", address));
     writeFileSync(join(copy, "scripts/address"), `url = "${address}"\n`);
-    // An older one would keep what isn't in the plugin anymore.
+    await promisify(execFile)("zip", ["-qrX", zip, "."], { cwd: copy });
     rmSync(file, { force: true });
-    await promisify(execFile)("zip", ["-qrX", file, "."], { cwd: copy });
-    chmodSync(file, 0o600);
-  } finally { rmSync(copy, { recursive: true, force: true }); }
+    writeFileSync(file, readFileSync(zip), { mode: 0o600, flag: "wx" });
+  } catch (e) {
+    const { code, path, message } = e as NodeJS.ErrnoException;
+    throw new Stopped(code === "ENOENT" && path === "zip" ? "The plugin couldn't be made, because the zip command is missing here. Install zip and run this again."
+      : `The plugin couldn't be made, so run this again when that's fixed. It said: ${message}`);
+  } finally { rmSync(all, { recursive: true, force: true }); }
   return file;
 }
 
 /** How the setup stands, as far as the helper can tell. `heard`: when a thread reported last. */
-export interface Standing { heard: number }
+export interface Standing { heard: number; direct?: boolean }
 
 interface Guide {
   /** Where the internet reaches this computer. */
-  address: string; plugin?: string | undefined; now: () => Promise<Standing>;
+  address: string; plugin: string; now: () => Promise<Standing>;
   show: (page: string) => void; say: (s: string) => void;
   wait?: (ms: number) => Promise<void>; patience?: number;
 }
@@ -99,7 +104,7 @@ export async function guide({ address, plugin, now, show, say, wait = (ms) => ne
   };
   const { heard } = await now();
   const upload = `On ${PLUGINS} choose Add, then Upload plugin, and pick
-   ${plugin ?? "the plugin. It couldn't be made here, because the zip command is missing. Install zip and run this again"}
+   ${plugin}
    If there's a glasses-projects already, remove that one first. Keep the file to yourself: it holds the key to this address.`;
   const network = `The network that your threads run in may not let them reach this computer. In the Claude app, open the
    project's settings, then Cloud environment. Pick or add one, and add this under Allowed domains:
@@ -133,6 +138,20 @@ if (isMain(import.meta.url)) {
     }
     const up = await fetch(`http://127.0.0.1:${REPORTS_PORT}/`, { signal: AbortSignal.timeout(3000) }).then((r) => r.status === 404, () => false);
     if (!up) throw new Stopped("The helper isn't ready for this yet. Update and restart it: deploy/mac/install.sh");
+    let lost = 0;
+    const standing = async (): Promise<Standing> => {
+      const r = await fetch(`http://127.0.0.1:${HELPER_PORT}/v1/bridge/projects`, { headers: { authorization: `Bearer ${bridgeKey(token)}` } }).catch(() => undefined);
+      const now = r?.ok ? await r.json() as Standing : undefined;
+      if (now?.direct) { lost = 0; return now; }
+      // It may only be restarting.
+      if (!r && ++lost < 10) return { heard: 0 };
+      throw new Stopped(!r ? "The helper doesn't answer anymore, so nothing can report to it. Start it again: deploy/mac/install.sh. Then run this again."
+        : now || r.status === 404 ? "The helper is older than this. Update and restart it: deploy/mac/install.sh. Then run this again."
+        : `The helper said no (${r.status}). Restart it with deploy/mac/install.sh, then run this again.`);
+    };
+    // Before anything changes.
+    await standing();
+    const key = (process.argv[2] === "new-key" ? "" : reportsKey()) || newReportsKey();
     const s = await prepare();
     if (!s.reports) {
       // The iPhone moves by itself, the next time its app talks to this computer.
@@ -151,18 +170,8 @@ if (isMain(import.meta.url)) {
     }
     const address = await open();
     await helper("opened");
-    const plugin = await pack(hookAddress(address, reportsKey(token))).catch(() => undefined);
+    const plugin = await pack(hookAddress(address, key));
     say(`Open: ${address} takes in reports from your Projects, and nothing else.\n`);
-    let lost = 0;
-    const standing = async (): Promise<Standing> => {
-      const r = await fetch(`http://127.0.0.1:${HELPER_PORT}/v1/bridge/projects`, { headers: { authorization: `Bearer ${bridgeKey(token)}` } }).catch(() => undefined);
-      if (r?.ok) { lost = 0; return await r.json() as Standing; }
-      // It may only be restarting.
-      if (!r && ++lost < 10) return { heard: 0 };
-      throw new Stopped(!r ? "The helper doesn't answer anymore, so nothing can report to it. Start it again: deploy/mac/install.sh. Then run this again."
-        : r.status === 404 ? "The helper is older than this. Update and restart it: deploy/mac/install.sh. Then run this again."
-        : `The helper said no (${r.status}). Restart it with deploy/mac/install.sh, then run this again.`);
-    };
     await guide({
       address, plugin, now: standing, say,
       show: (page) => { if (process.platform === "darwin") execFile("open", [page], () => {}); },

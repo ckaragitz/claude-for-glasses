@@ -118,6 +118,8 @@ interface Thread {
   own?: number;
   /** It reports from the cloud. */
   away?: boolean;
+  /** Where in the cloud, from its own reports. `cloud` can also be what another thread said. */
+  home?: string;
 }
 interface Project { id: string; name: string; named: boolean; /** Its name is what its repository is called, which says more than a folder here. */ placed?: boolean; /** Its name is the one in the Claude app. */ called?: boolean; lead: Thread; threads: Record<string, Thread>; told: Told[]; ideas: Idea[]; ideasAt?: number; /** Messages of yours that were passed on, so each one is only news once. */ passed: string[]; at: number }
 interface Seat { project?: string; thread?: string; place?: Place; at: number }
@@ -217,7 +219,7 @@ export function readWake(prompt: string): Wake {
   if (title) w.title = unescape(title[1]!).trim();
   const messages = all(wake, "message");
   // A new thread hears about itself too: the message that started it.
-  const own = !!thread && reason === "project-activity" && messages.some((m) => attr(m.attrs, "role") === "initiator" && attr(m.attrs, "id") === thread);
+  const own = !!thread && reason === "project-activity" && messages.some((m) => attr(m.attrs, "trigger") === "true" && attr(m.attrs, "role") === "initiator" && attr(m.attrs, "id") === thread);
   w.lead = !!project && (/^(thread|project)-activity$/.test(reason) && !own ? "sure" : !thread);
   if (thread && !w.lead) w.thread = thread;
 
@@ -273,6 +275,8 @@ export function readPlace(path: string): Place | undefined {
   return m ? { cloud: m[1]!, ...(m[2] ? { name: m[2] } : {}), ...(m[3] && m[4] ? { project: m[3], thread: m[4] } : {}) } : undefined;
 }
 
+/** Claude writes the same id in two ways. */
+const sameCloud = (a: string, b: string) => a.replace(/^(cse|session)_/, "") === b.replace(/^(cse|session)_/, "");
 const short = (s: string) => createHash("sha256").update(s).digest("base64url").slice(0, 12);
 /** "photo-book" is what a repository is called, "Photo book" what a person calls it. */
 const nice = (s: string) => { const t = s.replace(/\.git$/, "").replace(/[-_]+/g, " ").trim(); return t && t[0]!.toUpperCase() + t.slice(1); };
@@ -348,6 +352,8 @@ export class Boards {
   closed() { delete this.kept.heard; this.save(); }
   /** It has told us which thread it is. */
   knows(session: string) { return !!this.kept.seats[session]?.thread; }
+  /** It has told us that it's in the cloud. */
+  cloudy(session: string) { return !!(this.kept.seats[session] ?? this.strangers.get(session))?.place; }
   private hears() { this.kept.heard = this.now(); }
   private strangers = new Map<string, Seat>();
   private waiting = new Map<string, (yes?: boolean) => void>();
@@ -446,11 +452,16 @@ export class Boards {
     this.strangers.delete(r.session);
     this.kept.seats[r.session] = seat;
 
+    // A thread keeps its place in the cloud. Whoever else says that it's this one doesn't get your words to it, unless
+    // it has been quiet for a while. Then it may have got a new place.
+    const known = this.kept.projects[seat.project], there = seat.thread === LEAD ? known?.lead : known?.threads[seat.thread];
+    if (!r.here && there?.home && (there.own ?? 0) > this.now() - HOUR && seat.place && !sameCloud(there.home, seat.place.cloud)) { delete this.kept.seats[r.session]; return undefined; }
+
     // Claude Code gives some threads their own copy of the folder, a few folders down.
     const p = this.open(seat.project, seat.place?.name ?? r.cwd?.split("/.claude/worktrees/")[0]!.split("/").filter(Boolean).pop(), !!seat.place?.name);
     if (wake?.name && !p.named) { p.name = cut(wake.name, 60); p.called = true; }
     const t = seat.thread === LEAD ? p.lead : this.thread(p, seat.thread);
-    if (seat.place) t.cloud = seat.place.cloud;
+    if (seat.place) t.cloud = t.home = seat.place.cloud;
     // A thread in the cloud can have a helper on this computer that carries its id. The thread speaks for itself.
     if (r.here && t.away) return undefined;
     if (r.here) t.session = r.session; else if (seat.place) { t.away = true; delete t.session; }
@@ -472,7 +483,8 @@ export class Boards {
     if (r.event === "PostToolUse" && r.tool) this.used(p, t, r.tool, r.input ?? {}, r.output);
     // It carries on, so whatever it waited for in the Claude app is over.
     if (!/^(FileChanged|Notification|SessionEnd)$/.test(r.event)) { t.permits = t.permits.filter((a) => !a.late); delete t.stopped; delete t.rests; }
-    if (r.event === "PreToolUse" || r.event === "PostToolUse") t.running = true;
+    // The plugin says where it is at the start of every turn, so that's news too when the prompt got lost.
+    if (r.event === "PreToolUse" || r.event === "PostToolUse" || (r.event === "FileChanged" && r.place?.project)) t.running = true;
     // Esc at the keyboard ends a turn without a Stop. Then it says that it waits for you to type.
     if (r.event === "Stop" || r.event === "Interrupt" || (r.event === "Notification" && r.kind === "idle_prompt")) t.running = false;
     if (r.event === "StopFailure") this.failed(t, r);

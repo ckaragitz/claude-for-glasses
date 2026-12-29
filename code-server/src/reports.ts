@@ -62,56 +62,83 @@ const no = (res: ServerResponse, status: number, message: string) => {
   res.end(JSON.stringify({ error: message }));
 };
 
+type Way = "script" | "http";
+/** One hook, however it came in. `answer` is for a yes or no, while someone still waits for it. */
+interface Once { at: number; ways: Set<Way>; ask?: { answer: Promise<boolean | undefined>; gone: AbortController; waiting: number; over?: boolean } }
+
 /**
  * Takes in hooks. The plugin sends each one in two ways, because it depends on the thread's network which of them gets
- * through. When both do, only the first counts, and a yes or no goes to both.
+ * through. When both do, the second one is the same hook again: it doesn't count twice, and only a yes or no goes to both.
  */
 function hooks(boards: Boards, hold: number) {
-  const done = new Map<string, number>(), asks = new Map<string, { answer: Promise<boolean | undefined>; gone: AbortController; waiting: number }>(), noted = new Set<string>();
-  return async (h: Record<string, unknown>, by: { cloud?: string; way: string }, res: ServerResponse): Promise<void> => {
-    const r = readHook(h, by.cloud), now = Date.now();
+  const seen = new Map<string, Once[]>(), early = new Map<string, { h: Record<string, unknown>; r: Report; way: Way }>(), noted = new Set<string>();
+  /** The other way's copy of this one, or a new one. The same thing from the same way is something new. */
+  const once = (h: Record<string, unknown>, r: Report, way: Way): { it: Once; again: boolean } => {
+    const now = Date.now();
+    for (const [k, all] of seen) if (all.every((o) => o.at < now - 60_000 && !(o.ask && !o.ask.over))) seen.delete(k);
+    const id = createHash("sha256").update(JSON.stringify([r.session, r.event, h.prompt_id, h.tool_use_id, h.agent_id, h.file_path, h.stop_hook_active, h.notification_type, h.error, r.tool, r.input, r.prompt, h.last_assistant_message])).digest("base64url");
+    const all = seen.get(id) ?? [], before = all.find((o) => !o.ways.has(way) && (o.at > now - 60_000 || (o.ask && !o.ask.over)));
+    if (before) { before.ways.add(way); return { it: before, again: true }; }
+    const it: Once = { at: now, ways: new Set([way]) };
+    seen.set(id, [...all, it].slice(-20));
+    return { it, again: false };
+  };
+  return async (h: Record<string, unknown>, by: { cloud?: string; way: Way }, res: ServerResponse): Promise<void> => {
+    const r = readHook(h, by.cloud);
     if (!r) return no(res, 400, "Bad request");
     // Which kinds of reports arrive, and nothing that's in them. It's the only way to see from here if a thread gets through.
-    const line = `${r.event} (${by.way})`;
+    const cloud = !!r.place || boards.cloudy(r.session), line = `${r.event} (${by.way}${cloud ? "" : ", doesn't say that it's in the cloud"})`;
     if (!noted.has(r.session + line)) { if (noted.size > 5000) noted.clear(); noted.add(r.session + line); console.log(`Projects: first ${line} from ${boards.knows(r.session) || r.prompt?.includes("<wake ") ? "a thread" : "a session that isn't in a Project, as far as we know"}`); }
-    const once = createHash("sha256").update(JSON.stringify([r.session, r.event, h.prompt_id, h.tool_use_id, h.agent_id, h.file_path, h.stop_hook_active, h.last_assistant_message, h.tool_use_id ? 0 : h.tool_input])).digest("base64url");
     res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-    if (r.event !== "PermissionRequest") {
-      for (const [k, at] of done) if (at < now - 60_000) done.delete(k);
-      // A file changes again and again under the same name.
-      const again = (done.get(once) ?? 0) > now - (r.event === "FileChanged" ? 3000 : 60_000);
-      done.set(once, now);
-      const words = again ? undefined : boards.report(r);
-      res.end(JSON.stringify(answerFor(r.event, words)));
-      return;
+    // Claude Code on this computer can have the plugin too, and reports in another way. One in the cloud says so with its
+    // first file at the latest, right after its prompt, so that one waits for it.
+    if (!cloud) {
+      if (r.event === "UserPromptSubmit") { early.delete(r.session); early.set(r.session, { h, r, way: by.way }); if (early.size > 50) early.delete(early.keys().next().value!); }
+      return void res.end("{}");
     }
-    let ask = asks.get(once);
-    if (!ask) {
+    const first = early.get(r.session);
+    if (first) {
+      early.delete(r.session);
+      once(first.h, first.r, first.way);
+      boards.report({ ...first.r, ...(r.place ? { place: r.place } : {}) });
+    }
+    const { it, again } = once(h, r, by.way);
+    if (r.event !== "PermissionRequest") return void res.end(JSON.stringify(answerFor(r.event, again ? undefined : boards.report(r))));
+
+    // The same request twice at a time: one yes would be for both, and you'd have seen one. So these are for the Claude app.
+    const twins = [...seen.values()].find((all) => all.includes(it))!.filter((o) => o !== it && o.ask && !o.ask.over);
+    if (!again && twins.length) {
+      for (const o of twins) o.ask!.gone.abort();
+      it.ask = { answer: Promise.resolve(undefined), gone: new AbortController(), waiting: 0, over: true };
+    }
+    if (!it.ask) {
       const gone = new AbortController(), helper = typeof h.agent_id === "string" && h.agent_id.length <= 200 ? h.agent_id : undefined;
       if (r.place) boards.report({ event: "FileChanged", session: r.session, place: r.place });
-      ask = { gone, waiting: 0, answer: boards.permit({ session: r.session, tool: r.tool ?? "", ...(r.input ? { input: r.input } : {}), ...(helper ? { helper } : {}) }, gone.signal, hold) };
-      asks.set(once, ask);
-      // The other way can be a moment slower, also when the answer is quick.
-      void ask.answer.finally(() => setTimeout(() => asks.delete(once), 10_000).unref());
+      const ask: Once["ask"] = { gone, waiting: 0, answer: boards.permit({ session: r.session, tool: r.tool ?? "", ...(r.input ? { input: r.input } : {}), ...(helper ? { helper } : {}) }, gone.signal, hold).finally(() => { ask!.over = true; }) };
+      it.ask = ask;
     }
-    const mine = ask;
-    mine.waiting++;
-    res.on("close", () => { if (!--mine.waiting) mine.gone.abort(); });
+    const ask = it.ask;
+    // It has been answered, and the thread went on with that. This could be the next one that's the same.
+    if (ask.over) return void res.end("{}");
+    ask.waiting++;
+    res.on("close", () => { if (!--ask.waiting) ask.gone.abort(); });
     // An OK can take minutes. Spaces in front of the answer mean nothing, and keep everything in between from hanging up.
     res.write(" ");
     const alive = setInterval(() => { if (!res.writableEnded) res.write(" "); }, 15_000);
-    try { res.end(JSON.stringify(decisionFor(await mine.answer))); } finally { clearInterval(alive); }
+    try { res.end(JSON.stringify(decisionFor(await ask.answer))); } finally { clearInterval(alive); }
   };
 }
 
-export function makeReports(boards: Boards, key: string, hold = HOLD): Server {
-  boards.behind(key);
+/** `keyNow` is asked every time, because the key can be replaced while this runs (open-projects.ts). */
+export function makeReports(boards: Boards, keyNow: () => string, hold = HOLD): Server {
+  boards.behind(keyNow());
   const hook = hooks(boards, hold);
   let minute = 0, calls = 0;
   const server = createServer(async (req, res) => {
     try {
       const [k = "", what, ...more] = (req.url ?? "/").split("?")[0]!.split("/").filter(Boolean);
       // The same answer to every stranger, whatever they try.
+      const key = keyNow();
       if (key.length < 32 || !same(k, key) || what !== "hook" || more.length) return no(res, 404, "Not found");
       if (req.method !== "POST") { res.setHeader("allow", "POST"); return no(res, 405, "Method not allowed"); }
       const now = Math.floor(Date.now() / 60_000);

@@ -11,11 +11,12 @@ import { createServer, type Server } from "node:http";
 process.env.CODE_SERVER_MOCK = "1";
 process.env.CODE_SERVER_TOKEN = "test-token-1234567890";
 process.env.MOCK_SPEED = "50";
+process.env.REPORTS_KEY_FILE = join(mkdtempSync(join(tmpdir(), "key-")), "key");
 const { Boards, readPlace, readReset, readSettled, readSteps, readWake } = await import("../src/boards.ts");
 const { makeReports } = await import("../src/reports.ts");
 const { demoBoards } = await import("../src/demo-boards.ts");
 const { makeServer, makeSessions } = await import("../src/server.ts");
-const { reportsKey, bridgeKey } = await import("../src/secrets.ts");
+const { reportsKey, newReportsKey, bridgeKey } = await import("../src/secrets.ts");
 const { readPull } = await import("../src/pulls.ts");
 const { readShares, tailscale } = await import("../src/share.ts");
 const { close, guide, open, pack, prepare, Stopped } = await import("../src/open-projects.ts");
@@ -581,6 +582,11 @@ test("the plugin says which project and thread it's in, from the first prompt th
   assert.deepEqual(where(activity("thread-activity", said("A", "On it."))), at("lead"));
   assert.deepEqual(where(activity("project-activity", '<message trigger="true" from="system" trust="relay">question: A or B?</message>')), at("lead"));
   assert.deepEqual(where(activity("project-activity", '<thread ts="cmsg_A"><message trigger="true" from="agent" role="initiator" id="cmsg_A">Fix it</message></thread>')), at("cmsg_A"), "a new thread hears about itself");
+  // The orchestrator can hear about a thread's first message as well, along with what's new in it.
+  for (const other of ['<message trigger="true" from="agent" role="initiator" id="cmsg_B">Fix it</message>', '<message from="agent" role="initiator" id="cmsg_A">Fix it</message><message trigger="true" from="human" id="cmsg_C">Go on</message>']) {
+    const news = activity("project-activity", `<thread ts="cmsg_A">${other}</thread>`);
+    assert.deepEqual([where(news), readWake(news).lead], [at("lead"), "sure"]);
+  }
 });
 
 test("the plugin says when a request was answered in the Claude app, and nothing else about it", () => {
@@ -655,9 +661,9 @@ test("a request that was answered in the Claude app is gone from the glasses", a
   assert.equal(await next, true);
 });
 
-const key = reportsKey("test-token-1234567890");
+const key = newReportsKey();
 async function door(cloud?: { send(id: string, text: string): Promise<void> }) {
-  const boards = new Boards(undefined, cloud), base = await listen(makeReports(boards, key));
+  const boards = new Boards(undefined, cloud), base = await listen(makeReports(boards, () => key));
   /** The plugin's script and Claude Code itself both send every hook, and either can be the one that gets through. */
   const by = (agent: string) => async (h: Record<string, unknown>, init: RequestInit = {}) =>
     (await fetch(`${base}/${key}/hook`, { method: "POST", headers: { "content-type": "application/json", "user-agent": agent, "x-glasses-cloud": "cse_01A" }, body: JSON.stringify({ session_id: "s-one-1", ...h }), ...init })).json() as Promise<any>;
@@ -684,6 +690,52 @@ test("a hook's report gets on the board, and brings back your words", async () =
   assert.deepEqual(boards.list()[0]!.threads.map((t) => t.title), ["Go", "Covers", "Maps"]);
 });
 
+test("a yes is only for the one request it was given to", async () => {
+  const { boards, report, direct, waits } = await door();
+  await report({ hook_event_name: "UserPromptSubmit", prompt: wake(message("Go")) });
+  const wants = (tool_name: string, by = report) => by({ hook_event_name: "PermissionRequest", prompt_id: "p-1", tool_name, tool_input: { path: "/photos" } });
+  const list = wants("mcp__disk__list"), first = await waits();
+  const wipe = wants("mcp__disk__wipe");
+  await new Promise((r) => setTimeout(r, 100));
+  boards.decide("chan_1", "cmsg_A", first.id, true);
+  assert.equal((await list).hookSpecificOutput.decision.behavior, "allow");
+  const second = await waits();
+  assert.match(second.text, /wipe/, "the same input, but another tool");
+  boards.decide("chan_1", "cmsg_A", second.id, false);
+  assert.equal((await wipe).hookSpecificOutput.decision.behavior, "deny");
+  // Right after a yes, the same thing again is a new request.
+  const again = wants("mcp__disk__list"), third = await waits();
+  assert.notEqual(third.id, first.id);
+  // And two at once that look the same go to the Claude app, because you'd only see one.
+  const twin = wants("mcp__disk__list");
+  assert.deepEqual([await again, await twin, await wants("mcp__disk__list", direct)], [{}, {}, {}]);
+});
+
+test("what isn't in the cloud doesn't count, unless it says so a moment later", async () => {
+  const { boards, base } = await door();
+  const report = (h: Record<string, unknown>, cloud = "", agent = "claude-code") => fetch(`${base}/${key}/hook`, { method: "POST", headers: { "user-agent": agent, "x-glasses-cloud": cloud }, body: JSON.stringify({ session_id: "s-one-1", ...h }) }).then((r) => r.json());
+  const go = { hook_event_name: "UserPromptSubmit", prompt_id: "p-1", prompt: wake(message("Go")) };
+  assert.deepEqual([await report(go), await report({ hook_event_name: "PermissionRequest", tool_name: "Bash", tool_input: { command: "ls" } }), boards.list().length, boards.heardAt], [{}, {}, 0, 0], "Claude Code on this computer has the plugin too");
+  await report({ hook_event_name: "FileChanged", file_path: "/tmp/claude-glasses/cse_01A/photo-book@chan_1@cmsg_A" });
+  await report(go, "cse_01A", "curl/8");
+  assert.deepEqual(boards.list()[0]!.threads.map((t) => [t.id, t.state, t.said.map((s) => s.text)]), [["cmsg_A", "working", ["Go"]]]);
+  assert.ok(boards.heardAt > 0);
+});
+
+test("your words only go to the thread's own session", async () => {
+  let now = 1_800_000_000_000;
+  const boards = new Boards(undefined, { send: async () => { throw new Error("no"); } }, () => now);
+  const by = (session: string, cloud: string, event: string) => boards.report({ event, session, place: { cloud, project: "chan_1", thread: "cmsg_A" }, ...(event === "UserPromptSubmit" ? { prompt: wake(message("Go")) } : {}) });
+  by("s-one", "cse_01A", "UserPromptSubmit");
+  await boards.say("chan_1", "cmsg_A", "Use blue");
+  assert.equal(by("s-two", "cse_01B", "Stop"), undefined, "someone else with the key");
+  assert.equal(boards.list()[0]!.threads[0]!.state, "working");
+  assert.match(by("s-one", "session_01A", "Stop") ?? "", /Use blue/);
+  now += 2 * 3600_000;
+  await boards.say("chan_1", "cmsg_A", "Use red");
+  assert.match(by("s-two", "cse_01B", "Stop") ?? "", /Use red/, "it can get a new place in the cloud");
+});
+
 test("the same hook sent both ways counts once, and your answer goes to both", async () => {
   const { boards, report, direct, waits } = await door({ send: async () => { throw new Error("no"); } });
   const both = (h: Record<string, unknown>) => Promise.all([report(h), direct(h)]);
@@ -708,6 +760,7 @@ test("a thread whose first report got lost is known from any later one", async (
   await report({ hook_event_name: "Stop" });
   assert.equal(boards.list().length, 0);
   await report({ hook_event_name: "FileChanged", file_path: "/tmp/claude-glasses/cse_01A/photo-book@chan_1@cmsg_A" });
+  assert.equal(boards.list()[0]!.threads[0]!.state, "working", "it says that as a turn begins");
   await report({ hook_event_name: "PostToolUse", tool_name: "mcp__hearthbot__rename_thread", tool_input: { title: "Fix blurry photos" } });
   assert.deepEqual([boards.list()[0]!.id, boards.list()[0]!.name, boards.list()[0]!.threads[0]!.id, boards.list()[0]!.threads[0]!.title], ["chan_1", "Photo book", "cmsg_A", "Fix blurry photos"]);
   await report({ session_id: "s-lead-1", hook_event_name: "FileChanged", file_path: "/tmp/claude-glasses/cse_01B/photo-book@chan_1@lead" });
@@ -763,26 +816,34 @@ test("a request nobody waits for anymore stays up, for the Claude app", async ()
 test("the plugin's script sends a hook, and stops trying when it can't get through", async () => {
   const dir = mkdtempSync(join(tmpdir(), "send-")), scripts = join(import.meta.dirname, "../projects-plugin/scripts"), got: { cloud: unknown; body: string }[] = [];
   let answer = [200, "  {\"ok\":true}"] as [number, string];
-  const mac = await listen(createServer(async (q, r) => { let b = ""; for await (const c of q) b += c; got.push({ cloud: q.headers["x-glasses-cloud"], body: b }); r.writeHead(answer[0]).end(answer[1]); }));
+  const mac = await listen(createServer(async (q, r) => { let b = ""; for await (const c of q) b += c; got.push({ cloud: q.headers["x-glasses-cloud"], body: b }); if (answer[0]) r.writeHead(answer[0]).end(answer[1]); else r.destroy(); }));
   // Like the network of a cloud thread that doesn't allow the address.
   const guard = await listen(createServer().on("connect", (_q, socket) => { got.push({ cloud: "refused", body: "" }); socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"); }));
   execFileSync("cp", [join(scripts, "send.sh"), dir]);
-  const run = (id = "cse_01A", more: Record<string, string> = {}) => new Promise<string>((resolve, fail) => {
+  const run = (id = "cse_01A", more: Record<string, string> = {}, most = "4") => new Promise<string>((resolve, fail) => {
     const env = { PATH: process.env.PATH!, TMPDIR: dir, CLAUDE_CODE_REMOTE_SESSION_ID: id, ...more };
-    execFile("sh", [join(dir, "send.sh"), "4"], { env }, (e, out) => (e ? fail(e) : resolve(out))).stdin!.end('{"prompt":"Say \\"hi\\""}\n');
+    execFile("sh", [join(dir, "send.sh"), most], { env }, (e, out) => (e ? fail(e) : resolve(out))).stdin!.end('{"prompt":"Say \\"hi\\""}\n');
   });
+  const marks = (id: string) => readdirSync(join(dir, "claude-glasses")).filter((f) => f.startsWith(id));
   assert.equal(await run(), "", "without an address it does nothing");
   writeFileSync(join(dir, "address"), `url = "${mac}/key/hook"\n`);
   assert.equal(await run(""), "", "nor outside the cloud");
   assert.deepEqual(JSON.parse(await run()), { ok: true });
   assert.deepEqual(got, [{ cloud: "cse_01A", body: '{"prompt":"Say \\"hi\\""}\n' }]);
   answer = [500, "{}"];
-  assert.deepEqual([await run(), await run(), got.length], ["", "", 2], "after it failed, the next one doesn't wait for it too");
-  assert.ok(readdirSync(join(dir, "claude-glasses")).includes("cse_01A.off"));
+  assert.deepEqual([await run(), await run(), got.length], ["", "", 3], "a no to one of them says nothing about the next");
+  answer = [0, ""];
+  await run();
+  answer = [200, "{}"];
+  assert.deepEqual([await run(), marks("cse_01A")], ["{}\n", []], "nor does one that got lost");
+  answer = [0, ""];
+  assert.deepEqual([await run(), await run(), await run(), got.length, marks("cse_01A")], ["", "", "", 7, ["cse_01A.missed", "cse_01A.off"]], "after two, the next one doesn't wait for it too");
+  answer = [200, '{"yes":1}'];
+  assert.deepEqual([await run("cse_01A", {}, "590"), marks("cse_01A")], ['{"yes":1}\n', []], "but one that needs your answer always goes out");
   writeFileSync(join(dir, "address"), 'url = "https://glasses.invalid/key/hook"\n');
   assert.equal(await run("cse_01B", { HTTPS_PROXY: guard }), "");
-  assert.equal(await run("cse_01B", { HTTPS_PROXY: guard }), "");
-  assert.deepEqual([got.length, readdirSync(join(dir, "claude-glasses")).filter((f) => f.startsWith("cse_01B"))], [3, ["cse_01B.shut"]]);
+  assert.equal(await run("cse_01B", { HTTPS_PROXY: guard }, "590"), "");
+  assert.deepEqual([got.length, marks("cse_01B")], [9, ["cse_01B.shut"]]);
 });
 
 test("a turn that's over waits for no OK, except its helpers'", async () => {
@@ -842,7 +903,7 @@ test("anyone without the address gets nothing", async () => {
   assert.equal(await post(`/${key}/hook`, { method: "GET", body: undefined } as RequestInit), 405);
   assert.equal(await post(`/${key}/hook`, { body: "nonsense" }), 400);
   assert.equal(await post(`/${key}/hook`, { body: "[]" }), 400);
-  const weak = await listen(makeReports(new Boards(), ""));
+  const weak = await listen(makeReports(new Boards(), () => ""));
   assert.equal((await fetch(`${weak}//hook`, { method: "POST" })).status, 404, "no key means no door");
 });
 
@@ -944,21 +1005,27 @@ test("the setup says what's left, and when it worked", async () => {
 
 test("the helper knows when a thread has reported", async () => {
   const file = join(mkdtempSync(join(tmpdir(), "boards-")), "boards.json"), boards = new Boards(file);
-  const base = await listen(makeServer(makeSessions(), undefined, undefined, undefined, undefined, undefined, boards)), at = await listen(makeReports(boards, key));
+  const base = await listen(makeServer(makeSessions(), undefined, undefined, undefined, undefined, undefined, boards)), at = await listen(makeReports(boards, reportsKey));
   const mac = { headers: { authorization: `Bearer ${bridgeKey("test-token-1234567890")}` } };
   const how = () => fetch(`${base}/v1/bridge/projects`, mac).then((r) => r.json()) as Promise<any>;
-  const report = (secret: string) => fetch(`${at}/${secret}/hook`, { method: "POST", body: JSON.stringify({ session_id: "s-one-1", hook_event_name: "UserPromptSubmit", prompt: wake(message("Go")) }) });
+  const report = (secret: string) => fetch(`${at}/${secret}/hook`, { method: "POST", headers: { "x-glasses-cloud": "cse_01A" }, body: JSON.stringify({ session_id: "s-one-1", hook_event_name: "UserPromptSubmit", prompt: wake(message("Go")) }) }).then((r) => r.status);
   await report("x".repeat(64));
-  assert.deepEqual(await how(), { heard: 0 }, "a stranger");
+  assert.deepEqual(await how(), { heard: 0, direct: true }, "a stranger");
   await report(key);
   assert.ok((await how()).heard > 0);
   boards.save();
-  makeReports(new Boards(file), key);
+  makeReports(new Boards(file), reportsKey);
   assert.ok(new Boards(file).heardAt > 0, "also after the helper starts again");
-  makeReports(new Boards(file), "n".repeat(64));
+  assert.equal(statSync(process.env.REPORTS_KEY_FILE!).mode & 0o777, 0o600);
+  const next = newReportsKey();
+  makeReports(new Boards(file), reportsKey);
   assert.equal(new Boards(file).heardAt, 0, "the plugin holds the old key");
+  await fetch(`${base}/v1/bridge/opened`, { method: "POST", ...mac });
+  assert.deepEqual(await how(), { heard: 0, direct: true }, "and the helper that's running hears about it");
+  assert.equal(await report(key), 404, "nobody gets in with the old one");
+  assert.equal(await report(next), 200);
   await fetch(`${base}/v1/bridge/closed`, { method: "POST", ...mac });
-  assert.deepEqual(await how(), { heard: 0 }, "closed, it starts over");
+  assert.deepEqual(await how(), { heard: 0, direct: true }, "closed, it starts over");
   assert.equal((await fetch(`${base}/v1/bridge/projects`)).status, 401);
 });
 

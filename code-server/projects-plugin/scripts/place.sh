@@ -54,7 +54,8 @@ where() {
   case "$(tag wake reason)" in
     thread-activity) thread=lead ;;
     # The orchestrator hears about its threads this way, and a new thread about itself.
-    project-activity) printf '%s' "$wake" | grep -q 'role=\\*"initiator' || thread=lead ;;
+    project-activity)
+      printf '%s' "$wake" | grep -o '<message [^>]*>' | grep 'trigger=\\*"true' | grep 'role=\\*"initiator' | grep -q " id=\\\\*\"$thread\\\\*\"" || thread=lead ;;
   esac
   echo "@$project@${thread:-lead}"
 }

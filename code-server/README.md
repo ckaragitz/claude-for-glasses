@@ -116,8 +116,13 @@ If you run `npm run projects` again, it
 says how it stands and goes on with what's missing.
 
 **What's open.** `npm run projects` opens one address on the internet, on port 443. It takes in reports and gives back your answers, needs
-the key that's in your copy of the plugin, and answers 404 to everything else. Claude can read that key in your threads. All it's good for
-is sending reports, so the worst that could come of it is news on your glasses that isn't true. The rest of this server stays private: your iPhone's own address moves to port 8443, by itself. `npm run projects off` closes it again.
+the key that's in your copy of the plugin, and answers 404 to everything else. The rest of this server stays private: your iPhone's own
+address moves to port 8443, by itself. `npm run projects off` closes it again.
+
+Claude can read that key in your threads. Someone who gets hold of it can't start, read or approve anything here, and a yes only goes to
+the request it was given to. They could put news on your glasses that isn't true. And if they know a thread's id too, they could pass for
+it once it has been quiet for an hour, and get what you tell it from the glasses. `npm run projects new-key` makes a new key and a new
+plugin, and shuts out the old one.
 
 **What a thread sends.** Its title, checklist and messages, what you and the other threads said to it, questions, links to what it made,
 and exactly what a tool would do when it needs your yes. No other code, and no files. Claude Code adds things that aren't used and
