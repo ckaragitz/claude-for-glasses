@@ -20,7 +20,10 @@ struct ClaudeGlassesApp: App {
       .preferredColorScheme(.dark)
       .tint(Theme.accent)
       .onOpenURL { model.handleURL($0) }
-      .onChange(of: phase, initial: true) { _, now in if now == .active { model.becameActive() } }
+      .onChange(of: phase, initial: true) { _, now in
+        Retry.looking = now == .active
+        if now == .active { model.becameActive() }
+      }
     }
   }
 }

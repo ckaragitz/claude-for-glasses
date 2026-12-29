@@ -179,6 +179,8 @@ extension AppModel {
   func refreshCodeSessions() {
     guard let engine = codeEngine else { codeSessions = []; return }
     let target = settings.code.active?.id
+    // A sleeping computer won't answer, and requests that wait for it would keep the check whether it's back from getting out.
+    if let target, online[target] == false { return }
     Task { @MainActor in
       // A dropped connection isn't an empty board.
       guard let list = try? await engine.sessions(), settings.code.active?.id == target, codeSessions != list else { return }
