@@ -7,8 +7,8 @@ extension HudMirror {
     let p = snap.projects ?? ProjectsPanel()
     if let spot = v.spot, let b = p.board(spot.project), let t = b.thread(spot.thread) {
       switch v {
-      case .threads: rows(b.name, b.sorted.map { t in (Art.icon(ThreadLook(t)), t.title, t.status(), { act.project(.open(ProjectSpot(b.id, t.id))) }) })
-      case .ideas: rows("\(b.name) suggests", b.ideas.map { i in (Art.icon(ThreadLook(topic: ThreadTopic.of(i.title), style: .working)), i.title, i.note, { act.project(.start(b.id, idea: i.title)) }) })
+      case .threads: rows(b.name, b.sorted.map { t in (Art.icon(ThreadLook(t)), t.title, t.status(), { @MainActor in act.project(.open(ProjectSpot(b.id, t.id))) }) })
+      case .ideas: rows("\(b.name) suggests", b.ideas.map { i in (Art.icon(ThreadLook(topic: ThreadTopic.of(i.title), style: .working)), i.title, i.note, { @MainActor in act.project(.start(b.id, idea: i.title)) }) })
       case .moment: moment(b, t)
       case .merge: merge(b, t)
       case .told: told(p.told, b, t)
@@ -16,14 +16,14 @@ extension HudMirror {
       default: if spot.isLead { project(b) } else { thread(b, t) }
       }
     } else if v == .catchUp, !p.boards.catchUp.isEmpty {
-      rows("Catching up", p.boards.catchUp.map { c in (Art.icon(ThreadLook(c.thread)), c.thread.id == ProjectBoard.lead ? c.board.name : c.thread.title, "\(c.board.name) · \(c.thread.why)", { act.project(.open(ProjectSpot(c.board.id, c.thread.id))) }) })
+      rows("Catching up", p.boards.catchUp.map { c in (Art.icon(ThreadLook(c.thread)), c.thread.id == ProjectBoard.lead ? c.board.name : c.thread.title, "\(c.board.name) · \(c.thread.why)", { @MainActor in act.project(.open(ProjectSpot(c.board.id, c.thread.id))) }) })
     } else if v == .which {
       rows("Which one?", p.choices.compactMap { s in
         guard let b = p.board(s.project), let t = b.thread(s.thread) else { return nil }
         return (s.isLead ? Art.tile(b) : Art.icon(ThreadLook(t)), s.isLead ? b.name : t.title, s.isLead ? b.status() : b.name, { act.project(.open(s)) })
       })
     } else {
-      rows("Projects", p.boards.map { b in (Art.tile(b), b.name, b.status(), { act.show(.projects(.one(b.id))) }) })
+      rows("Projects", p.boards.map { b in (Art.tile(b), b.name, b.status(), { @MainActor in act.show(.projects(.one(b.id))) }) })
     }
   }
 

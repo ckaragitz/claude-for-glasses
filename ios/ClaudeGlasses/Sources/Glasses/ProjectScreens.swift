@@ -112,7 +112,8 @@ extension GlassesScreens {
       return boards.flatMap { b in [b.id, b.name, b.status()] + b.dots(3).map(\.rawValue) } + (v == .catchUp ? boards.catchUp.flatMap { all($0.thread) } : [])
     }
     switch v {
-    case .one, .ideas, .told where spot.isLead: return [b.name, b.tally ?? "", "\(b.ideas)", "\(String(describing: b.resting?.until))"] + all(b.lead) + b.branches().map { if case .thread(let t) = $0 { look(t) } else if case .rest(let r) = $0 { r.map(look).joined() } else { "" } }
+    case .one, .ideas,
+         .told where spot.isLead: return [b.name, b.tally ?? "", "\(b.ideas)", "\(String(describing: b.resting?.until))"] + all(b.lead) + b.branches().map { if case .thread(let t) = $0 { look(t) } else if case .rest(let r) = $0 { r.map(look).joined() } else { "" } }
     case .threads: return [b.name] + b.sorted.flatMap { [look($0), $0.status()] }
     default: return [b.name] + all(b.thread(spot.thread)) + [b.word(to: spot.thread)?.text ?? ""]
     }

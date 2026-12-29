@@ -71,7 +71,7 @@ enum ArtPicture {
         var s = words(size)
         if s.size().width > max { s = words(size * max / s.size().width) }
         let font = s.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
-        s.draw(at: CGPoint(x: centered ? x - s.size().width / 2 : x, y: y - (font?.ascender ?? size)))
+        s.draw(at: CGPoint(x: centered ? x - s.size().width / 2 : x, y: y - Double(font?.ascender ?? CGFloat(size))))
         UIGraphicsPopContext()
       case .star(let x, let y, let size, let alpha):
         UIGraphicsPushContext(c)
