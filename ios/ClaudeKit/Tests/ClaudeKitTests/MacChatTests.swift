@@ -167,8 +167,8 @@ final class MacChatTests: XCTestCase {
   }
 
   func testEmailStaysWithTheirComputer() async throws {
-    for q in ["Do I have any new emails?", "check my inbox", "emails from Sam", "who emailed me today"] { XCTAssertTrue(Work.isMail(q), q) }
-    for q in ["how do I write an email to my boss", "what's an email server", "boil an egg"] { XCTAssertFalse(Work.isMail(q), q) }
+    for q in ["Do I have any new emails?", "check my inbox", "emails from Sam", "who emailed me today", "did Sam reply to my email", "any new emails I need to reply to"] { XCTAssertTrue(Work.isMail(q), q) }
+    for q in ["how do I write an email to my boss", "please reply to my last email", "what's an email server", "boil an egg"] { XCTAssertFalse(Work.isMail(q), q) }
     // Nothing else in the app takes them first.
     for q in ["any new emails", "check my inbox", "open my inbox", "read my latest email", "emails from Sam"] { XCTAssertEqual(VoiceRouter.route(q), .ask(q)) }
     // It's asked there first, even when the key is quicker.
@@ -177,8 +177,15 @@ final class MacChatTests: XCTestCase {
     await c.setRoutes([.chat: [.remote, .local]])
     let mail = await ask(c, "any new emails")
     XCTAssertTrue(mail.feed.text.hasPrefix("From your Mac: any new emails"))
+    // So is what comes right after it, which may be about the same email.
+    let more = await ask(c, "what else did it say")
+    XCTAssertTrue(more.feed.text.hasPrefix("From your Mac: what else did it say. Heard 1 before"))
     // The key's engine searches the web, so it only hears that there was an answer.
+    await c.reset()
+    _ = await ask(c, "any new emails")
+    await c.setRoutes([.chat: [.remote]])
     _ = await ask(c, "boil an egg")
+    await c.setRoutes([.chat: [.remote, .local]])
     let told = try XCTUnwrap(key.asked.value.last?.1)
     XCTAssertTrue(told.contains("Wearer: any new emails") && told.contains("answered from their email"))
     XCTAssertFalse(told.contains("From your Mac"))

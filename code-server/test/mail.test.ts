@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 const { Chats } = await import("../src/chat.ts");
-const { asksMail, findGmail, GMAIL_SIGN_IN, NO_GMAIL, NoMarks } = await import("../src/mail.ts");
+const { asksMail, findGmail, GMAIL_SIGN_IN, MailWatch, NO_GMAIL, NoMarks } = await import("../src/mail.ts");
 
 const GMAIL = {
   name: "claude.ai Gmail", status: "connected", source: "claudeai", scope: "claudeai", config: { type: "claudeai-proxy", url: "https://example.com/mcp", id: "c1" },
@@ -19,7 +19,7 @@ const says = (...pieces: string[]) => [
 ];
 
 /** Stands in for Claude Code. `web` and `mail` are what the one with each says, by turn. */
-function fake(o: { web?: (n: number) => any[]; mail?: (n: number) => any[]; servers?: any[]; inside?: string } = {}) {
+function fake(o: { web?: (n: number) => any[]; mail?: (n: number) => any[]; servers?: any[]; inside?: string; later?: string; off?: boolean } = {}) {
   const started: Array<{ options: any; said: any[]; closed: boolean }> = [];
   const start: any = (prompt: AsyncIterable<any>, options: any) => {
     const me = { options, said: [] as any[], closed: false };
@@ -32,9 +32,9 @@ function fake(o: { web?: (n: number) => any[]; mail?: (n: number) => any[]; serv
         yield* (box ? o.mail ?? (() => says("You have one from Sam.")) : o.web ?? (() => says("An answer.")))(me.said.length);
       }
     }
-    return Object.assign(run(), { close() { me.closed = true; }, mcpServerStatus: async () => o.servers ?? [GMAIL] });
+    return Object.assign(run(), { close() { me.closed = true; }, mcpServerStatus: async () => o.servers ?? [{ ...GMAIL, ...(o.later && me.said.length ? { status: o.later } : {}) }] });
   };
-  const chats = new Chats({ start, mail: true });
+  const chats = new Chats({ start, mail: !o.off });
   const ask = async (question: string, more = {}) => {
     const events: any[] = [];
     await chats.ask({ ...ASK, question, ...more }, (e) => events.push(e), new AbortController().signal);
@@ -92,9 +92,36 @@ test("the one that searches the web never learns what an email said", async () =
     assert.doesNotMatch(JSON.stringify(web.said), /swordfish/);
     assert.match(JSON.stringify(web.said), /answered this from their email/);
   }
+  // Also on a computer where mail is off, when another one read it.
+  const h = fake({ off: true });
+  const read = [{ q: "any new emails", a: "The code is swordfish.", mail: true }];
+  h.chats.warm({ ...ASK, history: read });
+  await h.ask("what's the weather", { history: read });
+  await h.ask("what's this", { history: read, once: true });
+  assert.equal(h.asked().length, 2);
+  for (const x of h.asked()) assert.doesNotMatch(JSON.stringify([x.said, x.options.systemPrompt]), /swordfish|\[\[mail/);
   // The one that reads mail may know, so "what else did it say" works.
   await f.ask("open my inbox again", { history: [...history, { q: "what's the weather", a: "An answer." }] });
   assert.match(JSON.stringify(f.asked().at(-1)!.said), /swordfish/);
+});
+
+test("an answer that only sounds like one from an email isn't hidden", async () => {
+  const f = fake({ web: () => says("No."), mail: () => says("No.") });
+  const history = [{ q: "any unread mail from Sam?", a: (await f.ask("any unread mail from Sam?")).text }, { q: "is a tomato a vegetable", a: "No." }];
+  await f.ask("why not", { history });
+  const told = JSON.stringify(f.asked().at(-1)!.said);
+  assert.match(told, /tomato a vegetable\\nYou: No\./);
+  assert.match(told, /from Sam\?\\nYou: \(I answered this from their email/);
+});
+
+test("the mark works later in an answer too, and nothing after it is shown", async () => {
+  const f = fake({ web: () => says("Let me check. [[MA", "IL]] or not") });
+  const r = await f.ask("did Sam get back to me about the boat");
+  assert.equal(r.text, "Let me check. \n\nYou have one from Sam.");
+  assert.equal(r.end.mail, true);
+  // What only looks like its start is shown in the end.
+  const w = new MailWatch();
+  assert.deepEqual(["\n", " a [", "[m", "a] [["].map((p) => w.take(p)).concat(w.rest()), ["", "\n a ", "", "[[ma] ", "[["]);
 });
 
 test("an email can't pass work on to Claude Code, whatever it makes Claude say", async () => {
@@ -113,13 +140,20 @@ test("without a way in, it says so instead of guessing", async () => {
   const out = fake({ servers: [{ ...GMAIL, status: "needs-auth" }] }), dropped = fake({ inside: "failed" });
   assert.equal((await out.ask("any new emails")).text, GMAIL_SIGN_IN);
   assert.equal(out.asked().length, 0);
-  assert.equal((await dropped.ask("any new emails")).text, GMAIL_SIGN_IN);
+  const no = await dropped.ask("any new emails");
+  assert.equal(no.text, GMAIL_SIGN_IN);
+  // Nothing in that came from an email, so "how do I do that" can be answered.
+  assert.equal(no.end.mail, undefined);
+  // One that was still connecting when it was asked, and then couldn't.
+  assert.equal((await fake({ inside: "pending", later: "failed" }).ask("any new emails")).text, GMAIL_SIGN_IN);
+  for (const later of ["pending", "connected"]) assert.equal((await fake({ inside: "pending", later }).ask("any new emails")).text, "You have one from Sam.");
   // One that only calls itself Gmail doesn't count.
   const other = { close() {}, mcpServerStatus: async () => [{ ...GMAIL, source: "user" }] };
   assert.equal(await findGmail((() => other) as any, {}, 30, 5), NO_GMAIL);
 });
 
 test("tells a question about their mail from one that only mentions it", () => {
-  for (const q of ["Do I have any new emails?", "check my inbox", "what's my latest email", "any unread mail", "emails from Sam", "who emailed me today", "search gmail for the invoice"]) assert.ok(asksMail(q), q);
-  for (const q of ["what's an email server", "how do I write an email to my boss", "send an email to Sam", "how long do I boil an egg", "mail carriers' hours"]) assert.ok(!asksMail(q), q);
+  for (const q of ["Do I have any new emails?", "check my inbox", "what's my latest email", "any unread mail", "emails from Sam", "who emailed me today", "search gmail for the invoice", "read my last email again", "any new mail in my inbox", "what does my latest email say"]) assert.ok(asksMail(q), q);
+  for (const q of ["what's an email server", "how do I write an email to my boss", "send an email to Sam", "how long do I boil an egg", "mail carriers' hours", "fix the new email template in Shop", "add the latest emails to the board", "what is new in gmail", "is there any mail delivery today",
+    "how do I stop emails from LinkedIn"]) assert.ok(!asksMail(q), q);
 });

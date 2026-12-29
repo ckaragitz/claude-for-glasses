@@ -59,6 +59,8 @@ no has to be answered at the computer, in `claude agents`.
    with that same account. `claude mcp list` then shows **claude.ai Gmail**.
 2. Add `CHAT_GMAIL=1` to `~/.claude-code-server.env` and run `./deploy/mac/install.sh` again.
 
+With more than one computer connected, do this on each. A question goes to the one that answered last, and that one can't pass it on.
+
 It only reads. Four of the connector's tools are allowed by name (search, open a thread, open a message, list labels), so it can't send, move or
 delete anything.
 
