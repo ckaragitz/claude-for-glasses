@@ -53,6 +53,7 @@ struct HudMirror: View {
     switch snap.screen {
     case .approval, .question, .alert, .reminder, .headsUp: true
     case .plan(let id): snap.run(id)?.planned?.task.needsYou == true
+    case .feedback: snap.feedback?.report.needsYou == true
     default: false
     }
   }
@@ -94,6 +95,7 @@ struct HudMirror: View {
       }
     case .approval(let id): if let r = snap.run(id) { approval(r) } else { agents }
     case .plan(let id): if let r = snap.run(id), let p = r.planned { planned(r, p) } else { agents }
+    case .feedback: if let p = snap.feedback { feedback(p) } else { home }
     }
   }
 
@@ -223,6 +225,9 @@ struct HudMirror: View {
             SwiftUI.Text(q.text).font(.footnote).foregroundStyle(Theme.secondary)
             if !q.options.isEmpty { SwiftUI.Text(q.options.joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.secondary) }
           } else if let q = snap.listenIntent.planned.flatMap(snap.run)?.planned?.task.question?.asked {
+            SwiftUI.Text(q.text).font(.footnote).foregroundStyle(Theme.secondary)
+            if !q.options.isEmpty { SwiftUI.Text(q.options.joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.secondary) }
+          } else if snap.listenIntent.feedback != nil, let q = snap.feedback?.report.question, q.answer == nil {
             SwiftUI.Text(q.text).font(.footnote).foregroundStyle(Theme.secondary)
             if !q.options.isEmpty { SwiftUI.Text(q.options.joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.secondary) }
           } else if snap.listenIntent != .command { SwiftUI.Text(snap.listenIntent.prompt).font(.footnote).foregroundStyle(Theme.secondary) }
@@ -516,6 +521,77 @@ struct HudMirror: View {
           }
           hudButton("Change", "pencil") { act.listen(.plan(t.id)) }
         } else { hudButton(p.waits ? "Remove" : "Cancel", "xmark") { act.plan(t.id, .drop) } }
+      }
+    }
+  }
+
+  // MARK: A bug or an idea
+
+  private func feedback(_ p: FeedbackPanel) -> some View {
+    let r = p.report, does: (FeedbackPress) -> Void = { act.feedback(r.id, $0) }
+    return VStack(alignment: .leading, spacing: 12) {
+      header(p.isSettled ? r.name : r.stage == .ready ? "Goes on GitHub" : r.isWriting ? "Writing it up" : r.name, active: r.isWriting)
+      ScrollView(showsIndicators: false) {
+        VStack(alignment: .leading, spacing: 10) {
+          if p.isSettled {
+            SwiftUI.Text(p.outcome.0).font(Theme.title(22))
+            SwiftUI.Text(p.outcome.1).font(.footnote).foregroundStyle(Theme.secondary)
+            if let back = p.back {
+              SwiftUI.Text("Continue?").font(Theme.title(22)).padding(.top, 6)
+              SwiftUI.Text("Back to \(back)").font(.footnote).foregroundStyle(Theme.secondary)
+            }
+          } else {
+            switch r.stage {
+            case .sorting:
+              SwiftUI.Text("Is this about the glasses app?").font(Theme.title(22))
+              SwiftUI.Text("“\(r.said.first ?? "")”").font(.subheadline).foregroundStyle(Theme.secondary)
+            case .telling: SwiftUI.Text(r.opening).font(Theme.title(22))
+            case .asking:
+              SwiftUI.Text(r.question?.text ?? "").font(.headline)
+              ForEach(r.question?.options ?? [], id: \.self) { o in
+                Button { does(.answer(o, to: r.question?.text ?? "")) } label: {
+                  SwiftUI.Text(o).font(.subheadline.weight(.semibold)).padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+              }
+            case .ready:
+              if let t = r.text { FeedbackBody(text: t) }
+              SwiftUI.Text("Anyone can read it there. Nothing else goes out.").font(.footnote).foregroundStyle(Theme.secondary)
+            default:
+              SwiftUI.Text("“\(r.changes.last ?? r.said.last ?? "")”").font(Theme.title(20))
+              SwiftUI.Text("Leaving out what's private. You read it before anything goes out.").font(.footnote).foregroundStyle(Theme.secondary)
+            }
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+      }
+      .scrollBounceBehavior(.basedOnSize)
+      if let hint = snap.hint { SwiftUI.Text(hint).font(.footnote).foregroundStyle(Theme.secondary) }
+      HStack(spacing: 10) {
+        if p.isSettled {
+          if p.back != nil { hudButton("Continue", "arrow.right", primary: true) { does(.goOn) } }
+          hudButton("Home", "house", primary: p.back == nil) { does(.leave) }
+        } else {
+          switch r.stage {
+          case .sorting:
+            hudButton("Yes", "checkmark", primary: true) { does(.about(app: true)) }
+            hudButton("No, my work", "arrow.right") { does(.about(app: false)) }
+          case .telling:
+            hudButton("Say it", "waveform", primary: true) { does(.say) }
+            hudButton("Cancel", "xmark") { does(.drop) }
+          case .asking:
+            hudButton("Say it", "waveform", primary: true) { does(.say) }
+            hudButton("Skip", "arrow.right") { does(.skip) }
+          case .ready:
+            hudButton("Log it", "checkmark", primary: true) { does(.log(turn: r.turn)) }
+            hudButton("Change", "pencil") { does(.say) }
+            hudButton("Later", "clock") { does(.later) }
+          default:
+            hudButton("Go on meanwhile", "arrow.right", primary: true) { does(.later) }
+            hudButton("Cancel", "xmark") { does(.drop) }
+          }
+        }
       }
     }
   }

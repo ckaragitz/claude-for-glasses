@@ -477,7 +477,7 @@ extension VoiceRouter {
     }
     return switch route {
     case .help, .showLast, .readAloud, .voice, .textSize, .remind, .cancelReminder, .reminderDone, .reminderAgain, .quiet, .newChat, .missed, .undo, .brief, .look,
-         .switchTo, .switchPlace, .assistant, .home, .next, .back, .showAgents, .showCode, .nextSession, .openSession, .tellSession, .stopSession: true
+         .switchTo, .switchPlace, .assistant, .home, .next, .back, .showAgents, .showCode, .nextSession, .openSession, .tellSession, .stopSession, .feedback: true
     default: false
     }
   }

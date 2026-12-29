@@ -32,6 +32,7 @@ stays on the machine running Claude Code.
 - **Plan first.** Before a new task runs, Claude Code reads the project and writes a short plan you say yes to. It can only read, only in
   that project, and never files that hold keys, such as `.env`. It runs on your plan, like chat.
 - **Read your email**, if you turn that on. [More below](#your-email).
+- **Log your feedback.** *"Claude, I found a bug"* ends up as an issue on this project's GitHub page. [More below](#your-feedback).
 - **Start a cloud session.** *"In the cloud, …"* hands the task to `claude --cloud`, so it keeps running after the laptop sleeps.
 
 ## Lots of sessions
@@ -70,6 +71,16 @@ Emails are written by other people, and one may try to give Claude orders. So qu
 that one connector and nothing else: no web search, files, commands or other connectors, and it can't pass work on to Claude Code. The one
 that answers everything else searches the web, and is never told what an email said. That also means one question can't do both: ask about the
 email first, then ask for the rest in your own words. Nothing from your email is saved on this computer.
+
+## Your feedback
+
+When you tell the glasses about a bug or an idea, you read the report there and say yes to it. Then this server logs it as an issue in
+[ckaragitz/claude-for-glasses](https://github.com/ckaragitz/claude-for-glasses/issues), with GitHub's own command line tool. The iPhone
+holds no key for that, and the server can't be told to write anywhere else.
+
+It takes [`gh`](https://cli.github.com), signed in as you: `brew install gh && gh auth login`. The issue has your account's name on it.
+Without `gh`, your iPhone opens GitHub with the report filled in, and you press the button there. A report has a short code in it, and
+the server looks for that first, so the same one is never logged twice.
 
 ## Projects in the Claude app
 
@@ -234,6 +245,7 @@ All calls need `Authorization: Bearer <CODE_SERVER_TOKEN>`.
 | `GET /v1/sessions/:id/files/:name` | A file that a `desk` session made |
 | `POST /v1/chat`, `POST /v1/chat/warm` | One answer (SSE), and getting ready for one while you're still talking |
 | `POST /v1/plan` `{system, question, schema, project}` | A plan for a task (SSE), made by looking at that project. Claude Code only gets tools that read, only inside that folder, and not files that hold keys. |
+| `POST /v1/feedback` `{id, kind, title, body}` | Log a bug or an idea on GitHub. 409 when only you can fix what's in the way, such as signing in to `gh`. |
 | `POST /v1/sessions/:id/messages` `{text, auto?}` | Follow up, or pick up an earlier session. 409 if it's open somewhere it can't be reached. |
 | `GET /v1/sessions/:id/stream?after=<seq>` | Live events (SSE), resumable by sequence number |
 | `POST /v1/sessions/:id/decisions` `{approvalId, allow}` | Answer an Allow / Deny |

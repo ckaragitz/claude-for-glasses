@@ -136,6 +136,7 @@ extension AppModel {
     alerts.removeAll { $0.targetId == id }
     online[id] = nil
     stopWaiting(for: id)
+    reportsGoOn()
     codeSessions = []
     refreshCodeSessions()
     if !codeReady, screen == .code || screen == .destinations { screen = .home }
@@ -552,7 +553,7 @@ extension AppModel {
     switch a {
     case .online(let on):
       if online[target] != on { online[target] = on }
-      if on { refreshCodeSessions(); syncMemory(with: target); woke(target) }
+      if on { refreshCodeSessions(); syncMemory(with: target); woke(target); reportsGoOn(fresh: true) }
     case .memory: syncMemory(with: target)
     case .cleared(let id):
       refreshCodeSessions()
@@ -645,6 +646,10 @@ extension AppModel {
       case "assistant": self.show(self.assisting == nil ? .home : .assistant)
       case "answer": self.showLast()
       case "memory": self.memoryOpen = true
+      case "feedback":
+        guard case .say(let text) = reply, !text.isEmpty else { self.feedbackOpen = true; return }
+        // Only for the question that was in the notification.
+        if let r = self.report(id), r.stage == .asking, String(r.turn) == request { self.typed(text, about: r) } else { self.feedbackOpen = true }
       case "plan":
         guard let t = self.task(id) else { return self.show(.agents) }
         self.show(.plan(id))
