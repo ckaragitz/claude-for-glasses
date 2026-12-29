@@ -489,6 +489,12 @@ export class Sessions {
       ...(state === "done" && cutShort(l) ? { cut: true as const } : {}), ...(note ? { note } : {}), ...(l.url ? { url: l.url } : {}) };
   }
 
+  /** How a session that's open here is doing right now. */
+  standing(id: string): Pick<SessionSummary, "state" | "note"> | undefined {
+    const l = this.live.get(id);
+    return l && this.summary(l);
+  }
+
   /** Starts a new Claude Code session in a project. `said` is where that's named, when the prompt has more in it than their own words. */
   async create(prompt: string, project: string | undefined, auto: boolean, about?: string, title?: string, said = prompt): Promise<SessionSummary> {
     return this.begin(prompt, await this.resolveProject(project, said), auto, title, about);

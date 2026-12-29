@@ -11,7 +11,8 @@
     "test": "node --import tsx --test --test-timeout=30000 test/*.test.ts",
     "pair": "tsx src/pair.ts",
     "cowork": "tsx src/cowork.ts",
-    "memory": "tsx src/memory-link.ts"
+    "memory": "tsx src/memory-link.ts",
+    "projects": "tsx src/open-projects.ts"
   },
   "engines": {
     "node": ">=20"

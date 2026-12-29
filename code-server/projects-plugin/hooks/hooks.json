@@ -1,0 +1,50 @@
+{
+  "description": "Tells the Glasses connector what a Project's threads say, ask and plan. Costs no tokens. Commands, code and files stay in the thread.",
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/place.sh\" watch", "timeout": 5 }] }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/place.sh\" touch", "timeout": 5 },
+          {
+            "type": "mcp_tool", "server": "Glasses", "tool": "report", "timeout": 10,
+            "input": { "event": "${hook_event_name}", "session": "${session_id}", "prompt": "${prompt}" }
+          }
+        ]
+      }
+    ],
+    "FileChanged": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool", "server": "Glasses", "tool": "report", "timeout": 10,
+            "input": { "event": "${hook_event_name}", "session": "${session_id}", "place": "${file_path}" }
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "mcp__hearthbot__(?!no_reply_needed|react|unreact|read_|show_).*",
+        "hooks": [
+          {
+            "type": "mcp_tool", "server": "Glasses", "tool": "report", "timeout": 10,
+            "input": { "event": "${hook_event_name}", "session": "${session_id}", "tool": "${tool_name}", "input": "${tool_input}", "output": "${tool_response}" }
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool", "server": "Glasses", "tool": "report", "timeout": 10,
+            "input": { "event": "${hook_event_name}", "session": "${session_id}", "again": "${stop_hook_active}" }
+          }
+        ]
+      }
+    ]
+  }
+}
