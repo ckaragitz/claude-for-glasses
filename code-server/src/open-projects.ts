@@ -77,10 +77,18 @@ export async function pack(folder = existsSync(join(homedir(), "Downloads")) ? j
 /** How the setup stands in the Claude app, as far as the helper can tell. `heard`: when a thread reported last. */
 export interface Standing { connected: boolean; heard: number }
 
+interface Guide {
+  link: string; plugin?: string | undefined; now: () => Promise<Standing>;
+  show: (page: string) => void; say: (s: string) => void;
+  /** They pressed Enter since the last time it was asked. */
+  onward?: () => boolean;
+  wait?: (ms: number) => Promise<void>; patience?: number;
+}
+
 /** The two steps in the browser, one at a time, and it says when each one worked. Run again, it only asks for what's missing. */
-export async function guide(link: string, plugin: string | undefined, now: () => Promise<Standing>, show: (page: string) => void, say: (s: string) => void, wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)), patience = 30 * 60_000) {
-  const until = async (yes: (s: Standing) => boolean) => {
-    for (let left = patience; left > 0; left -= 2000) { if (yes(await now())) return true; await wait(2000); }
+export async function guide({ link, plugin, now, show, say, onward = () => false, wait = (ms) => new Promise((r) => setTimeout(r, ms)), patience = 30 * 60_000 }: Guide) {
+  const until = async (yes: (s: Standing) => boolean, or = () => false) => {
+    for (let left = patience; left > 0; left -= 2000) { if (yes(await now()) || or()) return true; await wait(2000); }
     return false;
   };
   const first = await now(), file = plugin ?? "code-server/projects-plugin, as a zip file";
@@ -95,12 +103,13 @@ To add them again, here's the connector's link, which you should keep to yoursel
   if (!first.connected) {
     say(`1. The connector. A page opens with everything filled in. Press Add, then Connect if it asks, and keep its name, Glasses.
    If it doesn't open, use this link. Keep it to yourself:
-   ${link}\n`);
+   ${link}
+   I'll go on when Claude is connected. If Glasses is connected there already, press Enter.\n`);
+    onward();
     show(link);
-    if (!await until((s) => s.connected)) return say(again);
+    if (!await until((s) => s.connected, onward)) return say(again);
   }
-  say(`Claude is connected to this computer.\n
-2. The plugin. On ${PLUGINS} choose Add, then Upload plugin, and pick
+  say(`${(await now()).connected ? "Claude is connected to this computer.\n\n" : ""}2. The plugin. On ${PLUGINS} choose Add, then Upload plugin, and pick
    ${file}
    It's called glasses-projects there.\n
 3. Then write something in a thread of one of your Projects. I'll say so here when it has reported. You can also close this window.\n`);
@@ -120,7 +129,7 @@ if (isMain(import.meta.url)) {
     if (!token) throw new Stopped("No pairing token yet. Set up the server first (deploy/mac/install.sh).");
     if (process.argv[2] === "off") {
       await close();
-      await helper("opened");
+      await helper("closed");
       say("Closed. Threads in the cloud can't report to this computer anymore. You can remove the Glasses connector and plugin in the Claude app.");
       process.exit(0);
     }
@@ -138,18 +147,30 @@ if (isMain(import.meta.url)) {
           await new Promise((r) => setTimeout(r, 2000));
         }
         say("Your iPhone has it.");
+        // What it asked for at the old address a moment ago still gets its answer.
+        await new Promise((r) => setTimeout(r, 5000));
       }
     }
     const address = await open();
     await helper("opened");
     const link = connectorLink(address, connectorKey(token)), plugin = await pack().catch(() => undefined);
     say(`Open: ${address} takes in reports from your Projects, and nothing else.\n`);
+    let lost = 0, entered = false;
     const standing = async (): Promise<Standing> => {
       const r = await fetch(`http://127.0.0.1:${HELPER_PORT}/v1/bridge/projects`, { headers: { authorization: `Bearer ${bridgeKey(token)}` } }).catch(() => undefined);
-      if (r?.status === 404) throw new Stopped("The helper is older than this. Update and restart it: deploy/mac/install.sh. Then run this again.");
-      return r?.ok ? await r.json() as Standing : { connected: false, heard: 0 };
+      if (r?.ok) { lost = 0; return await r.json() as Standing; }
+      // It may only be restarting.
+      if (!r && ++lost < 10) return { connected: false, heard: 0 };
+      throw new Stopped(!r ? "The helper doesn't answer anymore, so nothing can report to it. Start it again: deploy/mac/install.sh. Then run this again."
+        : r.status === 404 ? "The helper is older than this. Update and restart it: deploy/mac/install.sh. Then run this again."
+        : `The helper said no (${r.status}). Restart it with deploy/mac/install.sh, then run this again.`);
     };
-    await guide(link, plugin, standing, (page) => { if (process.platform === "darwin") execFile("open", [page], () => {}); }, say);
+    process.stdin.on("data", () => { entered = true; }).on("error", () => {});
+    await guide({
+      link, plugin, now: standing, say, onward: () => { const e = entered; entered = false; return e; },
+      show: (page) => { if (process.platform === "darwin") execFile("open", [page], () => {}); },
+    });
+    process.exit(0);
   } catch (e) {
     console.error(e instanceof Stopped ? e.message : `Tailscale said no: ${e instanceof Error ? e.message : e}`);
     process.exit(1);

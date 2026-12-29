@@ -121,7 +121,7 @@ interface Thread {
 }
 interface Project { id: string; name: string; named: boolean; /** Its name is what its repository is called, which says more than a folder here. */ placed?: boolean; lead: Thread; threads: Record<string, Thread>; told: Told[]; ideas: Idea[]; ideasAt?: number; /** Messages of yours that were passed on, so each one is only news once. */ passed: string[]; at: number }
 interface Seat { project?: string; thread?: string; place?: Place; at: number }
-interface Kept { projects: Record<string, Project>; seats: Record<string, Seat>; /** When a thread in the cloud last reported in. */ heard?: number }
+interface Kept { projects: Record<string, Project>; seats: Record<string, Seat>; /** When a thread in the cloud last reported in. */ heard?: number; /** Claude has asked the connector what it can do. */ connected?: boolean }
 
 export const LEAD = "lead";
 export type BoardEvent = { type: "board"; id: string } | { type: "boards" };
@@ -300,7 +300,7 @@ export class Boards {
     if (!file) return;
     try {
       const k = JSON.parse(readFileSync(file, "utf8")) as Partial<Kept>;
-      if (k.projects && k.seats) this.kept = { projects: bag(k.projects), seats: bag(k.seats), ...(k.heard ? { heard: k.heard } : {}) };
+      if (k.projects && k.seats) this.kept = { projects: bag(k.projects), seats: bag(k.seats), ...(k.heard ? { heard: k.heard } : {}), ...(k.connected ? { connected: true } : {}) };
       for (const p of Object.values(this.kept.projects)) {
         p.threads = bag(p.threads);
         p.ideas ??= [];
@@ -329,8 +329,11 @@ export class Boards {
   pulls?: (url: string) => Promise<Pull | undefined>;
   /** When a thread in the cloud last reported in, so the app can tell that the connector works. */
   get heardAt() { return this.kept.heard ?? 0; }
-  /** Claude has asked the connector what it can do, so it's connected there. */
-  connected = false;
+  /** Claude has been at the connector, so it's connected there. */
+  get connected() { return !!this.kept.connected || !!this.kept.heard; }
+  connect() { if (!this.kept.connected) { this.kept.connected = true; this.save(); this.nudge(); } }
+  /** The address closed. What worked before says nothing about the next time. */
+  closed() { delete this.kept.heard; delete this.kept.connected; this.save(); }
   private hears() { this.kept.heard = this.now(); }
   private strangers = new Map<string, Seat>();
   private waiting = new Map<string, (yes?: boolean) => void>();

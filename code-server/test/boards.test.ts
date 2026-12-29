@@ -853,12 +853,16 @@ test("the phone is told its new address, and the connector's link holds the secr
 });
 
 test("the setup goes one step at a time, says when each one worked, and only asks for what's missing", async () => {
-  const run = async (...answers: { connected: boolean; heard: number }[]) => {
+  const walk = async (answers: { connected: boolean; heard: number }[], onward = () => false) => {
     const said: string[] = [], pages: string[] = [];
     let i = 0;
-    await guide("https://claude.ai/connect", "/Downloads/glasses-projects.zip", async () => answers[Math.min(i++, answers.length - 1)]!, (p) => pages.push(p), (s) => said.push(s), async () => {}, 20_000);
+    await guide({
+      link: "https://claude.ai/connect", plugin: "/Downloads/glasses-projects.zip", now: async () => answers[Math.min(i++, answers.length - 1)]!,
+      show: (p) => pages.push(p), say: (s) => said.push(s), onward, wait: async () => {}, patience: 20_000,
+    });
     return { said, pages };
   };
+  const run = (...answers: { connected: boolean; heard: number }[]) => walk(answers);
   const none = { connected: false, heard: 0 }, there = { connected: true, heard: 0 }, works = { connected: true, heard: 1_800_000_000_000 }, plugins = "https://claude.ai/customize/plugins";
   const all = await run(none, none, there, there, works);
   assert.deepEqual(all.pages, ["https://claude.ai/connect", plugins]);
@@ -873,10 +877,18 @@ test("the setup goes one step at a time, says when each one worked, and only ask
   const never = await run(none);
   assert.deepEqual(never.pages, ["https://claude.ai/connect"]);
   assert.match(never.said.at(-1)!, /Run this again/);
+  // Connected before the address was closed and opened again, so Claude has no reason to call. An Enter from before doesn't count.
+  let presses = 0;
+  const known = await walk([none], () => ++presses !== 2);
+  assert.deepEqual(known.pages, ["https://claude.ai/connect", plugins]);
+  assert.match(known.said[1]!, /^2\. The plugin/, "it doesn't say that Claude is connected, because it doesn't know");
+  assert.equal(presses, 3);
 });
 
 test("the helper knows when Claude is at the connector, and when a thread has reported", async () => {
-  const boards = new Boards(), base = await listen(makeServer(makeSessions(), undefined, undefined, undefined, undefined, undefined, boards)), door = await listen(makeConnector(boards, key));
+  const file = join(mkdtempSync(join(tmpdir(), "boards-")), "boards.json"), boards = new Boards(file), news: string[] = [];
+  boards.watch((e) => news.push(e.type));
+  const base = await listen(makeServer(makeSessions(), undefined, undefined, undefined, undefined, undefined, boards)), door = await listen(makeConnector(boards, key));
   const how = () => fetch(`${base}/v1/bridge/projects`, { headers: { authorization: `Bearer ${bridgeKey("test-token-1234567890")}` } }).then((r) => r.json());
   const call = (secret: string, method: string, params: object) => fetch(`${door}/${secret}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
   assert.deepEqual(await how(), { connected: false, heard: 0 });
@@ -884,7 +896,12 @@ test("the helper knows when Claude is at the connector, and when a thread has re
   await call(key, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } });
   assert.deepEqual(await how(), { connected: false, heard: 0 }, "a stranger, and only looking whether it's there");
   await call(key, "tools/list", {});
-  assert.deepEqual(await how(), { connected: true, heard: 0 });
+  await call(key, "tools/list", {});
+  assert.deepEqual([await how(), news], [{ connected: true, heard: 0 }, ["boards"]]);
+  assert.equal(new Boards(file).connected, true, "also after the helper starts again");
+  // Closed, it starts over.
+  await fetch(`${base}/v1/bridge/closed`, { method: "POST", headers: { authorization: `Bearer ${bridgeKey("test-token-1234567890")}` } });
+  assert.deepEqual([await how(), new Boards(file).connected], [{ connected: false, heard: 0 }, false]);
   assert.equal((await fetch(`${base}/v1/bridge/projects`)).status, 401);
 });
 
