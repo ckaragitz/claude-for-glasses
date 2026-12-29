@@ -120,9 +120,9 @@ the key that's in your copy of the plugin, and answers 404 to everything else. T
 address moves to port 8443, by itself. `npm run projects off` closes it again.
 
 Claude can read that key in your threads. Someone who gets hold of it can't start, read or approve anything here, and a yes only goes to
-the request it was given to. They could put news on your glasses that isn't true. And if they know a thread's id too, they could pass for
-it once it has been quiet for an hour, and get what you tell it from the glasses. `npm run projects new-key` makes a new key and a new
-plugin, and shuts out the old one.
+the request it was given to. They could put news on your glasses that isn't true. And if they know a thread's ids too, they could pass for
+that thread, and get what you tell it from the glasses. `npm run projects new-key` makes a new key and a new plugin, and shuts out the
+old one.
 
 **What a thread sends.** Its title, checklist and messages, what you and the other threads said to it, questions, links to what it made,
 and exactly what a tool would do when it needs your yes. No other code, and no files. Claude Code adds things that aren't used and

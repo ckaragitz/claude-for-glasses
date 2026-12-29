@@ -152,6 +152,9 @@ if (isMain(import.meta.url)) {
     // Before anything changes.
     await standing();
     const key = (process.argv[2] === "new-key" ? "" : reportsKey()) || newReportsKey();
+    // It reads the key from its own user's home folder.
+    const takes = await fetch(`http://127.0.0.1:${REPORTS_PORT}/${key}/hook`, { signal: AbortSignal.timeout(3000) }).then((r) => r.status === 405, () => false);
+    if (!takes) throw new Stopped("The helper doesn't take the key for this. It may run as another user, and this has to run as the same one.");
     const s = await prepare();
     if (!s.reports) {
       // The iPhone moves by itself, the next time its app talks to this computer.

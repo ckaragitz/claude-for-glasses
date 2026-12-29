@@ -63,7 +63,9 @@ const no = (res: ServerResponse, status: number, message: string) => {
 };
 
 type Way = "script" | "http";
-/** One hook, however it came in. `answer` is for a yes or no, while someone still waits for it. */
+/** Both copies of a hook start out together, and give up after four seconds. Further apart, they're two hooks. */
+const TOGETHER = 5000;
+/** One hook, however it came in. `ask` is for a yes or no. It's over when nobody waits for it anymore. */
 interface Once { at: number; ways: Set<Way>; ask?: { answer: Promise<boolean | undefined>; gone: AbortController; waiting: number; over?: boolean } }
 
 /**
@@ -75,9 +77,9 @@ function hooks(boards: Boards, hold: number) {
   /** The other way's copy of this one, or a new one. The same thing from the same way is something new. */
   const once = (h: Record<string, unknown>, r: Report, way: Way): { it: Once; again: boolean } => {
     const now = Date.now();
-    for (const [k, all] of seen) if (all.every((o) => o.at < now - 60_000 && !(o.ask && !o.ask.over))) seen.delete(k);
+    for (const [k, all] of seen) if (all.every((o) => o.at < now - TOGETHER && !(o.ask && !o.ask.over))) seen.delete(k);
     const id = createHash("sha256").update(JSON.stringify([r.session, r.event, h.prompt_id, h.tool_use_id, h.agent_id, h.file_path, h.stop_hook_active, h.notification_type, h.error, r.tool, r.input, r.prompt, h.last_assistant_message])).digest("base64url");
-    const all = seen.get(id) ?? [], before = all.find((o) => !o.ways.has(way) && (o.at > now - 60_000 || (o.ask && !o.ask.over)));
+    const all = seen.get(id) ?? [], before = all.find((o) => !o.ways.has(way) && o.at > now - TOGETHER);
     if (before) { before.ways.add(way); return { it: before, again: true }; }
     const it: Once = { at: now, ways: new Set([way]) };
     seen.set(id, [...all, it].slice(-20));
@@ -108,6 +110,7 @@ function hooks(boards: Boards, hold: number) {
     // The same request twice at a time: one yes would be for both, and you'd have seen one. So these are for the Claude app.
     const twins = [...seen.values()].find((all) => all.includes(it))!.filter((o) => o !== it && o.ask && !o.ask.over);
     if (!again && twins.length) {
+      console.log("Projects: the same request came twice at a time, so it's for the Claude app. If that's every request, a thread has the plugin twice.");
       for (const o of twins) o.ask!.gone.abort();
       it.ask = { answer: Promise.resolve(undefined), gone: new AbortController(), waiting: 0, over: true };
     }

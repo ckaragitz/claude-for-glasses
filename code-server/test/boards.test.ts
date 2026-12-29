@@ -582,11 +582,16 @@ test("the plugin says which project and thread it's in, from the first prompt th
   assert.deepEqual(where(activity("thread-activity", said("A", "On it."))), at("lead"));
   assert.deepEqual(where(activity("project-activity", '<message trigger="true" from="system" trust="relay">question: A or B?</message>')), at("lead"));
   assert.deepEqual(where(activity("project-activity", '<thread ts="cmsg_A"><message trigger="true" from="agent" role="initiator" id="cmsg_A">Fix it</message></thread>')), at("cmsg_A"), "a new thread hears about itself");
-  // The orchestrator can hear about a thread's first message as well, along with what's new in it.
-  for (const other of ['<message trigger="true" from="agent" role="initiator" id="cmsg_B">Fix it</message>', '<message from="agent" role="initiator" id="cmsg_A">Fix it</message><message trigger="true" from="human" id="cmsg_C">Go on</message>']) {
-    const news = activity("project-activity", `<thread ts="cmsg_A">${other}</thread>`);
-    assert.deepEqual([where(news), readWake(news).lead], [at("lead"), "sure"]);
-  }
+  assert.deepEqual(where(activity("project-activity", '<thread ts="cmsg_A"><message trigger="true" from="agent" role="initiator" id="cmsg_B">Fix it</message></thread>')), at("lead"));
+  // Its first message along with something newer: the orchestrator can get that, and maybe the thread as well.
+  const either = activity("project-activity", '<thread ts="cmsg_A"><message from="agent" role="initiator" id="cmsg_A">Fix it</message><message trigger="true" from="human" id="cmsg_C">Go on</message></thread>');
+  assert.deepEqual([where(either), where(either, wake(message("Go"))), where(either, wake(message("Go"), null))], [at(), at("cmsg_A"), at("lead")], "so the next one decides");
+  const { boards, as } = project();
+  as("s-one").begins(either);
+  assert.equal(boards.list().length, 0);
+  as("s-one").begins(wake(message("Go")));
+  as("s-one").begins(either);
+  assert.deepEqual(boards.list()[0]!.threads.map((t) => t.id), ["cmsg_A"]);
 });
 
 test("the plugin says when a request was answered in the Claude app, and nothing else about it", () => {
@@ -722,18 +727,16 @@ test("what isn't in the cloud doesn't count, unless it says so a moment later", 
   assert.ok(boards.heardAt > 0);
 });
 
-test("your words only go to the thread's own session", async () => {
-  let now = 1_800_000_000_000;
-  const boards = new Boards(undefined, { send: async () => { throw new Error("no"); } }, () => now);
-  const by = (session: string, cloud: string, event: string) => boards.report({ event, session, place: { cloud, project: "chan_1", thread: "cmsg_A" }, ...(event === "UserPromptSubmit" ? { prompt: wake(message("Go")) } : {}) });
-  by("s-one", "cse_01A", "UserPromptSubmit");
-  await boards.say("chan_1", "cmsg_A", "Use blue");
-  assert.equal(by("s-two", "cse_01B", "Stop"), undefined, "someone else with the key");
-  assert.equal(boards.list()[0]!.threads[0]!.state, "working");
-  assert.match(by("s-one", "session_01A", "Stop") ?? "", /Use blue/);
-  now += 2 * 3600_000;
-  await boards.say("chan_1", "cmsg_A", "Use red");
-  assert.match(by("s-two", "cse_01B", "Stop") ?? "", /Use red/, "it can get a new place in the cloud");
+test("where a thread is only says that a turn began when nothing else did", () => {
+  const { boards, as, thread, wait } = project();
+  const place = () => boards.report({ event: "FileChanged", session: "s-one", place: { cloud: "cse_01A", project: "chan_1", thread: "cmsg_A" } });
+  as("s-one").begins(wake(message("Go")));
+  as("s-one").stops();
+  place();
+  assert.equal(thread()!.state, "idle", "it comes a moment after the prompt, and a short turn is over by then");
+  wait(60_000);
+  place();
+  assert.equal(thread()!.state, "working");
 });
 
 test("the same hook sent both ways counts once, and your answer goes to both", async () => {
@@ -822,7 +825,9 @@ test("the plugin's script sends a hook, and stops trying when it can't get throu
   execFileSync("cp", [join(scripts, "send.sh"), dir]);
   const run = (id = "cse_01A", more: Record<string, string> = {}, most = "4") => new Promise<string>((resolve, fail) => {
     const env = { PATH: process.env.PATH!, TMPDIR: dir, CLAUDE_CODE_REMOTE_SESSION_ID: id, ...more };
-    execFile("sh", [join(dir, "send.sh"), most], { env }, (e, out) => (e ? fail(e) : resolve(out))).stdin!.end('{"prompt":"Say \\"hi\\""}\n');
+    execFile("sh", [join(dir, "send.sh"), most], { env }, (e, out) => (e ? fail(e) : resolve(out)))
+      // It may be done before it has read this.
+      .stdin!.on("error", () => {}).end('{"prompt":"Say \\"hi\\""}\n');
   });
   const marks = (id: string) => readdirSync(join(dir, "claude-glasses")).filter((f) => f.startsWith(id));
   assert.equal(await run(), "", "without an address it does nothing");

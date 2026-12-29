@@ -84,7 +84,7 @@ export class ClaudeCodeRunner implements Runner {
         return { behavior: "allow", updatedInput: { ...input, answers } };
       }
       const id = toolUseID ?? randomUUID();
-      if (/claude-code-server\.env|\/environ\b|CODE_SERVER_TOKEN/.test(JSON.stringify(input))) {
+      if (/claude-code-server\.env|glasses-reports-key|\/environ\b|CODE_SERVER_TOKEN/.test(JSON.stringify(input))) {
         return { behavior: "deny", message: "That holds the key to this computer's glasses connection. Leave it alone." };
       }
       const allow = await req.decide({ id, tool: toolName, input });
