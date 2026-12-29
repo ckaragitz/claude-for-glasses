@@ -482,7 +482,7 @@ extension AppModel {
       if case .ideas = v { c.ideasUp = true; c.ideasAsked = true }
       if case .one(let p) = v { c.ideasUp = board(p)?.ideas.isEmpty == false }
       if case .merge = v { c.mergeAsked = true }
-      c.mergeUp = settings.mergeFromGlasses && v.spot.flatMap(thread)?.pull.map { $0.state == .open && !$0.draft } == true && v.spot.flatMap(thread)?.state == .review
+      c.mergeUp = settings.mergeFromGlasses && v.spot.flatMap(thread)?.pull?.canMerge == true && v.spot.flatMap(thread)?.state == .review
     }
     c.runUp = run != nil
     c.planUp = before.planId != nil

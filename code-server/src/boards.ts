@@ -15,6 +15,8 @@ export type ThreadState = "needs" | "review" | "landing" | "working" | "resting"
 /** What a thread waits for. Without options, it wants words. `best` is the one it recommends. */
 export interface BoardAsk {
   id: string; text: string; options: string[]; best?: number; at: number;
+  /** What follows from each option, in the same order. */
+  notes?: string[];
   /** It wants to use this tool, and waits for a yes or no. */
   tool?: string;
   /** Exactly what it would do: the command, the change to a file, or everything a tool is given. */
@@ -520,10 +522,11 @@ export class Boards {
       }
       case "request_decision": {
         const question = str(input.question);
-        const options = (Array.isArray(input.options) ? input.options : []).flatMap((o: { label?: unknown } | null) => (str(o?.label) ? [cut(str(o!.label), 80)] : [])).slice(0, 4);
+        const picks = (Array.isArray(input.options) ? input.options : []).filter((o: { label?: unknown } | null) => str(o?.label)).slice(0, 4) as { label: string; consequence?: unknown }[];
+        const options = picks.map((o) => cut(o.label, 80)), notes = picks.map((o) => cut(flat(str(o.consequence)), 200));
         if (!question) return;
         const best = Number(input.recommended);
-        t.ask = { id: idIn(output, "message_id") ?? `card-${this.now()}`, text: cut(question, 400), options, at: this.now(), ...(Number.isInteger(best) && options[best] ? { best } : {}) };
+        t.ask = { id: idIn(output, "message_id") ?? `card-${this.now()}`, text: cut(question, 400), options, at: this.now(), ...(notes.some(Boolean) ? { notes } : {}), ...(Number.isInteger(best) && options[best] ? { best } : {}) };
         return;
       }
       case "close_decision": this.closes(t, str(input.message_id) || t.ask?.id); return;

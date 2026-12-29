@@ -132,7 +132,7 @@ extension Art {
   public static func column(_ look: ThreadLook, _ name: String, strong: Bool = false, width w: Double, size: Double = 102) -> Art {
     let gap = 14.0, top = gap + size * 0.455, x = w / 2, l = wire(look)
     var art = Art(width: w, height: gap + size + 58)
-    art.shapes.append(.line("M\(n(x)) 0L\(n(x)) \(n(gap))", x: 0, y: 0, scale: 1, width: l.width, l.ink))
+    art.shapes.append(.line("M\(n(x)) 0L\(n(x)) \(n(gap))", x: 0, y: 0, scale: 1, width: l.width, l.ink, dash: l.dash))
     art.shapes += node(look, x: x, y: top, size: size)
     for (i, row) in balanced(name, width: w - 10, size: 22, strong ? .semibold : .regular).enumerated() {
       art.shapes.append(.text(row, x: x, y: top + size * 0.5 + 24 + Double(i) * 26, size: 22, strong ? .semibold : .regular, Ink(strong ? 0xFFFFFF : 0xC3C6CC), centered: true, max: w - 6))

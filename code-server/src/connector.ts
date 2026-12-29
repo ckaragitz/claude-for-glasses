@@ -105,11 +105,12 @@ const no = (res: ServerResponse, status: number, message: string) => {
 
 export function makeConnector(boards: Boards, key: string, hold = HOLD): Server {
   let minute = 0, calls = 0;
-  // A call that's taken back is told so in another request. Request ids start over in every session, so it takes both.
+  // A call that's taken back is told so in another request. Request ids start over in every session, so without a session it could be anyone's.
   const held = new Map<AbortController, { line: string; id: unknown }>();
-  const settled = (line: string, id: unknown) => {
-    const hits = [...held].filter(([, h]) => h.id === id && (!line || h.line === line));
-    if (hits.length === 1) hits[0]![0].abort(SETTLED);
+  const settled = (line: string, id: unknown, reason: unknown) => {
+    // It only waited too long. The thread still wants its answer, in the Claude app now.
+    const slow = typeof reason === "string" && /time[ds]?[ -]?out|timeout/i.test(reason);
+    if (line) for (const [c, h] of held) if (h.id === id && h.line === line) c.abort(slow ? undefined : SETTLED);
   };
   const server = createServer(async (req, res) => {
     try {
@@ -123,9 +124,9 @@ export function makeConnector(boards: Boards, key: string, hold = HOLD): Server 
       if (++calls > MOST_CALLS) return no(res, 429, "Too many reports");
       const body = await read(req);
       if (body === undefined) return no(res, 400, "Bad request");
-      const rpc = (Array.isArray(body) ? {} : body ?? {}) as { method?: unknown; id?: unknown; params?: { name?: unknown; requestId?: unknown } }, line = String(req.headers["mcp-session-id"] ?? "");
+      const rpc = (Array.isArray(body) ? {} : body ?? {}) as { method?: unknown; id?: unknown; params?: { name?: unknown; requestId?: unknown; reason?: unknown } }, line = String(req.headers["mcp-session-id"] ?? "");
       if (rpc.method === "initialize") res.setHeader("mcp-session-id", randomUUID());
-      if (rpc.method === "notifications/cancelled") settled(line, rpc.params?.requestId);
+      if (rpc.method === "notifications/cancelled") settled(line, rpc.params?.requestId, rpc.params?.reason);
       // An OK can take minutes. A stream with a sign of life keeps everything in between from hanging up.
       const slow = rpc.params?.name === "ask", gone = new AbortController();
       if (slow) held.set(gone, { line, id: rpc.id });

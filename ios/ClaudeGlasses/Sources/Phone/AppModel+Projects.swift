@@ -236,8 +236,9 @@ extension AppModel {
       hint = "That project isn't there anymore."
       return
     }
-    let told = ToldPanel(spot: spot, text: said, needMe: needMe), mine = epoch
+    let told = ToldPanel(spot: spot, text: said, needMe: needMe, answers: !needMe && thread(spot)?.ask.map { $0.tool == nil } == true), mine = epoch
     projectProblem = nil
+    notifier.clear(kind: "project", id: "\(spot.project)|\(spot.thread)|late")
     toldProject = told
     toldFrom = from
     toldAloud = bySpeech && talks && !quietly
@@ -271,11 +272,16 @@ extension AppModel {
   /// Nothing they said is lost: it's back in the field, with the reason. `away` when they may not be looking at the app or the glasses,
   /// like after an answer on the lock screen.
   private func unsent(_ spot: ProjectSpot, _ words: String?, _ why: String, away: Bool = true) {
-    if let words { drafts["project/\(spot.project)/\(spot.thread)"] = words }
+    if let words {
+      // What they've typed since stays, after it.
+      let key = "project/\(spot.project)/\(spot.thread)", typed = drafts[key]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      drafts[key] = typed.isEmpty || typed == words ? words : "\(words)\n\(typed)"
+    }
     projectProblem = (spot, why)
     hint = why
     guard away, UIApplication.shared.applicationState != .active else { return }
-    notifier.post(kind: "project", id: "\(spot.project)|\(spot.thread)", category: "done", urgent: true, title: "That didn't get through", body: words == nil ? why : "\(why)\(why.hasSuffix(".") ? "" : ".") Your words are still in the app.")
+    // Beside what the thread wants, which may be on the lock screen too.
+    notifier.post(kind: "project", id: "\(spot.project)|\(spot.thread)|late", category: "done", urgent: true, title: "That didn't get through", body: words == nil ? why : "\(why)\(why.hasSuffix(".") ? "" : ".") Your words are still in the app.")
   }
 
   func answerThread(_ spot: ProjectSpot, ask: String, with text: String, quietly: Bool = false) {
@@ -320,7 +326,11 @@ extension AppModel {
           beforeCard = .home
           let next = b.waiting.first { $0.ask?.id != ask && $0.id != spot.thread }
           replace(b, on: on)
-          if back == .chat { show(.chat) } else if let next { openThread(ProjectSpot(spot.project, next.id), byItself: true); beforeCard = back } else {
+          if back == .chat { show(.chat) } else if let next { 
+            openThread(ProjectSpot(spot.project, next.id), byItself: true)
+            beforeCard = back
+            hint = allow ? "Allowed. This is the next one." : "Denied. This is the next one."
+          } else {
             show(.projects(.one(spot.project)))
             hint = allow ? "Allowed. \(called(spot)) goes on." : "Denied. \(called(spot)) knows."
           }
@@ -359,7 +369,7 @@ extension AppModel {
 
   /// Their own setting allows it, and they were asked twice.
   func mergeThread(_ spot: ProjectSpot, quietly: Bool = false) {
-    guard settings.mergeFromGlasses || quietly, let p = thread(spot)?.pull, p.state == .open, !p.draft else { return show(.projects(.thread(spot))) }
+    guard settings.mergeFromGlasses || quietly, let p = thread(spot)?.pull, p.canMerge else { return show(.projects(.thread(spot))) }
     tellProject(spot, "I've looked at pull request \(p.number), and it can go in. Merge it once all the checks have passed, please.", quietly: quietly)
   }
 
@@ -438,8 +448,9 @@ extension AppModel {
 
   /// A tap on a notification, or an answer in it.
   func answerProject(_ id: String, _ request: String, _ reply: Notifier.Reply) async {
-    let parts = id.split(separator: "|", maxSplits: 1).map(String.init)
-    guard parts.count == 2 else { return }
+    // A third part is only there to keep two of them apart.
+    let parts = id.split(separator: "|").map(String.init)
+    guard parts.count >= 2 else { return }
     let spot = ProjectSpot(parts[0], parts[1])
     var here: Bool { if case .open = reply { thread(spot) != nil } else { thread(spot)?.ask?.id == request } }
     // iOS may have closed the app since, so the projects come first. It pauses the app again as soon as this returns.

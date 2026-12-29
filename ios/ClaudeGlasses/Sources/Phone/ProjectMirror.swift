@@ -59,27 +59,34 @@ extension HudMirror {
   }
 
   private func project(_ b: ProjectBoard) -> some View {
-    let looks = b.sorted.prefix(4).map { ThreadLook($0) }
+    // The same ones as on the glasses.
+    let all = b.branches(), looks = all.map { switch $0 { case .thread(let t): ThreadLook(t); case .rest(let r): r.first.map { ThreadLook($0) } ?? ThreadLook(topic: nil, style: .idle) } }
     return VStack(alignment: .leading, spacing: 10) {
       header(b.name, active: false, trailing: b.tally)
       GeometryReader { g in
         VStack(spacing: 0) {
           ArtView(art: Art.wires(looks, height: 142), width: g.size.width)
           HStack(alignment: .top, spacing: 0) {
-            ForEach(b.sorted.prefix(4)) { t in
-              Button { act.project(.open(ProjectSpot(b.id, t.id))) } label: {
-                ArtView(art: Art.column(ThreadLook(t), t.title, strong: t.state == .needs, width: 552 / Double(looks.count)), width: g.size.width / Double(looks.count))
+            ForEach(Array(all.enumerated()), id: \.offset) { _, a in
+              let w = 552 / Double(all.count), wide = g.size.width / Double(all.count)
+              switch a {
+              case .thread(let t):
+                Button { act.project(.open(ProjectSpot(b.id, t.id))) } label: { ArtView(art: Art.column(ThreadLook(t), t.title, strong: t.state == .needs, width: w), width: wide) }
+                  .buttonStyle(.plain).accessibilityLabel(t.title).accessibilityValue(t.status())
+              case .rest(let r):
+                Button { act.show(.projects(.threads(b.id))) } label: { ArtView(art: Art.more(r.map { ThreadLook($0) }, width: w), width: wide) }.buttonStyle(.plain).accessibilityLabel("\(r.count) more")
               }
-              .buttonStyle(.plain).accessibilityLabel(t.title).accessibilityValue(t.status())
             }
           }
         }
       }
-      if let says = b.lead.last { SwiftUI.Text(plainInline(says.text)).font(.footnote).foregroundStyle(Theme.secondary).lineLimit(2) }
+      if let t = b.waiting.first { SwiftUI.Text(GlassesScreens.wants(t)).font(.footnote).lineLimit(2) }
+      else if let says = GlassesScreens.said(b.lead) { SwiftUI.Text(says).font(.footnote).foregroundStyle(Theme.secondary).lineLimit(2) }
       hints
       HStack(spacing: 10) {
-        hudButton("Talk", "waveform", primary: true) { act.project(.say(ProjectSpot(b.id))) }
-        hudButton("Threads", "list.bullet") { act.show(.projects(.threads(b.id))) }
+        if let t = b.waiting.first { hudButton(GlassesScreens.verb(t), "arrow.right", primary: true) { act.project(.open(ProjectSpot(b.id, t.id))) } }
+        hudButton("Talk", "waveform", primary: b.waiting.isEmpty) { act.project(.say(ProjectSpot(b.id))) }
+        if b.waiting.isEmpty { hudButton("Threads", "list.bullet") { act.show(.projects(.threads(b.id))) } }
       }
     }
   }
@@ -100,7 +107,7 @@ extension HudMirror {
       header(b.name, active: t.state == .working)
       who(b, t, t.status())
       ScrollView(showsIndicators: false) {
-        SwiftUI.Text(plainInline(t.stopped ?? t.last?.text ?? t.note)).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+        SwiftUI.Text(withoutLinks(t.stopped ?? t.last?.text ?? t.note)).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
       }
       hints
       HStack(spacing: 10) {
@@ -108,7 +115,7 @@ extension HudMirror {
         else if t.state == .working { hudButton("Need me?", "hand.raised", primary: true) { act.project(.needMe(spot)) } }
         hudButton("Talk", "waveform", primary: t.stopped == nil && t.state != .working) { act.project(.say(spot)) }
         if t.state == .working { hudButton("Stop", "stop.fill") { act.project(.stop(spot)) } }
-        if snap.projects?.merging == true, let p = t.pull, p.state == .open, !p.draft, t.state == .review { hudButton("Merge", "arrow.triangle.merge") { act.show(.projects(.merge(spot))) } }
+        if snap.projects?.merging == true, t.pull?.canMerge == true, t.state == .review { hudButton("Merge", "arrow.triangle.merge") { act.show(.projects(.merge(spot))) } }
       }
     }
   }
@@ -126,9 +133,13 @@ extension HudMirror {
               if let gap = missing(a.detail) { SwiftUI.Text(gap).font(.footnote).foregroundStyle(.orange) }
             }
             if a.late { SwiftUI.Text("It takes the answer in the Claude app now.").font(.footnote).foregroundStyle(Theme.secondary) } else if a.tool == nil {
-              ForEach(a.options, id: \.self) { o in
+              ForEach(Array(a.options.enumerated()), id: \.offset) { i, o in
                 Button { act.project(.answer(spot, ask: a.id, o)) } label: {
-                  SwiftUI.Text(o).font(.subheadline.weight(.semibold)).padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Theme.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+                  VStack(alignment: .leading, spacing: 1) {
+                    SwiftUI.Text(o).font(.subheadline.weight(.semibold))
+                    if a.notes.indices.contains(i), !a.notes[i].isEmpty { SwiftUI.Text(a.notes[i]).font(.caption).foregroundStyle(Theme.secondary) }
+                  }
+                  .multilineTextAlignment(.leading).padding(12).frame(maxWidth: .infinity, alignment: .leading).background(Theme.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
                 }
                 .buttonStyle(.plain)
               }
@@ -186,7 +197,7 @@ extension HudMirror {
           if let h = mine?.answer?.headline { SwiftUI.Text(h).font(Theme.title(22)) }
           ForEach(moved) { m in HStack(spacing: 10) { ThreadCircle(m, size: 30); SwiftUI.Text(m.title).font(.subheadline.weight(.medium)) } }
           if let says = mine?.answer?.says { MarkdownText(text: says, size: 15) }
-          else if moved.isEmpty { SwiftUI.Text(mine?.sending == true ? "On its way…" : mine?.later == true ? "It's in the middle of something, and gets this as soon as it stops for a moment." : spot.isLead ? "It's working out who does this." : "It has your message.").font(.subheadline) }
+          else if moved.isEmpty { SwiftUI.Text(mine?.sending == true ? "On its way…" : mine?.later == true ? "It's in the middle of something, and gets this as soon as it stops for a moment." : mine?.answers == true ? "It has your answer." : spot.isLead ? "It's working out who does this." : "It has your message.").font(.subheadline) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
       }

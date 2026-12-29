@@ -1025,7 +1025,7 @@ final class AppModel {
       case .all: projectsPanel.map(GlassesScreens.projectPages) ?? 1
       case .threads(let p): board(p).map(GlassesScreens.threadPages) ?? 1
       case .catchUp: max(1, boards.catchUp.count)
-      case .ask(let s), .thread(let s): thread(s)?.ask.flatMap { a in a.tool.map { max(1, approvalPages(a.detail, lang: codeLang(tool: $0)).count) } } ?? 1
+      case .ask(let s), .thread(let s): thread(s)?.ask.map { a in a.tool.map { max(1, approvalPages(a.detail, lang: codeLang(tool: $0)).count) } ?? a.pages.count } ?? 1
       default: 1
       }
     case .alert: alerts.first.flatMap { $0.attention.kind == .approval ? approvalPages($0.attention.text, lang: codeLang(tool: $0.attention.tool)).count : nil } ?? 1

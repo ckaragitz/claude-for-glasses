@@ -43,12 +43,49 @@ extension [ProjectBoard] {
   /// "3 threads need you", "2 ready for review", "All working".
   public var status: String {
     let w = reduce(0) { $0 + $1.waiting.count }, r = reduce(0) { $0 + $1.threads.filter { $0.state == .review }.count }, on = reduce(0) { $0 + $1.threads.filter { $0.state == .working }.count }
-    if w > 0 { return w == 1 ? "1 thread needs you" : "\(w) threads need you" }
+    // A project can need them itself, and that isn't a thread.
+    let own = first { $0.lead.state == .needs }
+    if w > 0 { return own != nil ? (w == 1 ? "\(own!.name) needs you" : "\(w) need you") : w == 1 ? "1 thread needs you" : "\(w) threads need you" }
     if r > 0 { return "\(r) ready for review" }
     return on > 0 ? "\(on) thread\(on == 1 ? "" : "s") working" : "Nothing needs you"
   }
 
   public func thread(_ s: ProjectSpot) -> ProjectThread? { first { $0.id == s.project }?.thread(s.thread) }
+}
+
+// MARK: A question on the glasses
+
+extension ProjectThread.Ask {
+  /// One screenful of a question: words of it, its choices, or both.
+  public struct Page: Sendable, Equatable { public var question: String?, options = false, notes = false }
+
+  /// Nothing of a question is cut off, because they can't answer what they can't read. Its choices come on a page of their own when
+  /// there's no room for them, and what follows from each only when there's room for that too.
+  public var pages: [Page] {
+    let q = withoutLinks(text), room = 376, long = Self.rows(q, 36)
+    let asks = 10 + (text.count > 80 ? 36 * long.count : 48 * Self.rows(q, 25).count)
+    func choices(_ notes: Bool) -> Int {
+      options.prefix(4).enumerated().reduce(0) { n, o in
+        let wide = best == o.offset ? 23 : 31, note = notes && self.notes.indices.contains(o.offset) ? self.notes[o.offset] : ""
+        return n + 34 + 36 * Self.rows(o.element, wide).count + (note.isEmpty ? 0 : 28 * Self.rows(note, wide * 5 / 4).count)
+      }
+    }
+    let parts = stride(from: 0, to: long.count, by: 10).map { Page(question: long[$0..<min($0 + 10, long.count)].joined(separator: " ")) }
+    if options.isEmpty || late { return parts }
+    let notes = self.notes.contains { !$0.isEmpty }
+    if notes, asks + choices(true) <= room { return [Page(question: q, options: true, notes: true)] }
+    if asks + choices(false) <= room { return [Page(question: q, options: true)] }
+    return parts + [Page(options: true, notes: notes && choices(true) <= room)]
+  }
+
+  /// About how the display breaks a text into lines of `wide` letters.
+  static func rows(_ s: String, _ wide: Int) -> [String] {
+    var out: [String] = []
+    for w in s.split(whereSeparator: \.isWhitespace) {
+      if let l = out.last, l.count + 1 + w.count <= wide { out[out.count - 1] = "\(l) \(w)" } else { out.append(String(w)) }
+    }
+    return out.isEmpty ? [""] : out
+  }
 }
 
 // MARK: On the iPhone
@@ -57,13 +94,24 @@ extension ProjectBoard {
   /// One line of a conversation: what they or Claude said, or what one Claude told another.
   public enum Line: Sendable, Equatable {
     case said(ProjectThread.Said), told(Told)
-    public var at: Date { switch self { case .said(let s): s.at; case .told(let t): t.at } }
+    /// A few threads that it started at once.
+    case started([Told])
+    public var at: Date { switch self { case .said(let s): s.at; case .told(let t): t.at; case .started(let all): all.first?.at ?? .distantPast } }
   }
 
   /// All that was said in a thread, and between it and the others, in order. For the orchestrator that's the project's own conversation.
   public func story(_ thread: String) -> [Line] {
     let all = (self.thread(thread)?.said ?? []).map(Line.said) + told.filter { $0.from == thread || $0.to == thread }.map(Line.told)
-    return all.enumerated().sorted { $0.element.at != $1.element.at ? $0.element.at < $1.element.at : $0.offset < $1.offset }.map(\.element)
+    let lines = all.enumerated().sorted { $0.element.at != $1.element.at ? $0.element.at < $1.element.at : $0.offset < $1.offset }.map(\.element)
+    guard thread == Self.lead else { return lines }
+    // The first thing it told a thread, right when that began, is what started it.
+    var known: Set<String> = [], out: [Line] = []
+    for l in lines {
+      guard case .told(let t) = l, t.from == Self.lead, known.insert(t.to).inserted, let to = self.thread(t.to), abs(to.since.timeIntervalSince(t.at)) < 120 else { out.append(l); continue }
+      if case .started(let before) = out.last { out[out.count - 1] = .started(before + [t]) } else { out.append(.started([t])) }
+    }
+    // One alone says more with its own words.
+    return out.map { if case .started(let all) = $0, all.count == 1 { .told(all[0]) } else { $0 } }
   }
 
   /// Everything its threads made, and their pull requests, the newest first.
@@ -88,11 +136,14 @@ public struct Orbit: Sendable, Equatable {
     case 1: (height, star, threads) = (290, Spot(x: 0.5, y: 80), at((0.5, 205)))
     case 2: (height, star, threads) = (240, Spot(x: 0.5, y: 100), at((0.19, 120), (0.81, 120)))
     case 3: (height, star, threads) = (330, Spot(x: 0.5, y: 130), at((0.19, 76), (0.81, 76), (0.5, 248)))
-    case 4: (height, star, threads) = (310, Spot(x: 0.5, y: 150), at((0.2, 72), (0.8, 78), (0.2, 232), (0.8, 226)))
-    case 5: (height, star, threads) = (410, Spot(x: 0.5, y: 185), at((0.19, 72), (0.81, 76), (0.17, 218), (0.83, 214), (0.5, 328)))
-    default: (height, star, threads) = (430, Spot(x: 0.5, y: 200), at((0.2, 66), (0.8, 66), (0.17, 206), (0.83, 206), (0.27, 348), (0.73, 348)))
+    case 4: (height, star, threads) = (330, Spot(x: 0.5, y: 168), at((0.2, 84), (0.8, 88), (0.2, 250), (0.8, 246)))
+    case 5: (height, star, threads) = (424, Spot(x: 0.5, y: 200), at((0.2, 84), (0.8, 88), (0.17, 232), (0.83, 228), (0.5, 344)))
+    default: (height, star, threads) = (444, Spot(x: 0.5, y: 212), at((0.2, 84), (0.8, 84), (0.17, 226), (0.83, 226), (0.27, 364), (0.73, 364)))
     }
   }
+
+  /// Its name goes above it, because its line comes from right below.
+  public func namedAbove(_ i: Int) -> Bool { star.y - threads[i].y > 70 }
 }
 
 extension Art {
@@ -118,4 +169,27 @@ public func ago(_ d: Date, now: Date = Date(), zone: TimeZone = .current) -> Str
   f.timeZone = zone
   f.dateFormat = s < 6 * 86400 ? "EEE" : "MMM d"
   return f.string(from: d)
+}
+
+/// Words for a small screen: without Markdown, and without addresses that nobody reads there.
+public func withoutLinks(_ s: String) -> String {
+  var t = plainInline(s.replacing(/!?\[([^\]]*)\]\([^)]*\)/) { String($0.1) })
+  guard t.contains("://") else { return t }
+  t = t.replacing(/\s*[(<]?https?:\/\/[^\s)>\]]*[^\s)>\].,;:!?][)>]?/, with: "")
+  // "Have a look: " with nothing after it.
+  t = t.replacing(/\s*[:,]\s*(?=$|\n)/, with: ".").replacing(/:\s*(?=[.!?])/, with: "")
+  return t.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+/// The first rows of something long, for a card. Nil when all of it fits.
+public func opening(of text: String, rows: Int = 10, wide: Int = 38) -> String? {
+  var left = rows, out: [Substring] = []
+  let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+  // A line or two more take less room than a button that shows them.
+  if lines.reduce(0, { $0 + max(1, ($1.count + wide - 1) / wide) }) <= rows + 2 { return nil }
+  for l in lines where left > 0 {
+    out.append(l.prefix(left * wide))
+    left -= max(1, (l.count + wide - 1) / wide)
+  }
+  return out.joined(separator: "\n")
 }

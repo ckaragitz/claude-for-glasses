@@ -8,13 +8,13 @@ struct NeedCard: View {
   @Environment(AppModel.self) private var model
   var board: ProjectBoard
   var thread: ProjectThread
-  /// Its name leads to its own page.
+  /// On its project's page, where its name leads to its own. There, that's already above it.
   var opens = false
   private var spot: ProjectSpot { ProjectSpot(board.id, thread.id) }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      if opens, !spot.isLead { NavigationLink(value: ProjectPlace.thread(spot)) { head }.buttonStyle(.plain) } else { head }
+      if !opens { state } else if spot.isLead { head } else { NavigationLink(value: ProjectPlace.thread(spot)) { head }.buttonStyle(.plain) }
       if let a = thread.ask {
         if a.tool == nil { question(a) } else { approval(a) }
       } else if let why = thread.stopped {
@@ -36,15 +36,19 @@ struct NeedCard: View {
 
   private var sending: Bool { model.toldProject.map { $0.spot == spot && $0.sending } ?? false }
 
+  private var state: some View {
+    HStack(spacing: 4) {
+      SwiftUI.Text(thread.stopped != nil ? "Stopped" : thread.ask?.tool != nil ? "Wants a yes or no" : "Waiting on you").font(.footnote.weight(.semibold)).foregroundStyle(thread.tint)
+      SwiftUI.Text("·").foregroundStyle(Theme.secondary)
+      Ago(date: thread.ask?.at ?? thread.stoppedAt ?? thread.at)
+    }
+  }
+
   private var head: some View {
     HStack(spacing: 12) {
       ThreadCircle(thread, size: 40)
       VStack(alignment: .leading, spacing: 1) {
-        HStack(spacing: 4) {
-          SwiftUI.Text(thread.stopped != nil ? "Stopped" : thread.ask?.tool != nil ? "Wants a yes or no" : "Needs you").font(.footnote.weight(.semibold)).foregroundStyle(thread.tint)
-          SwiftUI.Text("·").foregroundStyle(Theme.secondary)
-          Ago(date: thread.ask?.at ?? thread.stoppedAt ?? thread.at)
-        }
+        state
         SwiftUI.Text(spot.isLead ? board.name : thread.title).font(.subheadline.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
       }
       Spacer(minLength: 0)
@@ -54,13 +58,22 @@ struct NeedCard: View {
   }
 
   @ViewBuilder private func question(_ a: ProjectThread.Ask) -> some View {
-    SwiftUI.Text(plainInline(a.text)).font(.title3.weight(.semibold))
-    if a.late { inClaude } else {
+    // A whole message can be the question.
+    if a.text.count > 160 { MarkdownText(text: a.text, size: 16) } else { SwiftUI.Text(plainInline(a.text)).font(.title3.weight(.semibold)) }
+    if a.late { inClaude } else if a.options.isEmpty {
+      if opens, !spot.isLead {
+        NavigationLink(value: ProjectPlace.thread(spot)) { SwiftUI.Text("Answer").font(.headline).foregroundStyle(.black).padding(.horizontal, 22).padding(.vertical, 11).background(Theme.accent, in: Capsule()) }.buttonStyle(.plain)
+      } else { SwiftUI.Text("Write your answer below, or say it.").font(.footnote).foregroundStyle(Theme.secondary) }
+    } else {
       ForEach(Array(a.options.enumerated()), id: \.offset) { i, o in
         // The answer goes to the question it was drawn with, and never to a newer one.
         Button { model.answerThread(spot, ask: a.id, with: o, quietly: true) } label: {
           HStack {
-            SwiftUI.Text(o).font(.body.weight(.medium)).multilineTextAlignment(.leading)
+            VStack(alignment: .leading, spacing: 2) {
+              SwiftUI.Text(o).font(.body.weight(.medium))
+              if a.notes.indices.contains(i), !a.notes[i].isEmpty { SwiftUI.Text(a.notes[i]).font(.footnote).foregroundStyle(.primary.opacity(0.7)) }
+            }
+            .multilineTextAlignment(.leading)
             Spacer(minLength: 8)
             if a.best == i { SwiftUI.Text("Suggested").font(.footnote).foregroundStyle(Theme.secondary) }
           }
@@ -73,18 +86,12 @@ struct NeedCard: View {
   }
 
   @ViewBuilder private func approval(_ a: ProjectThread.Ask) -> some View {
-    let waits = model.deciding.contains(a.id)
     SwiftUI.Text(plainInline(a.text)).font(.subheadline)
-    ExactText(text: a.detail ?? "", tool: a.tool).padding(12).background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    if let gap = missing(a.detail) { SwiftUI.Text(gap).font(.footnote).foregroundStyle(.orange) }
-    if a.late { inClaude } else {
-      HStack(spacing: 10) {
-        Button { model.decideThread(spot, ask: a.id, allow: true, quietly: true) } label: { SwiftUI.Text("Allow").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 5) }
-          .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(.black)
-        Button { model.decideThread(spot, ask: a.id, allow: false, quietly: true) } label: { SwiftUI.Text("Deny").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 5) }
-          .buttonStyle(.bordered)
-      }
-      .disabled(waits)
+    if a.late {
+      CodeText(code: opens ? opening(of: a.detail ?? "") ?? a.detail ?? "" : a.detail ?? "", lang: codeLang(tool: a.tool), size: 13).padding(12).background(Theme.raised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+      inClaude
+    } else {
+      ExactApproval(text: a.detail ?? "", tool: a.tool, whole: !opens, waits: model.deciding.contains(a.id)) { model.decideThread(spot, ask: a.id, allow: $0, quietly: true) }.id(a.id)
     }
   }
 
@@ -110,6 +117,7 @@ struct Story: View {
           .accessibilityLabel("You: \(s.text)")
       case .said(let s): MarkdownText(text: s.text, size: 16).textSelection(.enabled)
       case .told(let t): told(t)
+      case .started(let all): Started(board: board, all: all) { told($0) }
       }
     }
   }
@@ -136,6 +144,36 @@ struct Story: View {
   private func name(_ t: ProjectThread) -> String { t.id == ProjectBoard.lead ? board.name : t.title }
 }
 
+/// Threads that were started at once are one line, until they want to read what each of them was told.
+private struct Started<Each: View>: View {
+  var board: ProjectBoard
+  var all: [ProjectBoard.Told]
+  @ViewBuilder var each: (ProjectBoard.Told) -> Each
+  @State private var open = false
+
+  var body: some View {
+    let threads = all.compactMap { board.thread($0.to) }
+    VStack(alignment: .leading, spacing: 12) {
+      Button { withAnimation(.snappy) { open.toggle() } } label: {
+        VStack(alignment: .leading, spacing: 5) {
+          HStack(spacing: 7) {
+            HStack(spacing: -7) { ForEach(threads.prefix(5)) { ThreadCircle($0, size: 22) } }
+            SwiftUI.Text("Started \(all.count) threads").font(.footnote.weight(.medium)).foregroundStyle(Theme.secondary)
+            SwiftUI.Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Theme.secondary).rotationEffect(.degrees(open ? 90 : 0))
+            Spacer(minLength: 0)
+            if let at = all.first?.at { Ago(date: at) }
+          }
+          if !open { SwiftUI.Text(threads.map(\.title).joined(separator: ", ")).font(.subheadline).foregroundStyle(.primary.opacity(0.9)).lineLimit(2).multilineTextAlignment(.leading) }
+        }
+        .padding(.leading, 12).overlay(alignment: .leading) { Capsule().fill(Theme.hairline).frame(width: 2) }
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      if open { ForEach(Array(all.enumerated()), id: \.offset) { each($0.element) } }
+    }
+  }
+}
+
 // MARK: One thread
 
 struct ThreadPage: View {
@@ -154,60 +192,68 @@ struct ThreadPage: View {
   }
 
   private func page(_ b: ProjectBoard, _ t: ProjectThread) -> some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 16) {
-        HStack(spacing: 16) {
-          ThreadCircle(t, size: 60)
-          VStack(alignment: .leading, spacing: 3) {
-            SwiftUI.Text(t.title).font(.title3.bold())
-            HStack(spacing: 5) {
-              SwiftUI.Image(systemName: t.onTheMac ? "laptopcomputer" : "cloud").accessibilityLabel(t.onTheMac ? "On your Mac" : "In the cloud")
-              SwiftUI.Text("\(b.name) · \(t.state == .working && !t.steps.isEmpty ? "\(t.stepsDone) of \(t.steps.count) steps" : t.state == .needs ? "Needs you" : t.status())")
+    let story = b.story(t.id), asks = t.ask.map { $0.tool == nil && !$0.late } == true
+    // How many of their own words are in it. One more, and that's where to look.
+    let mine = story.filter { if case .said(let s) = $0 { s.you } else { false } }.count
+    return ScrollViewReader { to in
+      ScrollView {
+        VStack(alignment: .leading, spacing: 16) {
+          HStack(spacing: 16) {
+            ThreadCircle(t, size: 60)
+            VStack(alignment: .leading, spacing: 3) {
+              SwiftUI.Text(t.title).font(.title3.bold())
+              HStack(spacing: 5) {
+                SwiftUI.Image(systemName: t.onTheMac ? "laptopcomputer" : "cloud").accessibilityLabel(t.onTheMac ? "On your Mac" : "In the cloud")
+                SwiftUI.Text(b.name).lineLimit(1)
+                if let how = how(t) { SwiftUI.Text("· \(how)").lineLimit(1).layoutPriority(1) }
+              }
+              .font(.subheadline).foregroundStyle(Theme.secondary)
             }
-            .font(.subheadline).foregroundStyle(Theme.secondary)
           }
+          .padding(.leading, 6)
+          if t.state == .needs { NeedCard(board: b, thread: t) }
+          if t.state == .resting {
+            Label { SwiftUI.Text("Your plan's limit is reached. It goes on by itself\(t.until.map { " at \(clock($0))" } ?? " when your plan resets").") } icon: { SwiftUI.Image(systemName: "moon.zzz") }
+              .font(.subheadline).padding(16).frame(maxWidth: .infinity, alignment: .leading).card(22)
+          }
+          if let p = t.pull { pull(p, of: t) }
+          if !t.steps.isEmpty { Steps(thread: t) }
+          Story(board: b, thread: t.id, lines: story)
+          Color.clear.frame(height: 1).id("end")
+          if !t.made.isEmpty { made(t) }
         }
-        .padding(.leading, 6)
-        if t.state == .needs { NeedCard(board: b, thread: t) }
-        if let p = t.pull { pull(p) }
-        if !t.steps.isEmpty { steps(t) }
-        Story(board: b, thread: t.id, lines: b.story(t.id))
-        if !t.made.isEmpty { made(t) }
+        .padding(.horizontal, 20).padding(.vertical, 8)
       }
-      .padding(.horizontal, 20).padding(.vertical, 8)
+      .onChange(of: mine) { old, new in if new > old { withAnimation(.easeOut(duration: 0.3)) { to.scrollTo("end", anchor: .bottom) } } }
     }
     .scrollDismissesKeyboard(.interactively)
     .refreshable { model.loadProjects(); try? await Task.sleep(for: .seconds(0.6)) }
     .safeAreaInset(edge: .bottom) {
       VStack(spacing: 8) {
         if t.hears { quick(t) }
-        ProjectField(spot: spot, placeholder: t.hears ? "Talk to this thread" : "Talk to it in the Claude app")
+        ProjectField(spot: spot, placeholder: !t.hears ? "Talk to it in the Claude app" : asks ? "Your answer" : "Talk to this thread")
       }
+      .bottomBar()
     }
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) { OpenInClaude(url: t.url ?? b.url) }
       ToolbarItem(placement: .topBarTrailing) {
-        if !model.settings.hiddenProjects.contains(b.id) { Button { model.openThread(spot) } label: { SwiftUI.Image(systemName: "eyeglasses") }.accessibilityLabel("Show on glasses") }
+        if !model.settings.hiddenProjects.contains(b.id) { ShowOnGlasses { model.openThread(spot) } }
       }
     }
   }
 
-  private func steps(_ t: ProjectThread) -> some View {
-    VStack(alignment: .leading, spacing: 10) {
-      ForEach(Array(t.steps.enumerated()), id: \.offset) { _, s in
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-          SwiftUI.Image(systemName: s.state == .done ? "checkmark.circle.fill" : s.state == .doing ? "circle.dotted.circle" : "circle")
-            .foregroundStyle(s.state == .done ? Theme.green : s.state == .doing ? Theme.sky : Theme.secondary)
-            .symbolEffect(.pulse, isActive: s.state == .doing && t.state == .working)
-          SwiftUI.Text(s.state == .doing ? s.now ?? s.text : s.text).font(.subheadline).foregroundStyle(s.state == .doing ? .primary : Theme.secondary)
-        }
-        .accessibilityElement(children: .combine).accessibilityValue(s.state == .done ? "Done" : s.state == .doing ? "In progress" : "To do")
-      }
+  /// In a few words, and only what isn't on a card below it.
+  private func how(_ t: ProjectThread) -> String? {
+    switch t.state {
+    case .needs, .resting: nil
+    case .review, .landing: t.state.group
+    case .working: t.steps.isEmpty ? "Working" : "\(t.stepsDone) of \(t.steps.count) steps"
+    case .idle, .done: t.status()
     }
-    .padding(16).frame(maxWidth: .infinity, alignment: .leading).card(22)
   }
 
-  private func pull(_ p: ProjectThread.Pull) -> some View {
+  private func pull(_ p: ProjectThread.Pull, of t: ProjectThread) -> some View {
     let how = [p.state == .merged ? "Merged" : p.state == .closed ? "Closed" : p.draft ? "A draft" : p.state == .landing ? "Merges when the checks pass" : nil,
                p.state == .merged || p.state == .closed ? nil : p.checks == .passed ? "Checks passed" : p.checks == .failed ? "A check failed" : p.checks == .running ? "Checks are running" : nil,
                p.files.map { $0 == 1 ? "1 file" : "\($0) files" }].compactMap { $0 }.joined(separator: " · ")
@@ -221,11 +267,11 @@ struct ThreadPage: View {
       }
       HStack(spacing: 10) {
         OpenInClaude(url: URL(string: p.url), label: "Look at it").buttonStyle(.bordered)
-        if p.state == .open, !p.draft {
+        if p.canMerge {
           Button("Merge") { merging = true }.buttonStyle(.bordered).tint(Theme.accent)
-            .confirmationDialog("Merge pull request \(p.number)?", isPresented: $merging, titleVisibility: .visible) {
+            .confirmationDialog("Merge “\(p.title.isEmpty ? t.title : p.title)”?", isPresented: $merging, titleVisibility: .visible) {
               Button("Yes, merge it") { model.mergeThread(spot, quietly: true) }
-            } message: { SwiftUI.Text("The thread does the merging, and only when the checks pass.") }
+            } message: { SwiftUI.Text("Pull request \(p.number)\(p.files.map { $0 == 1 ? ", 1 file" : ", \($0) files" } ?? ""). The thread does the merging, and only when the checks pass.") }
         }
       }
     }
@@ -264,6 +310,38 @@ struct ThreadPage: View {
   }
 
   private func say(_ s: String) { model.tellProject(spot, s, quietly: true) }
+}
+
+/// What it does, step by step. With many, the ones that are done fold into one line, and so do the ones far ahead.
+private struct Steps: View {
+  var thread: ProjectThread
+  @State private var all = false
+
+  var body: some View {
+    let steps = thread.steps, folds = steps.count > 6 && !all
+    let done = folds ? steps.prefix { $0.state == .done }.count : 0, hide = done > 1 ? done : 0
+    let shown = Array(steps.dropFirst(hide).prefix(folds ? 4 : steps.count)), more = steps.count - hide - shown.count
+    VStack(alignment: .leading, spacing: 10) {
+      if hide > 0 { row("checkmark.circle.fill", Theme.green, "\(hide) steps done", Theme.secondary) }
+      ForEach(Array(shown.enumerated()), id: \.offset) { _, s in
+        row(s.state == .done ? "checkmark.circle.fill" : s.state == .doing ? "circle.dotted.circle" : "circle", s.state == .done ? Theme.green : s.state == .doing ? Theme.sky : Theme.secondary,
+            s.state == .doing ? s.now ?? s.text : s.text, s.state == .doing ? .primary : Theme.secondary, moves: s.state == .doing && thread.state == .working)
+          .accessibilityValue(s.state == .done ? "Done" : s.state == .doing ? "In progress" : "To do")
+      }
+      if more > 0 { row("ellipsis", Theme.secondary, more == 1 ? "1 more after that" : "\(more) more after that", Theme.secondary) }
+    }
+    .padding(16).frame(maxWidth: .infinity, alignment: .leading).card(22).contentShape(Rectangle())
+    .onTapGesture { if steps.count > 6 { withAnimation(.snappy) { all.toggle() } } }
+    .accessibilityHint(folds ? "Double tap to see all \(steps.count)" : "")
+  }
+
+  private func row(_ icon: String, _ color: Color, _ text: String, _ ink: Color, moves: Bool = false) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 10) {
+      SwiftUI.Image(systemName: icon).foregroundStyle(color).symbolEffect(.pulse, isActive: moves).frame(width: 20)
+      SwiftUI.Text(text).font(.subheadline).foregroundStyle(ink)
+    }
+    .accessibilityElement(children: .combine)
+  }
 }
 
 extension View {
@@ -305,7 +383,7 @@ struct ToldPage: View {
     }
     .background(Theme.background)
     .navigationTitle("").navigationBarTitleDisplayMode(.inline)
-    .safeAreaInset(edge: .bottom) { if let b { ProjectField(spot: ProjectSpot(b.id), placeholder: "Talk to \(b.name)") } }
+    .safeAreaInset(edge: .bottom) { if let b { ProjectField(spot: ProjectSpot(b.id), placeholder: "Talk to \(b.name)").bottomBar() } }
   }
 
   private func name(_ t: ProjectThread, _ b: ProjectBoard) -> String { t.id == ProjectBoard.lead ? b.name : t.title }
@@ -328,7 +406,8 @@ struct ProjectField<Lead: View>: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      if let problem = model.projectProblem, problem.spot == spot { SwiftUI.Text(problem.text).font(.footnote).foregroundStyle(.orange).padding(.horizontal, 14) }
+      // A project's own field also says when something didn't reach one of its threads: their cards are on its page.
+      if let problem = model.projectProblem, problem.spot == spot || spot.isLead && problem.spot.project == spot.project { SwiftUI.Text(problem.text).font(.footnote).foregroundStyle(.orange).padding(.horizontal, 14) }
       else if let line = became { SwiftUI.Text(line).font(.footnote).foregroundStyle(Theme.secondary).padding(.horizontal, 14).transition(.opacity) }
       if listening { hearing } else {
         HStack(spacing: 6) {
@@ -373,13 +452,16 @@ struct ProjectField<Lead: View>: View {
     .padding(16).frame(maxWidth: .infinity, alignment: .leading).floating()
   }
 
-  /// What became of what they said last, while that's still news.
+  /// What became of what they said last, while that's still news. On its project's page also what they said to one of its threads.
   private var became: String? {
-    guard let t = model.toldProject, t.spot == spot, t.at.timeIntervalSinceNow > -120 else { return nil }
-    if t.sending { return "On its way…" }
-    if let h = t.answer?.headline { return h.prefix(1).uppercased() + h.dropFirst() + "." }
+    guard let t = model.toldProject, t.spot == spot || spot.isLead && t.spot.project == spot.project, t.at.timeIntervalSinceNow > -120 else { return nil }
+    let who = t.spot == spot ? nil : model.called(t.spot)
+    if t.sending { return who.map { "On its way to \($0)…" } ?? "On its way…" }
+    if who == nil, let h = t.answer?.headline { return h.prefix(1).uppercased() + h.dropFirst() + "." }
     if t.answer?.says != nil { return nil }
-    return t.later ? "It's in the middle of something, and gets this as soon as it stops for a moment." : spot.isLead ? "It's working out who does this." : "It has your message."
+    if t.later { return "\(who.map { "\($0) is" } ?? "It's") in the middle of something, and gets this as soon as it stops for a moment." }
+    if t.answers { return "\(who ?? "It") has your answer." }
+    return t.spot.isLead ? "It's working out who does this." : "\(who ?? "It") has your message."
   }
 
   private func send() {

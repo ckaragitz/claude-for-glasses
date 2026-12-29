@@ -24,7 +24,7 @@ struct ProjectSettingsView: View {
         Toggle("A project writes to me", isOn: $model.settings.projectAlerts.messages)
         Toggle("Any thread finishes a turn", isOn: $model.settings.projectAlerts.turns)
       } header: { SwiftUI.Text("Tell me when") } footer: {
-        SwiftUI.Text("Never about the project you're looking at. Resting at your plan's limit is no alarm: threads go on by themselves.")
+        SwiftUI.Text("Never about the project you're looking at. When your plan's limit is reached, threads wait and go on by themselves, so you don't hear about that.")
       }
       Section { Toggle(isOn: $model.settings.mergeFromGlasses) { two("Merge from the glasses", "Always asks once more") } }
       Section {
@@ -56,10 +56,10 @@ struct CloudThreadsView: View {
     let help = model.projectHelp, open = help?.open == true, heard = open && help?.heard != nil
     Form {
       Section {
-        step(1, done: open, "Open a locked address on your Mac", "Only reports from your threads can come in. In Terminal, in the code-server folder of this project:") {
-          SwiftUI.Text("npm run projects").font(.system(.subheadline, design: .monospaced)).textSelection(.enabled)
+        step(1, done: open, "Open a locked address on your Mac", "Only reports from your threads can come in. In Terminal on your Mac, in the folder that Claude for Glasses is in:") {
+          SwiftUI.Text("cd code-server && npm run projects").font(.system(.subheadline, design: .monospaced)).textSelection(.enabled)
         }
-        step(2, done: heard, "Add the Glasses connector", "The form is filled in. Press Add, and keep its name, because the plugin looks for it.") {
+        step(2, done: heard, "Add the Glasses connector", help?.link != nil ? "The form is filled in. Press Add, and keep its name, because the plugin looks for it." : "Its form opens from here, filled in, once the address is open.") {
           if let link = help?.link, link.scheme == "https" { Link("Open the form", destination: link).buttonStyle(.bordered) }
         }
         step(3, done: heard, "Add the Glasses plugin", "It makes your threads report what they're doing. It's easiest on your Mac, where the file is.") {

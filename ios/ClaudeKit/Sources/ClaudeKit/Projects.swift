@@ -11,13 +11,15 @@ public struct ProjectThread: Sendable, Equatable, Identifiable {
   /// What it waits for. Without options it wants words, and with a tool a yes or a no.
   public struct Ask: Sendable, Equatable, Identifiable {
     public var id: String, text: String, options: [String], best: Int?, at: Date
+    /// What follows from each option, in the same order. Empty when nobody said.
+    public var notes: [String] = []
     public var tool: String?
     /// Exactly what the tool would do.
     public var detail: String?
     /// It can only be answered in the Claude app now.
     public var late: Bool
-    public init(id: String, text: String, options: [String] = [], best: Int? = nil, at: Date = Date(), tool: String? = nil, detail: String? = nil, late: Bool = false) {
-      self.id = id; self.text = text; self.options = options; self.best = best; self.at = at; self.tool = tool; self.detail = detail; self.late = late
+    public init(id: String, text: String, options: [String] = [], notes: [String] = [], best: Int? = nil, at: Date = Date(), tool: String? = nil, detail: String? = nil, late: Bool = false) {
+      self.id = id; self.text = text; self.options = options; self.notes = notes; self.best = best; self.at = at; self.tool = tool; self.detail = detail; self.late = late
     }
   }
   public struct Said: Sendable, Equatable {
@@ -32,6 +34,8 @@ public struct ProjectThread: Sendable, Equatable, Identifiable {
     public init(url: String, number: Int, title: String = "", state: State = .open, checks: Checks? = nil, files: Int? = nil, draft: Bool = false) {
       self.url = url; self.number = number; self.title = title; self.state = state; self.checks = checks; self.files = files; self.draft = draft
     }
+    /// It can be asked to go in. Not while a check says that something's wrong with it.
+    public var canMerge: Bool { state == .open && !draft && checks != .failed }
   }
   /// Something it made. A file has no address of its own, so it opens in its thread.
   public struct Made: Sendable, Equatable {
@@ -144,7 +148,7 @@ extension ProjectThread {
     self.init(id: id, title: title, state: j["state"]?.string.flatMap(State.init) ?? .idle, note: j["note"]?.string ?? "")
     steps = (j["steps"]?.array ?? []).compactMap { s in s["text"]?.string.map { PlanItem($0, s["state"]?.string.flatMap(PlanItem.State.init) ?? .todo) } }
     if let a = j["ask"], let id = a["id"]?.string {
-      ask = Ask(id: id, text: a["text"]?.string ?? "", options: (a["options"]?.array ?? []).compactMap(\.string), best: a["best"]?.int, at: date(a["at"]) ?? Date(),
+      ask = Ask(id: id, text: a["text"]?.string ?? "", options: (a["options"]?.array ?? []).compactMap(\.string), notes: (a["notes"]?.array ?? []).compactMap(\.string), best: a["best"]?.int, at: date(a["at"]) ?? Date(),
                 tool: a["tool"]?.string, detail: a["detail"]?.string, late: a["late"]?.bool ?? false)
     }
     said = (j["said"]?.array ?? []).compactMap { s in s["text"]?.string.map { Said(you: s["who"]?.string == "you", text: $0, at: date(s["at"]) ?? Date()) } }
@@ -250,7 +254,7 @@ extension ProjectThread {
       return "Waiting on you · \(plainInline(ask?.text ?? note))"
     case .review: return pull.map { p in "Ready for review · #\(p.number)" + (p.checks == .passed ? ", checks passed" : p.checks == .failed ? ", checks failed" : "") } ?? "Ready for review"
     case .working: return "Working" + (onTheMac ? " on your Mac" : "") + (steps.isEmpty ? "" : " · \(stepsDone) of \(steps.count) steps")
-    case .landing: return "Landing · " + (pull?.checks == .passed ? "Merging now" : "Merges when checks pass")
+    case .landing: return "Landing · " + (pull?.checks == .failed ? "A check failed" : pull?.checks == .passed ? "Merging now" : "Merges when checks pass")
     case .resting: return until.map { "Resting until \(clock($0, now: now, zone: zone))" } ?? "Resting until your plan resets"
     case .idle: return pull?.state == .merged ? "Merged · #\(pull!.number)" : "Idle"
     case .done: return "Resolved"
@@ -280,6 +284,8 @@ extension ProjectBoard {
     if landing > 0 { return "\(landing) landing" }
     return threads.isEmpty ? "No threads yet" : "Nothing needs you"
   }
+  /// The same where there's only room for a few words.
+  public func brief(now: Date = Date(), zone: TimeZone = .current) -> String { waiting.count > 1 ? "\(waiting.count) need you" : status(now: now, zone: zone) }
 }
 
 // MARK: A picture for each thread
@@ -292,7 +298,7 @@ public enum ThreadTopic: String, Sendable, CaseIterable {
     (.key, "sign[- ]?in|log[- ]?in|auth\\w*|passkeys?|passwords?|security|permissions?|token|privacy|private|encrypt\\w*"),
     (.calendar, "calendars?|dates?|days?|schedul\\w*|weeks?|months?|deadlines?|timers?|remind\\w*"),
     (.money, "pay\\w*|prices?|pricing|billing|cards?|invoices?|refunds?|budgets?|costs?|subscriptions?|tax\\w*"),
-    (.cart, "cart|checkout|shop\\w*|orders?|store|products?"),
+    (.cart, "cart|checkout|shop\\w*|(?<!\\bin |\\bthis |\\bthat )orders?|store|products?"),
     (.upload, "upload\\w*|import\\w*|export\\w*|downloads?|sync\\w*|back ?ups?"),
     (.link, "links?|shar(e|ing)|urls?|invite\\w*|connect\\w*"),
     (.paint, "design\\w*|colou?rs?|themes?|styles?|dark mode|layout|fonts?|css|ui|mock\\w*"),
@@ -312,7 +318,7 @@ public enum ThreadTopic: String, Sendable, CaseIterable {
     (.test, "tests?|testing|ci|checks?|qa"),
     (.bug, "bugs?|fix\\w*|crash\\w*|errors?|broken|wrong|fails?|failing"),
     (.text, "titles?|text|words?|write|writing|copy|names?|rename\\w*|translat\\w*|language"),
-    (.list, "lists?|queue|tasks?|plan\\w*|backlog|issues?|order"),
+    (.list, "lists?|queue|tasks?|plan(?:s|ned|ning)?|backlog|issues?|order"),
     (.tool, "set ?up|install\\w*|config\\w*|settings?|build\\w*|refactor\\w*|clean\\w*|update\\w*|upgrade\\w*"),
   ]
 

@@ -36,7 +36,7 @@ struct HomeView: View {
     TabView(selection: tab) {
       ForEach([Mode.chat, .assistant, .agents], id: \.self) { tabPage($0) }
       ProjectsTab(status: status, inView: onProjects && !showSettings, settings: $showSettings)
-        .tabItem { Label("Projects", systemImage: "square.stack.3d.up.fill") }.tag(Page.projects).badge(model.everyBoard.reduce(0) { $0 + $1.waiting.count })
+        .tabItem { Label("Projects", systemImage: "square.stack.3d.up.fill") }.tag(Page.projects).badge(model.boards.reduce(0) { $0 + $1.waiting.count })
       tabPage(.code)
     }
     .onChange(of: model.projectGo) { _, to in if to != nil { onProjects = true; showSettings = false } }
@@ -163,7 +163,7 @@ struct HomeView: View {
             if !model.microphoneAllowed, model.glassesStatus == .connected { voiceBanner }
           }
           if model.screen == .listening, !showsLens, m == mode, !onProjects { listening }
-          else if showsLens, model.snapshot.mode == m {
+          else if showsLens, !shown.projects, model.snapshot.mode == m {
             HudMirror(snap: model.snapshot, act: model.actions).transition(.opacity.combined(with: .scale(scale: 0.97)))
           } else if m == .chat { greeting }
           if m == .chat {
@@ -847,14 +847,7 @@ struct RunCard: View {
       if let a = run.feed.approval {
         VStack(alignment: .leading, spacing: 8) {
           SwiftUI.Text("Wants to: \(fullAction(a.action, tool: a.tool))").font(.subheadline.weight(.semibold))
-          if let code = a.code { ExactText(text: code, tool: a.tool) }
-          if let gap = missing(a.code) { SwiftUI.Text(gap).font(.footnote).foregroundStyle(.orange) }
-          HStack {
-            Button("Allow") { model.decide(runId: run.id, approvalId: a.id, allow: true) }
-              .buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(.black)
-            Button("Deny") { model.decide(runId: run.id, approvalId: a.id, allow: false) }
-              .buttonStyle(.bordered)
-          }
+          ExactApproval(text: a.code ?? "", tool: a.tool, box: Theme.surface) { model.decide(runId: run.id, approvalId: a.id, allow: $0) }.id(a.id)
         }
         .padding(12)
         .background(Theme.raised, in: RoundedRectangle(cornerRadius: 12))
@@ -948,14 +941,10 @@ struct AlertCard: View {
       }
       if a.kind == .approval {
         SwiftUI.Text("Wants to: \(fullAction(approvalAction((a.tool ?? "bash").lowercased()), tool: a.tool))").font(.subheadline.weight(.semibold))
-        ExactText(text: a.text, tool: a.tool)
-        if let gap = missing(a.text) { SwiftUI.Text(gap).font(.footnote).foregroundStyle(.orange) }
+        ExactApproval(text: a.text, tool: a.tool) { model.settle(item, allow: $0) }.id(item.id)
       } else if !a.text.isEmpty { PromptLine(text: a.text) }
-      HStack {
-        if a.kind == .approval {
-          Button("Allow") { model.settle(item, allow: true) }.buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(.black)
-          Button("Deny") { model.settle(item, allow: false) }.buttonStyle(.bordered)
-        } else {
+      if a.kind != .approval {
+        HStack {
           Button("Open") { model.settle(item, allow: nil) }.buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(.black)
           Button("Dismiss") { model.alerts.removeAll { $0.id == item.id } }.buttonStyle(.bordered)
         }
@@ -968,16 +957,39 @@ struct AlertCard: View {
   }
 }
 
-/// Everything that's being approved, word for word. Long ones scroll.
-struct ExactText: View {
+/// What's being approved, word for word, and what to press. As long as a part of it isn't on the card, there's no Allow.
+struct ExactApproval: View {
   var text: String
   var tool: String?
+  /// All of it from the start, where there's room.
+  var whole = false
+  var box = Theme.raised
+  var waits = false
+  var decide: (Bool) -> Void
+  @State private var opened = false
+
   var body: some View {
-    ScrollView {
-      CodeText(code: text, lang: codeLang(tool: tool), size: 13)
+    let start = whole || opened ? nil : opening(of: text), lines = text.split(separator: "\n", omittingEmptySubsequences: false).count
+    VStack(alignment: .leading, spacing: 12) {
+      if !text.isEmpty {
+        CodeText(code: start ?? text, lang: codeLang(tool: tool), size: 13)
+          .mask { if start == nil { Rectangle() } else { LinearGradient(stops: [.init(color: .black, location: 0.6), .init(color: .black.opacity(0.15), location: 1)], startPoint: .top, endPoint: .bottom) } }
+          .padding(12).background(box, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+      }
+      if let gap = missing(text) { SwiftUI.Text(gap).font(.footnote).foregroundStyle(.orange) }
+      HStack(spacing: 10) {
+        if start == nil {
+          Button { decide(true) } label: { wide("Allow") }.buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(.black)
+        } else {
+          Button { withAnimation(.snappy) { opened = true } } label: { wide(lines > 1 ? "Show all \(lines) lines" : "Show all of it") }.buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
+        }
+        Button { decide(false) } label: { wide("Deny") }.buttonStyle(.bordered)
+      }
+      .disabled(waits)
     }
-    .frame(maxHeight: text.count > 400 ? 220 : nil).fixedSize(horizontal: false, vertical: text.count <= 400)
   }
+
+  private func wide(_ s: String) -> some View { SwiftUI.Text(s).font(.headline).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity).padding(.vertical, 5) }
 }
 
 struct ReminderRow: View {

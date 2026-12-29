@@ -91,6 +91,7 @@ final class ProjectsTests: XCTestCase {
     var b = book
     b.threads += [t, thread("c", "C", .needs, ask: question(tool: "Bash"))]
     XCTAssertEqual(b.status(now: now), "Has a question, wants a yes or no, 1 stopped")
+    XCTAssertEqual(b.brief(now: now), "3 need you")
     b.threads = [thread("a", "A", .resting), thread("b", "B", .done)]
     XCTAssertNotNil(b.resting)
     b.threads.append(thread("c", "C", .working))
@@ -314,6 +315,10 @@ final class ThreadArtTests: XCTestCase {
     let boards = [ProjectBoard(id: "x", name: "X", threads: [a, thread("r", .review), thread("w", .working)]), ProjectBoard(id: "y", name: "Y", threads: [b])]
     XCTAssertEqual(boards.catchUp.map(\.thread.id), ["b", "a", "r"])
     XCTAssertEqual(boards.status, "2 threads need you")
+    var own = boards
+    own[0].lead.state = .needs
+    XCTAssertEqual(own.status, "3 need you", "the project itself isn't a thread")
+    XCTAssertEqual([ProjectBoard(id: "x", name: "Trail Map", lead: ProjectThread(id: "lead", title: "", state: .needs))].status, "Trail Map needs you")
     XCTAssertEqual(boards[0].tally, "1 needs you")
     XCTAssertEqual(boards[0].dots(), [.needs, .review, .working])
   }
@@ -332,8 +337,8 @@ final class ThreadArtTests: XCTestCase {
     for n in 1...Orbit.most {
       let o = Orbit(n), w = 358.0
       XCTAssertEqual(o.threads.count, n)
-      // The circle, and two lines of its name below it.
-      let boxes = o.threads.map { s in (x: s.x * w - 56 ... s.x * w + 56, y: s.y - 42 ... s.y + 78) }
+      // The circle, and two lines of its name below or above it.
+      let boxes = o.threads.indices.map { i in (x: o.threads[i].x * w - 56 ... o.threads[i].x * w + 56, y: o.namedAbove(i) ? o.threads[i].y - 78 ... o.threads[i].y + 42 : o.threads[i].y - 42 ... o.threads[i].y + 78) }
       for (i, a) in boxes.enumerated() {
         XCTAssertGreaterThanOrEqual(a.x.lowerBound, 0, "\(n)")
         XCTAssertLessThanOrEqual(a.x.upperBound, w, "\(n)")
@@ -342,8 +347,65 @@ final class ThreadArtTests: XCTestCase {
         for b in boxes.dropFirst(i + 1) { XCTAssertFalse(a.x.overlaps(b.x) && a.y.overlaps(b.y), "\(n)") }
         let s = o.threads[i]
         XCTAssertGreaterThan(hypot(s.x * w - o.star.x * w, s.y - o.star.y), 40 + 38, "\(n)")
+        // No line runs through a name.
+        let name = o.namedAbove(i) ? s.y - 74 ... s.y - 40 : s.y + 40 ... s.y + 74
+        for to in o.threads { for k in stride(from: 0.0, through: 1, by: 0.02) {
+          let x = (o.star.x + (to.x - o.star.x) * k) * w, y = o.star.y + (to.y - o.star.y) * k
+          XCTAssertFalse((s.x * w - 54 ... s.x * w + 54).contains(x) && name.contains(y), "\(n): \(i)")
+        } }
       }
     }
+  }
+
+  func testThreadsStartedAtOnceAreOneLine() {
+    let t0 = Date(timeIntervalSince1970: 1_000_000)
+    func new(_ id: String, _ s: Double) -> ProjectThread { var t = ProjectThread(id: id, title: id, state: .working); t.since = t0 + s; return t }
+    var b = ProjectBoard(id: "b", name: "Book", threads: [new("a", 1), new("b", 2), new("c", 500)])
+    b.lead.said = [.init(you: true, text: "Go", at: t0), .init(you: false, text: "Two are on it.", at: t0 + 10)]
+    b.told = [.init(from: "lead", to: "a", text: "A", at: t0 + 1), .init(from: "lead", to: "b", text: "B", at: t0 + 2), .init(from: "lead", to: "a", text: "More", at: t0 + 20), .init(from: "lead", to: "c", text: "C", at: t0 + 501)]
+    XCTAssertEqual(b.story("lead"), [.said(b.lead.said[0]), .started(Array(b.told[0...1])), .said(b.lead.said[1]), .told(b.told[2]), .told(b.told[3])])
+    XCTAssertEqual(b.story("a"), [.told(b.told[0]), .told(b.told[2])])
+  }
+
+  func testWordsWithoutAddresses() {
+    let pr = "https://github.com/example/photo-book/pull/12"
+    XCTAssertEqual(withoutLinks("It's ready for you to look at: \(pr)"), "It's ready for you to look at.")
+    XCTAssertEqual(withoutLinks("It's **ready** (\(pr)). Have a look."), "It's ready. Have a look.")
+    XCTAssertEqual(withoutLinks("[Pull request 12](\(pr)) is ready, see \(pr)."), "Pull request 12 is ready, see.")
+    XCTAssertEqual(withoutLinks("At 9:30: nothing"), "At 9:30: nothing")
+  }
+
+  func testALongQuestionIsReadToItsEnd() {
+    let short = ProjectThread.Ask(id: "a", text: "Sharpen them?", options: ["Yes", "No"], notes: ["Takes a minute.", ""])
+    XCTAssertEqual(short.pages, [.init(question: "Sharpen them?", options: true, notes: true)])
+    let words = (1...60).map { "word\($0)" }.joined(separator: " "), four = (1...4).map { "Choice \($0) that takes up more than one whole line" }
+    let long = ProjectThread.Ask(id: "b", text: words, options: four, notes: four), pages = long.pages
+    XCTAssertGreaterThan(pages.count, 2)
+    XCTAssertEqual(pages.compactMap(\.question).joined(separator: " "), words, "not a word is missing")
+    XCTAssertEqual(pages.map(\.options), Array(repeating: false, count: pages.count - 1) + [true])
+    XCTAssertEqual(ProjectThread.Ask(id: "c", text: words).pages.contains { $0.options }, false)
+    XCTAssertEqual(ProjectThread.Ask(id: "d", text: "").pages.count, 1)
+  }
+
+  func testTheStartOfALongCommand() {
+    XCTAssertNil(opening(of: "npm test"))
+    XCTAssertNil(opening(of: Array(repeating: "x", count: 12).joined(separator: "\n")))
+    XCTAssertEqual(opening(of: (1...20).map(String.init).joined(separator: "\n")), (1...10).map(String.init).joined(separator: "\n"))
+    XCTAssertEqual(opening(of: String(repeating: "x", count: 1000))?.count, 380)
+  }
+
+  func testWhatCanGoIn() {
+    XCTAssertTrue(ProjectThread.Pull(url: "", number: 1, checks: .running).canMerge)
+    XCTAssertFalse(ProjectThread.Pull(url: "", number: 1, checks: .failed).canMerge)
+    XCTAssertFalse(ProjectThread.Pull(url: "", number: 1, draft: true).canMerge)
+    XCTAssertFalse(ProjectThread.Pull(url: "", number: 1, state: .merged).canMerge)
+  }
+
+  func testTopicsThatOnlyLookLikeOne() {
+    XCTAssertEqual(ThreadTopic.of("Do these things in this order"), .list)
+    XCTAssertEqual(ThreadTopic.of("Show old orders"), .cart)
+    XCTAssertNotEqual(ThreadTopic.of("Water the plants"), .list)
+    XCTAssertEqual(ThreadTopic.of("Planning"), .list)
   }
 
   func testWhatWasSaidInOrder() {

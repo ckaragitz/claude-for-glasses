@@ -84,6 +84,8 @@ struct ToldPanel: Equatable, Sendable {
   var later = false
   /// They only asked if it needs them.
   var needMe = false
+  /// It had asked them something.
+  var answers = false
   var answer: ProjectAnswer? = nil
 }
 
@@ -113,7 +115,7 @@ extension GlassesScreens {
     }
     switch v {
     case .one, .ideas,
-         .told where spot.isLead: return [b.name, b.tally ?? "", "\(b.ideas)", "\(String(describing: b.resting?.until))"] + all(b.lead) + b.branches().map { if case .thread(let t) = $0 { look(t) } else if case .rest(let r) = $0 { r.map(look).joined() } else { "" } }
+         .told where spot.isLead: return [b.name, b.tally ?? "", "\(b.ideas)", "\(String(describing: b.resting?.until))"] + all(b.lead) + all(b.waiting.first) + b.branches().map { if case .thread(let t) = $0 { look(t) } else if case .rest(let r) = $0 { r.map(look).joined() } else { "" } }
     case .threads: return [b.name] + b.sorted.flatMap { [look($0), $0.status()] }
     default: return [b.name] + all(b.thread(spot.thread)) + [b.word(to: spot.thread)?.text ?? ""]
     }
@@ -189,8 +191,8 @@ extension GlassesScreens {
     FlexBox(direction: .row, spacing: 14, crossAlignment: .center) {
       picture
       FlexBox(direction: .column, spacing: 0) {
-        Text(head(title, 30), style: .body)
-        if let sub { Text(head(sub, trailing.isEmpty ? 44 : 32), style: .meta, color: .secondary) }
+        Text(head(title, trailing.isEmpty ? 36 : 30), style: .body)
+        if let sub { Text(head(sub, trailing.isEmpty ? 40 : 32), style: .meta, color: .secondary) }
       }.flexGrow(1).flexShrink(1)
       for t in trailing { t }
     }
@@ -260,21 +262,30 @@ extension GlassesScreens {
     }.alignSelf(.stretch)
   }
 
+  /// What Claude said last, the way it's read on a small screen.
+  static func said(_ t: ProjectThread) -> String? { t.last.map { withoutLinks($0.text) }.flatMap { $0.isEmpty ? nil : $0 } }
+
+  /// What it waits for, in a line.
+  static func wants(_ t: ProjectThread) -> String { plainInline(t.stopped ?? t.ask.map { $0.tool == nil ? $0.text : "Yes or no? \($0.text)" } ?? t.note) }
+
+  /// What they'd do about it.
+  static func verb(_ t: ProjectThread) -> String { t.state == .review ? "Look" : t.stopped != nil || t.ask == nil ? "Open" : t.ask?.tool != nil || t.ask?.late == true ? "See it" : "Answer" }
+
   @MainActor
   static func project(_ s: GlassesSnapshot, _ b: ProjectBoard, _ act: GlassesActions) -> FlexBox {
     let rest = b.resting, lead = ProjectSpot(b.id)
     let columns = b.branches().map { branch in
       switch branch { case .thread(let t): Column(b, t, strong: t.state == .needs); case .rest(let all): Column(rest: all) }
     }
-    let says = b.lead.last.map { plainInline($0.text) }
+    let says = said(b.lead), asks = b.waiting.first
     return FlexBox(direction: .column, spacing: 8, padding: EdgeInsets(all: 24)) {
       header(head(b.name, 30), trailing: s.projects?.offline == true ? "\(s.code?.label ?? "Mac") is asleep" : rest?.until.map { "Until \(ClaudeKit.clock($0, now: s.now))" } ?? b.tally, image: mark(for: .code))
       if columns.isEmpty {
         for a in art(Art.wires([], height: 134)) { a }
         Text("No threads yet", style: .heading)
       } else { tree(b, columns, act) }
-      if b.lead.state == .needs {
-        listed(small(Art.icon(ThreadLook(b.lead))), "\(head(b.name, 18)) needs you", b.lead.stopped ?? b.lead.ask?.text) { act.project(.open(lead)) }
+      if let t = asks {
+        listed(small(Art.icon(ThreadLook(t))), t.id == ProjectBoard.lead ? "\(head(b.name, 24)) asks" : t.title, s.hint ?? wants(t)) { act.project(.open(ProjectSpot(b.id, t.id))) }
       } else if !b.ideas.isEmpty {
         listed(Icon(name: .magicWand), b.ideas.count == 1 ? "1 suggested thread" : "\(b.ideas.count) suggested threads", b.ideas.map(\.title).joined(separator: ", ")) { act.show(.projects(.ideas(b.id))) }
       } else if rest != nil {
@@ -283,9 +294,11 @@ extension GlassesScreens {
         Text(head(s.hint ?? says ?? b.status(now: s.now), 72), style: .body)
       }
       ButtonGroup(alignment: .start) {
-        press("Talk", .say(lead), act, style: .primary, icon: .speechBubble).actionRole(.primary)
+        if let t = asks { press(verb(t), .open(ProjectSpot(b.id, t.id)), act, style: .primary, icon: .arrowRight).actionRole(.primary); press("Talk", .say(lead), act) }
+        else { press("Talk", .say(lead), act, style: .primary, icon: .speechBubble).actionRole(.primary) }
         show("Projects", .all, act, icon: .arrowLeft)
-        if !b.threads.isEmpty { show("Threads", .threads(b.id), act) }
+        // "2 more" leads there too, and there's room for three.
+        if !b.threads.isEmpty, asks == nil { show("Threads", .threads(b.id), act) }
       }
     }
   }
@@ -312,7 +325,7 @@ extension GlassesScreens {
   static func line(_ state: PlanItem.State, _ text: String) -> FlexBox {
     FlexBox(direction: .row, spacing: 14, crossAlignment: .center) {
       Icon(name: state == .done ? .checkmark : state == .doing ? .twoArrowsClockwise : .arrowRight, style: state == .doing ? .filled : .outline)
-      Text(head(text, 34), style: .body, color: state == .doing ? .primary : .secondary).flexShrink(1)
+      Text(head(text, 64), style: .body, color: state == .doing ? .primary : .secondary).flexShrink(1)
     }
   }
 
@@ -325,7 +338,7 @@ extension GlassesScreens {
 
   @MainActor
   static func thread(_ s: GlassesSnapshot, _ p: ProjectsPanel, _ b: ProjectBoard, _ t: ProjectThread, _ act: GlassesActions) -> FlexBox {
-    let spot = ProjectSpot(b.id, t.id), look = ThreadLook(t), says = t.last.map { plainInline($0.text) }, word = b.word(to: t.id, now: s.now)
+    let spot = ProjectSpot(b.id, t.id), look = ThreadLook(t), says = said(t), word = b.word(to: t.id, now: s.now)
     let steps = around(t.steps, word == nil && says == nil ? 3 : 2)
     let sub = switch t.state {
     case .needs: t.stopped != nil ? "It can't go on without you" : "It needs you"
@@ -339,8 +352,9 @@ extension GlassesScreens {
       for a in art(Art.title(look, t.title, sub)) { a }
       switch t.state {
       case .needs:
-        Text(head(plainInline(t.stopped ?? t.note), 170), style: .body)
-        Text(t.stopped == nil ? "You can answer it in the Claude app." : "Your iPhone opens it in the Claude app, if it takes more than a word.", style: .meta, color: .secondary)
+        let why = withoutLinks(t.stopped ?? t.note)
+        Text(head(why, why.count > 245 ? 205 : 245), style: .body)
+        for c in note(why.count > 245 ? "Your iPhone shows the rest." : why.count > 170 ? nil : t.stopped == nil ? "You can answer it in the Claude app." : "Your iPhone opens it in the Claude app, if it takes more than a word.") { c }
       case .review:
         Text(head(says ?? t.note, 130), style: .body)
         if let pr = t.pull { pull(pr) }
@@ -349,7 +363,7 @@ extension GlassesScreens {
         line(.doing, t.pull?.checks == .passed ? "Checks passed" : t.pull?.checks == .failed ? "A check failed, it's on it" : "Checks are running")
         line(.todo, "Then it merges")
       case .resting:
-        Text("Your plan's limit. It goes on by itself.", style: .body)
+        Text("Your plan's limit. It goes on by itself\(t.until.map { " at \(ClaudeKit.clock($0, now: s.now))" } ?? " when your plan resets").", style: .body)
       case .working, .idle, .done:
         for st in steps where t.state == .working { line(st.state, st.now ?? st.text) }
         if let word, t.state == .working {
@@ -366,7 +380,7 @@ extension GlassesScreens {
           if t.stopped != nil { press("Talk", .say(spot), act, icon: .speechBubble) }
         case .review:
           press("Talk", .say(spot), act, style: .primary, icon: .speechBubble).actionRole(.primary)
-          if p.merging, let pr = t.pull, pr.state == .open, !pr.draft { show("Merge", .merge(spot), act) }
+          if p.merging, t.pull?.canMerge == true { show("Merge", .merge(spot), act) }
         case .working:
           press("Need me?", .needMe(spot), act, style: .primary).actionRole(.primary)
           press("Talk", .say(spot), act)
@@ -400,34 +414,39 @@ extension GlassesScreens {
     guard let a = t.ask else { return project(s, b, act) }
     let spot = ProjectSpot(b.id, t.id), who = spot.isLead ? b.name : "\(head(b.name, 16)) · \(head(t.title, 22))"
     if a.tool != nil { return threadApproval(s, b, t, a, act) }
+    let pages = a.pages, at = min(s.page, pages.count - 1), page = pages[at], last = at == pages.count - 1
     return FlexBox(direction: .column, spacing: 10, padding: EdgeInsets(all: 24)) {
       FlexBox(direction: .row, spacing: 10, crossAlignment: .center) {
         small(Art.icon(ThreadLook(t)))
         Text(who, style: .meta, color: .secondary).flexGrow(1).flexShrink(1)
-        Text(at(a.at, s), style: .meta, color: .secondary)
+        Text(pages.count > 1 ? "\(at + 1) of \(pages.count)" : self.at(a.at, s), style: .meta, color: .secondary)
       }.alignSelf(.stretch)
-      Text(head(plainInline(a.text), a.options.count > 3 ? 110 : a.options.isEmpty ? 260 : 150), style: a.text.count > 80 ? .body : .heading)
-      if a.late {
+      if let q = page.question { Text(q, style: a.text.count > 80 || pages.count > 1 && !page.options ? .body : .heading) }
+      if a.late, last {
         Text("It takes the answer in the Claude app now.", style: .body, color: .secondary)
-      } else {
+      } else if page.options {
         for (i, o) in a.options.prefix(4).enumerated() {
           FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
             Icon(name: .arrowRight, style: .outline)
-            Text(head(o, a.best == i ? 28 : 38), style: .body).flexGrow(1).flexShrink(1)
-            if a.best == i { Text("Suggested", style: .meta, color: .secondary) }
+            FlexBox(direction: .column, spacing: 0) {
+              Text(o, style: .body)
+              if page.notes, a.notes.indices.contains(i), !a.notes[i].isEmpty { Text(a.notes[i], style: .meta, color: .secondary) }
+            }.flexGrow(1).flexShrink(1)
+            if a.best == i { Text("Suggested", style: .meta, color: .secondary).flexShrink(0) }
           }
           .padding(12).background(.card).alignSelf(.stretch)
           .onTap { Task { @MainActor in act.project(.answer(spot, ask: a.id, o)) } }
         }
       }
-      for c in note(s.hint ?? (a.options.count < 3 && !spot.isLead && !a.late ? "\(b.name) hears your answer too." : nil)) { c }
+      for c in note(s.hint ?? (!last || a.late ? nil : page.options && !page.notes && a.notes.contains { !$0.isEmpty } ? "Your iPhone shows what follows from each." : a.options.count < 3 && !spot.isLead ? "\(b.name) hears your answer too." : nil)) { c }
       ButtonGroup(alignment: .start) {
-        if a.late { Button(label: "OK", iconName: .checkmark) { Task { @MainActor in act.later() } }.actionRole(.primary) }
-        else {
-          press("Say it", .say(spot), act, style: .primary, icon: .speechBubble).actionRole(.primary)
-          Button(label: "Later", style: .secondary) { Task { @MainActor in act.later() } }
-        }
-        show(spot.isLead ? "Projects" : "Threads", spot.isLead ? .all : .threads(b.id), act)
+        if !last {
+          Button(label: pages[at + 1].options ? "Choices" : "More", iconName: .arrowRight) { Task { @MainActor in act.page(1) } }.actionRole(.primary)
+          if !a.late { press("Say it", .say(spot), act, icon: .speechBubble) }
+        } else if a.late { Button(label: "OK", iconName: .checkmark) { Task { @MainActor in act.later() } }.actionRole(.primary) }
+        else { press("Say it", .say(spot), act, style: .primary, icon: .speechBubble).actionRole(.primary) }
+        if !a.late { Button(label: "Later", style: .secondary) { Task { @MainActor in act.later() } } }
+        if last { show(spot.isLead ? "Projects" : "Threads", spot.isLead ? .all : .threads(b.id), act) }
       }
     }
   }
@@ -452,7 +471,8 @@ extension GlassesScreens {
       if pages.indices.contains(at) {
         codeCard(pages[at], label: toolName(a.tool), trailing: pages.count > 1 ? "\(at + 1) of \(pages.count)" : nil, shell: isShell(lang))
       }
-      Text(s.hint ?? missing(a.detail) ?? head(plainInline(a.text), 90), style: .meta, color: .secondary)
+      // What just happened doesn't take the place of what they should know about this one.
+      Text([s.hint, missing(a.detail) ?? head(plainInline(a.text), s.hint == nil ? 90 : 60)].compactMap { $0 }.joined(separator: " "), style: .meta, color: .secondary)
       ButtonGroup(alignment: .start) {
         if !last { Button(label: "More", iconName: .arrowRight) { Task { @MainActor in act.page(1) } }.actionRole(.primary) }
         else if a.late { Button(label: "OK", iconName: .checkmark) { Task { @MainActor in act.later() } }.actionRole(.primary) }
@@ -473,7 +493,8 @@ extension GlassesScreens {
       for c in note(s.hint ?? "The thread does the merging, and only when the checks pass.") { c }
       ButtonGroup(alignment: .start) {
         show("Not yet", .thread(spot), act, style: .primary).actionRole(.primary)
-        press("Yes, merge", .merge(spot), act, style: .outline, icon: .checkmark)
+        // Without an icon, which can take the place of the words. Nobody should have to guess this one.
+        press("Yes, merge", .merge(spot), act, style: .outline)
       }
     }
   }
@@ -487,9 +508,10 @@ extension GlassesScreens {
       }
       for c in note(s.hint ?? "Pinch one to start only that one.") { c }
       ButtonGroup(alignment: .start) {
-        press("Start all", .startAll(b.id), act, style: .primary, icon: .checkmark).actionRole(.primary)
-        show("Not now", .one(b.id), act, icon: .arrowLeft)
-        press("Talk", .say(ProjectSpot(b.id)), act)
+        // The one that's lit starts nothing.
+        press("Talk", .say(ProjectSpot(b.id)), act, style: .primary, icon: .speechBubble).actionRole(.primary)
+        press(b.ideas.count == 1 ? "Start it" : b.ideas.count == 2 ? "Start both" : "Start all", .startAll(b.id), act)
+        show("Not now", .one(b.id), act)
       }
     }
   }
@@ -500,14 +522,13 @@ extension GlassesScreens {
     let all = p.boards.catchUp
     guard !all.isEmpty else { return projectList(s, p, act) }
     let n = min(s.page, all.count - 1), (b, t) = all[n], spot = ProjectSpot(b.id, t.id), next = all.dropFirst(n + 1).first
-    let what = t.state == .review ? "Look" : t.stopped != nil ? "Open" : t.ask?.tool != nil ? "See it" : "Answer"
     return FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
       header("Catching up", trailing: "\(n + 1) of \(all.count)", image: mark(for: .code))
       for a in art(Art.title(ThreadLook(t), spot.isLead ? "\(b.name) needs you" : t.title, spot.isLead ? "The project itself" : "\(b.name) · \(t.why)")) { a }
-      Text(head(plainInline(t.stopped ?? t.ask?.text ?? t.last?.text ?? t.note), 150), style: .body)
+      Text(head(withoutLinks(t.stopped ?? t.ask?.text ?? t.last?.text ?? t.note), 150), style: .body)
       for c in note(s.hint ?? next.map { "Next: \(head($0.thread.id == ProjectBoard.lead ? $0.board.name : $0.thread.title, 40))" } ?? "That's the last one.") { c }
       ButtonGroup(alignment: .start) {
-        press(what, .open(spot), act, style: .primary, icon: .arrowRight).actionRole(.primary)
+        press(verb(t), .open(spot), act, style: .primary, icon: .arrowRight).actionRole(.primary)
         if next != nil { Button(label: "Next", style: .secondary) { Task { @MainActor in act.page(1) } } }
         show("Projects", .all, act, icon: .arrowLeft)
       }
@@ -531,10 +552,10 @@ extension GlassesScreens {
   /// What they just said, and what became of it: new threads, told threads, or an answer.
   @MainActor
   static func toldIt(_ s: GlassesSnapshot, _ b: ProjectBoard, _ t: ProjectThread, _ told: ToldPanel, _ act: GlassesActions) -> FlexBox {
-    let spot = told.spot, name = spot.isLead ? b.name : t.title, answer = told.answer, says = answer?.says.map(plainInline)
+    let spot = told.spot, name = spot.isLead ? b.name : t.title, answer = told.answer, says = answer?.says.map(withoutLinks)
     let moved = (answer.map { $0.new + $0.told } ?? []).prefix(4)
     let quote = "“\(head(told.text, moved.isEmpty ? 90 : 40))”"
-    let waits = told.sending ? "On its way…" : told.later ? "It's in the middle of something, and gets this as soon as it stops for a moment." : spot.isLead ? "It's working out who does this." : "It has your message."
+    let waits = told.sending ? "On its way…" : told.later ? "It's in the middle of something, and gets this as soon as it stops for a moment." : told.answers ? "It has your answer." : spot.isLead ? "It's working out who does this." : "It has your message."
     return FlexBox(direction: .column, spacing: 10, padding: EdgeInsets(all: 24)) {
       header(spot.isLead ? head(name, 26) : "\(head(b.name, 16)) · \(head(name, 22))", trailing: at(told.at, s), image: mark(for: .code))
       if spot.isLead, !moved.isEmpty {

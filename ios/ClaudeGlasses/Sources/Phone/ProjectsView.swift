@@ -104,6 +104,28 @@ struct OpenInClaude: View {
   }
 }
 
+/// Puts it on the glasses, and shows that it did.
+struct ShowOnGlasses: View {
+  var action: () -> Void
+  @State private var done = false
+
+  var body: some View {
+    Button { action(); done = true } label: { SwiftUI.Image(systemName: done ? "checkmark" : "eyeglasses").contentTransition(.symbolEffect(.replace)) }
+      .accessibilityLabel(done ? "It's on your glasses" : "Show on glasses")
+      .sensoryFeedback(.success, trigger: done) { $1 }
+      .task(id: done) {
+        guard done else { return }
+        try? await Task.sleep(for: .seconds(2))
+        done = false
+      }
+  }
+}
+
+extension ProjectBoard {
+  /// It works on nothing that has a name, so they have to give it one.
+  var nameless: Bool { name == "Project" }
+}
+
 extension ProjectThread {
   /// Orange is for what waits for them.
   var tint: Color { state == .needs ? Color(red: 0xEE / 255, green: 0x9A / 255, blue: 0x7E / 255) : Theme.secondary }
@@ -119,6 +141,8 @@ struct ProjectList: View {
   @Environment(AppModel.self) private var model
   /// Who the words in the field are for.
   @State private var chosen: String?
+  /// They want to see what's on the glasses.
+  @State private var lens = false
 
   static let newProject = URL(string: "https://claude.ai/code/projects/browse")!
 
@@ -127,7 +151,7 @@ struct ProjectList: View {
     let to = all.first { $0.id == chosen } ?? all.first
     ScrollView {
       VStack(alignment: .leading, spacing: 12) {
-        if onGlasses { HudMirror(snap: model.snapshot, act: model.actions).transition(.opacity.combined(with: .scale(scale: 0.97))).padding(.bottom, 8) }
+        if onGlasses { mirror }
         HStack {
           SwiftUI.Text("Projects").font(.largeTitle.bold())
           Spacer()
@@ -171,8 +195,27 @@ struct ProjectList: View {
           } label: { ArtView(art: Art.tile(to), width: 32).hitTarget() }
           .accessibilityLabel("Who it's for").accessibilityValue(to.name)
         }
+        .bottomBar()
       }
     }
+  }
+
+  /// The same is on this page, so the glasses themselves are a line, until they want to see them or are talking to them.
+  @ViewBuilder private var mirror: some View {
+    let s = model.snapshot, hears = s.screen == .listening || s.screen == .check
+    if !hears {
+      Button { withAnimation(.spring(duration: 0.4)) { lens.toggle() } } label: {
+        HStack(spacing: 10) {
+          SwiftUI.Image(systemName: "eyeglasses").foregroundStyle(Theme.accent)
+          SwiftUI.Text("On your glasses: \(s.screen.projectView?.spot.map { model.called($0) } ?? "Projects")").lineLimit(1)
+          Spacer(minLength: 0)
+          SwiftUI.Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondary).rotationEffect(.degrees(lens ? 90 : 0))
+        }
+        .font(.subheadline.weight(.medium)).padding(.horizontal, 16).padding(.vertical, 12).card(16).contentShape(Rectangle())
+      }
+      .buttonStyle(.plain).accessibilityHint(lens ? "Hides it" : "Shows it here")
+    }
+    if lens || hears { HudMirror(snap: s, act: model.actions).transition(.opacity.combined(with: .scale(scale: 0.97))).padding(.bottom, 8) }
   }
 
   /// The glasses show something about projects right now.
@@ -202,7 +245,7 @@ struct ProjectList: View {
             Ago(date: b.at)
           }
           HStack {
-            SwiftUI.Text(b.status()).font(.subheadline).foregroundStyle(b.waiting.first?.tint ?? Theme.secondary).lineLimit(1)
+            SwiftUI.Text(b.brief()).font(.subheadline).foregroundStyle(b.waiting.first?.tint ?? Theme.secondary).lineLimit(1)
             Spacer(minLength: 8)
             if off { SwiftUI.Image(systemName: "eye.slash").font(.footnote).foregroundStyle(Theme.secondary).accessibilityLabel("Not on your glasses") }
             HStack(spacing: 2) { ForEach(Array(b.dots().enumerated()), id: \.offset) { _, d in ArtView(art: Art.dot(d), width: 20) } }
@@ -223,14 +266,14 @@ struct ProjectList: View {
     let help = model.projectHelp, mac = model.settings.code.targets.contains { $0.backend == .server }
     VStack(spacing: 14) {
       ArtView(art: Art.wires([ThreadLook(topic: .image, style: .needs), ThreadLook(topic: .search, style: .review), ThreadLook(topic: .page, style: .working)], width: 300, height: 130, star: 76)).padding(.top, 8)
-      SwiftUI.Text(!mac ? "Your projects, with every thread" : help?.open == true ? "Waiting for the first thread" : "One thing to set up").font(Theme.title(22))
+      SwiftUI.Text(!mac ? "Your projects, with every thread" : help?.open == true ? "Waiting for the first thread" : "Connect your projects").font(Theme.title(22))
       SwiftUI.Text(!mac ? "Talk to a Claude project from your glasses, see what each of its threads is doing, and hear when one needs you. Your Mac passes it all on, so connect that first."
         : help?.open == true ? "Every project shows up here as soon as one of its threads does something."
         : help == nil ? "Update the helper on your Mac first. Then connect your projects, and every thread tells you when it needs you."
-        : "Connect your projects once. Then every thread, also in the cloud, tells you when it needs you.")
+        : "It takes three steps, and only once. Then every thread, also in the cloud, tells you when it needs you.")
         .font(.subheadline).foregroundStyle(Theme.secondary).multilineTextAlignment(.center)
       if mac {
-        NavigationLink(value: ProjectPlace.setup) { SwiftUI.Text(help?.open == true ? "How it's connected" : "Connect my projects").font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity).padding(.vertical, 14)
+        NavigationLink(value: ProjectPlace.setup) { SwiftUI.Text(help?.open == true ? "How it's connected" : "Show me how").font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity).padding(.vertical, 14)
           .background(Theme.accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous)) }
       } else {
         NavigationLink { MacSetupView() } label: { SwiftUI.Text("Connect my Mac").font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity).padding(.vertical, 14)
@@ -265,7 +308,8 @@ struct ProjectPage: View {
   }
 
   private func page(_ b: ProjectBoard) -> some View {
-    ScrollView {
+    VStack(spacing: 0) {
+      // Its name and its parts stay where they are, whatever is below.
       VStack(alignment: .leading, spacing: 14) {
         HStack(spacing: 12) {
           ArtView(art: Art.tile(b), width: 44)
@@ -273,24 +317,35 @@ struct ProjectPage: View {
             SwiftUI.Text(b.name).font(.title2.bold()).lineLimit(2)
             SwiftUI.Text(b.status()).font(.subheadline).foregroundStyle(Theme.secondary)
           }
+          Spacer(minLength: 0)
+          if b.nameless { Button { name = ""; naming = true } label: { SwiftUI.Text("Name it").font(.subheadline.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 8).background(Theme.surface, in: Capsule()) }.buttonStyle(.plain) }
         }
         parts(b)
-        switch part {
-        case .live: ProjectLive(board: b) { withAnimation(.snappy) { part = .threads } }
-        case .conversation: conversation(b)
-        case .threads: threads(b)
-        case .files: files(b)
-        }
       }
-      .padding(.horizontal, 20).padding(.bottom, 24)
+      .padding(.horizontal, 20).padding(.bottom, 10)
+      ScrollView {
+        VStack(alignment: .leading, spacing: 14) {
+          switch part {
+          case .live: ProjectLive(board: b) { withAnimation(.snappy) { part = .threads } }
+          case .conversation: conversation(b)
+          case .threads: threads(b)
+          case .files: files(b)
+          }
+        }
+        .padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 24)
+      }
+      .startsAtItsEnd(part == .conversation)
+      // Each part scrolls by itself.
+      .id(part)
+      .scrollDismissesKeyboard(.interactively)
+      .refreshable { model.loadProjects(); try? await Task.sleep(for: .seconds(0.6)) }
+      .safeAreaInset(edge: .bottom) { ProjectField(spot: ProjectSpot(b.id), placeholder: b.lead.ask.map { $0.tool == nil && !$0.late } == true ? "Answer \(b.name)" : "Talk to \(b.name)").bottomBar() }
     }
-    // A conversation is read from its end.
-    .defaultScrollAnchor(part == .conversation ? .bottom : .top)
-    .scrollDismissesKeyboard(.interactively)
-    .refreshable { model.loadProjects(); try? await Task.sleep(for: .seconds(0.6)) }
-    .safeAreaInset(edge: .bottom) { ProjectField(spot: ProjectSpot(b.id), placeholder: "Talk to \(b.name)") }
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) { OpenInClaude(url: b.url) }
+      ToolbarItem(placement: .topBarTrailing) {
+        if !model.settings.hiddenProjects.contains(b.id) { ShowOnGlasses { model.show(.projects(.one(b.id))) } }
+      }
       ToolbarItem(placement: .topBarTrailing) { menu(b) }
     }
     .alert("What should it be called?", isPresented: $naming) {
@@ -306,7 +361,6 @@ struct ProjectPage: View {
   private func menu(_ b: ProjectBoard) -> some View {
     let off = model.settings.hiddenProjects.contains(b.id), pinned = model.settings.pinnedProjects.contains(b.id)
     return Menu {
-      if !off { Button { model.show(.projects(.one(b.id))) } label: { Label("Show on glasses", systemImage: "eyeglasses") } }
       Toggle(isOn: Binding(get: { !off }, set: { model.onGlasses(b.id, $0) })) { Label("Use on my glasses", systemImage: "eye") }
       Toggle(isOn: Binding(get: { pinned }, set: { if $0 { model.settings.pinnedProjects.insert(b.id) } else { model.settings.pinnedProjects.remove(b.id) } })) { Label("Pin", systemImage: "pin") }
       Button { name = b.name; naming = true } label: { Label("Rename", systemImage: "pencil") }
@@ -317,13 +371,15 @@ struct ProjectPage: View {
   }
 
   private func parts(_ b: ProjectBoard) -> some View {
-    HStack(spacing: 0) {
+    // The project itself can need them too, and that isn't in the list of threads.
+    let wait = b.threads.filter { $0.state == .needs }.count
+    return HStack(spacing: 0) {
       ForEach(Part.allCases, id: \.self) { p in
         Button { withAnimation(.snappy) { part = p } } label: {
           HStack(spacing: 5) {
             SwiftUI.Text(p.rawValue).lineLimit(1).minimumScaleFactor(0.7)
-            if p == .threads, !b.waiting.isEmpty {
-              SwiftUI.Text("\(b.waiting.count)").font(.caption.weight(.bold)).padding(.horizontal, 6).padding(.vertical, 1).background(Theme.accent, in: Capsule()).foregroundStyle(.black)
+            if p == .threads, wait > 0 {
+              SwiftUI.Text("\(wait)").font(.caption.weight(.bold)).padding(.horizontal, 6).padding(.vertical, 1).background(Theme.accent, in: Capsule()).foregroundStyle(.black)
             }
           }
           .font(.subheadline.weight(.semibold)).padding(.horizontal, 6).frame(maxWidth: .infinity, minHeight: 32)
@@ -352,18 +408,22 @@ struct ProjectPage: View {
 
   @ViewBuilder private func threads(_ b: ProjectBoard) -> some View {
     if b.threads.isEmpty { SwiftUI.Text("No threads yet. Say what you want done, and \(b.name) starts them.").font(.subheadline).foregroundStyle(Theme.secondary) }
+    // Nothing folds away when that's all there is.
+    let quiet = b.threads.allSatisfy { $0.state == .idle || $0.state == .done }
     ForEach(ProjectThread.State.allCases, id: \.self) { state in
-      let all = b.sorted.filter { $0.state == state }, folds = state == .idle || state == .done
+      let all = b.sorted.filter { $0.state == state }, folds = !quiet && (state == .idle || state == .done), title = SwiftUI.Text("\(state.group.uppercased()) · \(all.count)").groupTitle()
       if !all.isEmpty {
-        Button { withAnimation(.snappy) { if opened.contains(state) { opened.remove(state) } else { opened.insert(state) } } } label: {
-          HStack {
-            SwiftUI.Text("\(state.group.uppercased()) · \(all.count)").groupTitle()
-            Spacer()
-            if folds { SwiftUI.Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondary).rotationEffect(.degrees(opened.contains(state) ? 90 : 0)) }
+        if folds {
+          Button { withAnimation(.snappy) { if opened.contains(state) { opened.remove(state) } else { opened.insert(state) } } } label: {
+            HStack {
+              title
+              Spacer()
+              SwiftUI.Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondary).rotationEffect(.degrees(opened.contains(state) ? 90 : 0))
+            }
+            .frame(minHeight: 36).contentShape(Rectangle())
           }
-          .frame(minHeight: folds ? 36 : 0).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).disabled(!folds).accessibilityAddTraits(folds ? [] : .isHeader)
+          .buttonStyle(.plain)
+        } else { title.accessibilityAddTraits(.isHeader) }
         if !folds || opened.contains(state) { ForEach(all) { t in ThreadRow(board: b, thread: t) } }
       }
     }
@@ -382,7 +442,7 @@ struct ProjectPage: View {
         }
       }
       .card(22)
-      SwiftUI.Text("These live in the Claude app. A tap opens them there.").font(.footnote).foregroundStyle(Theme.secondary).padding(.horizontal, 4)
+      SwiftUI.Text("A tap opens them in the Claude app, and pull requests on GitHub.").font(.footnote).foregroundStyle(Theme.secondary).padding(.horizontal, 4)
     }
   }
 
@@ -453,7 +513,7 @@ struct Ideas: View {
       .card(22)
       if board.ideas.count > 1 {
         Button { model.tellProject(ProjectSpot(board.id), "Start all the threads you suggested.", quietly: true) } label: {
-          SwiftUI.Text("Start all \(board.ideas.count)").font(.subheadline.weight(.semibold)).foregroundStyle(.black).frame(maxWidth: .infinity).padding(.vertical, 13).background(.white, in: Capsule())
+          SwiftUI.Text(board.ideas.count == 2 ? "Start both" : "Start all \(board.ideas.count)").font(.subheadline.weight(.semibold)).foregroundStyle(.black).frame(maxWidth: .infinity).padding(.vertical, 13).background(.white, in: Capsule())
         }
         .buttonStyle(.plain)
       }
@@ -473,6 +533,9 @@ struct ProjectLive: View {
     OrbitView(board: board, all: all)
     if board.threads.isEmpty { SwiftUI.Text("No threads yet. Say what you want done, and \(board.name) starts them.").font(.subheadline).foregroundStyle(Theme.secondary).multilineTextAlignment(.center).frame(maxWidth: .infinity) }
     ForEach(board.waiting.prefix(2)) { NeedCard(board: board, thread: $0, opens: true) }
+    // The rest is one tap away, and none of them is only a circle.
+    ForEach(board.waiting.dropFirst(2)) { ThreadRow(board: board, thread: $0) }
+    replied
     if let t = board.told.last(where: { board.thread($0.from) != nil && board.thread($0.to) != nil }) {
       NavigationLink(value: ProjectPlace.told(board.id)) {
         HStack(spacing: 8) {
@@ -491,13 +554,47 @@ struct ProjectLive: View {
     }
     if board.waiting.isEmpty {
       if !board.ideas.isEmpty { Ideas(board: board) } else if let last = board.lead.last {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 10) {
           HStack { SwiftUI.Text(board.name).font(.footnote.weight(.semibold)).foregroundStyle(Theme.accent); Spacer(); Ago(date: last.at) }
           MarkdownText(text: last.text, size: 15)
+          // What they said to that, so a question doesn't look like it still waits.
+          if let mine = board.lead.said.last, mine.you {
+            SwiftUI.Text(mine.text).font(.subheadline).lineLimit(4).padding(.horizontal, 14).padding(.vertical, 9)
+              .background(Theme.accent.opacity(0.26), in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+              .frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 40).accessibilityLabel("You: \(mine.text)")
+          }
         }
         .padding(16).frame(maxWidth: .infinity, alignment: .leading).card(22)
       }
     }
+  }
+
+  /// What one of its threads made of what they said here.
+  @ViewBuilder private var replied: some View {
+    if let t = model.toldProject, t.spot.project == board.id, !t.spot.isLead, t.at.timeIntervalSinceNow > -600, let says = t.answer?.says, let thread = board.thread(t.spot.thread), thread.state != .needs {
+      NavigationLink(value: ProjectPlace.thread(t.spot)) {
+        HStack(alignment: .top, spacing: 12) {
+          ThreadCircle(thread, size: 30)
+          VStack(alignment: .leading, spacing: 3) {
+            SwiftUI.Text(thread.title).font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondary).lineLimit(1)
+            SwiftUI.Text(withoutLinks(says)).font(.subheadline).lineLimit(4).multilineTextAlignment(.leading)
+          }
+          Spacer(minLength: 0)
+          SwiftUI.Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(Theme.secondary)
+        }
+        .padding(16).frame(maxWidth: .infinity, alignment: .leading).card(22).contentShape(Rectangle())
+      }
+      .buttonStyle(.plain).transition(.opacity)
+    }
+  }
+}
+
+extension View {
+  /// A conversation is read from its end, and a short one still begins at the top.
+  @ViewBuilder func startsAtItsEnd(_ on: Bool) -> some View {
+    if !on { self } else if #available(iOS 18, *) {
+      defaultScrollAnchor(.bottom, for: .initialOffset).defaultScrollAnchor(.bottom, for: .sizeChanges).defaultScrollAnchor(.top, for: .alignment)
+    } else { defaultScrollAnchor(.bottom) }
   }
 }
 
@@ -513,12 +610,13 @@ struct OrbitView: View {
       TimelineView(.animation(minimumInterval: 1 / 30, paused: reduceMotion)) { c in
         let t = reduceMotion ? 0 : c.date.timeIntervalSinceReferenceDate
         ZStack(alignment: .topLeading) {
-          Lines(orbit: orbit, looks: branches.map(look), time: t)
+          Lines(orbit: orbit, ends: branches.map { (look($0), size($0) / 2) }, time: t)
           StarburstView(active: board.lead.state == .working || board.threads.contains { $0.state == .working }, size: 72)
             .position(x: orbit.star.x * w, y: orbit.star.y)
           ForEach(Array(zip(branches, orbit.threads).enumerated()), id: \.offset) { n, at in
-            let (b, s) = at
-            node(b).position(x: s.x * w + 3 * sin(t * 0.7 + Double(n) * 1.9), y: s.y + 3 * cos(t * 0.9 + Double(n) * 2.3) + 19)
+            let (b, s) = at, above = orbit.namedAbove(n), sway = Self.sway(n, t)
+            // The name takes 38 points above or below it, and the circle stays where its line ends.
+            node(b, above: above).position(x: s.x * w + sway.width, y: s.y + sway.height + (above ? -19 : 19))
           }
         }
       }
@@ -527,19 +625,24 @@ struct OrbitView: View {
     .accessibilityElement(children: .contain).accessibilityLabel("\(board.name) and its threads")
   }
 
+  /// How far a circle has moved, which is never far.
+  static func sway(_ n: Int, _ t: Double) -> CGSize { CGSize(width: 3 * sin(t * 0.7 + Double(n) * 1.9), height: 3 * cos(t * 0.9 + Double(n) * 2.3)) }
+
+  private func size(_ b: ProjectBoard.Branch) -> CGFloat { switch b { case .thread(let t): t.state == .needs ? 80 : 62; case .rest: 56 } }
+
   private func look(_ b: ProjectBoard.Branch) -> ThreadLook {
     switch b { case .thread(let t): ThreadLook(t); case .rest(let r): r.first.map { ThreadLook($0) } ?? ThreadLook(topic: nil, style: .idle) }
   }
 
-  @ViewBuilder private func node(_ b: ProjectBoard.Branch) -> some View {
+  @ViewBuilder private func node(_ b: ProjectBoard.Branch, above: Bool) -> some View {
     switch b {
     case .thread(let t):
       let big = t.state == .needs
       NavigationLink(value: ProjectPlace.thread(ProjectSpot(board.id, t.id))) {
         VStack(spacing: 4) {
-          ThreadCircle(t, size: big ? 80 : 62).frame(height: 80)
-          SwiftUI.Text(t.title).font(.footnote.weight(big ? .semibold : .medium)).foregroundStyle(big ? .white : .white.opacity(0.85)).lineLimit(2).multilineTextAlignment(.center)
-            .frame(width: 112, height: 34, alignment: .top)
+          if above { name(t.title, big, above) }
+          ThreadCircle(t, size: size(b))
+          if !above { name(t.title, big, above) }
         }
         .contentShape(Rectangle())
       }
@@ -548,19 +651,26 @@ struct OrbitView: View {
     case .rest(let r):
       Button(action: all) {
         VStack(spacing: 4) {
-          SwiftUI.Text("+\(r.count)").font(.headline).frame(width: 56, height: 56).background(Theme.raised, in: Circle()).frame(height: 80)
-          SwiftUI.Text("More threads").font(.footnote.weight(.medium)).foregroundStyle(.white.opacity(0.85)).frame(width: 112, height: 34, alignment: .top)
+          if above { name("More threads", false, above) }
+          SwiftUI.Text("+\(r.count)").font(.headline).frame(width: size(b), height: size(b)).background(Theme.raised, in: Circle())
+          if !above { name("More threads", false, above) }
         }
         .contentShape(Rectangle())
       }
-      .buttonStyle(.plain)
+      .buttonStyle(.plain).dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
+  }
+
+  private func name(_ s: String, _ big: Bool, _ above: Bool) -> some View {
+    SwiftUI.Text(s).font(.footnote.weight(big ? .semibold : .medium)).foregroundStyle(big ? .white : .white.opacity(0.85)).lineLimit(2).multilineTextAlignment(.center)
+      .frame(width: 112, height: 34, alignment: above ? .bottom : .top)
   }
 
   /// From the star to each thread. Light runs to the star from what needs them, and from the star to what's working.
   private struct Lines: View {
     var orbit: Orbit
-    var looks: [ThreadLook]
+    /// How each of them looks, and where its circle begins.
+    var ends: [(look: ThreadLook, radius: CGFloat)]
     var time: Double
 
     var body: some View {
@@ -568,15 +678,18 @@ struct OrbitView: View {
         let star = CGPoint(x: orbit.star.x * size.width, y: orbit.star.y)
         gc.fill(Path(ellipseIn: CGRect(x: star.x - 90, y: star.y - 90, width: 180, height: 180)),
                 with: .radialGradient(Gradient(colors: [Theme.accent.opacity(0.42 + 0.08 * sin(time * 1.6)), Theme.accent.opacity(0)]), center: star, startRadius: 0, endRadius: 90))
-        for (n, (s, look)) in zip(orbit.threads, looks).enumerated() {
-          let to = CGPoint(x: s.x * size.width, y: s.y), you = look.style == .needs || look.style == .stopped, c = color(look.color)
+        for (n, (s, end)) in zip(orbit.threads, ends).enumerated() {
+          let look = end.look, sway = OrbitView.sway(n, time), middle = CGPoint(x: s.x * size.width + sway.width, y: s.y + sway.height)
+          // To the edge of its circle, so nothing shows through the ring.
+          let far = max(1, hypot(middle.x - star.x, middle.y - star.y)), part = max(0, far - end.radius) / far
+          let to = CGPoint(x: star.x + (middle.x - star.x) * part, y: star.y + (middle.y - star.y) * part), you = look.style == .needs || look.style == .stopped, c = color(look.color)
           var p = Path()
           p.move(to: star)
           p.addLine(to: to)
           gc.stroke(p, with: .color(c.opacity(you ? 0.9 : 0.5)), style: StrokeStyle(lineWidth: you ? 2.5 : 2, lineCap: .round, dash: look.style == .idle ? [2, 7] : []))
           guard time > 0, you || look.style == .working else { continue }
-          let part = ((time * (you ? 0.55 : 0.35) + Double(n) * 0.37).truncatingRemainder(dividingBy: 1)), k = you ? 1 - part : part
-          let at = CGPoint(x: star.x + (to.x - star.x) * k, y: star.y + (to.y - star.y) * k), light = min(1, 4 * min(part, 1 - part))
+          let way = ((time * (you ? 0.55 : 0.35) + Double(n) * 0.37).truncatingRemainder(dividingBy: 1)), k = you ? 1 - way : way
+          let at = CGPoint(x: star.x + (to.x - star.x) * k, y: star.y + (to.y - star.y) * k), light = min(1, 4 * min(way, 1 - way))
           gc.fill(Path(ellipseIn: CGRect(x: at.x - 9, y: at.y - 9, width: 18, height: 18)), with: .radialGradient(Gradient(colors: [c.opacity(0.7 * light), c.opacity(0)]), center: at, startRadius: 0, endRadius: 9))
           gc.fill(Path(ellipseIn: CGRect(x: at.x - 3, y: at.y - 3, width: 6, height: 6)), with: .color(.white.opacity(light)))
         }

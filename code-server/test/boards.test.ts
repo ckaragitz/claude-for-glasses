@@ -80,6 +80,7 @@ test("a question with answers puts a thread on top until you answer", () => {
   t.uses("request_decision", { question: "Sharpen or drop them?", options: [{ label: "Sharpen", consequence: "Slower" }, { label: "Drop", consequence: "Shorter" }], recommended: 0, update_type: "needs_you" }, [{ type: "text", text: '{"message_id":"cmsg_card"}' }]);
   assert.equal(thread()!.state, "needs");
   assert.deepEqual([thread()!.ask!.id, thread()!.ask!.options, thread()!.ask!.best], ["cmsg_card", ["Sharpen", "Drop"], 0]);
+  assert.deepEqual(thread()!.ask!.notes, ["Slower", "Shorter"], "and what follows from each");
   t.stops();
   assert.equal(thread()!.state, "needs");
   t.begins("<wake reason=\"timer\"><project id=\"chan_1\"><thread ts=\"cmsg_A\"></thread></project></wake>");
@@ -627,6 +628,20 @@ test("a request that Claude Code takes back is gone from the glasses", async () 
   first.abort();
   await until("working,working");
   assert.deepEqual(await Promise.all(asked), ["taken back", "taken back"]);
+});
+
+test("a request that only waited too long stays up, for the Claude app", async () => {
+  const { client, boards, base } = await connector();
+  boards.report({ event: "UserPromptSubmit", session: "s-one-1", prompt: wake(message("Go")) });
+  const ask = () => boards.list()[0]!.threads[0]!.ask;
+  // Someone without its session doesn't get to take it back.
+  const waits = client.callTool({ name: "ask", arguments: { session: "s-one-1", tool: "Bash", input: '{"command":"npm test"}' } }, undefined, { timeout: 400 }).catch(() => "too long");
+  for (let i = 0; i < 200 && !ask(); i++) await new Promise((r) => setTimeout(r, 5));
+  for (const requestId of [0, 1, 2, 3]) await fetch(`${base}/${key}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId } }) });
+  assert.equal(ask()?.late, undefined);
+  assert.equal(await waits, "too long");
+  for (let i = 0; i < 200 && !ask()?.late; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(ask()?.late, true);
 });
 
 test("a turn that's over waits for no OK, except its helpers'", async () => {

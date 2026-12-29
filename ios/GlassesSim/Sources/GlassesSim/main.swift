@@ -488,6 +488,7 @@ func photoBook(_ threads: [ProjectThread], says: String? = "One answer from you,
   change(&b)
   return b
 }
+let stoppedOne = thread("share", "Share a book by link", .needs) { $0.stopped = "Claude has no access to the photo-share repository on GitHub." }
 let doneOnes = (0..<5).map { thread("done\($0)", ["Fix the title font", "Photo captions", "Add dark mode", "Test on old phones", "Rename the album page"][$0], .done) }
 let book = photoBook([cover, upload, preview] + doneOnes)
 let shopKey = thread("keys", "Move sign-in to passkeys", .needs) {
@@ -515,11 +516,19 @@ write("112d-project-ideas", "It suggests threads", projects(.one("book"), [photo
 write("112e-project-resting", "Waiting for the plan's limit", projects(.one("book"), [photoBook([thread("1", "Cover shows the wrong day", .resting) { $0.until = Date() + 7200 }, thread("2", "Print preview", .resting) { $0.until = Date() + 7200 }, thread("3", "Photo on the back cover", .resting) { $0.until = Date() + 7200 }])]))
 write("112f-project-empty", "Without threads", projects(.one("book"), [photoBook([], says: "Hi! What should we build?")]))
 write("112g-project-lead-asks", "The orchestrator asks something", projects(.one("book"), [photoBook([upload, preview]) { $0.lead.state = .needs; $0.lead.ask = .init(id: "l", text: "Should I start with the cover or the index?") }]))
+write("112h-project-more", "Six threads, and three of them wait", projects(.one("book"), [photoBook([cover, thread("a", "Move sign-in to passkeys", .needs) { $0.ask = shopKey.ask }, stoppedOne, upload, preview, thread("b", "Rest", .resting)])]))
 write("113-threads", "The same as a list", projects(.threads("book")))
 write("114-thread", "A thread at work", projects(.thread(ProjectSpot("book", "preview")), [photoBook([cover, upload, preview]) { $0.told = [.init(from: ProjectBoard.lead, to: "preview", text: "Pages are 8 by 10 inches now.")] }]))
 write("114b-thread-steps", "The same without news from the orchestrator", projects(.thread(ProjectSpot("book", "preview"))))
 write("115-thread-asks", "A question", projects(.ask(ProjectSpot("book", "cover"))))
 write("115b-lead-asks", "The orchestrator's own question", projects(.ask(ProjectSpot("book")), [photoBook([upload]) { $0.lead.state = .needs; $0.lead.ask = .init(id: "l", text: "The print shop changed its paper sizes. I can fit the photos to the new pages, or keep the old size and leave a white edge. What would you like?") }]))
+let bigAsk = ProjectThread.Ask(id: "q2", text: "The old photos are smaller than a page of the book. Should I make them bigger, put four of them on a page, or leave them out and tell you which ones?",
+  options: ["Make them bigger with the new tool", "Put four of them on one page", "Leave them out and make a list of all of them", "Ask me about each one"],
+  notes: ["They look a little soft, and it takes an hour.", "The book gets 6 pages shorter.", "You can add them again later.", ""], best: 0, at: Date() - 120)
+@MainActor func asking(_ page: Int, _ a: ProjectThread.Ask) -> GlassesSnapshot { projects(.ask(ProjectSpot("book", "cover")), [photoBook([thread("cover", "Cover shows the wrong day", .needs) { $0.ask = a }])], page: page) }
+write("115c-thread-asks-long", "A long question comes first", asking(0, bigAsk))
+write("115d-thread-asks-choices", "and all of its choices after it", asking(1, bigAsk))
+write("115e-thread-asks-notes", "What follows from each choice", asking(0, .init(id: "q3", text: "Sharpen the small photos, or leave them out?", options: ["Sharpen them", "Leave them out"], notes: ["They look better, and it takes a minute longer.", "The book gets shorter."], best: 0, at: Date() - 60)))
 write("116-thread-approval", "A yes or no", projects(.ask(ProjectSpot("shop", "keys"))))
 write("116b-thread-approval-long", "All of it has to be read", projects(.ask(ProjectSpot("shop", "keys")), [ProjectBoard(id: "shop", name: "Shop Checkout", threads: [thread("keys", "Move sign-in to passkeys", .needs) { $0.ask = .init(id: "p1", text: "Write server/passkeys.ts", tool: "Write", detail: (["server/passkeys.ts"] + (1...14).map { "export const step\($0) = \"does part \($0) of the work\"" }).joined(separator: "\n")) }])]))
 write("117-thread-review", "Ready for review", projects(.thread(ProjectSpot("book", "upload"))) { $0.merging = true })
@@ -527,6 +536,10 @@ write("118-thread-merge", "Merging asks once more", projects(.merge(ProjectSpot(
 write("119-thread-landing", "After the yes", projects(.thread(ProjectSpot("book", "share")), [photoBook([thread("share", "Share a book by link", .landing) { $0.pull = .init(url: "", number: 49, checks: .running) }])]))
 let stopped = thread("share", "Share a book by link", .needs) { $0.stopped = "Claude has no access to the photo-share repository on GitHub." }
 write("120-thread-stopped", "It stopped, and why", projects(.thread(ProjectSpot("book", "share")), [photoBook([stopped, upload])]))
+let access = "Claude has no access to the photo-share repository on GitHub, so it can't open a pull request there. Open github.com/apps/claude, choose Configure, and add the repository. Then say “try again”, and the thread goes on where it stopped. Nothing it did so far is lost."
+write("120b-thread-stopped-long", "And what to do about it", projects(.thread(ProjectSpot("book", "share")), [photoBook([thread("share", "Share a book by link", .needs) { $0.stopped = access }])]))
+let failing = thread("share", "Share a book by link", .review) { $0.pull = .init(url: "https://github.com/example/photo-book/pull/12", number: 12, checks: .failed, files: 6); $0.said = [.init(you: false, text: "You can share an album now. Have a look: https://github.com/example/photo-book/pull/12")] }
+write("117b-thread-review-failed", "Nothing to merge while a check fails", projects(.thread(ProjectSpot("book", "share")), [photoBook([failing])]) { $0.merging = true })
 write("121-ideas", "Suggested threads", projects(.ideas("book"), [photoBook([upload]) { $0.ideas = [.init(title: "Page numbers in the index", note: "Small, about one file"), .init(title: "Fonts for the back cover", note: "Needs the new font files"), .init(title: "Test with 200 photos", note: "Finds out where it gets slow")] }]))
 write("122-catch-up", "Everything that waits, one at a time", projects(.catchUp))
 write("123-moment", "The moment a thread needs them", projects(.moment(ProjectSpot("book", "cover"))))
