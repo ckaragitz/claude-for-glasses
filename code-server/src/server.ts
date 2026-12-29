@@ -20,6 +20,7 @@ import { Memory } from "./memory.ts";
 import { Boards, LEAD } from "./boards.ts";
 import { makeConnector } from "./connector.ts";
 import { demoBoards } from "./demo-boards.ts";
+import { lookUp } from "./pulls.ts";
 import { ClaudeRoster } from "./roster.ts";
 import { idleSeconds } from "./presence.ts";
 import { bridgeKey, connectorKey } from "./secrets.ts";
@@ -197,6 +198,7 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
                            shared: () => Promise<Shares> = mock ? async () => ({ private: [], exposed: [], taken: [] }) : shares) {
   boards.tell = (session, text) => sessions.message(session, text, false);
   boards.look = (session) => sessions.standing(session);
+  if (!mock) boards.pulls ??= lookUp;
   // Asking Tailscale takes a moment, and the answer hardly ever changes.
   let known: { at: number; shares: Promise<Shares | undefined> } | undefined;
   const sharing = () => (known && known.at > Date.now() - 30_000 ? known : (known = { at: Date.now(), shares: shared().catch(() => undefined) })).shares;
@@ -243,7 +245,8 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
       if (parts[1] === "events" && req.method === "GET") {
         let stop = () => {};
         const write = events(req, res, () => stop());
-        const hangUp = [sessions.watch(write), memory.watch(write), boards.watch(write)];
+        const look = setInterval(() => void boards.checkPulls(), 120_000);
+        const hangUp = [sessions.watch(write), memory.watch(write), boards.watch(write), () => clearInterval(look)];
         stop = () => hangUp.forEach((h) => h());
         return;
       }
@@ -304,6 +307,7 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
       // Claude Projects: the orchestrator and threads of each.
       if (parts[1] === "boards") {
         const [, , board, what] = parts;
+        if (req.method === "GET") void boards.checkPulls();
         if (!board && req.method === "GET") return send(res, 200, { data: boards.list(), setup: await setup(req.headers.host ?? "") });
         if (!board) throw new HttpError(405, "Method not allowed");
         if (!what && req.method === "GET") return send(res, 200, boards.get(board));
@@ -313,6 +317,11 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
           if (!name) throw new HttpError(400, "Missing name");
           boards.rename(board, name);
           return send(res, 200, boards.get(board));
+        }
+        if (what === "decisions" && req.method === "POST") {
+          const b = await body(req), ask = str(b.ask);
+          if (!ask || typeof b.allow !== "boolean") throw new HttpError(400, "Say what you allow");
+          return send(res, 200, { board: boards.decide(board, str(b.to) ?? LEAD, ask, b.allow) });
         }
         if (what === "messages" && req.method === "POST") {
           const b = await body(req), text = str(b.text);

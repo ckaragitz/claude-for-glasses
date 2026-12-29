@@ -1,7 +1,9 @@
-// A made-up Project for the demo and for tests. It goes through the same reports as a real one.
+// Made-up Projects for the demo and for tests. They go through the same reports as real ones.
 import { Boards, LEAD } from "./boards.ts";
+import type { Pull } from "./pulls.ts";
 
-const wake = (thread: string | undefined, words: string, from?: "lead") => `<wake reason="mention"><project id="chan_demo" type="project">${thread ? `<thread ts="${thread}">` : ""}${
+const PULL = "https://github.com/example/photo-book/pull/12";
+const wake = (thread: string | undefined, words: string, from?: "lead", project = "chan_demo") => `<wake reason="mention"><project id="${project}" type="project">${thread ? `<thread ts="${thread}">` : ""}${
   from ? "" : `<message trigger="true" from="human" trust="principal" author="You" id="cmsg_1">${words}</message>`}${thread ? "</thread>" : ""}</project></wake>${
   from ? `<coordinator-relay><relay from="coordinator" session="session_demolead"><note>${words}</note></relay></coordinator-relay>` : ""}`;
 
@@ -9,11 +11,25 @@ export function demoBoards(speed = Number(process.env.MOCK_SPEED ?? 1)): Boards 
   let clock = Date.now() - 40 * 60_000;
   let live = false;
   const boards = new Boards(undefined, { send: async (id, text) => { answer(id, text); } }, () => (live ? Date.now() : clock));
-  const seat = (id: string) => ({ session: `demo-${id}`, place: { cloud: `session_demo${id}`, name: "photo-book" } });
+  const shop = new Set(["till", "keys", "cards"]);
+  const seat = (id: string) => ({ session: `demo-${id}`, place: { cloud: `session_demo${id}`, name: shop.has(id) ? "shop-checkout" : "photo-book" } });
+  let merge: Pull["state"] = "open";
+  boards.pulls = async (url) => ({ url, number: 12, title: "Share albums by link", state: merge, checks: "passed", files: 6 });
   const use = (id: string, tool: string, input: Record<string, unknown>, output: unknown = "") => { boards.report({ ...seat(id), event: "PostToolUse", tool: `mcp__hearthbot__${tool}`, input, output }); clock += 60_000; };
   const start = (id: string, prompt: string) => { boards.report({ ...seat(id), event: "UserPromptSubmit", prompt }); clock += 30_000; };
   const stop = (id: string) => { boards.report({ ...seat(id), event: "Stop" }); clock += 30_000; };
   const list = (...steps: string[]) => ({ text: `Photo Book\n\n${steps.join("\n")}` });
+
+  // A second project, where one thread wants an OK and another one stopped.
+  start("till", wake(undefined, "Make paying quicker and safer.", undefined, "chan_shop"));
+  for (const [id, title] of [["keys", "Sign in with passkeys"], ["cards", "Remember cards"]] as const) {
+    use("till", "start_thread", { title, text: `${title}.` }, JSON.stringify({ thread_id: `cmsg_${id}`, session_id: `session_demo${id}` }));
+    start(id, wake(`cmsg_${id}`, `${title}.`, "lead", "chan_shop"));
+  }
+  use("till", "post_message", { text: "Two threads are on it.", update_type: "progress" });
+  stop("till");
+  use("keys", "update_progress_checklist", list("✓ Plan the change", "✱ Change the database", "○ Test it"));
+  boards.report({ ...seat("cards"), event: "StopFailure", kind: "unknown", message: "Claude has no access to the card-vault repository on GitHub." });
 
   start(LEAD, wake(undefined, "Get the photo book ready to print. Sharing should be a link, and blurry photos need a fix."));
   for (const [id, title] of [["blurry", "Fix blurry photos"], ["print", "Print preview"], ["share", "Share albums by link"], ["search", "Faster search"]] as const) {
@@ -28,7 +44,10 @@ export function demoBoards(speed = Number(process.env.MOCK_SPEED ?? 1)): Boards 
   stop("search");
   use("share", "update_progress_checklist", list("✓ Make the link", "✓ Let people turn it off", "✓ Test it"));
   use("share", "message_coordinator", { text: "Links last 30 days. Print preview should show the album's link on the last page." });
-  use("share", "post_message", { text: "You can share an album with a link now. It's ready for you to look at: https://github.com/example/photo-book/pull/12", update_type: "ready" });
+  use("share", "post_message", {
+    text: `You can share an album with a link now. It's ready for you to look at: ${PULL}`, update_type: "ready",
+    attached_outputs: [{ kind: "frame", ref: "https://claude.ai/artifact/demo", title: "How sharing looks" }, { kind: "file", ref: "/mnt/project-files/links/link-rules.md" }],
+  });
   stop("share");
   use(LEAD, "message_thread", { thread_id: "cmsg_print", text: "Put the album's link on the last page. It lasts 30 days." });
   use("print", "update_progress_checklist", list("✓ Draw one page", "✓ Turn the pages", "✱ Put the album's link on the last page", "○ Test on a small phone", "○ Ask you to look at it"));
@@ -39,15 +58,21 @@ export function demoBoards(speed = Number(process.env.MOCK_SPEED ?? 1)): Boards 
     options: [{ label: "Sharpen them", consequence: "They look better, and it takes a minute longer." }, { label: "Leave them out", consequence: "The book gets shorter." }],
   }, JSON.stringify({ message_id: "cmsg_card" }));
   stop("blurry");
+  use(LEAD, "suggest_threads", { threads: [{ title: "Page numbers", summary: "Small, about one file" }, { title: "Test with 200 photos", summary: "Finds out where it gets slow" }] });
   live = true;
+  void boards.checkPulls(0);
+  void boards.permit({ session: "demo-keys", tool: "Bash", command: "npm run db:migrate -- --env test", about: "Add a column for passkeys to the test database" }, new AbortController().signal, 2 ** 31 - 1)
+    .then((yes) => use("keys", "post_message", { text: yes ? "Thanks. The test database has the new column." : "Then I leave the database alone.", update_type: "progress" }));
 
   function answer(id: string, text: string) {
     const who = id.replace("session_demo", "");
+    if (shop.has(who)) { boards.report({ ...seat(who), event: "UserPromptSubmit", prompt: text }); return; }
     const thread = who === LEAD ? undefined : `cmsg_${who}`;
     const later = (ms: number, then: () => void) => { setTimeout(then, ms / speed).unref(); };
     later(300, () => boards.report({ ...seat(who), event: "UserPromptSubmit", prompt: wake(thread, text.replaceAll("&", "&amp;").replaceAll("<", "&lt;")) }));
     later(1500, () => use(who, "post_message", { text: who === LEAD ? "Got it. I'll pass that on to the threads." : "Got it. I'm on it.", update_type: "progress" }));
     if (who === LEAD) later(2500, () => stop(who));
+    if (who === "share" && /merge/i.test(text)) for (const [ms, state] of [[2000, "landing"], [6000, "merged"]] as const) later(ms, () => { merge = state; if (state === "landing") stop(who); void boards.checkPulls(0); });
   }
   return boards;
 }

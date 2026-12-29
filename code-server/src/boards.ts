@@ -3,14 +3,27 @@
 // Reports are Claude Code's own hooks. Threads in the cloud send them through a connector (connector.ts), threads on
 // this Mac send them straight here (sessions.ts). In a Project, Claude talks through tools, so what a thread says,
 // asks and plans is read from those. Every report can get lost, so each one is enough to put its thread right again.
+import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { Cloud } from "./cloud.ts";
 import { textIn, titleFor, type PlanItem } from "./events.ts";
+import type { Pull } from "./pulls.ts";
 import { HttpError } from "./sessions.ts";
 
-export type ThreadState = "needs" | "review" | "working" | "idle" | "done";
+/** The groups of the Claude app's own Overview. "resting" waits for a plan limit, and goes on by itself. */
+export type ThreadState = "needs" | "review" | "landing" | "working" | "resting" | "idle" | "done";
 /** What a thread waits for. Without options, it wants words. `best` is the one it recommends. */
-export interface BoardAsk { id: string; text: string; options: string[]; best?: number; at: number }
+export interface BoardAsk {
+  id: string; text: string; options: string[]; best?: number; at: number;
+  /** It wants to use this tool, and waits for a yes or no. */
+  tool?: string;
+  /** The command, file or address it's about. */
+  detail?: string;
+  /** Too late to answer from here. It still waits in the Claude app. */
+  late?: boolean;
+}
+/** Something a thread made or links to. A file has no address of its own, so it opens in its thread. */
+export interface Made { kind: "file" | "page" | "link"; title: string; url?: string; at: number }
 export interface Said { who: "you" | "claude"; text: string; at: number }
 /** One Claude to another: "lead" is the orchestrator, anything else a thread's id. */
 export interface Told { from: string; to: string; text: string; at: number }
@@ -23,8 +36,16 @@ export interface BoardThread {
   steps: PlanItem[];
   ask?: BoardAsk;
   said: Said[];
-  /** The pull request it talked about last. */
+  /** The pull request it talked about last, and how that's doing when GitHub could say. */
   pr?: string;
+  pull?: Pull;
+  /** It ended on an error, so it waits for you. */
+  stopped?: { text: string; at: number };
+  /** When it goes on by itself, if that's known. */
+  until?: number;
+  made: Made[];
+  /** The thread in the Claude app. */
+  url?: string;
   /** The session on this computer, when it runs here. */
   session?: string;
   /** Whether your words can reach it from here. */
@@ -32,7 +53,9 @@ export interface BoardThread {
   since: number;
   at: number;
 }
-export interface Board { id: string; name: string; url: string; lead: BoardThread; threads: BoardThread[]; told: Told[]; at: number }
+/** A thread the orchestrator proposes, and doesn't start by itself. */
+export interface Idea { title: string; note: string }
+export interface Board { id: string; name: string; url: string; lead: BoardThread; threads: BoardThread[]; told: Told[]; ideas: Idea[]; at: number }
 
 /** One hook, as Claude Code or the connector passes it on. */
 export interface Report {
@@ -42,6 +65,9 @@ export interface Report {
   tool?: string;
   input?: Record<string, unknown>;
   output?: unknown;
+  /** Why a turn ended on an error, or what kind of notice this is, and how Claude Code puts it. */
+  kind?: string;
+  message?: string;
   /** Whether Claude Code is already carrying on because of our last answer. */
   again?: boolean;
   /** Who's reporting, from the plugin: its id in the cloud, and the project's repository. */
@@ -51,6 +77,8 @@ export interface Report {
   cwd?: string;
 }
 export interface Place { cloud: string; name?: string }
+/** What a thread wants an OK for. */
+export interface Wants { session: string; tool: string; command?: string; about?: string; file?: string; link?: string }
 
 interface Thread {
   id: string;
@@ -61,6 +89,12 @@ interface Thread {
   resolved: boolean;
   ready: boolean;
   ask?: BoardAsk;
+  /** The tools it wants an OK for, oldest first. */
+  permits: BoardAsk[];
+  stopped?: { text: string; at: number };
+  rests?: { until?: number; at: number };
+  pull?: Pull;
+  made: Made[];
   steps: PlanItem[];
   said: Said[];
   /** Your words, until its next stop. */
@@ -72,7 +106,7 @@ interface Thread {
   /** When it last reported in itself, and not only through the orchestrator. */
   own?: number;
 }
-interface Project { id: string; name: string; named: boolean; lead: Thread; threads: Record<string, Thread>; told: Told[]; at: number }
+interface Project { id: string; name: string; named: boolean; lead: Thread; threads: Record<string, Thread>; told: Told[]; ideas: Idea[]; ideasAt?: number; at: number }
 interface Seat { project?: string; thread?: string; place?: Place; at: number }
 interface Kept { projects: Record<string, Project>; seats: Record<string, Seat> }
 
@@ -82,7 +116,9 @@ const HOUR = 3600_000, DAY = 24 * HOUR;
 const QUIET = 4 * HOUR;
 /** Finished threads leave after a day, and projects nobody works in after two weeks. */
 const DONE = DAY, OLD = 14 * DAY;
-const MOST = { projects: 30, threads: 60, said: 20, told: 40, seats: 500, next: 20 };
+/** Suggestions nobody took up aren't news for long. */
+const IDEAS = 2 * DAY;
+const MOST = { projects: 30, threads: 60, said: 20, told: 40, seats: 500, next: 20, made: 12, permits: 5, ideas: 8 };
 
 /** Ids come from outside, and in here "constructor" is a key like any other. */
 const bag = <T>(all: Record<string, T> = {}): Record<string, T> => Object.assign(Object.create(null) as Record<string, T>, all);
@@ -208,7 +244,12 @@ export class Boards {
     try {
       const k = JSON.parse(readFileSync(file, "utf8")) as Partial<Kept>;
       if (k.projects && k.seats) this.kept = { projects: bag(k.projects), seats: bag(k.seats) };
-      for (const p of Object.values(this.kept.projects)) p.threads = bag(p.threads);
+      for (const p of Object.values(this.kept.projects)) {
+        p.threads = bag(p.threads);
+        p.ideas ??= [];
+        // Whoever was waiting for a yes has lost its connection to us.
+        for (const t of [p.lead, ...Object.values(p.threads)]) { t.made ??= []; t.permits = (t.permits ?? []).map((a) => ({ ...a, late: true })); }
+      }
     } catch { /* nothing yet, or damaged: threads report in again */ }
   }
 
@@ -216,8 +257,12 @@ export class Boards {
   tell?: (session: string, text: string) => Promise<unknown>;
   /** How a thread on this computer is doing. It can wait for an OK, which only its session knows about. */
   look?: (session: string) => { state: string; note?: string } | undefined;
+  /** Asks GitHub how a pull request is doing. */
+  pulls?: (url: string) => Promise<Pull | undefined>;
   /** When a thread in the cloud last reported in, so the app can tell that the connector works. */
   heardAt = 0;
+  private waiting = new Map<string, (yes: boolean) => void>();
+  private asked = new Map<string, number>();
 
   // For the phone -------------------------------------------------------------
 
@@ -247,6 +292,15 @@ export class Boards {
     this.changed({ id } as Project);
   }
 
+  /** Your yes or no to a thread that wants to use a tool. Only that thread can take it, the orchestrator can't pass it on. */
+  decide(id: string, to: string, ask: string, yes: boolean): Board {
+    const p = this.project(id), t = to === LEAD ? p.lead : p.threads[to], answer = this.waiting.get(ask);
+    if (!t?.permits.some((a) => a.id === ask)) throw new HttpError(409, "That was already answered");
+    if (!answer) throw new HttpError(409, "It waited too long for this. Answer in the Claude app instead");
+    answer(yes);
+    return this.view(p);
+  }
+
   /** Your words, for the orchestrator or one of the threads. "later" means when it's about to stop. */
   async say(id: string, to: string, text: string): Promise<{ board: Board; when: "now" | "later" }> {
     const p = this.project(id), t = to === LEAD ? p.lead : p.threads[to];
@@ -254,6 +308,7 @@ export class Boards {
     const when = await this.reach(t, text);
     this.heard(t, text);
     this.answered(t);
+    delete t.stopped;
     if (when === "now") { t.running = true; t.resolved = false; }
     t.at = this.now();
     this.changed(p);
@@ -303,12 +358,53 @@ export class Boards {
     t.at = t.own = this.now();
     if (wake) this.began(p, t, wake);
     if (r.event === "PostToolUse" && r.tool) this.used(p, t, r.tool, r.input ?? {}, r.output);
-    if (r.event === "Stop") t.running = false;
+    // It carries on, so whatever it waited for in the Claude app is over.
+    if (!/^(FileChanged|Notification|SessionEnd)$/.test(r.event)) { t.permits = t.permits.filter((a) => !a.late); delete t.stopped; delete t.rests; }
+    if (r.event === "Stop" || r.event === "Interrupt") t.running = false;
+    if (r.event === "StopFailure") this.failed(t, r);
+    if (r.event === "Notification" && r.kind === "quota_auto_resume_fired") { t.running = true; delete t.rests; }
+    if (r.event === "Notification" && /^quota_auto_resume_(disabled|stale)$/.test(r.kind ?? "")) { delete t.rests; t.stopped = { text: "Your plan's limit is over, and it waits for you to go on.", at: this.now() }; }
     if (r.event === "SessionEnd") { t.running = false; delete t.session; }
     const next = !r.again && (r.event === "Stop" || r.event === "UserPromptSubmit") ? t.next.splice(0) : [];
     if (next.length && r.event === "Stop") t.running = true;
     this.changed(p);
     return next.length ? `The user says, from their smart glasses: ${next.join("\n\n")}` : undefined;
+  }
+
+  /** A thread wants to use a tool. Waits for your yes or no, and nobody's answer is none: it can still come in the Claude app. */
+  permit(w: Wants, gone: AbortSignal, ms: number): Promise<boolean | undefined> {
+    this.heardAt = this.now();
+    const seat = this.kept.seats[w.session], p = seat?.project ? this.kept.projects[seat.project] : undefined;
+    const t = p && (seat!.thread === LEAD ? p.lead : p.threads[seat!.thread ?? ""]);
+    if (!p || !t || gone.aborted) return Promise.resolve(undefined);
+    const detail = [w.command, w.file, w.link].map(str).find(Boolean);
+    const ask: BoardAsk = { id: `ok-${randomUUID()}`, text: cut(flat(str(w.about)) || toolWants(w.tool), 300), options: [], tool: cut(w.tool, 80), at: this.now(), ...(detail ? { detail: cut(detail, 6000) } : {}) };
+    t.permits = [...t.permits, ask].slice(-MOST.permits);
+    t.at = t.own = this.now();
+    this.changed(p);
+    return new Promise((resolve) => {
+      const over = (yes?: boolean) => {
+        clearTimeout(timer);
+        gone.removeEventListener("abort", lost);
+        this.waiting.delete(ask.id);
+        if (yes === undefined) ask.late = true; else { t.permits = t.permits.filter((a) => a !== ask); t.running = true; }
+        this.changed(p);
+        resolve(yes);
+      };
+      // Answered in the Claude app, or cut off on the way. We can't tell, so it stays up until the thread goes on.
+      const lost = () => over(), timer = setTimeout(over, ms).unref();
+      gone.addEventListener("abort", lost);
+      this.waiting.set(ask.id, over);
+    });
+  }
+
+  private failed(t: Thread, r: Report) {
+    t.running = false;
+    const said = flat(r.message ?? "").replace(/^API Error: /, "");
+    if (/hit your (?:session|weekly|\w+) limit\b/i.test(said) && /\bresets\b/i.test(said)) {
+      const until = readReset(said, this.now());
+      t.rests = { at: this.now(), ...(until ? { until } : {}) };
+    } else t.stopped = { text: cut(said || "It stopped with an error.", 300), at: this.now() };
   }
 
   private began(p: Project, t: Thread, w: Wake) {
@@ -331,6 +427,7 @@ export class Boards {
     switch (name) {
       case "post_message":
         if (text) this.posted(t, text, kind, idIn(output, "message_id"));
+        this.brought(t, input.attached_outputs);
         return;
       case "edit_message": {
         const last = t.said.filter((s) => s.who === "claude").at(-1);
@@ -356,6 +453,15 @@ export class Boards {
       case "message_thread": if (text && str(input.thread_id)) this.tells(p, t.id, str(input.thread_id), text); return;
       case "list_threads": for (const row of rowsIn(output)) this.listed(p, t, row); return;
     }
+    // The orchestrator proposing threads instead of starting them. The tool's name isn't documented, so its shape decides.
+    if (t.id === LEAD && /suggest|propos/.test(name ?? "")) {
+      const ideas = Object.values(input).flatMap((v) => (Array.isArray(v) ? v : [])).flatMap((o: Record<string, unknown> | null): Idea[] => {
+        const called = str(o?.title) || str(o?.name) || str(o?.label);
+        return called ? [{ title: cut(flat(called), 80), note: cut(flat(str(o!.summary) || str(o!.description) || str(o!.reason) || str(o!.consequence)), 120) }] : [];
+      });
+      if (ideas.length) { p.ideas = ideas.slice(0, MOST.ideas); p.ideasAt = this.now(); }
+      return;
+    }
     // The orchestrator starting a thread, whatever that tool is called: a title goes in and the thread's id comes out.
     const id = idIn(output, "thread_id"), title = str(input.title);
     if (t.id === LEAD && id?.startsWith("cmsg_") && title) {
@@ -376,6 +482,16 @@ export class Boards {
     if (kind === "needs_you") t.ask = { id, text: cut(text, 1500), options: [], at: this.now() };
     // Something new to look at. A card that's still open stays open.
     if (kind === "ready" || kind === "result") { t.ready = true; if (!t.ask?.options.length) delete t.ask; }
+  }
+
+  /** What a message delivers: files, pages and links. The newest one counts. */
+  private brought(t: Thread, outputs: unknown) {
+    for (const o of (Array.isArray(outputs) ? outputs : []).slice(0, MOST.made) as (Record<string, unknown> | null)[]) {
+      const ref = str(o?.ref), url = /^https:\/\/[^\s"<>]+$/.test(ref) ? ref : undefined, kind = o?.kind === "frame" ? "page" : url ? "link" : "file";
+      const title = cut(flat(str(o?.title)) || (kind === "file" ? ref.split("/").pop() ?? "" : kind === "page" ? "Page" : new URL(ref).hostname), 80);
+      if (!title) continue;
+      t.made = [...t.made.filter((m) => (url ? m.url !== url : m.title !== title)), { kind, title, at: this.now(), ...(url ? { url } : {}) } as Made].slice(-MOST.made);
+    }
   }
 
   /** The orchestrator is told about everything in its threads. So a thread that can't report still shows up. */
@@ -403,7 +519,8 @@ export class Boards {
     t.at = Math.max(t.at, at);
     t.resolved = state === "done";
     t.running = state === "working";
-    if (state === "review_ready" || state === "failed") t.ready = true;
+    if (state === "review_ready") t.ready = true;
+    if (state === "failed") t.stopped ??= { text: "It stopped with an error.", at }; else delete t.stopped;
     if (state === "blocked") t.ask ??= { id: `blocked-${id}`, text: "It needs something from you.", options: [], at };
     else if (state !== "working") delete t.ask;
   }
@@ -435,7 +552,7 @@ export class Boards {
   }
 
   private open(id: string, called?: string): Project {
-    const p = (this.kept.projects[id] ??= { id, name: "Project", named: false, lead: fresh(LEAD, "Orchestrator", this.now()), threads: bag(), told: [], at: this.now() });
+    const p = (this.kept.projects[id] ??= { id, name: "Project", named: false, lead: fresh(LEAD, "Orchestrator", this.now()), threads: bag(), told: [], ideas: [], at: this.now() });
     if (!p.named && called && !PLAIN.test(called)) p.name = cut(nice(called), 60);
     p.at = this.now();
     return p;
@@ -447,20 +564,44 @@ export class Boards {
 
   private view(p: Project): Board {
     const threads = Object.values(p.threads).filter((t) => !t.resolved || t.at > this.now() - DONE).sort((a, b) => a.since - b.since || (a.id < b.id ? -1 : 1));
-    return { id: p.id, name: p.name, url: `https://claude.ai/code/project/${p.id}`, lead: this.show(p.lead), threads: threads.map((t) => this.show(t)), told: p.told, at: p.at };
+    const started = new Set(Object.values(p.threads).filter((t) => t.since >= (p.ideasAt ?? 0)).map((t) => t.title.toLowerCase()));
+    const ideas = (p.ideasAt ?? 0) > this.now() - IDEAS ? p.ideas.filter((i) => !started.has(i.title.toLowerCase())) : [];
+    return { id: p.id, name: p.name, url: `https://claude.ai/code/project/${p.id}`, lead: this.show(p.lead), threads: threads.map((t) => this.show(t)), told: p.told, ideas, at: p.at };
   }
 
   private show(t: Thread): BoardThread {
     const working = t.running && t.at > this.now() - QUIET, here = t.session ? this.look?.(t.session) : undefined;
-    const state: ThreadState = t.ask || here?.state === "needs" ? "needs" : t.resolved ? "done" : working ? "working" : t.ready ? "review" : "idle";
-    const last = t.said.filter((s) => s.who === "claude").at(-1)?.text ?? "";
-    const step = t.steps.find((s) => s.state === "doing")?.text;
-    const pr = t.said.flatMap((s) => [...s.text.matchAll(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g)].map((m) => m[0])).at(-1);
+    // A yes comes first: it's quick, and nothing happens in that thread before it.
+    const ask = t.permits[0] ?? t.ask, pull = t.pull?.state;
+    const resting = t.rests && (t.rests.until ?? t.rests.at + 5 * HOUR) > this.now() - HOUR / 2;
+    const state: ThreadState = ask || t.stopped || here?.state === "needs" ? "needs" : t.resolved ? "done" : resting ? "resting" : working ? "working"
+      : pull === "merged" || pull === "closed" ? "idle" : pull === "landing" ? "landing" : t.ready || pull === "open" ? "review" : "idle";
+    const last = t.said.filter((s) => s.who === "claude").at(-1)?.text ?? "", step = t.steps.find((s) => s.state === "doing")?.text, pr = this.pr(t);
+    const note = state === "needs" ? ask?.text ?? t.stopped?.text ?? here?.note ?? "It needs your OK" : state === "working" ? step ?? last : last;
     return {
-      id: t.id, title: t.title, state, note: cut(flat(state === "needs" ? t.ask?.text ?? here?.note ?? "It needs your OK" : state === "working" ? step ?? last : last), 200), steps: t.steps,
-      ...(t.ask ? { ask: t.ask } : {}), said: t.said, ...(pr ? { pr } : {}), ...(t.session ? { session: t.session } : {}),
-      hears: !!(t.session || t.cloud || t.running), since: t.since, at: t.at,
+      id: t.id, title: t.title, state, note: cut(flat(note), 200), steps: t.steps, ...(ask ? { ask } : {}), ...(t.stopped ? { stopped: t.stopped } : {}),
+      ...(state === "resting" && t.rests?.until ? { until: t.rests.until } : {}), said: t.said, made: t.made,
+      ...(pr ? { pr } : {}), ...(t.pull && t.pull.url === pr ? { pull: t.pull } : {}), ...(t.cloud ? { url: `https://claude.ai/code/${t.cloud.replace(/^cse_/, "session_")}` } : {}),
+      ...(t.session ? { session: t.session } : {}), hears: !!(t.session || t.cloud || t.running), since: t.since, at: t.at,
     };
+  }
+
+  private pr(t: Thread) { return t.said.flatMap((s) => [...s.text.matchAll(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g)].map((m) => m[0])).at(-1); }
+
+  /** Pull requests change without a thread saying so: checks pass, or someone merges. Asked while someone's looking. */
+  async checkPulls(every = 90_000): Promise<void> {
+    if (!this.pulls) return;
+    const open = Object.values(this.kept.projects).flatMap((p) => Object.values(p.threads).map((t) => ({ p, t, url: this.pr(t) })))
+      .filter(({ t, url }) => url && !t.resolved && t.at > this.now() - 7 * DAY && !(t.pull?.url === url && t.pull.state === "merged"));
+    for (const { p, t, url } of open.sort((a, b) => b.t.at - a.t.at).slice(0, 20)) {
+      if ((this.asked.get(url!) ?? 0) > this.now() - every) continue;
+      this.asked.set(url!, this.now());
+      const pull = await this.pulls(url!).catch(() => undefined);
+      if (!pull || JSON.stringify(pull) === JSON.stringify(t.pull)) continue;
+      t.pull = pull;
+      this.changed(p);
+    }
+    if (this.asked.size > 200) this.asked.clear();
   }
 
   private changed(p: Project) {
@@ -503,4 +644,30 @@ export class Boards {
 }
 
 const UNNAMED = "New thread";
-const fresh = (id: string, title: string, at: number): Thread => ({ id, title, named: id === LEAD, running: false, resolved: false, ready: false, steps: [], said: [], next: [], since: at, at });
+const fresh = (id: string, title: string, at: number): Thread => ({ id, title, named: id === LEAD, running: false, resolved: false, ready: false, permits: [], made: [], steps: [], said: [], next: [], since: at, at });
+
+/** "mcp__github__merge" reads as "Use github: merge". */
+const toolWants = (tool: string) => {
+  const [, server, name] = /^mcp__(.+?)__(.+)$/.exec(tool) ?? [];
+  return server ? `Use ${server.replace(/_/g, " ")}: ${name!.replace(/_/g, " ")}` : { Bash: "Run a command", Write: "Write a file", Edit: "Change a file", WebFetch: "Open a web page" }[tool] ?? `Use ${tool}`;
+};
+
+/** "resets 3:45pm" or "resets Mon 12:00am", as a moment. In the cloud that's in UTC, unless it says otherwise. */
+export function readReset(text: string, now: number): number | undefined {
+  const m = /\bresets (?:(sun|mon|tue|wed|thu|fri|sat)\w* )?(\d{1,2})(?::(\d\d))?\s*(am|pm)(?: \(([\w/+-]+)\))?/i.exec(text);
+  if (!m) return undefined;
+  const hour = (Number(m[2]) % 12) + (m[4]!.toLowerCase() === "pm" ? 12 : 0), minute = Number(m[3] ?? 0);
+  if (Number(m[2]) > 12 || minute > 59) return undefined;
+  let zone = 0;
+  try { zone = m[5] && m[5] !== "UTC" ? offset(m[5], now) : 0; } catch { return undefined; }
+  const there = new Date(now + zone);
+  let at = Date.UTC(there.getUTCFullYear(), there.getUTCMonth(), there.getUTCDate(), hour, minute);
+  const day = m[1] ? ["sun", "mon", "tue", "wed", "thu", "fri", "sat"].indexOf(m[1].toLowerCase()) : -1;
+  while (at <= now + zone || (day >= 0 && new Date(at).getUTCDay() !== day)) at += DAY;
+  return at - zone;
+}
+/** How far a time zone is ahead of UTC. */
+const offset = (zone: string, now: number) => {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" }).formatToParts(now).map((x) => [x.type, Number(x.value)]));
+  return Date.UTC(p.year!, p.month! - 1, p.day, p.hour, p.minute) - Math.floor(now / 60_000) * 60_000;
+};

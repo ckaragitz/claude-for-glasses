@@ -2,8 +2,9 @@
 //
 // They come in through a custom connector in the Claude app, which the plugin's hooks call (projects-plugin/). It has a
 // server and a port of its own, apart from everything else here, and one secret address. Anything else is a 404. It
-// takes in what a thread says and plans, and gives back what you said to that thread. It can't start, read, approve or
-// change anything on this computer, so that's the most a leaked address could be used for: reports that aren't true.
+// takes in what a thread says, plans and wants an OK for, and gives back what you answered to that. It can't start, read,
+// approve or change anything on this computer, so that's the most a leaked address could be used for: reports that aren't
+// true. Your yes only goes to the call that asked for it.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -21,7 +22,17 @@ const shape = {
   event: z.string().max(60).describe("The hook that ran"),
   session: z.string().max(120).describe("Claude Code's id for the session"),
   prompt: text, tool: z.string().max(200).optional(), input: text, output: text, place: z.string().max(1000).optional(), again: z.string().max(10).optional(),
+  kind: z.string().max(60).optional(), message: z.string().max(20_000).optional(),
 };
+const wants = {
+  session: shape.session, tool: z.string().max(200).describe("What it wants to use"),
+  command: z.string().max(200_000).optional(), about: z.string().max(20_000).optional(), file: z.string().max(4000).optional(), link: z.string().max(8000).optional(),
+};
+/** What Claude Code leaves in place when the tool has no such thing. */
+const given = (s?: string) => (s && !/^\$\{[\w.]+\}$/.test(s) && s !== "undefined" && s !== "null" ? s : undefined);
+
+/** Claude Code gives a hook ten minutes. Answering a bit earlier keeps it from ending on an error. */
+const HOLD = 580_000;
 
 /** What a hook sent. Claude Code turns objects into text on the way. */
 export function readReport(a: z.infer<z.ZodObject<typeof shape>>): Report | undefined {
@@ -32,6 +43,7 @@ export function readReport(a: z.infer<z.ZodObject<typeof shape>>): Report | unde
     event: a.event, session: a.session, again: a.again === "true",
     ...(a.prompt ? { prompt: a.prompt } : {}), ...(a.tool ? { tool: a.tool } : {}), ...(place ? { place } : {}),
     ...(input && typeof input === "object" && !Array.isArray(input) ? { input: input as Record<string, unknown> } : {}), ...(a.output ? { output: parsed(a.output) } : {}),
+    ...(given(a.kind) ? { kind: a.kind } : {}), ...(given(a.message) ? { message: a.message } : {}),
   };
 }
 
@@ -40,7 +52,13 @@ export function answerFor(event: string, words: string | undefined) {
   return words ? { hookSpecificOutput: { hookEventName: event, additionalContext: words } } : {};
 }
 
-function mcp(boards: Boards) {
+/** Your answer, the way a PermissionRequest hook gives it. Without one, the prompt in the Claude app keeps waiting. */
+export function decisionFor(yes: boolean | undefined) {
+  if (yes === undefined) return {};
+  return { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: yes ? { behavior: "allow" } : { behavior: "deny", message: "The user said no, from their smart glasses." } } };
+}
+
+function mcp(boards: Boards, gone: AbortSignal, hold: number) {
   const s = new McpServer({ name: "glasses-projects", version: "1.0.0" }, {
     instructions: "Shows this Project on the user's smart glasses. The plugin's hooks call it by themselves, so never call it yourself.",
   });
@@ -53,6 +71,15 @@ function mcp(boards: Boards) {
     const r = readReport(a);
     const words = r && boards.report(r);
     return { content: [{ type: "text" as const, text: JSON.stringify(answerFor(a.event, words)) }] };
+  });
+  s.registerTool("ask", {
+    title: "Ask on the glasses",
+    description: "Only for the hooks of the Claude for Glasses plugin, which call it by themselves. Never call this yourself.",
+    inputSchema: wants,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  }, async (a) => {
+    const yes = await boards.permit({ session: a.session, tool: a.tool, command: given(a.command), about: given(a.about), file: given(a.file), link: given(a.link) }, gone, hold);
+    return { content: [{ type: "text" as const, text: JSON.stringify(decisionFor(yes)) }] };
   });
   return s;
 }
@@ -74,7 +101,7 @@ const no = (res: ServerResponse, status: number, message: string) => {
   res.end(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32000, message } }));
 };
 
-export function makeConnector(boards: Boards, key: string): Server {
+export function makeConnector(boards: Boards, key: string, hold = HOLD): Server {
   let minute = 0, calls = 0;
   const server = createServer(async (req, res) => {
     try {
@@ -88,8 +115,11 @@ export function makeConnector(boards: Boards, key: string): Server {
       if (++calls > MOST_CALLS) return no(res, 429, "Too many reports");
       const body = await read(req);
       if (body === undefined) return no(res, 400, "Bad request");
-      const s = mcp(boards), t = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-      res.on("close", () => { void t.close(); void s.close(); });
+      // An OK can take minutes. A stream with a sign of life keeps everything in between from hanging up.
+      const slow = (body as { params?: { name?: unknown } } | null)?.params?.name === "ask", gone = new AbortController();
+      const s = mcp(boards, gone.signal, hold), t = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: !slow });
+      const alive = slow ? setInterval(() => { if (res.headersSent && !res.writableEnded) res.write(": waiting\n\n"); }, 15_000) : undefined;
+      res.on("close", () => { clearInterval(alive); gone.abort(); void t.close(); void s.close(); });
       await s.connect(t);
       await t.handleRequest(req, res, body);
     } catch (e) {

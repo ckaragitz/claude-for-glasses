@@ -12,11 +12,12 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 process.env.CODE_SERVER_MOCK = "1";
 process.env.CODE_SERVER_TOKEN = "test-token-1234567890";
 process.env.MOCK_SPEED = "50";
-const { Boards, readPlace, readSteps, readWake } = await import("../src/boards.ts");
+const { Boards, readPlace, readReset, readSteps, readWake } = await import("../src/boards.ts");
 const { makeConnector } = await import("../src/connector.ts");
 const { demoBoards } = await import("../src/demo-boards.ts");
 const { makeServer, makeSessions } = await import("../src/server.ts");
 const { connectorKey, bridgeKey } = await import("../src/secrets.ts");
+const { readPull } = await import("../src/pulls.ts");
 const { connectorLink, readShares } = await import("../src/share.ts");
 const { close, open, prepare, Stopped } = await import("../src/open-projects.ts");
 
@@ -39,6 +40,8 @@ function project(cloud?: { send(id: string, text: string): Promise<void> }) {
     begins: (prompt: string) => boards.report({ event: "UserPromptSubmit", session, prompt }),
     uses: (tool: string, input: Record<string, unknown>, output?: unknown) => boards.report({ event: "PostToolUse", session, tool: `mcp__hearthbot__${tool}`, input, output }),
     stops: (again = false) => boards.report({ event: "Stop", session, again }),
+    fails: (message: string, kind = "unknown") => boards.report({ event: "StopFailure", session, kind, message }),
+    asks: (command: string, gone = new AbortController().signal, ms = 60_000) => boards.permit({ session, tool: "Bash", command, about: "Try it" }, gone, ms),
     is: (cloud: string, name = "photo-book") => boards.report({ event: "FileChanged", session, place: { cloud, name } }),
   });
   const thread = (id = "cmsg_A") => boards.list()[0]?.threads.find((t) => t.id === id);
@@ -269,6 +272,123 @@ test("steps and places read as they're written", () => {
   assert.equal(readPlace("/tmp/claude-glasses/../../etc/passwd"), undefined);
 });
 
+test("a thread that ended on an error waits for you, until it goes on", () => {
+  const { as, thread } = project();
+  const t = as("s-one");
+  t.begins(wake(message("Go")));
+  t.fails("API Error: Claude has no access to the card-vault repository.");
+  assert.deepEqual([thread()!.state, thread()!.note], ["needs", "Claude has no access to the card-vault repository."]);
+  t.begins(wake(message("Try again")));
+  assert.deepEqual([thread()!.state, thread()!.stopped], ["working", undefined]);
+});
+
+test("a plan limit is no alarm, and says when it's over", () => {
+  const { as, thread, wait, boards } = project(); // it starts on Friday, 8 AM in UTC
+  const t = as("s-one");
+  t.begins(wake(message("Go")));
+  t.fails("You've hit your session limit · resets 9:45am", "rate_limit");
+  assert.deepEqual([thread()!.state, new Date(thread()!.until!).toISOString()], ["resting", "2027-01-15T09:45:00.000Z"]);
+  boards.report({ event: "Notification", session: "s-one", kind: "quota_auto_resume_fired" });
+  assert.equal(thread()!.state, "working");
+  t.fails("You've hit your weekly limit · resets Mon 12:00am", "rate_limit");
+  assert.equal(new Date(thread()!.until!).toISOString(), "2027-01-18T00:00:00.000Z");
+  wait(4 * 24 * 3600_000);
+  assert.equal(thread()!.state, "idle", "it never came back, so it isn't resting either");
+  t.fails("You've hit your monthly spend limit · raise it at https://claude.ai/settings/usage", "rate_limit");
+  assert.equal(thread()!.state, "needs", "this one doesn't end by itself");
+});
+
+test("the end of a limit is read in its own time zone", () => {
+  const now = Date.UTC(2027, 0, 15, 22, 30);
+  assert.equal(readReset("resets 3pm (America/Chicago)", now), Date.UTC(2027, 0, 16, 21));
+  assert.equal(readReset("resets 11:45pm", now), Date.UTC(2027, 0, 15, 23, 45));
+  assert.equal(readReset("resets 12:15am (Europe/Paris)", now), Date.UTC(2027, 0, 15, 23, 15));
+  for (const odd of ["resets soon", "resets 25pm", "resets 3pm (Not/AZone)", ""]) assert.equal(readReset(odd, now), undefined);
+});
+
+test("a yes from the glasses goes to the thread that asked, once", async () => {
+  const { as, thread, boards } = project();
+  const t = as("s-one");
+  assert.equal(await t.asks("npm test"), undefined, "a session outside a Project isn't kept waiting");
+  t.begins(wake(message("Go")));
+  t.uses("request_decision", { question: "A or B?", options: [{ label: "A" }, { label: "B" }] }, '{"message_id":"cmsg_card"}');
+  const first = t.asks("npm run migrate"), second = t.asks("npm test");
+  assert.deepEqual([thread()!.state, thread()!.ask!.tool, thread()!.ask!.detail, thread()!.ask!.text], ["needs", "Bash", "npm run migrate", "Try it"]);
+  const ask = thread()!.ask!.id;
+  assert.throws(() => boards.decide("chan_1", "cmsg_B", ask, true), /already answered/);
+  boards.decide("chan_1", "cmsg_A", ask, true);
+  assert.equal(await first, true);
+  assert.throws(() => boards.decide("chan_1", "cmsg_A", ask, true), /already answered/);
+  assert.equal(thread()!.ask!.detail, "npm test");
+  boards.decide("chan_1", "cmsg_A", thread()!.ask!.id, false);
+  assert.equal(await second, false);
+  assert.equal(thread()!.ask!.id, "cmsg_card", "its question is still open");
+});
+
+test("an OK that waited too long says so, and is gone when the thread goes on", async () => {
+  const { as, thread, boards } = project();
+  const t = as("s-one"), gone = new AbortController();
+  t.begins(wake(message("Go")));
+  const cut = t.asks("one", gone.signal);
+  gone.abort();
+  assert.equal(await cut, undefined);
+  assert.deepEqual([thread()!.state, thread()!.ask!.late], ["needs", true]);
+  assert.throws(() => boards.decide("chan_1", "cmsg_A", thread()!.ask!.id, true), /Claude app/);
+  assert.equal(await t.asks("two", undefined, 5), undefined);
+  t.uses("post_message", { text: "Done.", update_type: "progress" });
+  assert.equal(thread()!.state, "working");
+});
+
+test("what a message delivers is on the board, each thing once", () => {
+  const { as, thread } = project();
+  const t = as("s-one");
+  t.is("cse_01A");
+  t.begins(wake(message("Go")));
+  t.uses("post_message", { text: "Here.", attached_outputs: [{ kind: "frame", ref: "https://claude.ai/artifact/x", title: "The **page**" }, { kind: "file", ref: "/mnt/project-files/a/notes.md" }, { kind: "link", ref: "javascript:alert(1)" }, null] });
+  t.uses("post_message", { text: "Again.", attached_outputs: [{ kind: "frame", ref: "https://claude.ai/artifact/x", title: "The page, better" }] });
+  assert.deepEqual(thread()!.made.map((m) => [m.kind, m.title, m.url]), [["file", "notes.md", undefined], ["file", "javascript:alert(1)", undefined], ["page", "The page, better", "https://claude.ai/artifact/x"]]);
+  assert.equal(thread()!.url, "https://claude.ai/code/session_01A");
+});
+
+test("suggested threads are there until they start", () => {
+  const { as, boards } = project();
+  const lead = as("s-lead");
+  lead.begins(wake(message("What's next?"), null));
+  lead.uses("suggest_threads", { threads: [{ title: "Page numbers", summary: "Small" }, { title: "Fonts" }, {}, null] });
+  assert.deepEqual(boards.list()[0]!.ideas, [{ title: "Page numbers", note: "Small" }, { title: "Fonts", note: "" }]);
+  lead.uses("start_thread", { title: "Page numbers", text: "Add them." }, '{"thread_id":"cmsg_N"}');
+  assert.deepEqual(boards.list()[0]!.ideas.map((i) => i.title), ["Fonts"]);
+});
+
+test("a pull request's own state decides between review, landing and merged", async () => {
+  const { as, boards, thread, wait } = project();
+  const url = "https://github.com/example/photo-book/pull/7", asked: string[] = [];
+  let state: "open" | "landing" | "merged" = "open";
+  boards.pulls = async (u) => { asked.push(u); return { url: u, number: 7, title: "Photos", state, checks: "passed" }; };
+  const t = as("s-one");
+  t.begins(wake(message("Go")));
+  t.uses("post_message", { text: `Opened ${url}`, update_type: "progress" });
+  t.stops();
+  assert.equal(thread()!.state, "idle");
+  await boards.checkPulls();
+  assert.deepEqual([thread()!.state, thread()!.pull!.checks], ["review", "passed"]);
+  await boards.checkPulls();
+  assert.equal(asked.length, 1, "not more often than it helps");
+  for (const [next, shown] of [["landing", "landing"], ["merged", "idle"]] as const) { state = next; wait(100_000); await boards.checkPulls(); assert.equal(thread()!.state, shown); }
+  wait(100_000);
+  await boards.checkPulls();
+  assert.equal(asked.length, 3, "merged is the end of it");
+});
+
+test("GitHub's answer about a pull request, in our words", () => {
+  const read = (v: object) => { const p = readPull("u", { number: 7, title: "T", state: "OPEN", changedFiles: 4, ...v })!; return [p.state, p.checks, p.draft]; };
+  assert.deepEqual(read({}), ["open", undefined, undefined]);
+  assert.deepEqual(read({ isDraft: true, statusCheckRollup: [{ status: "IN_PROGRESS", conclusion: "" }, { conclusion: "SUCCESS" }] }), ["open", "running", true]);
+  assert.deepEqual(read({ autoMergeRequest: { mergeMethod: "SQUASH" }, statusCheckRollup: [{ conclusion: "SUCCESS" }, { state: "SUCCESS" }, { conclusion: "SKIPPED" }] }), ["landing", "passed", undefined]);
+  assert.deepEqual(read({ state: "MERGED", autoMergeRequest: {}, statusCheckRollup: [{ conclusion: "FAILURE" }] }), ["merged", "failed", undefined]);
+  assert.equal(readPull("u", {}), undefined);
+});
+
 // The connector -------------------------------------------------------------------
 
 const key = connectorKey("test-token-1234567890");
@@ -282,7 +402,7 @@ async function connector(cloud?: { send(id: string, text: string): Promise<void>
 
 test("the connector takes in what Claude Code's hooks send, and gives back your words", async () => {
   const { boards, client, report } = await connector({ send: async () => { throw new Error("no"); } });
-  assert.deepEqual((await client.listTools()).tools.map((t) => t.name), ["report"]);
+  assert.deepEqual((await client.listTools()).tools.map((t) => t.name), ["report", "ask"]);
   assert.deepEqual(await report({ event: "UserPromptSubmit", prompt: wake(message("Go")), again: "" }), {});
   await report({ event: "FileChanged", place: "/tmp/claude-glasses/cse_01A/photo-book" });
   await report({ event: "PostToolUse", tool: "mcp__hearthbot__post_message", input: JSON.stringify({ text: "On it.", update_type: "progress" }), output: '[{"type":"text","text":"{\\"message_id\\":\\"cmsg_9\\"}"}]' });
@@ -291,6 +411,20 @@ test("the connector takes in what Claude Code's hooks send, and gives back your 
   await boards.say("chan_1", "cmsg_A", "Use blue");
   assert.deepEqual(await report({ event: "Stop", again: "false" }), { hookSpecificOutput: { hookEventName: "Stop", additionalContext: "The user says, from their smart glasses: Use blue" } });
   assert.deepEqual(await report({ event: "Stop", session: "../../x" }), {});
+});
+
+test("the connector holds a call for an OK until you answer, and gives it back like a hook", async () => {
+  const { boards, client, report } = await connector();
+  await report({ event: "UserPromptSubmit", prompt: wake(message("Go")) });
+  const ask = async (a: Record<string, string>) => JSON.parse(((await client.callTool({ name: "ask", arguments: { session: "s-one-1", tool: "Bash", ...a } })).content as { text: string }[])[0]!.text);
+  const waits = async () => { for (let i = 0; i < 200 && !boards.list()[0]!.threads[0]!.ask; i++) await new Promise((r) => setTimeout(r, 5)); return boards.list()[0]!.threads[0]!.ask!; };
+  const yes = ask({ command: "npm test", about: "${tool_input.description}" }), a = await waits();
+  assert.deepEqual([a.text, a.detail], ["Run a command", "npm test"], "what Claude Code left unfilled isn't shown");
+  boards.decide("chan_1", "cmsg_A", a.id, true);
+  assert.deepEqual(await yes, { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow" } } });
+  const no = ask({ command: "rm -rf build" });
+  boards.decide("chan_1", "cmsg_A", (await waits()).id, false);
+  assert.equal((await no).hookSpecificOutput.decision.behavior, "deny");
 });
 
 test("anyone without the address gets nothing", async () => {
@@ -404,6 +538,19 @@ test("it stops before anything that would put the helper or something else at ri
   const no = fakeTailscale({ 443: { to: "http://127.0.0.1:8787" }, 8443: { to: "http://127.0.0.1:8787" } }, true);
   await assert.rejects(open(no.ts), /didn't open/);
   assert.equal(readShares("").private.length, 0);
+});
+
+test("the phone answers an OK over the server", async () => {
+  const base = await listen(makeServer(makeSessions()));
+  const headers = { authorization: "Bearer test-token-1234567890", "content-type": "application/json" };
+  const shop = async () => (await (await fetch(`${base}/v1/boards/chan_shop`, { headers })).json() as any);
+  const { threads } = await shop();
+  assert.deepEqual(threads.map((t: any) => [t.title, t.state, !!t.stopped]), [["Sign in with passkeys", "needs", false], ["Remember cards", "needs", true]]);
+  const decide = (body: object) => fetch(`${base}/v1/boards/chan_shop/decisions`, { method: "POST", headers, body: JSON.stringify(body) });
+  assert.equal((await decide({ to: "cmsg_keys", ask: threads[0].ask.id })).status, 400, "nothing is a yes by accident");
+  const done = await decide({ to: "cmsg_keys", ask: threads[0].ask.id, allow: true });
+  assert.deepEqual([done.status, ((await done.json()) as any).board.threads[0].state], [200, "working"]);
+  assert.equal((await decide({ to: "cmsg_keys", ask: threads[0].ask.id, allow: false })).status, 409);
 });
 
 test("the demo project answers", async () => {
