@@ -13,11 +13,17 @@ public enum SpeechMode: String, Codable, Sendable, CaseIterable {
 public struct SpokenAnswer: Sendable {
   public let mode: SpeechMode
   private var said = 0, letters = 0
+  private var lines: [String] = []
   public private(set) var finished = false
   /// About a minute and a half. Nobody can skim a voice.
   static let most = 1500
 
   public init(_ mode: SpeechMode) { self.mode = mode }
+
+  /// It goes and does something first, so what it said until now wasn't the answer, and the one line is still to come.
+  public mutating func goesOn() {
+    if mode == .short { finished = false }
+  }
 
   /// What to say next, now that this much is there. `done` when nothing more is coming.
   public mutating func next(_ text: String, done: Bool) -> [String] {
@@ -27,6 +33,9 @@ public struct SpokenAnswer: Sendable {
     if mode == .short {
       guard let line = Spoken.short(all, done: done) else { return done && !text.isEmpty ? [Spoken.onDisplay] : [] }
       finished = true
+      // Nothing came after what it did, so this is what it said before.
+      if lines.contains(line) { return [] }
+      lines.append(line)
       return [line]
     }
     var out: [String] = []

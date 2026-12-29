@@ -32,6 +32,23 @@ final class SpokenWordsOutLoudTests: XCTestCase {
     XCTAssertEqual(a.next("It's going to rain until about 3. Then it clears up. ", done: true), [])
   }
 
+  func testTheLineIsWhatItSaysAfterLookingItUp() {
+    var a = SpokenAnswer(.short)
+    XCTAssertEqual(a.next("I'll check your calendar. One", done: false), ["I'll check your calendar."])
+    a.goesOn()
+    XCTAssertEqual(a.next("You're free at 3 today.", done: true), ["You're free at 3 today."])
+    // Nothing came after the last step, so what it said before is the answer, and they've heard that.
+    var b = SpokenAnswer(.short)
+    XCTAssertEqual(b.next("You're free at 3 today. I'll double-check.", done: false), ["You're free at 3 today."])
+    b.goesOn()
+    XCTAssertEqual(b.next("You're free at 3 today. I'll double-check.", done: true), [])
+    // All of it is read straight through, whatever it does in between.
+    var c = SpokenAnswer(.everything)
+    XCTAssertEqual(c.next("The museum is open today. It closes at 5.", done: false), ["The museum is open today."])
+    c.goesOn()
+    XCTAssertEqual(c.next("The museum is open today. It closes at 5. Tickets are $12.", done: true).count, 2)
+  }
+
   func testEverythingSaysEachSentenceOnce() {
     let text = "# Soup\n\nIt's easy. You need **three** things:\n\n1. Onions\n2. Stock, e.g. chicken\n\n```\nmake soup\n```\n\nEnjoy!"
     for step in [1, 4, 1000] {

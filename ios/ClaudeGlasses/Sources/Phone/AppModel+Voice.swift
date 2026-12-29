@@ -111,7 +111,7 @@ extension AppModel {
     }
     if ![.listening, .check].contains(screen) { before = screen }
     // Claude lets them talk. "Stop" is about its voice then, not about the work that's going on.
-    let over = speaker.speaking
+    let over = speaker.speaking, heardItself = speaker.echo != nil
     cutOff = over && already
     hush()
     if talks { voice?.getReady() }
@@ -140,7 +140,8 @@ extension AppModel {
     updateMicrophone()
     if !already {
       speaker.forgetEcho(soon: true)
-      glasses.listenAfresh(now: over)
+      // What it's in the middle of hearing may still have Claude's own words in it.
+      glasses.listenAfresh(now: over || heardItself)
     }
     if draft != nil { armDraftDeadline() } else { armListenDeadline(seconds: 12) }
   }

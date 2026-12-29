@@ -1113,7 +1113,7 @@ final class AppModel {
           self.glasses.log.notice("First words after \(GlassesController.seconds(since: asked), format: .fixed(precision: 1)) s, photo: \(image != nil)")
         }
         // It looks something up first, so what it said until now wasn't the answer.
-        if case .step = e, self.chat.answer.isEmpty, let v = self.answerVoice { self.answerVoice = SpokenAnswer(v.mode) }
+        if case .step = e, self.chat.answer.isEmpty { self.answerVoice?.goesOn() }
         if case .text = e { self.sayAnswer(done: false) }
         if case .spent(let d) = e { self.spent(d) }
         if case .done = e {

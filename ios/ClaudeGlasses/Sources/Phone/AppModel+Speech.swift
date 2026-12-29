@@ -30,9 +30,10 @@ extension AppModel {
   }
 
   /// The answer that's coming in, as far as it can be said.
-  /// Only what it says since its last step: "I'll look that up" isn't the answer.
   func sayAnswer(done: Bool) {
-    guard let lines = answerVoice?.next(chat.answer, done: done) else { return }
+    // The one line comes from what it says since its last step: "I'll look that up" isn't the answer.
+    let text = answerVoice?.mode == .short ? chat.answer : chat.text
+    guard let lines = answerVoice?.next(text, done: done) else { return }
     if done { answerVoice = nil }
     // With the voice off, there's only something to say when they asked to hear it.
     speak(lines, asked: true)

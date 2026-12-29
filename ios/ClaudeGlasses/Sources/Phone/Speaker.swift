@@ -32,9 +32,9 @@ final class Speaker {
   private static let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: ElevenLabs.rate, channels: 1, interleaved: false)!
   private static var session: AVAudioSession { .sharedInstance() }
   private static var outputs: [AVAudioSessionPortDescription] { session.currentRoute.outputs }
-  /// What Claude says is for one person, so never through the phone's own speaker, a car or a TV. A Bluetooth speaker can't be told
-  /// from the glasses here.
-  private static var inEar: Bool { !outputs.isEmpty && outputs.allSatisfy { [.bluetoothA2DP, .bluetoothLE, .bluetoothHFP, .headphones].contains($0.portType) } }
+  /// What Claude says is for one person, so never through the phone's own speaker, a car or a TV. A Bluetooth or USB speaker
+  /// can't be told from glasses or headphones here.
+  private static var inEar: Bool { !outputs.isEmpty && outputs.allSatisfy { [.bluetoothA2DP, .bluetoothLE, .bluetoothHFP, .headphones, .usbAudio].contains($0.portType) } }
 
   init() {
     let center = NotificationCenter.default
