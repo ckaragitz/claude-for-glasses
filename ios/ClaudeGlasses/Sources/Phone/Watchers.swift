@@ -108,6 +108,8 @@ final class StayAwake {
   /// While a job of theirs is `going` it stays on for longer, or nothing could tell them that it's done or needs an OK.
   func stopLater(after wait: Duration, while going: @escaping @MainActor () -> Bool) {
     guard wanted else { return }
+    // It may not have been able to start yet, like while the phone was locked.
+    play()
     ending?.cancel()
     ending = Task { [weak self] in
       try? await Task.sleep(for: wait)

@@ -583,6 +583,7 @@ extension AppModel {
       library = Library.load()
       // Nothing could be read before the first unlock, the key and settings included.
       if let s = Self.savedSettings() { settings = s }
+      glasses.recall(unknown: false)
       rebuildEngines()
       followAlerts()
       recoverDraft()
