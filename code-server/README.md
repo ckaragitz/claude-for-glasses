@@ -100,16 +100,18 @@ use it. It uses no tokens. Set it up once:
    npm run projects
    ```
 
-2. A form opens in your browser with everything filled in. Press **Add**, and keep the name **Glasses**, because the plugin looks for it.
+2. A form opens in your browser with everything filled in. Press **Add**, then **Connect** if it asks, and keep the name **Glasses**,
+   because the plugin looks for it. Terminal says when Claude is connected, and opens the next page.
 3. On [claude.ai/customize/plugins](https://claude.ai/customize/plugins), choose **Add**, then **Upload plugin**, and pick
-   `glasses-projects.zip` in your Downloads folder.
+   `glasses-projects.zip` in your Downloads folder. Write something in a thread, and Terminal says when it has reported.
 4. The plugin also comes to Claude Code on this computer, where it has nothing to do and complains about that. Turn it off here:
 
    ```bash
    claude plugin disable glasses-projects@synced
    ```
 
-New threads report right away. One that's already running joins in after your next message to it.
+New threads report right away. One that's already running joins in after your next message to it. If you run `npm run projects` again, it
+says how it stands and goes on with what's missing.
 
 **What's open.** `npm run projects` opens one address on the internet, on port 443, because Claude only calls connectors there. It takes in
 reports and gives back your answers, needs a key that's in the connector's link, and answers 404 to everything else. The rest of this

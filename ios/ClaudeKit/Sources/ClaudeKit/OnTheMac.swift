@@ -108,6 +108,10 @@ extension Optional where Wrapped == any AgentStarting {
 
 /// Which computer a job runs on. Nil for one in their Anthropic account.
 public func computer(of run: any AgentRunning) -> String? { (run as? CodeServerRun)?.computer }
+/// Whether it's on this one, also when it was started at its address from before.
+public func isOn(_ run: any AgentRunning, _ t: CodeTarget, _ client: CodeServerClient) -> Bool { (run as? CodeServerRun)?.isOn(t, client) == true }
+/// That computer has another address now. The job goes on.
+public func move(_ run: any AgentRunning, to client: CodeServerClient) { (run as? CodeServerRun)?.move(to: client) }
 
 // MARK: - Assistant
 

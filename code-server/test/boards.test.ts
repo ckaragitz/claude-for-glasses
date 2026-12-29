@@ -19,8 +19,8 @@ const { demoBoards } = await import("../src/demo-boards.ts");
 const { makeServer, makeSessions } = await import("../src/server.ts");
 const { connectorKey, bridgeKey } = await import("../src/secrets.ts");
 const { readPull } = await import("../src/pulls.ts");
-const { connectorLink, readShares } = await import("../src/share.ts");
-const { close, open, pack, prepare, Stopped } = await import("../src/open-projects.ts");
+const { connectorLink, readShares, tailscale } = await import("../src/share.ts");
+const { close, guide, open, pack, prepare, Stopped } = await import("../src/open-projects.ts");
 
 const servers: Server[] = [];
 after(() => { for (const s of servers) { s.closeAllConnections(); s.close(); } });
@@ -847,6 +847,86 @@ test("the phone is told its new address, and the connector's link holds the secr
   boards.watch((e) => heard.push(e.type));
   const moved = () => fetch(`${other}/v1/bridge/moved`, { method: "POST", headers: { authorization: `Bearer ${bridgeKey("test-token-1234567890")}` } }).then((r) => r.json());
   assert.deepEqual([await moved(), await moved(), heard], [{ moved: false }, { moved: false }, ["boards"]]);
+  // Once the address is open, it hears that too.
+  await fetch(`${other}/v1/bridge/opened`, { method: "POST", headers: { authorization: `Bearer ${bridgeKey("test-token-1234567890")}` } });
+  assert.deepEqual(heard, ["boards", "boards"]);
+});
+
+test("the setup goes one step at a time, says when each one worked, and only asks for what's missing", async () => {
+  const walk = async (answers: { connected: boolean; heard: number }[], onward = () => false) => {
+    const said: string[] = [], pages: string[] = [];
+    let i = 0;
+    await guide({
+      link: "https://claude.ai/connect", plugin: "/Downloads/glasses-projects.zip", now: async () => answers[Math.min(i++, answers.length - 1)]!,
+      show: (p) => pages.push(p), say: (s) => said.push(s), onward, wait: async () => {}, patience: 20_000,
+    });
+    return { said, pages };
+  };
+  const run = (...answers: { connected: boolean; heard: number }[]) => walk(answers);
+  const none = { connected: false, heard: 0 }, there = { connected: true, heard: 0 }, works = { connected: true, heard: 1_800_000_000_000 }, plugins = "https://claude.ai/customize/plugins";
+  const all = await run(none, none, there, there, works);
+  assert.deepEqual(all.pages, ["https://claude.ai/connect", plugins]);
+  assert.match(all.said[0]!, /^1\. The connector/);
+  assert.match(all.said[1]!, /^Claude is connected/);
+  assert.match(all.said[2]!, /^2\. The plugin/);
+  assert.match(all.said[3]!, /^It works/);
+  const rest = await run(there, there, works);
+  assert.deepEqual(rest.pages, [plugins], "the connector's form doesn't open again");
+  assert.match(rest.said[0]!, /isn't in the Claude app anymore[\s\S]*claude\.ai\/connect/, "but the link is there, because it may have been removed");
+  const done = await run(works);
+  assert.deepEqual([done.pages, done.said.length], [[], 1]);
+  assert.match(done.said[0]!, /^It works/);
+  const never = await run(none);
+  assert.deepEqual(never.pages, ["https://claude.ai/connect"]);
+  assert.match(never.said.at(-1)!, /Run this again/);
+  // Connected before the address was closed and opened again, so Claude has no reason to call. An Enter from before doesn't count.
+  let presses = 0;
+  const known = await walk([none], () => ++presses !== 2);
+  assert.deepEqual(known.pages, ["https://claude.ai/connect", plugins]);
+  assert.match(known.said[1]!, /^2\. The plugin/, "it doesn't say that Claude is connected, because it doesn't know");
+  assert.equal(presses, 3);
+});
+
+test("the helper knows when Claude is at the connector, and when a thread has reported", async () => {
+  const file = join(mkdtempSync(join(tmpdir(), "boards-")), "boards.json"), boards = new Boards(file), news: string[] = [];
+  boards.watch((e) => news.push(e.type));
+  const base = await listen(makeServer(makeSessions(), undefined, undefined, undefined, undefined, undefined, boards)), door = await listen(makeConnector(boards, key));
+  const how = () => fetch(`${base}/v1/bridge/projects`, { headers: { authorization: `Bearer ${bridgeKey("test-token-1234567890")}` } }).then((r) => r.json());
+  const call = (secret: string, method: string, params: object) => fetch(`${door}/${secret}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+  assert.deepEqual(await how(), { connected: false, heard: 0 });
+  await call("x".repeat(43), "tools/list", {});
+  await call(key, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } });
+  assert.deepEqual(await how(), { connected: false, heard: 0 }, "a stranger, and only looking whether it's there");
+  await call(key, "tools/list", {});
+  await call(key, "tools/list", {});
+  assert.deepEqual([await how(), news], [{ connected: true, heard: 0 }, ["boards"]]);
+  assert.equal(new Boards(file).connected, true, "also after the helper starts again");
+  makeConnector(new Boards(file), key);
+  assert.equal(new Boards(file).connected, true);
+  makeConnector(new Boards(file), "n".repeat(64));
+  assert.equal(new Boards(file).connected, false, "Claude's link holds the old key");
+  // Closed, it starts over.
+  boards.connect();
+  await fetch(`${base}/v1/bridge/closed`, { method: "POST", headers: { authorization: `Bearer ${bridgeKey("test-token-1234567890")}` } });
+  assert.deepEqual([await how(), new Boards(file).connected], [{ connected: false, heard: 0 }, false]);
+  assert.equal((await fetch(`${base}/v1/bridge/projects`)).status, 401);
+});
+
+test("the helper gets its answer from Tailscale without a terminal, and says so when it gets none", async (t) => {
+  // The Mac app takes itself for a windowed app when it's called without a terminal, unless it's told.
+  const bin = mkdtempSync(join(tmpdir(), "tailscale-")), path = process.env.PATH, term = process.env.TERM;
+  writeFileSync(join(bin, "tailscale"), `#!/bin/sh\n[ "$TAILSCALE_BE_CLI" = 1 ] || { echo "The Tailscale GUI failed to start" >&2; exit 1; }\necho "$*"\n`, { mode: 0o755 });
+  process.env.PATH = `${bin}:${path}`;
+  delete process.env.TERM;
+  t.after(() => { process.env.PATH = path; if (term) process.env.TERM = term; });
+  assert.equal((await tailscale("serve", "status", "--json")).trim(), "serve status --json");
+
+  const log = t.mock.method(console, "error", () => {});
+  const none = async () => { throw new Error("The Tailscale GUI failed to start\nmore of it"); };
+  const base = await listen(makeServer(makeSessions(), undefined, undefined, undefined, undefined, undefined, new Boards(), none));
+  const moved = () => fetch(`${base}/v1/bridge/moved`, { method: "POST", headers: { authorization: `Bearer ${bridgeKey("test-token-1234567890")}` } }).then((r) => r.json());
+  assert.deepEqual([await moved(), await moved(), await moved()], [{ moved: false }, { moved: false }, { moved: false, blind: true }], "once can be a hiccup");
+  assert.deepEqual(log.mock.calls.map((c) => c.arguments[0]), ["Tailscale doesn't answer the helper: The Tailscale GUI failed to start"], "once, not every time");
 });
 
 // Opening it ----------------------------------------------------------------------

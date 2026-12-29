@@ -19,6 +19,13 @@ extension AppModel {
     }
   }
 
+  /// Every computer has said that no Claude Projects are connected, and Claude can tell which folders there are. Until then they may only be late.
+  var onlyFolders: Bool {
+    canHandOver && !codeProjects.isEmpty && everyBoard.isEmpty && settings.code.targets.allSatisfy { t in
+      t.backend != .server || projectSetup[t.id].map { !$0.open && $0.heard == nil } == true
+    }
+  }
+
   func board(_ id: String) -> ProjectBoard? { everyBoard.first { $0.id == id } }
   func thread(_ s: ProjectSpot) -> ProjectThread? { board(s.project)?.thread(s.thread) }
 
@@ -427,17 +434,22 @@ extension AppModel {
   /// Their iPhone's own way to the computer has another door now, because the first one is for Claude's threads. Only the same computer
   /// counts, and only once it answers there.
   private func move(_ target: String, to address: String) async {
-    guard let t = settings.code.targets.first(where: { $0.id == target }), t.serverURL != address, let token = KeyStore.load(.codeServer(target)),
-          let from = URL(string: t.serverURL), let to = URL(string: address), to.scheme == "https", to.host == from.host, to.user == nil,
-          // Jobs that are going on keep their line until they're done.
-          !runs.contains(where: { $0.place == .target(target) && $0.feed.isBusy }),
+    guard let t = settings.code.targets.first(where: { $0.id == target }), t.serverURL != address, t.isAt(address), let token = KeyStore.load(.codeServer(target)),
+          // One that's only starting doesn't know its place yet. The computer says it again in a moment. This comes before the first word
+          // to the new address, because that's when the computer lets go of the old one.
+          starting.isEmpty,
           let there = CodeServerClient(url: address, token: token), (try? await there.boards()) != nil,
           let i = settings.code.targets.firstIndex(where: { $0.id == target && $0.serverURL == t.serverURL }) else { return }
     glasses.log.notice("The computer has a new address")
     settings.code.targets[i].serverURL = address
+    for r in runs where r.place == .target(target) { findComputer(r) }
     followAlerts(restart: target)
-    runs.removeAll { $0.place == .target(target) }
-    reopenRuns()
+  }
+
+  /// A job goes on as it is, and finds its computer where it is now.
+  func findComputer(_ r: RunModel) {
+    guard case .target(let id) = r.place, let there = settings.code.targets.first(where: { $0.id == id }).flatMap(client(for:)) else { return }
+    ClaudeKit.move(r.run, to: there)
   }
 
   /// Whether anything in the cloud can report to a computer of theirs, and how to make it so.

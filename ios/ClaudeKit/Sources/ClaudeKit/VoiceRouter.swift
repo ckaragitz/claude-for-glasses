@@ -177,6 +177,8 @@ public struct VoiceContext: Sendable {
   /// The Claude Projects they have, and which one is up, or which of its threads.
   public var boards: [ProjectBoard] = []
   public var projectUp: ProjectSpot?
+  /// Their computer has answered: it knows folders, and no Claude Projects are connected.
+  public var onlyFolders = false
   /// It has suggested threads. `ideasAsked` when they're all that's up, so a yes can only mean them.
   public var ideasUp = false
   public var ideasAsked = false
@@ -311,6 +313,7 @@ public enum VoiceRouter {
     if ["stop", "stop it", "cancel", "never mind", "nevermind", "forget it", "forget about it", "never mind that", "stop talking", "stop that", "stop working", "stop doing that", "no stop", "never mind stop", "cancel that", "hold on", "pause", "that's enough"].contains(t) {
       return t == "pause" && (!ctx.runUp || ctx.runDone) ? .quiet : .stop
     }
+    if !ctx.assistantOn, asksForFolders(t, ctx) { return .ask(text) }
     if !ctx.assistantOn, let c = aboutProjects(t, text, ctx) { return .project(c) }
     // "Ask Claude Code to…" comes off first, so what's left can name a session or a project.
     let forCode = ctx.codeReady ? askedOfCode(text) : nil

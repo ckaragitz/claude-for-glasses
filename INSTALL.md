@@ -148,15 +148,15 @@ passes it on, so it works while the Mac is awake. [What's sent and what's open](
   ```
 
   It says so if Tailscale needs your OK first. Your iPhone gets the Mac's new private address by itself.
-- [ ] A form opens in the browser with everything filled in. Press **Add**, and keep the name **Glasses**.
-- [ ] Open [claude.ai/customize/plugins](https://claude.ai/customize/plugins), choose **Add**, then **Upload plugin**, and pick `glasses-projects.zip` in Downloads.
+- [ ] A form opens in the browser with everything filled in. Press **Add**, then **Connect** if it asks, and keep the name **Glasses**. Terminal says when Claude is connected.
+- [ ] The next page opens, [claude.ai/customize/plugins](https://claude.ai/customize/plugins). Choose **Add**, then **Upload plugin**, and pick `glasses-projects.zip` in Downloads.
 - [ ] Turn that plugin off for Claude Code on this Mac, where it has nothing to do:
 
   ```bash
   claude plugin disable glasses-projects@synced
   ```
 
-- [ ] Say something to one of your Projects in the Claude app. It shows up on the iPhone under **Projects** within seconds. Then try *"Claude, my projects"*.
+- [ ] Say something to one of your Projects in the Claude app. Terminal says when it has reported, and it shows up on the iPhone under **Projects**. Then try *"Claude, my projects"*.
 
 **Threads that should work on your Mac:** update Claude Code with `claude update` (2.1.321 or newer). In a new Terminal window, start the link in
 the project's folder and leave it open. In the Claude app, choose **Work locally** from the Project's **+** menu, and pick that folder.

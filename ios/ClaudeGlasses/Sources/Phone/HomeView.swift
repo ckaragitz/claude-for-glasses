@@ -39,7 +39,7 @@ struct HomeView: View {
         .tabItem { Label("Projects", systemImage: "square.stack.3d.up.fill") }.tag(Page.projects).badge(model.boards.reduce(0) { $0 + $1.waiting.count })
       tabPage(.code)
     }
-    .onChange(of: model.projectGo) { _, to in if to != nil { onProjects = true; showSettings = false } }
+    .onChange(of: model.projectGo, openProjects)
     .sheet(isPresented: $showSettings) { SettingsView() }
     .sheet(isPresented: Binding(get: { model.memoryOpen }, set: { model.memoryOpen = $0 })) {
       NavigationStack { MemoryView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.memoryOpen = false } } } }.tint(Theme.accent)
@@ -123,6 +123,13 @@ struct HomeView: View {
       stays = model.screen == .starting || model.screen == .chat && model.chat.isBusy
       behind = false
     }
+  }
+
+  /// A notification leads to its thread. Written inside `body`, it takes Swift so long to check that GitHub's Mac has given up on it.
+  private func openProjects(_ old: ProjectSpot?, _ to: ProjectSpot?) {
+    guard to != nil else { return }
+    onProjects = true
+    showSettings = false
   }
 
   private func follow(_ old: Shown, _ now: Shown) {

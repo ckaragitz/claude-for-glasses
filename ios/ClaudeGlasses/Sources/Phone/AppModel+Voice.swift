@@ -477,6 +477,7 @@ extension AppModel {
     let asked = before.projectView == nil ? nil : askInView
     c.options = run?.feed.question?.options ?? asked.flatMap { $0.ask.tool == nil && !$0.ask.late ? $0.ask.options : nil }
     c.boards = boards
+    c.onlyFolders = onlyFolders
     c.projectUp = before.projectView?.spot
     if let v = before.projectView {
       if case .ideas = v { c.ideasUp = true; c.ideasAsked = true }
@@ -518,16 +519,17 @@ extension AppModel {
       let options = t.question?.asked.options, picked = options.flatMap { VoiceRouter.picked(text, from: $0) } != nil
       // Claude was reading it out, so this is about the voice. The task stays.
       if cutOff, !picked, VoiceRouter.onlyHushes(text) { hint = "It's still here. Say “Claude, drop it” if you don't want it."; return }
-      if let c = VoiceRouter.plan(text, question: options), picked || !VoiceRouter.means(VoiceRouter.route(text, voiceContext), ratherThan: c) { return follow(c, id) }
+      if let c = VoiceRouter.plan(text, question: options), picked || !VoiceRouter.means(VoiceRouter.route(text, voiceContext), ratherThan: c, said: text) { return follow(c, id) }
     }
     // The same for a report. While Chat's field asks something about it, what's typed there counts too.
     if case .feedback(let id) = screen, let r = report(id), bySpeech || reportAsks != nil {
       if cutOff, VoiceRouter.onlyHushes(text) { hint = "It's still here. Say “Claude, drop it” if you don't want it."; return }
       let route = VoiceRouter.route(text, voiceContext)
-      // "There's a bug in the timer" is what's wrong, or an answer. Once it's written, it's another one.
-      var more = false
-      if case .feedback(_, let said, _) = route { more = [.sorting, .asking].contains(r.stage) || r.stage == .telling && said != nil }
-      if let c = VoiceRouter.feedback(text, at: r), more || !VoiceRouter.means(route, ratherThan: c) { return follow(c, report: id) }
+      // One of its options is the answer, whatever else it could mean. "There's a bug in the timer" is what's wrong, or an answer. Once
+      // it's written, it's another one.
+      var more = r.stage == .asking && r.question.flatMap { VoiceRouter.picked(text, from: $0.options) } != nil
+      if case .feedback(_, let said, _) = route { more = more || [.sorting, .asking].contains(r.stage) || r.stage == .telling && said != nil }
+      if let c = VoiceRouter.feedback(text, at: r), more || !VoiceRouter.means(route, ratherThan: c, said: text) { return follow(c, report: id) }
     }
     let route = VoiceRouter.route(text, voiceContext)
     didStep(route.step)

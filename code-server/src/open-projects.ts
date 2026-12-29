@@ -74,14 +74,69 @@ export async function pack(folder = existsSync(join(homedir(), "Downloads")) ? j
   return file;
 }
 
+/** How the setup stands in the Claude app, as far as the helper can tell. `heard`: when a thread reported last. */
+export interface Standing { connected: boolean; heard: number }
+
+interface Guide {
+  link: string; plugin?: string | undefined; now: () => Promise<Standing>;
+  show: (page: string) => void; say: (s: string) => void;
+  /** They pressed Enter since the last time it was asked. */
+  onward?: () => boolean;
+  wait?: (ms: number) => Promise<void>; patience?: number;
+}
+
+/** The two steps in the browser, one at a time, and it says when each one worked. Run again, it only asks for what's missing. */
+export async function guide({ link, plugin, now, show, say, onward = () => false, wait = (ms) => new Promise((r) => setTimeout(r, ms)), patience = 30 * 60_000 }: Guide) {
+  const until = async (yes: (s: Standing) => boolean, or = () => false) => {
+    for (let left = patience; left > 0; left -= 2000) { if (yes(await now()) || or()) return true; await wait(2000); }
+    return false;
+  };
+  const first = await now(), file = plugin ?? "code-server/projects-plugin, as a zip file";
+  if (first.heard) {
+    return say(`It works: a thread reported to this computer on ${new Date(first.heard).toLocaleString()}.
+If newer ones don't, check in the Claude app that the connector Glasses is connected and the plugin glasses-projects is on.
+To add them again, here's the connector's link, which you should keep to yourself, and the plugin:
+   ${link}
+   ${file}\n`);
+  }
+  const again = "Nothing yet, so this stops waiting. The address stays open. Run this again to go on from here.";
+  if (!first.connected) {
+    say(`1. The connector. A page opens with everything filled in. Press Add, then Connect if it asks, and keep its name, Glasses.
+   If it doesn't open, use this link. Keep it to yourself:
+   ${link}
+   I'll go on when Claude is connected. If Glasses is connected there already, press Enter.\n`);
+    onward();
+    show(link);
+    if (!await until((s) => s.connected, onward)) return say(again);
+    if ((await now()).connected) say("Claude is connected to this computer.\n");
+  } else {
+    say(`1. The connector. Claude has been connected to this computer. If Glasses isn't in the Claude app anymore, add it with this link.
+   Keep the link to yourself:
+   ${link}\n`);
+  }
+  say(`2. The plugin. On ${PLUGINS} choose Add, then Upload plugin, and pick
+   ${file}
+   It's called glasses-projects there.\n
+3. Then write something in a thread of one of your Projects. I'll say so here when it has reported. You can also close this window.\n`);
+  show(PLUGINS);
+  if (!await until((s) => !!s.heard)) return say(again);
+  say(`It works: a thread has reported. It's on your iPhone and glasses now.\n
+Claude Code on this computer gets the plugin too, and has no use for it. To turn it off here:
+   claude plugin disable glasses-projects@synced\n`);
+}
+
 if (isMain(import.meta.url)) {
   const token = pairingToken();
   const say = (s: string) => console.log(s);
+  const helper = (path: string) => fetch(`http://127.0.0.1:${HELPER_PORT}/v1/bridge/${path}`, { method: "POST", headers: { authorization: `Bearer ${bridgeKey(token ?? "")}` } })
+    .then(async (r) => (r.ok ? await r.json() : {}) as { ok?: boolean; moved?: boolean; blind?: boolean }).catch(() => ({} as { ok?: boolean; moved?: boolean; blind?: boolean }));
   try {
     if (!token) throw new Stopped("No pairing token yet. Set up the server first (deploy/mac/install.sh).");
     if (process.argv[2] === "off") {
       await close();
+      const { ok } = await helper("closed");
       say("Closed. Threads in the cloud can't report to this computer anymore. You can remove the Glasses connector and plugin in the Claude app.");
+      if (!ok) say("The helper didn't answer, so it still thinks they're connected. Start it with deploy/mac/install.sh, then run this once more.");
       process.exit(0);
     }
     const up = await fetch(`http://127.0.0.1:${CONNECTOR_PORT}/`, { signal: AbortSignal.timeout(3000) }).then((r) => r.status === 404, () => false);
@@ -89,28 +144,39 @@ if (isMain(import.meta.url)) {
     const s = await prepare();
     if (!s.connector) {
       // The iPhone moves by itself, the next time its app talks to this computer.
-      const moved = () => fetch(`http://127.0.0.1:${HELPER_PORT}/v1/bridge/moved`, { method: "POST", headers: { authorization: `Bearer ${bridgeKey(token)}` } }).then(async (r) => ((await r.json()) as { moved?: boolean }).moved === true, () => false);
       if (process.argv[2] !== "now") {
         say("Open the Claude app for the glasses on your iPhone, so it can pick up this computer's new private address…");
         const until = Date.now() + 5 * 60_000;
-        while (!(await moved())) {
+        for (let now = await helper("moved"); !now.moved; now = await helper("moved")) {
+          if (now.blind) throw new Stopped("The helper gets no answer from Tailscale, so it can't give your iPhone the new address. Nothing was opened. Its log says why: ~/Library/Logs/claude-code-server.log");
           if (Date.now() > until) throw new Stopped("Your iPhone hasn't picked it up yet, so nothing was opened. Run this again with the app open, or `npm run projects now` and then pair again with `npm run pair`.");
           await new Promise((r) => setTimeout(r, 2000));
         }
         say("Your iPhone has it.");
+        // What it asked for at the old address a moment ago still gets its answer.
+        await new Promise((r) => setTimeout(r, 5000));
       }
     }
-    const address = await open(), link = connectorLink(address, connectorKey(token)), plugin = await pack().catch(() => undefined);
-    say(`Open: ${address} takes in reports from your Projects, and nothing else.\n
-Two more steps, in the browser:
-1. The connector. A form opens with everything filled in. Press Add, and keep its name, Glasses.
-   If it doesn't open, use this link. Keep it to yourself:
-   ${link}
-2. The plugin. On ${PLUGINS} choose Add, then Upload plugin, and pick
-   ${plugin ?? "code-server/projects-plugin, as a zip file"}\n
-Claude Code on this computer gets the plugin too, and has no use for it. Turn it off here once it's added:
-   claude plugin disable glasses-projects@synced\n`);
-    if (process.platform === "darwin") for (const page of [PLUGINS, link]) execFile("open", [page], () => {});
+    const address = await open();
+    await helper("opened");
+    const link = connectorLink(address, connectorKey(token)), plugin = await pack().catch(() => undefined);
+    say(`Open: ${address} takes in reports from your Projects, and nothing else.\n`);
+    let lost = 0, entered = false;
+    const standing = async (): Promise<Standing> => {
+      const r = await fetch(`http://127.0.0.1:${HELPER_PORT}/v1/bridge/projects`, { headers: { authorization: `Bearer ${bridgeKey(token)}` } }).catch(() => undefined);
+      if (r?.ok) { lost = 0; return await r.json() as Standing; }
+      // It may only be restarting.
+      if (!r && ++lost < 10) return { connected: false, heard: 0 };
+      throw new Stopped(!r ? "The helper doesn't answer anymore, so nothing can report to it. Start it again: deploy/mac/install.sh. Then run this again."
+        : r.status === 404 ? "The helper is older than this. Update and restart it: deploy/mac/install.sh. Then run this again."
+        : `The helper said no (${r.status}). Restart it with deploy/mac/install.sh, then run this again.`);
+    };
+    process.stdin.on("data", () => { entered = true; }).on("error", () => {});
+    await guide({
+      link, plugin, now: standing, say, onward: () => { const e = entered; entered = false; return e; },
+      show: (page) => { if (process.platform === "darwin") execFile("open", [page], () => {}); },
+    });
+    process.exit(0);
   } catch (e) {
     console.error(e instanceof Stopped ? e.message : `Tailscale said no: ${e instanceof Error ? e.message : e}`);
     process.exit(1);

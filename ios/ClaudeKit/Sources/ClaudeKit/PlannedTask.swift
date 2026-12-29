@@ -471,15 +471,19 @@ extension VoiceRouter {
     plain(said).range(of: "^((ok|okay|no|oh) )*(stop|wait|pause|hold on|hang on|hush|shush|shh|enough|that's enough|stop (it|that|talking|reading|speaking))( (please|now|claude|there|a (second|moment|minute)))*$", options: .regularExpression) != nil
   }
 
-  /// Anything can be a change to a plan, or an answer. But "set a timer" and "go home" mean the same as always.
-  public static func means(_ route: VoiceCommand, ratherThan c: PlanCommand) -> Bool {
+  /// Anything can be a change to a plan, or an answer. But "set a timer" and "go home" mean the same as always. `said` is all of it: an
+  /// answer is only the option they picked.
+  public static func means(_ route: VoiceCommand, ratherThan c: PlanCommand, said: String) -> Bool {
+    let answers: Bool
     switch c {
-    case .change, .answer: break
+    case .change: answers = false
+    case .answer: answers = true
     default: return false
     }
     return switch route {
     case .help, .showLast, .readAloud, .voice, .textSize, .remind, .cancelReminder, .reminderDone, .reminderAgain, .quiet, .newChat, .missed, .undo, .brief, .look,
          .switchTo, .switchPlace, .assistant, .home, .next, .back, .showAgents, .showCode, .nextSession, .openSession, .tellSession, .stopSession, .feedback: true
+    case .project, .ask: projectsInstead(said, route, answers: answers)
     default: false
     }
   }

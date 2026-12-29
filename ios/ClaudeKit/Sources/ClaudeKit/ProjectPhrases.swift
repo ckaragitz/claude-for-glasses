@@ -30,9 +30,39 @@ public enum ProjectCommand: Sendable, Equatable {
 }
 
 extension VoiceRouter {
+  /// "Show me my projects."
+  private static func meansAllProjects(_ t: String) -> Bool {
+    t.wholeMatch(of: /((show|show me|open|how are) )?(all )?((my|the|all) )?((claude|claud|cloud|clod|clawed) (code )?)?projects( doing| going)?/) != nil
+  }
+
+  /// The same words from someone without Claude Projects are about the folders on their computer, which Claude knows. Unless they say
+  /// Claude's name with it, which the recognizer may write as "cloud".
+  static func asksForFolders(_ t: String, _ ctx: VoiceContext) -> Bool {
+    ctx.onlyFolders && meansAllProjects(t) && !t.contains(/(claude|claud|cloud|clod|clawed) (code )?projects/)
+  }
+
+  /// With a plan or a report up: whether this is about their projects, and not a change to what's up, or an answer to its question.
+  static func projectsInstead(_ said: String, _ route: VoiceCommand, answers: Bool) -> Bool {
+    let t = normalize(said)
+    func begins(_ p: String) -> Bool { t.range(of: "^(\(p)) ", options: .regularExpression) != nil }
+    // "Projects" can be the answer to "Which screen was it?"
+    if meansAllProjects(t) { return !answers || begins("show|open|how") }
+    // "In Photo Book, make it blue" can be about the plan. "Tell Photo Book to…" can't.
+    guard case .project(let c) = route, !begins("in|for|on|have|get") else { return false }
+    // "Go through them" can be about anything a plan asks.
+    if c == .catchUp { return t.contains("project") || t.contains("thread") }
+    // "Tell Photo Book to add a page did nothing" is what's wrong, so in an answer only going there counts.
+    if answers { if case .open(let spot) = c, spot.isLead { return begins("show|open|go to|pull up|check on|take me to") } else { return false } }
+    // "Show the page numbers" is a change, also when a thread is called "Page numbers".
+    if begins("show|open|go to|pull up|check on|take me to") {
+      if case .open(let spot) = c, spot.isLead { return true }
+      return t.hasSuffix(" thread") || t.hasSuffix(" project")
+    }
+    return true
+  }
+
   static func aboutProjects(_ t: String, _ text: String, _ ctx: VoiceContext) -> ProjectCommand? {
-    if ["projects", "my projects", "all projects", "show projects", "show my projects", "show me my projects", "show all my projects", "open projects", "open my projects", "claude projects",
-        "how are my projects", "how are my projects doing", "how are the projects going", "how are my projects going"].contains(t) { return ctx.boards.isEmpty && !ctx.codeReady ? nil : .list }
+    if meansAllProjects(t) { return ctx.boards.isEmpty && !ctx.codeReady ? nil : .list }
     guard !ctx.boards.isEmpty else { return nil }
     if ["what do my projects need", "what do my threads need", "do my projects need me", "do my projects need anything", "do my threads need me", "do any threads need me", "catch me up on my projects", "catch me up on my threads",
         "what's new in my projects", "go through my projects", "go through them", "catch up"].contains(t) { return .catchUp }

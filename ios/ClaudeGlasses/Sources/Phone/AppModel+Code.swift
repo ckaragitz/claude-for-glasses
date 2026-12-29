@@ -57,7 +57,7 @@ extension AppModel {
 
   /// Where a job went, to find it again after the app closes.
   func place(of run: any AgentRunning) -> RunRecord.Place {
-    guard let on = ClaudeKit.computer(of: run), let t = settings.code.targets.first(where: { client(for: $0)?.identity == on }) else { return .agent }
+    guard let t = settings.code.targets.first(where: { t in client(for: t).map { isOn(run, t, $0) } == true }) else { return .agent }
     return .target(t.id)
   }
 
@@ -161,10 +161,11 @@ extension AppModel {
   /// Connects the computer from a scanned QR code, after the wearer said yes. Returns what went wrong, if anything.
   func acceptPairing(_ link: PairingLink) async -> String? {
     // Pairing the same computer again updates it.
-    let known = settings.code.targets.first { $0.backend == .server && $0.serverURL == link.url }
+    let macs = settings.code.targets.filter { $0.backend == .server }, known = macs.first { $0.serverURL == link.url } ?? macs.first { $0.isAt(link.url) }
     let t = CodeTarget(id: known?.id ?? UUID().uuidString, name: link.name, backend: .server, serverURL: link.url)
     if let problem = await testCodeServer(t, token: link.token) { return problem }
     saveTarget(t, serverToken: link.token)
+    for r in runs where r.place == .target(t.id) { findComputer(r) }
     pairing = nil
     return nil
   }

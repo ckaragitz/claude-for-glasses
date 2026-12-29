@@ -26,6 +26,7 @@ final class ProjectsTests: XCTestCase {
     let c = CodeServerClient(url: try CodeServer.url().absoluteString, token: CodeServer.token)!
     let (all, setup) = try await c.boards()
     XCTAssertFalse(setup.open)
+    XCTAssertTrue(setup.connected, "the demo has reports, so Claude has been there")
     let b = try XCTUnwrap(all.first { $0.id == "chan_demo" }), blurry = try XCTUnwrap(b.thread("cmsg_blurry"))
     XCTAssertEqual(b.name, "Photo book")
     XCTAssertEqual(blurry.state, .needs)
@@ -266,6 +267,51 @@ final class ProjectsTests: XCTestCase {
     var c = ctx()
     c.assistantOn = true
     XCTAssertEqual(VoiceRouter.route("tell Photo Book to add a page", c), .ask("tell Photo Book to add a page"), "in a meeting it's the talk's")
+  }
+
+  func testWithoutProjectsTheirFoldersAreMeant() {
+    var none = ctx()
+    none.boards = []
+    none.onlyFolders = true
+    for said in ["my projects", "Show me my projects", "projects", "How are my projects doing?", "show me all my projects"] {
+      XCTAssertEqual(VoiceRouter.route(said, ctx()), .project(.list), said)
+      // The same on every screen: never words for a job, or a new one.
+      for set: (inout VoiceContext) -> Void in [{ _ in }, { $0.runUp = true }, { $0.onCode = true }, { $0.onAgents = true }, { $0.draftOpen = true }] {
+        var c = none
+        set(&c)
+        XCTAssertEqual(VoiceRouter.route(said, c), .ask(said), said)
+      }
+      var late = none
+      late.onlyFolders = false
+      XCTAssertEqual(VoiceRouter.route(said, late), .project(.list), "their computer hasn't said yet, and the page asks it again")
+    }
+    for said in ["Show my Claude projects", "show me my cloud projects", "open Claude Code projects"] {
+      XCTAssertEqual(VoiceRouter.route(said, none), .project(.list), "the page says how to connect them")
+    }
+    none.onlyFolders = false; none.codeReady = false
+    XCTAssertEqual(VoiceRouter.route("my projects", none), .ask("my projects"), "there's no computer that could have any")
+  }
+
+  func testAProjectIsNoChangeToThePlanThatsUp() {
+    func elsewhere(_ said: String, question: [String]? = nil, _ set: (inout VoiceContext) -> Void = { _ in }) -> Bool {
+      var c = ctx()
+      c.planUp = true
+      set(&c)
+      return VoiceRouter.plan(said, question: question).map { VoiceRouter.means(VoiceRouter.route(said, c), ratherThan: $0, said: said) } ?? true
+    }
+    for said in ["my projects", "open Photo Book", "show me the photo book project", "catch me up on my projects", "tell Photo Book to add a back cover", "Can you tell Photo Book to add a back cover?", "OK, tell Photo Book to wait for me",
+                 "ask Photo Book how far the cover is", "does Print preview need me?", "stop print preview", "how's Photo Book doing?", "open the cover thread", "tell the print thread to hurry", "open the print thread"] { XCTAssertTrue(elsewhere(said), said) }
+    for said in ["in Photo Book, make the numbers bigger", "for Photo Book, use the new logo", "have the cover show two photos", "show the print preview", "go through them", "make it blue"] { XCTAssertFalse(elsewhere(said), said) }
+    XCTAssertTrue(elsewhere("my projects") { $0.boards = []; $0.onlyFolders = true }, "Claude names their folders, and the plan stays as it is")
+    // An answer to its question, unless it can only mean the page.
+    for said in ["Projects", "my projects"] { XCTAssertFalse(elsewhere(said, question: ["Chat", "Code"]), said) }
+    XCTAssertTrue(elsewhere("show me my projects", question: ["Chat", "Code"]))
+    XCTAssertFalse(elsewhere("in Photo Book, make the numbers bigger", question: ["Bigger", "Smaller"]), "it goes by all they said, not by the option")
+    // The same over a report.
+    func leaves(_ said: String) -> Bool { VoiceRouter.means(VoiceRouter.route(said, ctx()), ratherThan: FeedbackCommand.answer(said), said: said) }
+    XCTAssertFalse(leaves("Projects"), "Which screen was it?")
+    XCTAssertFalse(leaves("Tell Photo Book to add a page did nothing"), "that's what's wrong")
+    XCTAssertTrue(leaves("open Photo Book"))
   }
 }
 

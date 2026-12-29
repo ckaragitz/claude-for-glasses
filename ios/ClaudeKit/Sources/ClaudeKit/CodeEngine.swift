@@ -46,6 +46,15 @@ public struct CodeTarget: Sendable, Equatable, Codable, Identifiable {
 
   /// The settings saved before there could be several destinations used this ID.
   public static let firstId = "first"
+
+  /// Whether an address is this computer's. With Projects on, its helper moves from port 443 to 8443 (code-server/src/share.ts).
+  public func isAt(_ address: String) -> Bool {
+    // Typed by hand, it may come without the https.
+    guard let a = CodeServerClient.address(address), let b = CodeServerClient.address(serverURL) else { return false }
+    if a == b { return true }
+    guard a.scheme == "https", b.scheme == "https", let host = a.host, host == b.host else { return false }
+    return [a, b].allSatisfy { [443, 8443].contains($0.port ?? 443) && $0.user == nil && ["", "/"].contains($0.path) }
+  }
 }
 
 /// Code mode's destinations. The active one is remembered until the wearer switches.
@@ -436,11 +445,15 @@ public struct CodeServerClient: Sendable {
   let token: String
 
   public init?(url: String, token: String) {
-    var u = url.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !u.contains("://") { u = "https://" + u }
-    guard let parsed = URL(string: u), parsed.host != nil, !token.isEmpty else { return nil }
+    guard let parsed = Self.address(url), !token.isEmpty else { return nil }
     baseURL = parsed
     self.token = token
+  }
+
+  static func address(_ typed: String) -> URL? {
+    let u = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let parsed = URL(string: u.contains("://") ? u : "https://" + u), parsed.host != nil else { return nil }
+    return parsed
   }
 
   /// Changes when the computer or its pairing does, without giving the pairing away.
@@ -809,7 +822,9 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
   public let title: String
   public let events: AsyncStream<HudEvent>
   private let continuation: AsyncStream<HudEvent>.Continuation
-  private let client: CodeServerClient
+  /// Behind the lock: their computer can get another address while this goes on.
+  private var at: CodeServerClient
+  private var client: CodeServerClient { lock.withLock { at } }
   private let autoApprove: Bool
   private let lock = NSLock()
   private var lastSeq = 0
@@ -818,13 +833,16 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
   private var task: Task<Void, Never>?
   /// Which computer it's on, as `CodeServerClient.identity`.
   var computer: String { client.identity }
+  /// The same computer, at another address. What's going on stays on its line, and only looks there once that drops.
+  func move(to client: CodeServerClient) { lock.withLock { at = client } }
+  func isOn(_ t: CodeTarget, _ client: CodeServerClient) -> Bool { self.client.token == client.token && t.isAt(self.client.baseURL.absoluteString) }
 
   /// `back`: it was followed before this app was opened again. Any number but 0 tells the computer so. The real ones are far
   /// higher, so nothing is skipped, and files that came in the meantime are sent too.
   init(client: CodeServerClient, id: String, title: String, autoApprove: Bool, have: [String] = [], back: Bool = false) {
     self.have = Set(have)
     lastSeq = back ? 1 : 0
-    self.client = client
+    at = client
     self.id = id
     self.title = title
     self.autoApprove = autoApprove
