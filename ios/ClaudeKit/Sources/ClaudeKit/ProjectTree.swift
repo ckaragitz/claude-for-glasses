@@ -185,16 +185,18 @@ public func ago(_ d: Date, now: Date = Date(), zone: TimeZone = .current) -> Str
 public func withoutLinks(_ s: String, pulls: Bool = false) -> String {
   var t = plainInline(s.replacing(/!?\[([^\]]*)\]\([^)]*\)/) { String($0.1) })
   guard t.contains("://") else { return t }
-  let pull = /https:\/\/github\.com\/[\w.\-]+\/[\w.\-]+\/pull\/(\d+)(?:\/\w*)?/
+  // With what comes after it, such as a comment on it, but not the end of the sentence.
+  let pull = /https:\/\/github\.com\/[\w.\-]+\/[\w.\-]+\/pull\/(\d+)(?:[\/?#][^\s)>\]]*[^\s)>\].,;:!?]|\/)?/
   if pulls { t = t.replacing(pull) { "pull request \($0.1)" } } else {
-    let gone = t.replacing(/\s*[(<]?https:\/\/github\.com\/[\w.\-]+\/[\w.\-]+\/pull\/\d+(?:\/\w*)?[)>]?/, with: "")
+    let gone = t.replacing(/\s*[(<]?https:\/\/github\.com\/[\w.\-]+\/[\w.\-]+\/pull\/\d+(?:[\/?#][^\s)>\]]*[^\s)>\].,;:!?]|\/)?[)>]?/, with: "")
     // "Have a look: " with nothing after it.
     if gone != t { t = gone.replacing(/\s*[:,]\s*(?=$|\n)/, with: ".").replacing(/:\s*(?=[.!?])/, with: "") }
   }
   t = t.replacing(/https?:\/\/[^\s)>\]]*[^\s)>\].,;:!?]/) { m in
-    let url = String(m.0), parts = (URLComponents(string: url)?.path ?? "").split(separator: "/")
-    guard let host = domainOf(url) else { return "a link" }
-    return parts.isEmpty ? host : parts.count == 1 ? "\(host)/\(parts[0])" : "\(host)/…/\(parts.last!)"
+    let url = String(m.0), all = URLComponents(string: url), parts = (all?.path ?? "").split(separator: "/")
+    guard let name = domainOf(url) else { return "a link" }
+    let host = name + (all?.port.map { ":\($0)" } ?? ""), more = all?.query != nil ? "?…" : all?.fragment != nil ? "#…" : ""
+    return (parts.isEmpty ? host : parts.count == 1 ? "\(host)/\(parts[0])" : "\(host)/…/\(parts.last!)") + more
   }
   return t.trimmingCharacters(in: .whitespacesAndNewlines)
 }

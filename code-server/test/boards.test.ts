@@ -1,7 +1,7 @@
 // Claude Projects: what the threads report, what the phone sees, and the one address that's open to the internet.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -568,38 +568,43 @@ test("the plugin says when a request was answered in the Claude app, and nothing
   const dir = mkdtempSync(join(tmpdir(), "place-")), at = join(dir, "claude-glasses/cse_01A");
   const run = (mode: string, more: Record<string, unknown> = {}, id = "cse_01A") => execFileSync("sh", [join(import.meta.dirname, "../projects-plugin/scripts/place.sh"), mode],
     { input: JSON.stringify({ session_id: "s", ...more, tool_name: "Bash", tool_input: { command: "echo secret", agent_id: "a-9" } }), encoding: "utf8", env: { ...process.env, TMPDIR: dir, CLAUDE_CODE_REMOTE_SESSION_ID: id, CLAUDE_PROJECT_DIR: dir } });
-  const said = (f: string) => readFileSync(`${at}.asks/${f}`, "utf8").length > 0;
-  assert.deepEqual(JSON.parse(run("watch")).hookSpecificOutput.watchPaths, [`${at}/project`, `${at}.asks/own`, `${at}.asks/helpers`]);
+  const said = () => readdirSync(`${at}.asks/done`).sort().map((f) => readSettled(`${at}.asks/done/${f}`)?.helper ?? "self");
+  assert.deepEqual(JSON.parse(run("watch")).hookSpecificOutput.watchPaths, [`${at}/project`, `${at}.asks/done`]);
   run("settled");
-  assert.deepEqual([said("own"), said("helpers")], [false, false], "a step without a request is no news");
+  assert.deepEqual(said(), [], "a step without a request is no news");
   for (const who of [{}, { agent_id: "a-1" }, { agent_id: "a-2" }]) run("asked", who);
   run("settled", { agent_id: "a-1" });
-  assert.deepEqual([said("own"), said("helpers")], [false, false], "another helper still waits");
-  run("settled", { agent_id: "a-2" });
-  assert.deepEqual([said("own"), said("helpers")], [false, true]);
+  run("settled", { agent_id: "a-1" });
+  assert.deepEqual(said(), ["a-1"], "once, and only the one that's done");
   run("settled");
-  assert.equal(said("own"), true);
+  assert.deepEqual(said(), ["a-1", "self"]);
   assert.equal(run("watch", {}, ""), "", "outside the cloud it does nothing");
   assert.throws(() => execFileSync("grep", ["-r", "secret", dir]), "nothing of the command is kept");
+  assert.deepEqual(readSettled("/tmp/claude-glasses/cse_01A.asks/done/helper-a-1.2500.77"), { helper: "a-1", ago: 2500 });
+  assert.equal(readSettled("/tmp/claude-glasses/cse_01A/self.2500.77"), undefined);
 });
 
 test("a request that was answered in the Claude app is gone from the glasses", async () => {
   let now = 1_800_000_000_000;
-  const boards = new Boards(undefined, undefined, () => now), go = new AbortController().signal, ask = (command: string, helper = false) => boards.permit({ session: "s-one", tool: "Bash", input: { command }, ...(helper ? { helper: true } : {}) }, go, 60_000);
-  const waits = () => boards.list()[0]!.threads[0]!.ask?.detail;
+  const boards = new Boards(undefined, undefined, () => now), go = new AbortController().signal, ask = (command: string, helper?: string) => boards.permit({ session: "s-one", tool: "Bash", input: { command }, ...(helper ? { helper } : {}) }, go, 60_000);
+  const thread = () => boards.list()[0]!.threads[0]!, settled = (ago: number, helper?: string) => boards.report({ event: "FileChanged", session: "s-one", settled: { ago, ...(helper ? { helper } : {}) } });
   boards.report({ event: "UserPromptSubmit", session: "s-one", prompt: wake(message("Go")) });
-  const own = ask("npm test"), helper = ask("npm run lint", true);
+  const quick = ask("npm test");
+  now += 1600;
+  settled(1000);
+  assert.deepEqual([await quick, thread().ask], [undefined, undefined], "also when it was answered at once");
+  const one = ask("npm run lint", "a-1"), two = ask("npm run build", "a-2");
   now += 10_000;
-  const settled = (which: "own" | "helpers") => boards.report({ event: "FileChanged", session: "s-one", settled: which });
-  settled("own");
-  assert.deepEqual([await own, waits()], [undefined, "npm run lint"]);
-  const next = ask("npm run build");
-  settled("own");
-  settled("helpers");
-  assert.deepEqual([await helper, waits()], [undefined, "npm run build"], "news of the last one doesn't take the next one away");
-  boards.decide("chan_1", "cmsg_A", boards.list()[0]!.threads[0]!.ask!.id, true);
+  settled(9500, "a-1");
+  assert.deepEqual([await one, thread().ask?.detail], [undefined, "npm run build"], "another helper still waits");
+  boards.report({ event: "Interrupt", session: "s-one" });
+  settled(9500, "a-2");
+  assert.deepEqual([await two, thread().state], [undefined, "idle"], "a helper's request doesn't say that the thread itself goes on");
+  const next = ask("npm start");
+  settled(9000);
+  assert.equal(thread().ask?.detail, "npm start", "late news of the last one doesn't take the next one away");
+  boards.decide("chan_1", "cmsg_A", thread().ask!.id, true);
   assert.equal(await next, true);
-  assert.deepEqual([readSettled("/tmp/claude-glasses/cse_01A.asks/own"), readSettled("/tmp/claude-glasses/cse_01A/own")], ["own", undefined]);
 });
 
 const key = connectorKey("test-token-1234567890");
@@ -687,7 +692,7 @@ test("a turn that's over waits for no OK, except its helpers'", async () => {
   const t = as("s-one");
   t.begins(wake(message("Go")));
   const own = t.asks("npm test");
-  const helper = boards.permit({ session: "s-one", tool: "Bash", input: { command: "npm run lint" }, helper: true }, new AbortController().signal, 60_000);
+  const helper = boards.permit({ session: "s-one", tool: "Bash", input: { command: "npm run lint" }, helper: "a-1" }, new AbortController().signal, 60_000);
   t.stops();
   assert.equal(await own, undefined);
   assert.equal(thread()!.ask!.detail, "npm run lint");

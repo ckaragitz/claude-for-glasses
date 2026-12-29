@@ -46,7 +46,7 @@ export function readReport(a: z.infer<z.ZodObject<typeof shape>>): Report | unde
   };
 }
 
-/** What a hook gets back. Your words go to Claude at the end of its turn, or along with the next one. */
+/** What a hook gets back. Your words go to Claude at the end of its turn, or on this computer along with the next one. */
 export function answerFor(event: string, words: string | undefined, reply: Record<string, unknown> = {}): Record<string, unknown> {
   if (!words) return reply;
   if (reply.decision === "block") return { ...reply, reason: `${String(reply.reason ?? "")}\n\n${words}`.trim() };
@@ -80,7 +80,7 @@ function mcp(boards: Boards, gone: AbortSignal, hold: number) {
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   }, async (a) => {
     const input = bagIn(a.input);
-    const yes = await boards.permit({ session: a.session, tool: a.tool, ...(input ? { input } : {}), ...(given(a.helper) ? { helper: true } : {}) }, gone, hold);
+    const yes = await boards.permit({ session: a.session, tool: a.tool, ...(input ? { input } : {}), ...(given(a.helper) ? { helper: a.helper! } : {}) }, gone, hold);
     return { content: [{ type: "text" as const, text: JSON.stringify(decisionFor(yes)) }] };
   });
   return s;

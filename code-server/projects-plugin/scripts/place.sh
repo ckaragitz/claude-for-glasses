@@ -1,8 +1,8 @@
 #!/bin/sh
 # Says which thread this is, and when nobody waits for your yes anymore. Only a hook that calls a tool can reach the
 # connector, and it can only pass on what Claude Code gives it: no id for the thread in the cloud, and no word when you
-# answered in the Claude app. So both become the name of an empty file, and Claude Code passes that name on when the
-# file changes. Nothing else about the thread leaves it this way. Outside the cloud this does nothing.
+# answered in the Claude app. So both become the name of a file, and Claude Code passes that name on when the file
+# changes. Nothing else about the thread leaves it this way. Outside the cloud this does nothing.
 id="$CLAUDE_CODE_REMOTE_SESSION_ID"
 case "$id" in *[!A-Za-z0-9_]*) exit 0 ;; cse_*|session_*) ;; *) exit 0 ;; esac
 
@@ -14,19 +14,28 @@ who() {
   helper="$(tr -d '\n' | sed 's/"tool_[a-z]*" *:.*//' | grep -o '"agent_id" *: *"[A-Za-z0-9_-]*"' | head -n 1 | sed 's/.*"\(.*\)"$/\1/' | cut -c1-80)"
   if [ -n "$helper" ]; then echo "helper-$helper"; else echo self; fi
 }
+# In milliseconds, where the system can.
+clock() {
+  t="$(date +%s%3N)"
+  case "$t" in *[!0-9]*) t="$(date +%s)000" ;; esac
+  echo "$t"
+}
 
 case "$1" in
   asked)
-    mkdir -p "$asks/open" && : > "$asks/open/$(who)"
+    mkdir -p "$asks/open" && clock > "$asks/open/$(who)"
     exit 0 ;;
   settled)
     # After every step, so it's quick when there was nothing to answer.
     [ -n "$(ls "$asks/open" 2>/dev/null)" ] || exit 0
     one="$(who)"
     [ -e "$asks/open/$one" ] || exit 0
+    now="$(clock)"
+    at="$(cat "$asks/open/$one")"
+    case "$at" in ""|*[!0-9]*) at="$now" ;; esac
+    ago=$((now - at))
     rm -f "$asks/open/$one"
-    if [ "$one" = self ]; then date > "$asks/own"
-    elif [ -z "$(ls "$asks/open" | grep '^helper-')" ]; then date > "$asks/helpers"; fi
+    [ "$ago" -ge 0 ] && : > "$asks/done/$one.$ago.$$"
     exit 0 ;;
 esac
 
@@ -43,8 +52,8 @@ if [ -z "$name" ]; then
 fi
 
 if [ "$1" = watch ]; then
-  mkdir -p "$asks/open" && : >> "$asks/own" && : >> "$asks/helpers"
-  printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","watchPaths":["%s","%s","%s"]}}\n' "$folder/$name" "$asks/own" "$asks/helpers"
+  mkdir -p "$asks/open" "$asks/done"
+  printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","watchPaths":["%s","%s"]}}\n' "$folder/$name" "$asks/done"
 else
   # A new turn: whatever was asked before it is over.
   rm -f "$asks/open/self"

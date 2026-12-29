@@ -23,8 +23,8 @@ export interface BoardAsk {
   detail?: string;
   /** Too late to answer from here. It still waits in the Claude app. */
   late?: boolean;
-  /** One of the thread's own helpers wants it, and the thread can carry on or stop meanwhile. */
-  helper?: boolean;
+  /** Which of the thread's own helpers wants it. The thread can carry on or stop meanwhile. */
+  helper?: string;
 }
 /** Something a thread made or links to. A file has no address of its own, so it opens in its thread. */
 export interface Made { kind: "file" | "page" | "link"; title: string; url?: string; at: number }
@@ -74,15 +74,15 @@ export interface Report {
   message?: string;
   /** Who's reporting, from the plugin: its id in the cloud, and the project's repository. */
   place?: Place;
-  /** Nobody waits for a yes anymore: the thread itself, or all of its helpers. */
-  settled?: "own" | "helpers";
+  /** The step that waited for a yes is over: the thread's own, or a helper's. `ago` is when it asked, in milliseconds. */
+  settled?: { helper?: string; ago: number };
   /** It runs on this computer. */
   here?: boolean;
   cwd?: string;
 }
 export interface Place { cloud: string; name?: string }
 /** What a thread wants an OK for: the tool, and everything it would be given. */
-export interface Wants { session: string; tool: string; input?: Record<string, unknown>; helper?: boolean }
+export interface Wants { session: string; tool: string; input?: Record<string, unknown>; helper?: string }
 
 /** `id` is the message's own. `heard` means that only the orchestrator told us about it, and it may have been shortened. */
 interface Words extends Said { id?: string; heard?: boolean }
@@ -253,7 +253,8 @@ export function readSteps(text: string): PlanItem[] {
 
 /** What the plugin puts in the name of a file, because a hook that calls a tool can only pass on what Claude Code gives it. */
 export function readSettled(path: string): Report["settled"] {
-  return /\/claude-glasses\/(?:cse|session)_[A-Za-z0-9]+\.asks\/(own|helpers)$/.exec(path)?.[1] as Report["settled"];
+  const m = /\/claude-glasses\/(?:cse|session)_[A-Za-z0-9]+\.asks\/done\/(?:self|helper-([A-Za-z0-9_-]+))\.(\d{1,12})\.\d+$/.exec(path);
+  return m ? { ago: Number(m[2]), ...(m[1] ? { helper: m[1] } : {}) } : undefined;
 }
 export function readPlace(path: string): Place | undefined {
   const m = /\/claude-glasses\/((?:cse|session)_[A-Za-z0-9]+)\/([A-Za-z0-9._-]*)$/.exec(path);
@@ -433,12 +434,13 @@ export class Boards {
       for (const a of t.permits) if (!a.helper) this.waiting.get(a.id)?.();
       t.permits = t.permits.filter((a) => a.helper && !a.late);
     }
-    // They were answered in the Claude app. This news takes a moment, so what was asked just now isn't meant.
+    // It was answered in the Claude app. Both kinds of news take a moment to get here, so what it asked for next may be here already.
+    // That's never less than a second younger, because Claude thinks in between.
     if (r.settled) {
-      const over = t.permits.filter((a) => !!a.helper === (r.settled === "helpers") && a.at < this.now() - 4000);
+      const { helper, ago } = r.settled, over = t.permits.filter((a) => a.helper === helper && a.at <= this.now() - ago / 2 + 500);
       for (const a of over) this.waiting.get(a.id)?.();
       t.permits = t.permits.filter((a) => !over.includes(a));
-      if (over.length) t.running = true;
+      if (over.length && !helper) t.running = true;
     }
     if (r.event === "PostToolUse" && r.tool) this.used(p, t, r.tool, r.input ?? {}, r.output);
     // It carries on, so whatever it waited for in the Claude app is over.
@@ -450,9 +452,10 @@ export class Boards {
     if (r.event === "Notification" && r.kind === "quota_auto_resume_fired") { t.running = true; delete t.rests; }
     if (r.event === "Notification" && /^quota_auto_resume_(disabled|stale)$/.test(r.kind ?? "")) { delete t.rests; t.stopped = { text: "Your plan's limit is over, and it waits for you to go on.", at: this.now() }; }
     if (r.event === "SessionEnd") { t.running = false; delete t.session; }
-    // Also when it's only still going because of your last words. Each of them goes in once, so that ends.
-    const next = (r.event === "Stop" || r.event === "UserPromptSubmit") ? t.next.splice(0) : [];
-    if (next.length && r.event === "Stop") t.running = true;
+    // From the cloud only at the end of a turn, because that hook waits long enough for an answer. Also when it's only still going
+    // because of your last words. Each of them goes in once, so that ends.
+    const next = r.event === "Stop" || (r.here && r.event === "UserPromptSubmit") ? t.next.splice(0) : [];
+    if (next.length) t.running = true;
     this.changed(p);
     return next.length ? `The user says, from their smart glasses: ${next.join("\n\n")}` : undefined;
   }
@@ -465,7 +468,7 @@ export class Boards {
     if (!p || !t || gone.aborted) return Promise.resolve(undefined);
     // All of it, so nothing gets a yes unseen. When we can't tell what it is, a yes has to come in the Claude app.
     const detail = w.input && exactTarget(w.tool, w.input), about = w.tool === "Bash" ? flat(str(w.input?.description)) : "";
-    const ask: BoardAsk = { id: `ok-${randomUUID()}`, text: cut(about || toolWants(w.tool), 300), options: [], tool: cut(w.tool, 80), at: this.now(), ...(detail ? { detail } : {}), ...(w.input ? {} : { late: true }), ...(w.helper ? { helper: true } : {}) };
+    const ask: BoardAsk = { id: `ok-${randomUUID()}`, text: cut(about || toolWants(w.tool), 300), options: [], tool: cut(w.tool, 80), at: this.now(), ...(detail ? { detail } : {}), ...(w.input ? {} : { late: true }), ...(w.helper ? { helper: cut(w.helper, 80) } : {}) };
     // It got to the next one, so the last one was answered in the Claude app. Unless it asks for several at once.
     t.permits = [...t.permits.filter((a) => !a.late || a.at > this.now() - 5000), ask].slice(-MOST.permits);
     t.at = t.own = this.now();

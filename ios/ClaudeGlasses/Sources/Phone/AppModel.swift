@@ -457,10 +457,6 @@ final class AppModel {
   @ObservationIgnored var projectClock: Task<Void, Never>?
   /// Notifications about something that waits for them.
   @ObservationIgnored var projectRung: Set<String> = []
-  /// Words that didn't get through and went back into their field, so that the next ones that don't take their place.
-  @ObservationIgnored var putBack: [String: String] = [:]
-  /// Notifications about words that didn't get through.
-  @ObservationIgnored var projectLate: Set<String> = []
   /// What they said to a project last, how that project was before, and whether its answer is said out loud.
   var toldProject: ToldPanel?
   @ObservationIgnored var toldFrom: ProjectBoard?
