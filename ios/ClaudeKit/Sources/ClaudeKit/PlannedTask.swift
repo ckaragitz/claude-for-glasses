@@ -246,6 +246,9 @@ public struct PlannedTask: Codable, Sendable, Equatable, Identifiable {
       if let r = plan.result, !r.isEmpty { lines.append("At the end there should be: \(r)") }
       out.append(lines.joined(separator: "\n"))
     }
+    // The plan may have these only in its note, or not at all.
+    let agreed = plan == nil ? [] : Array(changes.prefix(planHas))
+    if !agreed.isEmpty { out.append("I asked for this on the way to the plan, and it still counts. If two don't go together, the last one does:\n" + agreed.map { "- \($0)" }.joined(separator: "\n")) }
     // Said after the last plan was written, so it isn't in there.
     let more = plan == nil ? changes : Array(changes.dropFirst(planHas))
     if !more.isEmpty { out.append((plan == nil ? "Also:" : "I also want this, which isn't in the plan yet:") + "\n" + more.map { "- \($0)" }.joined(separator: "\n")) }

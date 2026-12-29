@@ -170,7 +170,7 @@ public enum Spoken {
   public static func plan(_ name: String, _ plan: TaskPlan?, _ mode: SpeechMode) -> [String] {
     guard let plan else { return ["\(called(name)) needs a look. There's no plan yet."] }
     let what = mode == .everything ? plan.steps.enumerated().map { "\($0.offset + 1). \(aloud($0.element))" } : [plan.result ?? plan.steps.first ?? ""].map { clipped(aloud($0)) }
-    return ["The plan for \(name) is ready."] + what.filter { !$0.isEmpty }.map { ".!?".contains($0.last!) ? $0 : $0 + "." } + ["Want me to start?"]
+    return ["The plan for \(called(name)) is ready."] + what.filter { !$0.isEmpty }.map { ".!?".contains($0.last!) ? $0 : $0 + "." } + ["Want me to start?"]
   }
 
   public static func waiting(_ name: String) -> [String] { ["\(called(name)) is waiting for you."] }

@@ -99,6 +99,8 @@ final class PlannedTaskTests: XCTestCase {
     XCTAssertTrue(t.approve(turn: t.turn, mac))
     XCTAssertTrue(t.told.contains("2. Fix it on the front only"))
     XCTAssertFalse(t.told.contains("isn't in the plan yet"))
+    // The new plan may only say it in its note, and whoever does the work never sees that one.
+    XCTAssertTrue(t.told.contains("the last one does:\n- leave the back cover alone"), t.told)
   }
 
   func testAThoughtForAnEarlierTurnIsDropped() {
@@ -305,6 +307,7 @@ final class PlannedTaskTests: XCTestCase {
     let plan = TaskPlan(title: "Fix the cover date", steps: ["Read the day in their own time zone", "Run the tests"], result: "Covers show the right day")
     XCTAssertEqual(Spoken.plan("Photo Book", plan, .short), ["The plan for Photo Book is ready.", "Covers show the right day.", "Want me to start?"])
     XCTAssertEqual(Spoken.plan("Photo Book", plan, .everything).count, 4)
+    XCTAssertEqual(Spoken.plan("photo-book", plan, .short).first, "The plan for photo book is ready.", "the way it's said with a question")
     // The microphone hears this too, so nothing in it may count as a yes to Claude.
     for line in Spoken.plan("Photo Book", plan, .everything) { XCTAssertNil(VoiceRouter.addressed(line)) }
   }
@@ -392,11 +395,11 @@ final class PlannedTaskTests: XCTestCase {
       {"title":"**Fix** the cover","place":"cloud","only_asking":false,"questions":[
        {"question":"Which cover is it?","answers":["The front","the front","Both","Other","The back","The spine"]},
        {"question":"Which cover is it?","answers":[]},{"question":"  ","answers":["x"]},
-       {"question":"B?","answers":["You decide"]},{"question":"C?","answers":[]},{"question":"D?","answers":[]}]}
+       {"question":"B?","answers":["You decide","I'll tell you","I’ll paste it in"]},{"question":"C?","answers":[]},{"question":"D?","answers":[]}]}
       """#))
     XCTAssertEqual(look.title, "Fix the cover")
     XCTAssertEqual(look.place, .remote)
-    XCTAssertEqual(look.questions.map(\.text), ["Which cover is it?", "B?", "C?"])
+    XCTAssertEqual(look.questions.map(\.text), ["Which cover is it?", "B?"], "a couple, never more")
     XCTAssertEqual(look.questions[0].options, ["The front", "Both", "The back"])
     XCTAssertEqual(look.questions[1].options, [])
     XCTAssertNil(TaskPlanner.look(from: "not json"))
@@ -409,6 +412,10 @@ final class PlannedTaskTests: XCTestCase {
     XCTAssertNil(p.result)
     XCTAssertNil(p.note)
     XCTAssertNil(TaskPlanner.plan(from: #"{"title":"Fix it","steps":[]}"#))
+    // Names keep what belongs to them.
+    let q = try XCTUnwrap(TaskPlanner.plan(from: ###"{"title":"## Close #12","steps":["Read `PRINT_SHOP_KEY` in __init__.py","Do _all_ of **it**"],"result":"","note":""}"###))
+    XCTAssertEqual(q.title, "Close #12")
+    XCTAssertEqual(q.steps, ["Read PRINT_SHOP_KEY in __init__.py", "Do all of it"])
   }
 
   func testWhatClaudeIsToldAboutTheTask() async throws {

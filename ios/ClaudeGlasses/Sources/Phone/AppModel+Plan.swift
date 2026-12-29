@@ -155,7 +155,7 @@ extension AppModel {
     // Which look it gets is something the app knows to ask.
     if case .job(let kind) = t.kind, [.slides, .document, .design].contains(kind), !settings.brands.isEmpty, BrandChoice(t.words, from: settings.brands) == .unclear {
       let q = BrandChoice.question(for: settings.brands)
-      ask = [Asked(q.text, options: q.options, aboutBrand: true)] + ask.prefix(2)
+      ask = [Asked(q.text, options: q.options, aboutBrand: true)] + ask.prefix(1)
     }
     change(t.id) {
       if let title = look.title, $0.title == titleFor($0.words) { $0.title = title }

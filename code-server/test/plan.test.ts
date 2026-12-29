@@ -130,6 +130,8 @@ test("the task can't open files or run commands by the way it's worded, and only
   const f = fake([
     { type: "system", subtype: "init", apiKeySource: "none" },
     says([{ type: "text", text: "Let me look." }, { type: "tool_use", id: "t1", name: "Read", input: { file_path: join(book, "src/dates.ts") } }]),
+    // Handing in the plan isn't a step of the work.
+    says([{ type: "tool_use", id: "t2", name: "StructuredOutput", input: { steps: ["Fix it"] } }]),
     result({ structured_output: { steps: ["Fix it"] } }),
   ]);
   const r = await post(await serve(new ProjectPlanner({ start: f.start })), ask({ question: "/clear @src/dates.ts" }));
