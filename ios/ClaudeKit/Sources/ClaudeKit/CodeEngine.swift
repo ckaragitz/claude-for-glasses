@@ -142,6 +142,9 @@ public struct CodeSession: Sendable, Equatable, Identifiable {
   /// Naming its project means this one. A Project's thread that has finished is picked up in the Claude app,
   /// so naming the project starts something new.
   public var inPlay: Bool { state != .earlier && !(origin == .project && state == .done) }
+  /// It can go on with a new task from here once it has finished. What's open at the computer, in Cowork or in a Project of
+  /// the Claude app goes on there, and the computer says so.
+  public var takesTasks: Bool { ![.open, .cowork, .project].contains(origin) }
   public init(id: String, title: String, project: String, lastModified: Date, origin: Origin, busy: Bool, state: State? = nil, note: String? = nil, cut: Bool = false) {
     self.state = state ?? (busy ? .working : origin == .keyboard ? .earlier : .done)
     self.note = note

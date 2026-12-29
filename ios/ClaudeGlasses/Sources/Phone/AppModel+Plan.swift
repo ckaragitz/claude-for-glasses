@@ -22,13 +22,16 @@ private struct Asleep: Error {
 /// The session a task was planned for isn't there any more.
 private struct SessionGone: Error {}
 
+/// It was sent, and nothing came back.
+private struct NoAnswer: Error {}
+
 extension AppModel {
   func task(_ id: String) -> PlannedTask? { plans.first { $0.id == id } }
 
   // MARK: A new one
 
-  /// The one way in for anything that's more than a question. `place` is where they said it should run.
-  func plan(_ words: String, as kind: PlannedTask.Kind, project: String? = nil, session: String? = nil, place: Place? = nil, notes: String? = nil, titled: String? = nil) {
+  /// The one way in for anything that's more than a question. `place` is where they said it should run, and `on` where the session is.
+  func plan(_ words: String, as kind: PlannedTask.Kind, project: String? = nil, session: String? = nil, on: String? = nil, place: Place? = nil, notes: String? = nil, titled: String? = nil) {
     // It may have been looking for the right project until now.
     let mark = starting.first { $0.title == titled ?? Self.brief(words) }, was = settle(mark), given = handing || mark?.handed == true
     handing = false
@@ -36,7 +39,7 @@ extension AppModel {
     guard isSetUp else { return tell(words, Unavailable.notSetUp.description) }
     // With only a key, and nothing left to spend today, nobody can even write the plan.
     if computers.isEmpty, let over = overToday { return tell(words, over) }
-    var t = PlannedTask(words, kind: kind, title: titled, project: project, session: session, on: settings.code.active?.id, place: place ?? VoiceRouter.place(in: words))
+    var t = PlannedTask(words, kind: kind, title: titled, project: project, session: session, on: on ?? settings.code.active?.id, place: place ?? VoiceRouter.place(in: words))
     if kind == .code, project == nil { t.project = VoiceRouter.project(in: words, codeProjects.map(\.name)) }
     t.handed = given && kind == .code
     t.notes = notes
@@ -82,14 +85,17 @@ extension AppModel {
 
   // MARK: Where it can run
 
+  /// Where its session is, or else where code goes now.
+  private func home(of t: PlannedTask) -> CodeTarget? { settings.code.targets.first { t.session(on: $0.id) != nil } ?? settings.code.active }
+
   /// Everything there is to run it on right now.
   private func around(_ t: PlannedTask) -> Around {
-    let all = settings.code.targets, active = settings.code.active?.id
-    let first = all.filter { $0.id == active } + all.filter { $0.id != active }
+    let all = settings.code.targets, at = home(of: t)
+    let first = all.filter { $0.id == at?.id } + all.filter { $0.id != at?.id }
     let macs = first.filter { $0.backend == .server && $0.serverURL != "demo" }.map { Around.Computer(id: $0.id, name: $0.name, awake: online[$0.id] != false) }
     let coders = first.filter { $0.backend == .agent && ($0.ownAgent != nil || !$0.repos.isEmpty) }.map { Around.Coder(id: $0.id, name: $0.name, repos: $0.repos) }
     // Code goes where they've set it up. Everything else goes by Local and Remote.
-    let away = t.kind == .code ? settings.code.active?.backend == .agent : order(for: .files).first == .remote
+    let away = t.kind == .code ? at?.backend == .agent : order(for: .files).first == .remote
     return Around(computers: macs, coders: coders, key: hasKey && overToday == nil, remoteFirst: away)
   }
 
@@ -123,11 +129,11 @@ extension AppModel {
 
   /// Whoever can think: their computer, on their plan, or their key. The key also steps in when everything's Local and
   /// the computer is off. Without that there'd be nothing to offer them but waiting. Nil when nobody can.
-  private func planner() async -> TaskPlanner? {
+  private func planner(for t: PlannedTask) async -> TaskPlanner? {
     let up = await firstAwake(computers), key = overToday == nil ? KeyStore.load().map { ClaudeConfig(apiKey: $0) } : nil
     guard !up.isEmpty || key != nil else { return nil }
-    // The projects are the ones on the computer that's in use.
-    let mine = settings.code.active.flatMap(client(for:))
+    // The projects are the ones on the computer that's in use, or where its session is.
+    let mine = home(of: t).flatMap(client(for:))
     let reader = up.first { $0.identity == mine?.identity }
     return TaskPlanner(computers: up, key: key, remoteFirst: order(for: .chat).first == .remote, reader: reader, away: mine != nil && reader == nil)
   }
@@ -135,24 +141,40 @@ extension AppModel {
   /// Who and where they are, and what's remembered that bears on it.
   private func known(for t: PlannedTask) -> String? {
     let who = settings.situation
-    let all = [who == Situation() ? nil : who.text(), settings.memory ? library.memory.context(for: t.words, asking: true) : nil].compactMap { $0 }
+    let all = [who == Situation() ? nil : who.text(), t.session.flatMap { whatHappened(in: $0) }, settings.memory ? library.memory.context(for: t.words, asking: true) : nil].compactMap { $0 }
     return all.isEmpty ? nil : all.joined(separator: "\n\n")
+  }
+
+  /// What the session it goes to did until now. "Make it blue too" says nothing without that.
+  private func whatHappened(in session: String) -> String? {
+    let run = runs.first { $0.id == session }, listed = codeSessions.first { $0.id == session }
+    guard let title = listed?.title ?? run?.title else { return nil }
+    let said = run?.feed.answer.isEmpty == false ? run?.feed.answer : listed?.note
+    return "This goes on in a session that worked on “\(title)”." + (said.map { " What it said last: \($0.prefix(600))" } ?? "")
   }
 
   /// Still the same task, at the same point, once Claude is done thinking.
   private func still(_ t: PlannedTask) -> Bool { !Task.isCancelled && task(t.id)?.turn == t.turn }
 
   private func workOutQuestions(_ t: PlannedTask) async {
-    guard let planner = await planner() else { return wait(t) }
+    guard let planner = await planner(for: t) else { return wait(t) }
     let found = await planner.look(at: t, known: known(for: t))
     guard still(t) else { return }
     if let found { spent(found.cost) }
     let look = found?.look ?? FirstLook()
+    // Its job may be here without being on the list of where code goes now.
+    let session = codeSessions.first { $0.id == t.session }, job = session == nil ? runs.first { $0.id == t.session } : nil
+    let hears = job.map { !$0.feed.needsYou && !(overToday != nil && usesKey($0)) } ?? true
     // They only want to be told something, and there's a computer to tell them.
-    if t.kind == .code, look.onlyAsking, !VoiceRouter.changes(t.words), t.place != .remote, settings.code.active.map({ online[$0.id] != false }) == true {
-      let inView = screen == .plan(t.id), session = codeSessions.first { $0.id == t.session }
-      handing = t.handed
+    if t.kind == .code, look.onlyAsking, !VoiceRouter.changes(t.words), t.place != .remote, hears, home(of: t).map({ online[$0.id] != false }) == true {
+      let inView = screen == .plan(t.id)
       putAwayPlan(t.id)
+      if let job {
+        send(t.words, to: job, titled: t.title)
+        if inView { screen = .run(job.id) }
+        return
+      }
+      handing = t.handed
       return startNow(t.words, project: t.project, session: session, titled: t.title, quietly: !inView)
     }
     var ask = look.questions
@@ -170,7 +192,7 @@ extension AppModel {
   }
 
   private func writePlan(_ t: PlannedTask) async {
-    guard let planner = await planner() else { return wait(t) }
+    guard let planner = await planner(for: t) else { return wait(t) }
     do {
       let made = try await planner.plan(t, known: known(for: t)) { [weak self] now in Task { @MainActor in self?.reading(t, now) } }
       guard still(t) else { return }
@@ -179,7 +201,7 @@ extension AppModel {
     } catch {
       guard still(t) else { return }
       // It fell asleep halfway, and there's nobody else.
-      if await self.planner() == nil { return wait(t) }
+      if await self.planner(for: t) == nil { return wait(t) }
       guard still(t) else { return }
       change(t.id) { $0.couldntPlan(Self.why(error, "Couldn't write a plan"), for: t.turn) }
     }
@@ -408,6 +430,12 @@ extension AppModel {
     case .code where spot.target == nil: startJob(t, .agent, on: nil, quietly: quietly)
     case .code:
       guard let target, let engine = engine(for: target) else { return didntStart(id, CodeModeError("\(spot.name) isn't set up any more."), inView: !quietly) }
+      // A coding agent has no list to find the session in. It's told through the job that's here.
+      if target.backend == .agent, let session = t.session(on: target.id) {
+        guard let r = runs.first(where: { $0.id == session }) else { return didntStart(id, SessionGone(), inView: !quietly) }
+        guard !r.feed.needsYou else { return didntStart(id, CodeModeError("That job is waiting for you. Answer it first."), inView: !quietly) }
+        return tell(r, t, quietly: quietly)
+      }
       // Only their own words can name the project. The plan has other names in it.
       let mac = client(for: target), told = t.told, words = t.words, project = spot.repo ?? t.project, title = t.title
       let inCloud = spot.kind == .cloud && target.backend == .server
@@ -416,12 +444,39 @@ extension AppModel {
         if let mac, !(await mac.awake(within: 3)) { throw Asleep(target: target.id, name: target.name) }
         if inCloud { return try await engine.start(told, at: .cloud, project: project, said: words) }
         if let session {
-          // Asked now: after the app was closed, the list here is still empty.
-          guard let there = try await engine.sessions().first(where: { $0.id == session }) else { throw SessionGone() }
-          return try await engine.resume(there, with: told)
+          // The computer knows it by its id. The lists don't have every session: here it's empty after the app was closed, and there it has an end.
+          let there = CodeSession(id: session, title: title, project: project ?? "", lastModified: Date(), origin: .glasses, busy: false)
+          do { return try await engine.resume(there, with: told) } catch let e as CodeModeError where e.status == 404 { throw SessionGone() }
         }
         return try await engine.start(told, project: project, title: title, said: words)
       }
+    }
+  }
+
+  /// The job stays as it is until this got there.
+  private func tell(_ r: RunModel, _ t: PlannedTask, quietly: Bool) {
+    let mark = Sending(title: t.title, project: t.project, remote: true, handed: t.handed), mine = epoch
+    if quietly { behind.append(mark) } else {
+      sending = mark
+      screen = .starting
+      hint = nil
+    }
+    finishing { [self] in
+      do { try await r.run.tell(t.told) } catch {
+        guard epoch == mine else { return }
+        let was = settle(mark), unknown = (error as? ClaudeAPIError)?.status ?? 0 == 0
+        return didntStart(t.id, unknown ? NoAnswer() : error, inView: was.inView, stopped: was.stop)
+      }
+      guard epoch == mine else { return }
+      putAwayPlan(t.id)
+      // It may have said something already.
+      if !r.feed.isBusy { r.feed = Feed(phase: .thinking, phaseLabel: "Sending") }
+      given(r, t.title)
+      r.handed = r.handed || t.handed
+      let was = settle(mark)
+      if was.stop { await r.run.interrupt() }
+      if was.inView { screen = .run(r.id) }
+      await record(r)
     }
   }
 
@@ -471,9 +526,9 @@ extension AppModel {
   /// Back to the plan, with the reason. One that was in the queue stays there when the computer only fell asleep again.
   /// One they stopped doesn't start later by itself either.
   func didntStart(_ id: String, _ error: Error, inView: Bool, stopped: Bool = false) {
-    let off = error as? Asleep, gone = error is SessionGone
+    let off = error as? Asleep, gone = error is SessionGone, unknown = error is NoAnswer
     if gone { change(id) { $0.loseSession() } }
-    let why = stopped ? "You stopped this before it began." : gone ? "The session this was for is gone. It can start in a new one." : off.map { "\($0.name) fell asleep before this could start." } ?? Self.why(error, "Couldn't start")
+    let why = unknown ? "There was no answer, so this may have started. Look at the job before you start it again." : stopped ? "You stopped this before it began." : gone ? "The session this was for is gone. It can start in a new one." : off.map { "\($0.name) fell asleep before this could start." } ?? Self.why(error, "Couldn't start")
     change(id) { $0.couldntStart(why, wait: off != nil && !stopped) }
     if let off { asleep(off.target) }
     if inView { screen = .plan(id) }

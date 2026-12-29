@@ -101,12 +101,23 @@ public struct SpokenSession: Sendable, Equatable {
   let project: Set<String>
   /// Open now, not one from last week.
   let open: Bool
-  public init(id: String, title: String, project: String, open: Bool = true) {
+  /// Open, and not done with what it was told. A finished one can still hear more, but that's a new task.
+  let working: Bool
+  public init(id: String, title: String, project: String, open: Bool = true, finished: Bool = false) {
     self.id = id
     self.open = open
-    let name = project.replacingOccurrences(of: "([a-z0-9])([A-Z])", with: "$1 $2", options: .regularExpression)
-    self.project = Set(VoiceRouter.plain(name.replacingOccurrences(of: "-", with: " ")).split(separator: " ").map(String.init))
-    words = Set(VoiceRouter.plain("\(title) \(name)".replacingOccurrences(of: "-", with: " ")).split(separator: " ").map(String.init))
+    working = open && !finished
+    self.project = Self.words(project)
+    words = Self.split(title).union(self.project)
+  }
+
+  /// A project's name the way people say it: "PhotoBook" is "photo book".
+  static func words(_ project: String) -> Set<String> {
+    split(project.replacingOccurrences(of: "([a-z0-9])([A-Z])", with: "$1 $2", options: .regularExpression))
+  }
+
+  private static func split(_ s: String) -> Set<String> {
+    Set(VoiceRouter.plain(s.replacingOccurrences(of: "-", with: " ")).split(separator: " ").map(String.init))
   }
 }
 
@@ -446,7 +457,7 @@ public enum VoiceRouter {
       if cloud || ctx.onCode && !ctx.runUp { return .code(spoken, cloud: cloud) }
       if !ctx.runUp, needsComputer(spoken, projects: ctx.projects) { return .code(spoken, cloud: false) }
       // Another project than the one on the display.
-      if ctx.runUp, !ctx.approvalUp, !ctx.approvalChanged, let named = project(in: spoken, ctx.projects), VoiceRouter.spoken(named) != ctx.runProject.map(VoiceRouter.spoken) {
+      if ctx.runUp, !ctx.approvalUp, !ctx.approvalChanged, let named = project(in: spoken, ctx.projects) ?? mayName(spoken, ctx.projects), VoiceRouter.spoken(named) != ctx.runProject.map(VoiceRouter.spoken) {
         return .code(spoken, cloud: false)
       }
       // "In the shop project, fix the checkout bug", with no session there yet.
@@ -490,16 +501,24 @@ public enum VoiceRouter {
       let hits = sessions(called: name, in: ctx.sessions)
       return hits.count == 1 ? found(hits[0]) : hits.isEmpty ? nil : .whichSession(name, hits, task: task)
     }
-    if let (name, task) = forSession(text, ctx.sessions), let c = pick(name, task: task, { .tellSession($0, task) }) { return c }
+    func tell(_ name: String, _ task: String) -> VoiceCommand? {
+      let hits = told(name, in: ctx.sessions)
+      if let hit = hits.first { return hits.count == 1 ? .tellSession(hit, task) : .whichSession(name, hits, task: task) }
+      // Only the project was named, and everything there has finished: a new task. Unless that's what is on the display.
+      let named = sessions(called: name, in: ctx.sessions), here = ctx.runProject.map(SpokenSession.words)
+      if named.isEmpty || ctx.runUp && ctx.sessions.contains(where: { named.contains($0.id) && $0.project == here }) { return nil }
+      return .code(text, cloud: false)
+    }
+    if let (name, task) = forSession(text, ctx.sessions), let c = tell(name, task) { return c }
     // One of their projects, with nothing open in it: start there.
     if !ctx.runUp, let m = plain(text.replacingOccurrences(of: "-", with: " ")).wholeMatch(of: /(?:in|for|on) (?:the|my) (.+?) project (?:(?:can|could|would|will) you )?(?:please )?(.+)/) {
       let hits = sessions(called: String(m.1), in: ctx.sessions)
-      if !hits.isEmpty, !ctx.sessions.contains(where: { $0.open && hits.contains($0.id) }) || looksLikeCode(String(m.2)) { return .code(text, cloud: false) }
+      if !hits.isEmpty, !ctx.sessions.contains(where: { $0.working && hits.contains($0.id) }) || looksLikeCode(String(m.2)) { return .code(text, cloud: false) }
     }
     if let m = t.firstMatch(of: /^(?:in|for|on) (?:the |my )?(.+)$/) {
       let words = plain(String(m.1).replacingOccurrences(of: "-", with: " ")).split(separator: " ").map(String.init)
-      let known = ctx.sessions.contains { s in !s.open && s.project.count > 1 && s.project.isSubset(of: words.prefix(s.project.count)) }
-      if known, !ctx.sessions.contains(where: { $0.open && !$0.project.isEmpty && $0.project.isSubset(of: words.prefix($0.project.count)) }), !ctx.runUp { return .code(text, cloud: false) }
+      let known = ctx.sessions.contains { s in !s.working && s.project.count > 1 && s.project.isSubset(of: words.prefix(s.project.count)) }
+      if known, !ctx.sessions.contains(where: { $0.working && !$0.project.isEmpty && $0.project.isSubset(of: words.prefix($0.project.count)) }), !ctx.runUp { return .code(text, cloud: false) }
     }
     if let name = after(t, ["stop"]), t.range(of: #" (timer|reminder|alarm)$"#, options: .regularExpression) == nil, let c = pick(name, { .stopSession($0) }) { return c }
     if let m = t.wholeMatch(of: /(?:how's|how is|what's|what is) (.+?) (?:doing|going|coming along|up to|at)/), let c = pick(String(m.1), { .openSession($0) }) { return c }
@@ -518,7 +537,8 @@ public enum VoiceRouter {
     for n in lengths where n > 0 && n < words.count {
       let name = words[..<n].joined(separator: " "), task = strip(words[n...].joined(separator: " "), ["to ", "that "])
       let said = original(task, in: text)
-      if let c = pick(name, task: said, { .tellSession($0, said) }) { return c }
+      // A question about what was done is for the one that did it.
+      if let c = onlyAsks(said) ? pick(name, task: said, { .tellSession($0, said) }) : tell(name, said) { return c }
     }
     return nil
   }
@@ -586,6 +606,14 @@ public enum VoiceRouter {
     // One that's open comes before last week's.
     let open = hits.filter(\.open)
     return (open.isEmpty ? hits : open).map(\.id)
+  }
+
+  /// The sessions someone means to tell something. Naming a project means what's being worked on there. One that has finished
+  /// has to be named itself, by a word from its title, or as "the shop-api one".
+  private static func told(_ name: String, in all: [SpokenSession]) -> [String] {
+    let hits = sessions(called: name, in: all), words = nameWords(name)
+    if plain(name).range(of: #" (one|session|terminal)$"#, options: .regularExpression) != nil { return hits }
+    return all.filter { s in hits.contains(s.id) && (s.working || words.contains { s.words.contains($0) && !s.project.contains($0) }) }.map(\.id)
   }
 
   // MARK: Pieces

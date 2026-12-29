@@ -287,8 +287,11 @@ Every new job starts the same way, in Agents, in Code, and for slides and docume
 Not now? **Later** keeps the plan under **Agents**, on the glasses and the iPhone. A queued job starts while the app on your iPhone is
 awake: with the glasses on, and up to four hours after. If your Mac takes longer, open the app once it's back.
 
-These go straight through: a question (*"what's left to do in the shop project?"*), a message to a job that's still working, an agent of
-your own that you call by name, and anything you ask for *"in Cowork"*, which asks before it sends.
+These go straight through: a question (*"what's left to do in the shop project?"*), a message to a job that's still working or that's
+on the display, an agent of your own that you call by name, and anything you ask for *"in Cowork"*, which asks before it sends.
+
+Call a finished job by its name, and it gets a plan again before it goes on in the same session. Name only its project, and that's a new
+job.
 
 ## 👩‍💻 Code mode: your terminal, on your face (optional)
 
