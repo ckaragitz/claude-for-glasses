@@ -7,6 +7,8 @@ struct HomeView: View {
   @Environment(AppModel.self) private var model
   @State private var draft = ""
   @State private var mode: Mode = .chat
+  /// The Projects tab, which is no mode of its own on the glasses.
+  @State private var onProjects = false
   /// They picked this tab while what they sent was being answered or starting.
   @State private var stays = false
   /// The glasses have gone on to another tab since, and the phone hasn't yet.
@@ -32,10 +34,12 @@ struct HomeView: View {
 
   var body: some View {
     TabView(selection: tab) {
-      ForEach(Mode.allCases, id: \.self) { m in
-        page(m).tabItem { Label(name(m), systemImage: symbol(m)) }.tag(m).badge(waiting(m))
-      }
+      ForEach([Mode.chat, .assistant, .agents], id: \.self) { tabPage($0) }
+      ProjectsTab(status: status, inView: onProjects && !showSettings, settings: $showSettings)
+        .tabItem { Label("Projects", systemImage: "square.stack.3d.up.fill") }.tag(Page.projects).badge(model.everyBoard.reduce(0) { $0 + $1.waiting.count })
+      tabPage(.code)
     }
+    .onChange(of: model.projectGo) { _, to in if to != nil { onProjects = true; showSettings = false } }
     .sheet(isPresented: $showSettings) { SettingsView() }
     .sheet(isPresented: Binding(get: { model.memoryOpen }, set: { model.memoryOpen = $0 })) {
       NavigationStack { MemoryView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.memoryOpen = false } } } }.tint(Theme.accent)
@@ -87,32 +91,41 @@ struct HomeView: View {
     .onChange(of: model.screen) { _, now in if now == .home { nextUp = model.nextUp() } }
   }
 
+  private enum Page: Hashable { case mode(Mode), projects }
+
+  private func tabPage(_ m: Mode) -> some View { page(m).tabItem { Label(name(m), systemImage: symbol(m)) }.tag(Page.mode(m)).badge(waiting(m)) }
+
   /// What decides the tab.
   private struct Shown: Equatable {
     var screen: GlassesScreen
     var mode: Mode
+    var projects = false
     /// It's a plan with a question for them, or ready for their yes.
     var asks = false
   }
 
   private var shown: Shown {
     let snap = model.snapshot
-    guard case .plan(let id) = snap.screen else { return Shown(screen: snap.screen, mode: snap.mode) }
+    guard case .plan(let id) = snap.screen else {
+      let to = snap.screen.projectView != nil || [.listening, .check].contains(snap.screen) && (snap.draft?.intent ?? snap.listenIntent).project != nil
+      return Shown(screen: snap.screen, mode: snap.mode, projects: to)
+    }
     return Shown(screen: snap.screen, mode: snap.mode, asks: snap.run(id)?.feed.needsYou == true)
   }
 
-  private var tab: Binding<Mode> {
+  private var tab: Binding<Page> {
     Binding {
-      mode
+      onProjects ? .projects : .mode(mode)
     } set: { picked in
-      mode = picked
+      onProjects = picked == .projects
+      if case .mode(let m) = picked { mode = m }
       stays = model.screen == .starting || model.screen == .chat && model.chat.isBusy
       behind = false
     }
   }
 
   private func follow(_ old: Shown, _ now: Shown) {
-    let moved = old.mode != now.mode || behind
+    let moved = old.mode != now.mode || old.projects != now.projects || behind
     // What they sent only begins, so it doesn't take them off the tab they've picked since. The change of tab waits for what's next.
     if stays, begins(old, now) {
       behind = moved
@@ -121,7 +134,10 @@ struct HomeView: View {
     stays = false
     behind = false
     // Not while they're typing: the field would go from under their fingers.
-    if moved, now.screen != .home, !keyboardUp { mode = now.mode }
+    if moved, now.screen != .home, !keyboardUp {
+      mode = now.mode
+      onProjects = now.projects
+    }
   }
 
   private func begins(_ old: Shown, _ now: Shown) -> Bool {
@@ -146,7 +162,7 @@ struct HomeView: View {
             if !model.isSetUp { setUpBanner }
             if !model.microphoneAllowed, model.glassesStatus == .connected { voiceBanner }
           }
-          if model.screen == .listening, !showsLens, m == mode { listening }
+          if model.screen == .listening, !showsLens, m == mode, !onProjects { listening }
           else if showsLens, model.snapshot.mode == m {
             HudMirror(snap: model.snapshot, act: model.actions).transition(.opacity.combined(with: .scale(scale: 0.97)))
           } else if m == .chat { greeting }
@@ -488,7 +504,10 @@ struct HomeView: View {
     // The answer may be on another tab.
     stays = false
     behind = false
-    if model.screen != .home { mode = model.snapshot.mode }
+    if model.screen != .home {
+      mode = model.snapshot.mode
+      onProjects = shown.projects
+    }
   }
 
   // MARK: Agents
@@ -534,7 +553,7 @@ struct HomeView: View {
       }
       if !over.isEmpty {
         group("DONE")
-        ForEach(over) { FinishedJob(run: $0, inView: mode == .agents && !showSettings).transition(.opacity) }
+        ForEach(over) { FinishedJob(run: $0, inView: mode == .agents && !onProjects && !showSettings).transition(.opacity) }
       }
     }
   }

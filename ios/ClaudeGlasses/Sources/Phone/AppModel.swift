@@ -24,6 +24,9 @@ struct AppSettings: Codable, Equatable {
   var projectAlerts = ProjectAlerts()
   /// A Merge button for a thread's pull request on the glasses. It always asks once more.
   var mergeFromGlasses = false
+  /// Projects that stay off the glasses and send no alerts, and the ones that come first on the iPhone.
+  var hiddenProjects: Set<String> = []
+  var pinnedProjects: Set<String> = []
   /// A word before a meeting, an offer to remind them of a promise, and a good morning.
   var headsUps = true
   /// Who and where they are, if they've said.
@@ -77,6 +80,8 @@ struct AppSettings: Codable, Equatable {
     dailyCents = (try? c.decodeIfPresent(Int.self, forKey: .dailyCents)) ?? d.dailyCents
     projectAlerts = (try? c.decodeIfPresent(ProjectAlerts.self, forKey: .projectAlerts)) ?? d.projectAlerts
     mergeFromGlasses = (try? c.decodeIfPresent(Bool.self, forKey: .mergeFromGlasses)) ?? d.mergeFromGlasses
+    hiddenProjects = (try? c.decodeIfPresent(Set<String>.self, forKey: .hiddenProjects)) ?? d.hiddenProjects
+    pinnedProjects = (try? c.decodeIfPresent(Set<String>.self, forKey: .pinnedProjects)) ?? d.pinnedProjects
     headsUps = (try? c.decodeIfPresent(Bool.self, forKey: .headsUps)) ?? d.headsUps
     situation = (try? c.decodeIfPresent(Situation.self, forKey: .situation)) ?? d.situation
     calendar = (try? c.decodeIfPresent(Bool.self, forKey: .calendar)) ?? d.calendar

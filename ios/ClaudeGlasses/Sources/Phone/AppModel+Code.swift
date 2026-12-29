@@ -593,7 +593,7 @@ extension AppModel {
       refreshCodeSessions()
       // A session that's open here already shows its own cards.
       // One that belongs to a project says what it's done there, next to its threads.
-      if x.kind == .finished || x.kind == .waiting, boards.contains(where: { $0.threads.contains { $0.session == x.sessionId } }) { return }
+      if x.kind == .finished || x.kind == .waiting, everyBoard.contains(where: { $0.threads.contains { $0.session == x.sessionId } }) { return }
       guard !runs.contains(where: { $0.id == x.sessionId }), !alerts.contains(where: { $0.id == x.id }) else { return }
       let item = AlertItem(targetId: target, attention: x)
       // Things that block come before things that are finished.

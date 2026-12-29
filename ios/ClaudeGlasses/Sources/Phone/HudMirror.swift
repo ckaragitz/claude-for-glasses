@@ -44,14 +44,14 @@ struct HudMirror: View {
     }
   }
 
-  private var tint: Color { Theme.color(snap.mode) }
+  var tint: Color { Theme.color(snap.mode) }
 
   private var screenKey: String { String(describing: snap.screen) }
 
   /// It's waiting for an answer.
   private var asking: Bool {
     switch snap.screen {
-    case .approval, .question, .alert, .reminder, .headsUp: true
+    case .approval, .question, .alert, .reminder, .headsUp, .projects(.ask), .projects(.moment): true
     case .plan(let id): snap.run(id)?.planned?.task.needsYou == true
     case .feedback: snap.feedback?.report.needsYou == true
     default: false
@@ -96,10 +96,11 @@ struct HudMirror: View {
     case .approval(let id): if let r = snap.run(id) { approval(r) } else { agents }
     case .plan(let id): if let r = snap.run(id), let p = r.planned { planned(r, p) } else { agents }
     case .feedback: if let p = snap.feedback { feedback(p) } else { home }
+    case .projects(let v): projects(v)
     }
   }
 
-  private func header(_ label: String, active: Bool, trailing: String? = nil, mood: ClawdView.Mood? = nil) -> some View {
+  func header(_ label: String, active: Bool, trailing: String? = nil, mood: ClawdView.Mood? = nil) -> some View {
     HStack(spacing: 8) {
       ModeMark(mode: snap.mode, active: active, size: snap.mode == .chat ? 18 : 26, mood: mood)
       SwiftUI.Text(label).font(snap.mode == .code ? .system(.subheadline, design: .monospaced).weight(.semibold) : .subheadline.weight(.medium))
@@ -126,7 +127,9 @@ struct HudMirror: View {
       HStack(spacing: 10) {
         tile(.assistant, "Assistant") { if snap.assistant == nil { act.startAssistant() } else { act.show(.assistant) } }
         tile(.agents, "Agents") { act.show(.agents) }.disabled(snap.agentsOff && snap.agentRuns.isEmpty).opacity(snap.agentsOff && snap.agentRuns.isEmpty ? 0.4 : 1)
-        if snap.code != nil { tile(.code, "Code") { act.show(.code) } }
+        // The other sessions are on the last page of that list.
+        if let p = snap.projects, !p.boards.isEmpty { tile(.code, "Projects") { act.show(.projects(.all)) } }
+        else if snap.code != nil { tile(.code, "Code") { act.show(.code) } }
       }
       HStack(spacing: 10) {
         hudButton("Talk", "waveform", primary: true) { act.listen(.command) }
@@ -230,6 +233,10 @@ struct HudMirror: View {
           } else if snap.listenIntent.feedback != nil, let q = snap.feedback?.report.question, q.answer == nil {
             SwiftUI.Text(q.text).font(.footnote).foregroundStyle(Theme.secondary)
             if !q.options.isEmpty { SwiftUI.Text(q.options.joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.secondary) }
+          } else if case .answerThread(let spot, _, let ask, let asks) = snap.listenIntent {
+            let a = snap.projects?.boards.thread(spot)?.ask
+            SwiftUI.Text(plainInline(asks)).font(.footnote).foregroundStyle(Theme.secondary)
+            if let a, a.id == ask, !a.options.isEmpty { SwiftUI.Text(a.options.joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.secondary) }
           } else if snap.listenIntent != .command { SwiftUI.Text(snap.listenIntent.prompt).font(.footnote).foregroundStyle(Theme.secondary) }
           SwiftUI.Text(snap.partialTranscript.isEmpty ? "I'm listening…" : "“\(GlassesScreens.tail(snap.partialTranscript, 140))”")
             .font(Theme.title(22))
@@ -771,7 +778,7 @@ struct HudMirror: View {
     .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
   }
 
-  private func hudButton(_ title: String, _ icon: String, primary: Bool = false, action: @escaping @MainActor () -> Void) -> some View {
+  func hudButton(_ title: String, _ icon: String, primary: Bool = false, action: @escaping @MainActor () -> Void) -> some View {
     Button(action: action) {
       Label(title, systemImage: icon)
         .font(.subheadline.weight(.semibold))

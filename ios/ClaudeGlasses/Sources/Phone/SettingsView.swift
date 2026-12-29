@@ -31,6 +31,7 @@ struct SettingsView: View {
           }
           Toggle(isOn: $model.settings.memory) { Label("Remember people and projects", systemImage: "point.3.connected.trianglepath.dotted") }
           NavigationLink { CodeSetupView() } label: { setupRow(.code, "Code", codeStatus) }
+          NavigationLink { ProjectSettingsView() } label: { iconRow("square.stack.3d.up.fill", Theme.accent, "Projects", model.everyBoard.isEmpty ? CloudThreadsView.status(model.projectHelp) : model.everyBoard.map(\.name).joined(separator: ", ")) }
         } header: {
           SwiftUI.Text("My Claude")
         }
@@ -129,6 +130,8 @@ struct SettingsView: View {
                      detail: "Only if you turn it on on your own computer. Claude there searches and reads your Gmail when you ask about it, and can't send or change anything. With Claude's voice on, what it says about an email goes to ElevenLabs like any other answer.")
           PrivacyRow(icon: "laptopcomputer", title: "Your own computer",
                      detail: "If you connect one, what you send there goes over your private network, and Cowork and Claude Code there use your Claude account.")
+          PrivacyRow(icon: "square.stack.3d.up", title: "Your Claude projects",
+                     detail: "Only if you connect them. Their threads report to your own computer: titles, steps, messages, questions, links to what they made, and a command when it needs your yes. Never code or files. Your computer keeps the last two weeks, and this iPhone keeps none of it.")
           PrivacyRow(icon: "externaldrive", title: "Files agents make",
                      detail: "Saved on this iPhone. They go to your Google Drive only if you connect it, and this app can only see files it put there.")
           PrivacyRow(icon: "paintpalette", title: "Brand kits",

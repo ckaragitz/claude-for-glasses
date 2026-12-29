@@ -8,13 +8,14 @@ enum ArtPicture {
   private static let star = UIImage(named: "starburst")
 
   /// Drawn at twice the size, like code is, so thin lines stay sharp.
-  static func image(_ art: Art) -> UIImage? {
+  static func image(_ art: Art, scale: CGFloat = 2) -> UIImage? {
     var h = Hasher()
     h.combine(art)
+    h.combine(scale)
     let key = h.finalize() as NSNumber
     if let done = cache.object(forKey: key) { return done }
     let format = UIGraphicsImageRendererFormat()
-    format.scale = 2
+    format.scale = scale
     format.opaque = false
     let image = UIGraphicsImageRenderer(size: CGSize(width: art.width, height: art.height), format: format).image { draw(art, in: $0.cgContext) }
     cache.setObject(image, forKey: key)

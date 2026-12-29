@@ -6,7 +6,9 @@ extension AppModel {
   // MARK: What's known
 
   /// Every project, what needs them first. One that reported to two computers is taken from the one that heard last.
-  var boards: [ProjectBoard] { Self.merged(boardsOn) }
+  var everyBoard: [ProjectBoard] { Self.merged(boardsOn) }
+  /// The ones they want on their glasses.
+  var boards: [ProjectBoard] { everyBoard.filter { !settings.hiddenProjects.contains($0.id) } }
 
   private static func merged(_ all: [String: [ProjectBoard]]) -> [ProjectBoard] {
     var best: [String: ProjectBoard] = [:]
@@ -17,7 +19,7 @@ extension AppModel {
     }
   }
 
-  func board(_ id: String) -> ProjectBoard? { boards.first { $0.id == id } }
+  func board(_ id: String) -> ProjectBoard? { everyBoard.first { $0.id == id } }
   func thread(_ s: ProjectSpot) -> ProjectThread? { board(s.project)?.thread(s.thread) }
 
   /// The computer that heard from it last, which also passes on what they say.
@@ -56,7 +58,7 @@ extension AppModel {
 
   /// "2 running", without going through the glasses' own snapshot again.
   private var onCodeBoard: String? {
-    let own = Set(boards.flatMap { $0.threads.compactMap(\.session) }), n = codeSessions.filter { $0.inPlay && !own.contains($0.id) }.count
+    let own = Set(everyBoard.flatMap { $0.threads.compactMap(\.session) }), n = codeSessions.filter { $0.inPlay && !own.contains($0.id) }.count
     return n == 0 ? nil : "\(n) open"
   }
 
@@ -233,6 +235,7 @@ extension AppModel {
       return
     }
     let told = ToldPanel(spot: spot, text: said, needMe: needMe), mine = epoch
+    projectProblem = nil
     toldProject = told
     toldFrom = from
     toldAloud = bySpeech && talks && !quietly
@@ -391,6 +394,14 @@ extension AppModel {
 
   /// Whether anything in the cloud can report to a computer of theirs, and how to make it so.
   var projectHelp: ProjectSetup? { settings.code.targets.compactMap { projectSetup[$0.id] }.first { $0.open } ?? settings.code.targets.compactMap { projectSetup[$0.id] }.first }
+
+  /// Off the glasses, its news is only on the iPhone.
+  func onGlasses(_ id: String, _ on: Bool) {
+    if on { settings.hiddenProjects.remove(id) } else { settings.hiddenProjects.insert(id) }
+    if !on, screen.projectView?.spot?.project == id { show(.projects(.all)) }
+    projectNews()
+    scheduleRender()
+  }
 
   func renameProject(_ id: String, to name: String) {
     guard let client = projectClient(id) else { return }

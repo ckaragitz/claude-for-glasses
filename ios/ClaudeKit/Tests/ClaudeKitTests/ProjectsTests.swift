@@ -302,4 +302,41 @@ final class ThreadArtTests: XCTestCase {
     XCTAssertTrue(Art.node(look, x: 0, y: 0, size: 100).contains { if case .star = $0 { true } else { false } })
     XCTAssertFalse(Art.title(look, "Photo <Book> & more", "x").svg(star: "").contains("<Book>"))
   }
+
+  func testCirclesAroundTheStarKeepApart() {
+    for n in 1...Orbit.most {
+      let o = Orbit(n), w = 358.0
+      XCTAssertEqual(o.threads.count, n)
+      // The circle, and two lines of its name below it.
+      let boxes = o.threads.map { s in (x: s.x * w - 56 ... s.x * w + 56, y: s.y - 42 ... s.y + 78) }
+      for (i, a) in boxes.enumerated() {
+        XCTAssertGreaterThanOrEqual(a.x.lowerBound, 0, "\(n)")
+        XCTAssertLessThanOrEqual(a.x.upperBound, w, "\(n)")
+        XCTAssertGreaterThanOrEqual(a.y.lowerBound, 0, "\(n)")
+        XCTAssertLessThanOrEqual(a.y.upperBound, o.height, "\(n)")
+        for b in boxes.dropFirst(i + 1) { XCTAssertFalse(a.x.overlaps(b.x) && a.y.overlaps(b.y), "\(n)") }
+        let s = o.threads[i]
+        XCTAssertGreaterThan(hypot(s.x * w - o.star.x * w, s.y - o.star.y), 40 + 38, "\(n)")
+      }
+    }
+  }
+
+  func testWhatWasSaidInOrder() {
+    let t0 = Date(timeIntervalSince1970: 1_000_000)
+    var b = ProjectBoard(id: "p", name: "Photo Book", threads: [ProjectThread(id: "a", title: "Print preview", state: .working), ProjectThread(id: "b", title: "Search", state: .idle)])
+    b.lead.said = [.init(you: true, text: "Go", at: t0), .init(you: false, text: "Two threads are on it", at: t0 + 20)]
+    b.told = [.init(from: ProjectBoard.lead, to: "a", text: "8 by 10", at: t0 + 10), .init(from: "b", to: "a", text: "Search is done", at: t0 + 30)]
+    XCTAssertEqual(b.story(ProjectBoard.lead), [.said(b.lead.said[0]), .told(b.told[0]), .said(b.lead.said[1])])
+    XCTAssertEqual(b.story("a"), b.told.map(ProjectBoard.Line.told))
+    XCTAssertEqual(b.story("gone"), [])
+    b.threads[0].made = [.init(kind: .page, title: "Three pages", url: "https://claude.ai/x", at: t0)]
+    b.threads[1].pull = .init(url: "https://github.com/example/photo-book/pull/48", number: 48)
+    XCTAssertEqual(b.files.map(\.made.title), ["Pull request 48", "Three pages"])
+  }
+
+  func testHowLongAgo() {
+    let zone = TimeZone(identifier: "UTC")!, now = Date(timeIntervalSince1970: 1_781_010_900), before: [TimeInterval] = [10, 240, 7200, 20 * 3600, 3 * 86400, 9 * 86400] // Tue Jun 9 2026, 1:15 PM
+    XCTAssertEqual(before.map { ago(now.addingTimeInterval(-$0), now: now, zone: zone) }, ["now", "4 min", "2 h", "yesterday", "Sat", "May 31"])
+    XCTAssertEqual(ago(now + 5, now: now, zone: zone), "now")
+  }
 }
