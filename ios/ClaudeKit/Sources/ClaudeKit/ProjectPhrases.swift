@@ -41,6 +41,22 @@ extension VoiceRouter {
     ctx.onlyFolders && meansAllProjects(t) && !t.contains(/(claude|claud|cloud|clod|clawed) (code )?projects/)
   }
 
+  /// With a plan or a report up: whether this is about their projects, and not a change to what's up, or an answer to its question.
+  static func projectsInstead(_ said: String, _ route: VoiceCommand, answers: Bool) -> Bool {
+    let t = normalize(said)
+    func begins(_ p: String) -> Bool { t.range(of: "^(\(p)) ", options: .regularExpression) != nil }
+    // "Projects" can be the answer to "Which screen was it?"
+    if meansAllProjects(t) { return !answers || begins("show|open|how") }
+    // "In Photo Book, make it blue" can be about the plan. "Tell Photo Book to…" can't.
+    guard case .project(let c) = route, !begins("in|for|on|have|get") else { return false }
+    // "Show the page numbers" is a change, also when a thread is called "Page numbers".
+    if begins("show|open|go to|pull up|check on|take me to") {
+      if case .open(let spot) = c, spot.isLead { return true }
+      return t.hasSuffix(" thread") || t.hasSuffix(" project")
+    }
+    return true
+  }
+
   static func aboutProjects(_ t: String, _ text: String, _ ctx: VoiceContext) -> ProjectCommand? {
     if meansAllProjects(t) { return ctx.boards.isEmpty && !ctx.codeReady ? nil : .list }
     guard !ctx.boards.isEmpty else { return nil }

@@ -292,13 +292,19 @@ final class ProjectsTests: XCTestCase {
   }
 
   func testAProjectIsNoChangeToThePlanThatsUp() {
-    func elsewhere(_ said: String) -> Bool {
+    func elsewhere(_ said: String, question: [String]? = nil, _ set: (inout VoiceContext) -> Void = { _ in }) -> Bool {
       var c = ctx()
       c.planUp = true
-      return VoiceRouter.plan(said, question: nil).map { VoiceRouter.means(VoiceRouter.route(said, c), ratherThan: $0) } ?? true
+      set(&c)
+      return VoiceRouter.plan(said, question: question).map { VoiceRouter.means(VoiceRouter.route(said, c), ratherThan: $0) } ?? true
     }
-    for said in ["my projects", "open Photo Book", "catch me up on my projects", "tell Photo Book to add a back cover", "ask Photo Book how far the cover is", "does Print preview need me?", "tell the print thread to hurry"] { XCTAssertTrue(elsewhere(said), said) }
-    for said in ["in Photo Book, make the numbers bigger", "for Photo Book, use the new logo", "have the cover show two photos", "make it blue"] { XCTAssertFalse(elsewhere(said), said) }
+    for said in ["my projects", "open Photo Book", "show me the photo book project", "catch me up on my projects", "tell Photo Book to add a back cover", "Can you tell Photo Book to add a back cover?", "OK, tell Photo Book to wait for me",
+                 "ask Photo Book how far the cover is", "does Print preview need me?", "stop print preview", "how's Photo Book doing?", "open the cover thread", "tell the print thread to hurry", "open the print thread"] { XCTAssertTrue(elsewhere(said), said) }
+    for said in ["in Photo Book, make the numbers bigger", "for Photo Book, use the new logo", "have the cover show two photos", "show the print preview", "make it blue"] { XCTAssertFalse(elsewhere(said), said) }
+    XCTAssertTrue(elsewhere("my projects") { $0.boards = []; $0.onlyFolders = true }, "Claude names their folders, and the plan stays as it is")
+    // An answer to its question, unless it can only mean the page.
+    for said in ["Projects", "my projects"] { XCTAssertFalse(elsewhere(said, question: ["Chat", "Code"]), said) }
+    XCTAssertTrue(elsewhere("show me my projects", question: ["Chat", "Code"]))
   }
 }
 

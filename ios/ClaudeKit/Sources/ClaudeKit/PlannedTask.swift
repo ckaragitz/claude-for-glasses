@@ -473,17 +473,16 @@ extension VoiceRouter {
 
   /// Anything can be a change to a plan, or an answer. But "set a timer" and "go home" mean the same as always.
   public static func means(_ route: VoiceCommand, ratherThan c: PlanCommand) -> Bool {
-    let said: String
+    let said: String, answers: Bool
     switch c {
-    case .change(let t), .answer(let t): said = t
+    case .change(let t): (said, answers) = (t, false)
+    case .answer(let t): (said, answers) = (t, true)
     default: return false
     }
     return switch route {
     case .help, .showLast, .readAloud, .voice, .textSize, .remind, .cancelReminder, .reminderDone, .reminderAgain, .quiet, .newChat, .missed, .undo, .brief, .look,
-         .switchTo, .switchPlace, .assistant, .home, .next, .back, .showAgents, .showCode, .nextSession, .openSession, .tellSession, .stopSession, .feedback,
-         .project(.list), .project(.catchUp), .project(.open), .project(.needMe), .project(.stop): true
-    // "In Photo Book, make it blue" can be about the plan. "Tell Photo Book to…" can't.
-    case .project(.tell), .project(.which): plain(said).range(of: "^(please )?(tell|ask) ", options: .regularExpression) != nil
+         .switchTo, .switchPlace, .assistant, .home, .next, .back, .showAgents, .showCode, .nextSession, .openSession, .tellSession, .stopSession, .feedback: true
+    case .project, .ask: projectsInstead(said, route, answers: answers)
     default: false
     }
   }

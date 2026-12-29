@@ -177,7 +177,7 @@ public struct VoiceContext: Sendable {
   /// The Claude Projects they have, and which one is up, or which of its threads.
   public var boards: [ProjectBoard] = []
   public var projectUp: ProjectSpot?
-  /// Their computer has answered, and it knows folders but no Claude Projects.
+  /// Their computer has answered: it knows folders, and no Claude Projects are connected.
   public var onlyFolders = false
   /// It has suggested threads. `ideasAsked` when they're all that's up, so a yes can only mean them.
   public var ideasUp = false

@@ -19,9 +19,11 @@ extension AppModel {
     }
   }
 
-  /// Every computer has said that it knows no Claude Projects, and Claude can tell which folders there are. Until then it may only be late.
+  /// Every computer has said that no Claude Projects are connected, and Claude can tell which folders there are. Until then they may only be late.
   var onlyFolders: Bool {
-    canHandOver && !codeProjects.isEmpty && everyBoard.isEmpty && settings.code.targets.allSatisfy { $0.backend != .server || projectSetup[$0.id] != nil }
+    canHandOver && !codeProjects.isEmpty && everyBoard.isEmpty && settings.code.targets.allSatisfy { t in
+      t.backend != .server || projectSetup[t.id].map { !$0.open && $0.heard == nil } == true
+    }
   }
 
   func board(_ id: String) -> ProjectBoard? { everyBoard.first { $0.id == id } }
