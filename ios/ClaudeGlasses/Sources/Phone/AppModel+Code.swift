@@ -49,7 +49,7 @@ extension AppModel {
 
   func client(for t: CodeTarget) -> CodeServerClient? {
     guard t.backend == .server, t.serverURL != "demo", let token = KeyStore.load(.codeServer(t.id)) else { return nil }
-    return CodeServerClient(url: t.serverURL, token: token)
+    return CodeServerClient(url: t.serverURL, token: token, tunnel: t.tunnel)
   }
 
   /// Whether one of the wearer's computers could open Cowork sessions.
@@ -104,7 +104,7 @@ extension AppModel {
   func detail(of t: CodeTarget) -> String {
     switch t.backend {
     case .agent: t.ownAgent.map { "Your agent: \($0.name)" } ?? t.repos.prefix(3).map { shortName($0) }.joined(separator: ", ")
-    case .server: online[t.id] == false ? "Not answering. It may be asleep" : online[t.id] == true ? "Your Claude Code, online" : "Your Claude Code"
+    case .server: online[t.id] == false ? (t.needsTailscale ? "Not answering. Is it awake, and is Tailscale on?" : "Not answering. It may be asleep") : online[t.id] == true ? "Your Claude Code, online" : "Your Claude Code"
     }
   }
 
@@ -149,7 +149,7 @@ extension AppModel {
   /// Checks a Claude Code server before saving. Returns nil on success, or what went wrong.
   func testCodeServer(_ t: CodeTarget, token: String) async -> String? {
     guard let token = token.isEmpty ? KeyStore.load(.codeServer(t.id)) : token,
-          let client = CodeServerClient(url: t.serverURL, token: token) else { return "Enter the server address and pairing token." }
+          let client = CodeServerClient(url: t.serverURL, token: token, tunnel: t.tunnel) else { return "Enter the server address and pairing token." }
     do {
       _ = try await CodeServerEngine(client: client, autoApprove: false).sessions()
       return nil
@@ -162,7 +162,7 @@ extension AppModel {
   func acceptPairing(_ link: PairingLink) async -> String? {
     // Pairing the same computer again updates it.
     let macs = settings.code.targets.filter { $0.backend == .server }, known = macs.first { $0.serverURL == link.url } ?? macs.first { $0.isAt(link.url) }
-    let t = CodeTarget(id: known?.id ?? UUID().uuidString, name: link.name, backend: .server, serverURL: link.url)
+    let t = CodeTarget(id: known?.id ?? UUID().uuidString, name: link.name, backend: .server, serverURL: link.url, tunnel: link.tunnel)
     if let problem = await testCodeServer(t, token: link.token) { return problem }
     saveTarget(t, serverToken: link.token)
     for r in runs where r.place == .target(t.id) { findComputer(r) }

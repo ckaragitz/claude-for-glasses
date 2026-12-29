@@ -10,29 +10,31 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { isMain } from "./main.ts";
-import { pairingToken } from "./pair.ts";
+import { pairingToken, showCode } from "./pair.ts";
 import { bridgeKey, newReportsKey, reportsKey } from "./secrets.ts";
-import { HELPER_PORT, hookAddress, PRIVATE_PORT, REPORTS_PORT, shares, tailscale, type Shares, type Tailscale } from "./share.ts";
+import { HELPER_PORT, hookAddress, PRIVATE_PORT, REPORTS_PORT, shares, tailscale, TUNNEL_PORT, type Shares, type Tailscale } from "./share.ts";
 
 const PLUGINS = "https://claude.ai/customize/plugins";
 
 export class Stopped extends Error {}
 
 const danger = (s: Shares) => {
-  const helper = s.exposed.find((e) => e.to.some((t) => t.includes(`:${HELPER_PORT}`)));
-  if (helper) throw new Stopped(`Your whole helper is open to the internet at ${helper.address}. Close that first: tailscale funnel --https=${new URL(helper.address).port || 443} off`);
+  const helper = s.exposed.find((e) => e.to.some((t) => [HELPER_PORT, TUNNEL_PORT].some((p) => t.includes(`:${p}`))));
+  if (helper) throw new Stopped(`Your whole helper is open to the internet at ${helper.address}. Close that first: ${helper.off}`);
 };
 
-/** Gives the iPhone its private address on the other port. Nothing changes for it yet. */
+/** Gives the iPhone its private address on the other port, and a way there that needs no name (tunnel.ts). Nothing changes for it yet. */
 export async function prepare(ts: Tailscale = tailscale): Promise<Shares> {
   let s = await shares(ts);
   danger(s);
-  if (s.reports && s.private.some((p) => p.endsWith(`:${PRIVATE_PORT}`))) return s;
+  const ready = () => s.private.some((p) => p.endsWith(`:${PRIVATE_PORT}`));
+  if (s.reports && ready() && s.tunnel) return s;
   if (s.taken.length) throw new Stopped(`Something else is shared on port 443 of this computer (${s.taken.join(", ")}), and your Projects need that one to report to.`);
   if (s.exposed.some((e) => !new URL(e.address).port)) throw new Stopped("Port 443 of this computer is already open to the internet for something else, and your Projects need that one to report to.");
-  if (!s.private.some((p) => p.endsWith(`:${PRIVATE_PORT}`))) await ts("serve", "--bg", `--https=${PRIVATE_PORT}`, String(HELPER_PORT));
+  if (!ready()) await ts("serve", "--bg", `--https=${PRIVATE_PORT}`, String(HELPER_PORT));
+  if (!s.tunnel) await ts("serve", "--bg", `--tcp=${TUNNEL_PORT}`, String(TUNNEL_PORT));
   s = await shares(ts);
-  if (!s.private.some((p) => p.endsWith(`:${PRIVATE_PORT}`))) throw new Stopped("Tailscale didn't share the helper on its new port. Nothing else has changed.");
+  if (!ready() || !s.tunnel) throw new Stopped("Tailscale didn't share the helper on its new ports. Nothing else has changed.");
   return s;
 }
 
@@ -151,26 +153,38 @@ if (isMain(import.meta.url)) {
     };
     // Before anything changes.
     await standing();
+    const led = await fetch(`http://127.0.0.1:${TUNNEL_PORT}/`, { signal: AbortSignal.timeout(3000) }).then((r) => r.headers.get("x-glasses") === "tunnel", () => false);
+    if (!led) throw new Stopped(`The helper can't use port ${TUNNEL_PORT}, which your iPhone needs to find this computer. Something else may have it: lsof -i :${TUNNEL_PORT}. Close that, restart the helper with deploy/mac/install.sh, then run this again.`);
+    const s = await prepare();
+    // The iPhone finds its new way by itself, the next time its app talks to this computer. It has to know it before the address opens,
+    // because from then on the name can lead it to the internet.
+    if (process.argv[2] !== "now") {
+      const found = async (ms: number) => {
+        for (const until = Date.now() + ms; ;) {
+          const now = await helper("moved");
+          if (now.moved) return true;
+          if (now.blind) throw new Stopped(`The helper gets no answer from Tailscale, so it can't tell your iPhone where to go. ${s.reports ? "Your iPhone may not find this computer." : "Nothing was opened."} Its log says why: ~/Library/Logs/claude-code-server.log`);
+          if (Date.now() > until) return false;
+          await new Promise((r) => setTimeout(r, 2000));
+        }
+      };
+      say("Open the Claude app for the glasses on your iPhone, so it can pick up its own way to this computer…");
+      let has = await found(20_000);
+      if (!has) {
+        await showCode(s.private.find((p) => p.endsWith(`:${PRIVATE_PORT}`))!, token, s.tunnel);
+        say("Your iPhone hasn't found it yet. Point its camera at this code, and tap Connect in the app. Tailscale has to be on there.\nThe code is like a password, so don't show it to anyone.");
+        // When it's open already, waiting longer changes nothing for the iPhone.
+        has = await found(s.reports ? 2 * 60_000 : 5 * 60_000);
+        if (!has && !s.reports) throw new Stopped("Your iPhone hasn't connected yet, so nothing was opened. Check that Tailscale is on there and that the app is up to date, then run this again. To go on without it: npm run projects now");
+      }
+      say(has ? "Your iPhone has it." : "Your iPhone hasn't connected yet. This goes on without it. Connect it later with npm run pair.");
+      // What it asked for at the old address a moment ago still gets its answer.
+      if (!s.reports) await new Promise((r) => setTimeout(r, 5000));
+    }
     const key = (process.argv[2] === "new-key" ? "" : reportsKey()) || newReportsKey();
     // It reads the key from its own user's home folder.
     const takes = await fetch(`http://127.0.0.1:${REPORTS_PORT}/${key}/hook`, { signal: AbortSignal.timeout(3000) }).then((r) => r.status === 405, () => false);
     if (!takes) throw new Stopped("The helper doesn't take the key for this. It may run as another user, and this has to run as the same one.");
-    const s = await prepare();
-    if (!s.reports) {
-      // The iPhone moves by itself, the next time its app talks to this computer.
-      if (process.argv[2] !== "now") {
-        say("Open the Claude app for the glasses on your iPhone, so it can pick up this computer's new private address…");
-        const until = Date.now() + 5 * 60_000;
-        for (let now = await helper("moved"); !now.moved; now = await helper("moved")) {
-          if (now.blind) throw new Stopped("The helper gets no answer from Tailscale, so it can't give your iPhone the new address. Nothing was opened. Its log says why: ~/Library/Logs/claude-code-server.log");
-          if (Date.now() > until) throw new Stopped("Your iPhone hasn't picked it up yet, so nothing was opened. Run this again with the app open, or `npm run projects now` and then pair again with `npm run pair`.");
-          await new Promise((r) => setTimeout(r, 2000));
-        }
-        say("Your iPhone has it.");
-        // What it asked for at the old address a moment ago still gets its answer.
-        await new Promise((r) => setTimeout(r, 5000));
-      }
-    }
     const address = await open();
     await helper("opened");
     const plugin = await pack(hookAddress(address, key));

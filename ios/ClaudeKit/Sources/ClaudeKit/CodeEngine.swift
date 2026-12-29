@@ -28,12 +28,19 @@ public struct CodeTarget: Sendable, Equatable, Codable, Identifiable {
   public var repos: [String]
   /// The Claude Code server's address, e.g. `https://my-mac.tailnet.ts.net`.
   public var serverURL: String
+  /// The way there that needs no name, once the computer has said so. See `Tunnel`. It belongs to the address, so another one has none.
+  public var tunnel: String? {
+    get { door.flatMap { tunnels?[$0] } }
+    set { if let door { tunnels = newValue.map { [door: $0] } } }
+  }
+  private var tunnels: [String: String]?
+  private var door: String? { CodeServerClient.address(serverURL).flatMap { u in u.host.map { "\($0.lowercased()):\(u.port ?? 443)" } } }
   /// Lets the built-in coding agent open pull requests through GitHub's MCP server.
   public var pullRequests: Bool
   /// The wearer's own deployed coding agent, in place of the built-in one.
   public var ownAgent: ConnectedAgent?
 
-  public init(id: String = UUID().uuidString, name: String, backend: CodeBackend, repos: [String] = [], serverURL: String = "",
+  public init(id: String = UUID().uuidString, name: String, backend: CodeBackend, repos: [String] = [], serverURL: String = "", tunnel: String? = nil,
               pullRequests: Bool = true, ownAgent: ConnectedAgent? = nil) {
     self.id = id
     self.name = name
@@ -42,10 +49,14 @@ public struct CodeTarget: Sendable, Equatable, Codable, Identifiable {
     self.serverURL = serverURL
     self.pullRequests = pullRequests
     self.ownAgent = ownAgent
+    self.tunnel = tunnel
   }
 
   /// The settings saved before there could be several destinations used this ID.
   public static let firstId = "first"
+
+  /// It's reached through Tailscale, so that has to be on too.
+  public var needsTailscale: Bool { tunnel != nil || CodeServerClient.address(serverURL)?.host?.hasSuffix(".ts.net") == true }
 
   /// Whether an address is this computer's. With Projects on, its helper moves from port 443 to 8443 (code-server/src/share.ts).
   public func isAt(_ address: String) -> Bool {
@@ -107,13 +118,15 @@ public struct CodeSettings: Sendable, Equatable, Codable {
   }
 }
 
-/// The address and pairing token a Mac or VM shows as a QR code: `claudeglasses://pair?url=…&token=…&name=…`.
+/// The address and pairing token a Mac or VM shows as a QR code: `claudeglasses://pair?url=…&token=…&name=…`,
+/// and `&tunnel=…` when there's one.
 /// The app always asks before it connects, because any web page can open a link like this.
 public struct PairingLink: Sendable, Equatable, Identifiable {
   public var id: String { url }
   public let url: String
   public let token: String
   public let name: String
+  public let tunnel: String?
 
   public init?(_ link: URL) {
     guard link.scheme == "claudeglasses", link.host == "pair",
@@ -124,6 +137,7 @@ public struct PairingLink: Sendable, Equatable, Identifiable {
     url = v("url")
     token = v("token")
     name = v("name").isEmpty ? "My Mac" : String(v("name").prefix(30))
+    tunnel = Tunnel(v("tunnel")) == nil ? nil : v("tunnel")
   }
 
   public var host: String { URL(string: url)?.host ?? url }
@@ -443,11 +457,18 @@ public actor CodeAgentEngine: CodeStarting {
 public struct CodeServerClient: Sendable {
   public let baseURL: URL
   let token: String
+  /// How it gets there, when that isn't straight by its name.
+  let tunnel: Tunnel?
 
-  public init?(url: String, token: String) {
+  public init?(url: String, token: String, tunnel: String? = nil) {
+    self.init(url: url, token: token, through: tunnel.flatMap(Tunnel.init))
+  }
+
+  init?(url: String, token: String, through tunnel: Tunnel?) {
     guard let parsed = Self.address(url), !token.isEmpty else { return nil }
     baseURL = parsed
     self.token = token
+    self.tunnel = tunnel
   }
 
   static func address(_ typed: String) -> URL? {
@@ -458,6 +479,8 @@ public struct CodeServerClient: Sendable {
 
   /// Changes when the computer or its pairing does, without giving the pairing away.
   public var identity: String { "\(baseURL.absoluteString)#\(fingerprint(token))" }
+  /// The same, and how it gets there.
+  public var way: String { "\(identity) \(tunnel.map { "\($0.host) \($0.port)" } ?? "")" }
 
   func request(_ method: String, _ path: String, body: JSON? = nil, query: [URLQueryItem] = [], timeout: Double = 60) throws -> URLRequest {
     var c = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
@@ -466,6 +489,8 @@ public struct CodeServerClient: Sendable {
     req.httpMethod = method
     req.timeoutInterval = timeout
     req.setValue("Bearer \(token)", forHTTPHeaderField: "authorization")
+    // So the computer knows that this iPhone won't miss its name (code-server/src/open-projects.ts).
+    if tunnel != nil { req.setValue("tunnel", forHTTPHeaderField: "x-glasses-way") }
     if let body {
       req.setValue("application/json", forHTTPHeaderField: "content-type")
       req.httpBody = try body.encoded()
@@ -483,7 +508,7 @@ public struct CodeServerClient: Sendable {
   public func send(_ method: String, _ path: String, body: JSON? = nil, timeout: Double = 60) async throws -> JSON {
     let req = try request(method, path, body: body, timeout: timeout)
     let (data, status): (Data, Int) = try await withCheckedThrowingContinuation { cont in
-      quietSession.dataTask(with: req) { data, response, error in
+      Ways.quiet(tunnel).dataTask(with: req) { data, response, error in
         if let error { cont.resume(throwing: CodeModeError("Can't reach your computer: \(error.localizedDescription)")); return }
         cont.resume(returning: (data ?? Data(), (response as? HTTPURLResponse)?.statusCode ?? 0))
       }.resume()
@@ -500,7 +525,7 @@ public struct CodeServerClient: Sendable {
   func data(_ path: String) async throws -> Data {
     let req = try request("GET", path, timeout: 120)
     return try await withCheckedThrowingContinuation { cont in
-      quietSession.dataTask(with: req) { data, response, error in
+      Ways.quiet(tunnel).dataTask(with: req) { data, response, error in
         guard error == nil, (response as? HTTPURLResponse)?.statusCode == 200, let data else { return cont.resume(throwing: CodeModeError("Can't get that file from your computer right now.")) }
         cont.resume(returning: data)
       }.resume()
@@ -557,7 +582,7 @@ public struct CodeServerClient: Sendable {
       let delegate = SSEDelegate(continuation: continuation)
       let queue = OperationQueue()
       queue.maxConcurrentOperationCount = 1
-      let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: queue)
+      let session = URLSession(configuration: Ways.settings(tunnel), delegate: delegate, delegateQueue: queue)
       let task = session.dataTask(with: request)
       continuation.onTermination = { _ in
         task.cancel()
@@ -570,7 +595,7 @@ public struct CodeServerClient: Sendable {
   /// A quick look at whether the computer is awake, so nobody waits a minute to find out it isn't.
   public func awake(within seconds: Double = 4) async -> Bool {
     // This one ends right away when its task is cancelled.
-    guard let probe = try? request("GET", "/v1/health", timeout: seconds), let (_, r) = try? await quietSession.data(for: probe) else { return false }
+    guard let probe = try? request("GET", "/v1/health", timeout: seconds), let (_, r) = try? await Ways.quiet(tunnel).data(for: probe) else { return false }
     return (r as? HTTPURLResponse)?.statusCode == 200
   }
 

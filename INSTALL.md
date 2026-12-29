@@ -147,7 +147,8 @@ passes it on, so it works while the Mac is awake. [What's sent and what's open](
   cd ~/claude-glasses/code-server && npm run projects
   ```
 
-  It says so if Tailscale needs your OK first. Your iPhone gets the Mac's new private address by itself.
+  It says so if Tailscale needs your OK first. Your iPhone picks up its own private way to the Mac by itself. If it doesn't within 20 seconds,
+  Terminal shows a code: point the iPhone's camera at it, and tap **Connect**.
 - [ ] A page opens, [claude.ai/customize/plugins](https://claude.ai/customize/plugins). If there's a **glasses-projects** already, remove it. Choose **Add**, then **Upload plugin**, and pick `glasses-projects.zip` in Downloads. That file is only for you: it holds a key.
 - [ ] Turn that plugin off for Claude Code on this Mac, where it has nothing to do:
 
@@ -182,7 +183,7 @@ If it says the folder isn't trusted, run `claude` there once, read what it asks,
 | **"Hey Meta, open the Claude app" does nothing** | In the Meta AI app, turn on **Launch with "Hey Meta"** for Claude under **App connections**. Meta still calls this experimental. *"Hey Siri, open Claude on my glasses"* does the same. |
 | **The action button or the capture button do nothing** | Meta approves those separately. Use *"Claude, …"* and the buttons in the display. |
 | **The app stopped opening after a week** | That's the free Apple account. Plug in the iPhone and press Run in Xcode again. |
-| **The Mac isn't found** | Wake it, and check Tailscale is on for both. The log is `~/Library/Logs/claude-code-server.log`. |
+| **The Mac isn't found** | Wake it, and check Tailscale is on for both. If it stopped working when you set up your Projects, run `npm run projects` on the Mac again with the app open. The log is `~/Library/Logs/claude-code-server.log`. |
 | **`claude-glasses` isn't found** | Open a new Terminal window. Still missing? `echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc`, then open another. |
 | **A Project isn't on the iPhone** | **Settings → Projects → Cloud threads** shows which step is missing. Then start a new thread: one that was already running may not have the plugin yet. |
 | **A thread on your Mac isn't on the board** | Check the `claude-glasses projects` window is still open, and that the thread is working in that folder. |

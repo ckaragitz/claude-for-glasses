@@ -10,6 +10,8 @@ import { isMain } from "./main.ts";
 export const HELPER_PORT = 8787, REPORTS_PORT = 8788;
 /** Where the iPhone finds this computer once Projects are on. Only your own devices can reach it. */
 export const PRIVATE_PORT = 8443;
+/** Where it comes in without needing this computer's name (tunnel.ts). Funnel only takes 443, 8443 and 10000. */
+export const TUNNEL_PORT = 8786;
 
 export type Tailscale = (...args: string[]) => Promise<string>;
 
@@ -32,13 +34,15 @@ export interface Shares {
   private: string[];
   /** Where the internet can send reports. */
   reports?: string;
+  /** This computer's own Tailscale address and the port of the tunnel, when that's shared: "100.64.0.7:8786". */
+  tunnel?: string;
   /** Addresses open to the internet that lead somewhere else. The helper must never be one of them. */
-  exposed: { address: string; to: string[] }[];
+  exposed: { address: string; to: string[]; /** How to close it. */ off: string }[];
   /** What else is shared on port 443, privately. */
   taken: string[];
 }
 
-interface ServeConfig { Web?: Record<string, { Handlers?: Record<string, { Proxy?: string; Path?: string; Text?: string }> }>; AllowFunnel?: Record<string, boolean>; TCP?: Record<string, unknown> }
+interface ServeConfig { Web?: Record<string, { Handlers?: Record<string, { Proxy?: string; Path?: string; Text?: string }> }>; AllowFunnel?: Record<string, boolean>; TCP?: Record<string, { TCPForward?: string; TerminateTLS?: string } | undefined> }
 
 /** Reads `tailscale serve status --json`. */
 export function readShares(json: string): Shares {
@@ -50,9 +54,14 @@ export function readShares(json: string): Shares {
     const to = handlers.map(([path, h]) => `${path === "/" ? "" : `${path} to `}${h.Proxy ?? h.Path ?? "text"}`);
     const leads = (p: number) => handlers.length > 0 && handlers.every(([path, h]) => path === "/" && new RegExp(`^(https?://)?(127\\.0\\.0\\.1|localhost):${p}/?$`).test(h.Proxy ?? ""));
     if (c.AllowFunnel?.[at]) {
-      if (port === "443" && leads(REPORTS_PORT)) out.reports = address; else out.exposed.push({ address, to });
+      if (port === "443" && leads(REPORTS_PORT)) out.reports = address; else out.exposed.push({ address, to, off: `tailscale funnel --https=${port} off` });
     } else if (leads(HELPER_PORT)) out.private.push(address);
     else if (port === "443") out.taken.push(...to);
+  }
+  // Not a web page, but plain traffic that's passed on. Tailscale can keep an entry for one that's closed, which leads nowhere.
+  for (const [at, on] of Object.entries(c.AllowFunnel ?? {})) {
+    const port = at.split(":").at(-1)!, tcp = c.TCP?.[port];
+    if (on && !c.Web?.[at] && tcp?.TCPForward) out.exposed.push({ address: `https://${at.replace(/:443$/, "")}`, to: [tcp.TCPForward], off: `tailscale funnel --${tcp.TerminateTLS ? "tls-terminated-tcp" : "tcp"}=${port} off` });
   }
   out.private.sort((a, b) => Number(b.endsWith(`:${PRIVATE_PORT}`)) - Number(a.endsWith(`:${PRIVATE_PORT}`)));
   return out;
@@ -61,7 +70,13 @@ export function readShares(json: string): Shares {
 /** What to type to share the helper with your own devices. On port 443 it would close the address your Projects report to. */
 export const shareCommand = (projects: boolean) => `tailscale serve --bg ${projects ? `--https=${PRIVATE_PORT} ` : ""}${HELPER_PORT}`;
 
-export const shares = async (ts: Tailscale = tailscale) => readShares(await ts("serve", "status", "--json"));
+export async function shares(ts: Tailscale = tailscale): Promise<Shares> {
+  const json = await ts("serve", "status", "--json"), s = readShares(json);
+  const leads = (JSON.parse(json || "{}") as ServeConfig | null)?.TCP?.[TUNNEL_PORT]?.TCPForward;
+  if (!new RegExp(`^(tcp://)?(127\\.0\\.0\\.1|localhost):${TUNNEL_PORT}$`).test(leads ?? "")) return s;
+  const ips = (JSON.parse(await ts("status", "--json")) as { Self?: { TailscaleIPs?: string[] } | null }).Self?.TailscaleIPs ?? [], ip = ips.find((i) => i.includes(".")) ?? ips[0];
+  return ip ? { ...s, tunnel: `${ip.includes(":") ? `[${ip}]` : ip}:${TUNNEL_PORT}` } : s;
+}
 
 /** Where the plugin sends what the hooks were told. */
 export const hookAddress = (address: string, key: string) => `${address}/${key}/hook`;

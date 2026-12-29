@@ -94,13 +94,14 @@ public struct ClaudeAPIError: Error, Sendable, Equatable, CustomStringConvertibl
 
 /// A small HTTP client for the Claude API: JSON requests and SSE streams.
 /// Nothing it fetches is written to disk: requests here carry keys, and replies carry someone's day.
-let quietSession: URLSession = {
-  let c = URLSessionConfiguration.ephemeral
+let quietSession = URLSession(configuration: quietly(.ephemeral))
+
+func quietly(_ c: URLSessionConfiguration) -> URLSessionConfiguration {
   c.urlCache = nil
   c.requestCachePolicy = .reloadIgnoringLocalCacheData
   c.httpCookieStorage = nil
-  return URLSession(configuration: c)
-}()
+  return c
+}
 
 /// Streaming uses a data delegate so the same code runs on iOS and Linux.
 public struct ClaudeHTTP: Sendable {

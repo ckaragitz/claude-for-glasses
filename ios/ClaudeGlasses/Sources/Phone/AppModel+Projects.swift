@@ -79,7 +79,7 @@ extension AppModel {
         guard let (all, setup) = try? await client.boards(), settings.code.targets.contains(where: { $0.id == t.id }) else { return }
         projectSetup[t.id] = setup
         take(all, from: t.id)
-        if let to = setup.address { await move(t.id, to: to) }
+        if setup.address != nil || setup.tunnel != nil { await move(t.id, to: setup.address ?? t.serverURL, through: setup.tunnel ?? t.tunnel) }
       }
     }
   }
@@ -431,17 +431,21 @@ extension AppModel {
 
   // MARK: Setup
 
-  /// Their iPhone's own way to the computer has another door now, because the first one is for Claude's threads. Only the same computer
+  /// Their iPhone's own way to the computer is another one now, because the first door is for Claude's threads. Only the same computer
   /// counts, and only once it answers there.
-  private func move(_ target: String, to address: String) async {
-    guard let t = settings.code.targets.first(where: { $0.id == target }), t.serverURL != address, t.isAt(address), let token = KeyStore.load(.codeServer(target)),
+  private func move(_ target: String, to address: String, through tunnel: String?) async {
+    guard let t = settings.code.targets.first(where: { $0.id == target }), t.serverURL != address || t.tunnel != tunnel, t.isAt(address), let token = KeyStore.load(.codeServer(target)),
           // One that's only starting doesn't know its place yet. The computer says it again in a moment. This comes before the first word
           // to the new address, because that's when the computer lets go of the old one.
           starting.isEmpty,
-          let there = CodeServerClient(url: address, token: token), (try? await there.boards()) != nil,
-          let i = settings.code.targets.firstIndex(where: { $0.id == target && $0.serverURL == t.serverURL }) else { return }
-    glasses.log.notice("The computer has a new address")
-    settings.code.targets[i].serverURL = address
+          let there = CodeServerClient(url: address, token: token, tunnel: tunnel), (try? await there.boards()) != nil,
+          let i = settings.code.targets.firstIndex(where: { $0.id == target && $0.serverURL == t.serverURL && $0.tunnel == t.tunnel }) else { return }
+    glasses.log.notice("There's a new way to the computer")
+    // Both at once, because everything that talks to it starts over when it changes.
+    var moved = settings.code.targets[i]
+    moved.serverURL = address
+    moved.tunnel = tunnel
+    settings.code.targets[i] = moved
     for r in runs where r.place == .target(target) { findComputer(r) }
     followAlerts(restart: target)
   }

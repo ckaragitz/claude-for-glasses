@@ -212,6 +212,7 @@ test("the pairing code opens the app with everything it needs", () => {
   assert.equal(link.protocol + link.host, "claudeglasses:pair");
   assert.deepEqual(Object.fromEntries(link.searchParams), { url: "https://mac.tail1.ts.net", token: "0123456789abcdef0123", name: "Studio Mac" });
   assert.ok(!link.href.includes("+"), "iOS doesn't read + as a space");
+  assert.equal(new URL(pairingLink("https://mac.tail1.ts.net:8443", "0123456789abcdef0123", "Mac", "100.64.0.7:8786")).searchParams.get("tunnel"), "100.64.0.7:8786");
 });
 
 test("Cowork opens and sends only after the wearer says so", async () => {

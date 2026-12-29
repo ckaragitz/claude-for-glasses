@@ -112,8 +112,7 @@ no tokens. Set it up once:
    claude plugin disable glasses-projects@synced
    ```
 
-If you run `npm run projects` again, it
-says how it stands and goes on with what's missing.
+If you run `npm run projects` again, it says how it stands and goes on with what's missing.
 
 **What's open.** `npm run projects` opens one address on the internet, on port 443. It takes in reports and gives back your answers, needs
 the key that's in your copy of the plugin, and answers 404 to everything else. The rest of this server stays private: your iPhone's own
@@ -123,6 +122,12 @@ Claude can read that key in your threads. Someone who gets hold of it can't star
 the request it was given to. They could put news on your glasses that isn't true. And if they know a thread's ids too, they could pass for
 that thread, and get what you tell it from the glasses. `npm run projects new-key` makes a new key and a new plugin, and shuts out the
 old one.
+
+**How your iPhone still finds this computer.** While that address is open, this computer's Tailscale name also stands for a server on the
+internet, and an iPhone that has seen that goes there, with Tailscale on or off. So the app doesn't use the name to find it. It goes to this
+computer's own Tailscale address, port 8786, where [tunnel.ts](src/tunnel.ts) leads it to port 8443 and nowhere else. Only your own devices
+can reach that, and the connection is encrypted for this computer's name from end to end. The app learns it by itself or from the code of
+`npm run pair`, so both have to be up to date.
 
 **What a thread sends.** Its title, checklist and messages, what you and the other threads said to it, questions, links to what it made,
 and exactly what a tool would do when it needs your yes. No other code, and no files. Claude Code adds things that aren't used and
@@ -212,7 +217,8 @@ tailscale serve --bg 8787
 If that says "command not found", you have the Mac app: use `/Applications/Tailscale.app/Contents/MacOS/Tailscale serve --bg 8787`.
 
 Once your [Projects](#projects-in-the-claude-app) are connected, that address belongs to them. Sharing it again then takes
-`tailscale serve --bg --https=8443 8787`, and `npm run pair` tells you when you need it.
+`tailscale serve --bg --https=8443 8787`, and `npm run pair` tells you when you need it. `npm run projects` also shares port 8786, the
+iPhone's own way in.
 
 Then show the pairing code and point your iPhone's camera at it:
 

@@ -643,7 +643,7 @@ final class AppModel {
     // Where questions go can change in the middle of a conversation.
     let routes = Dictionary(uniqueKeysWithValues: [Work.chat, .web, .look].map { ($0, order(for: $0)) })
     defer { if let macChat { Task { await macChat.setRoutes(routes) } } }
-    let with = "\(made)|\(isDemo)|\(settings.chatWebSearch)|" + macs.map(\.identity).joined(separator: ",")
+    let with = "\(made)|\(isDemo)|\(settings.chatWebSearch)|" + macs.map(\.way).joined(separator: ",")
     guard with != chatMadeWith else { return }
     chatMadeWith = with
     if macs.isEmpty {
