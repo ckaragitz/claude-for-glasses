@@ -1,13 +1,10 @@
 // `npm run pair`: shows a QR code. Point the iPhone's camera at it and the app
 // connects to this computer: no address or token to type.
-import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { isMain } from "./main.ts";
-
-const run = promisify(execFile);
+import { HELPER_PORT, PRIVATE_PORT, shares, tailscale, type Tailscale } from "./share.ts";
 
 export function pairingLink(url: string, token: string, name: string): string {
   return `claudeglasses://pair?${new URLSearchParams({ url, token, name })}`.replaceAll("+", "%20");
@@ -25,16 +22,14 @@ export function pairingToken(env = process.env): string | undefined {
   return undefined;
 }
 
-/** This computer's private Tailscale address, if it has one. */
-async function tailscaleURL(): Promise<string | undefined> {
-  for (const bin of ["tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"]) {
-    try {
-      const { stdout } = await run(bin, ["status", "--json"], { timeout: 5000, maxBuffer: 20_000_000 });
-      const dns = (JSON.parse(stdout) as { Self?: { DNSName?: string } }).Self?.DNSName?.replace(/\.$/, "");
-      if (dns) return `https://${dns}`;
-    } catch { /* try the next one */ }
-  }
-  return undefined;
+/** This computer's private Tailscale address, if it has one. Port 443 may belong to your Projects (open-projects.ts). */
+export async function tailscaleURL(ts: Tailscale = tailscale): Promise<string | undefined> {
+  const s = await shares(ts).catch(() => undefined);
+  if (s?.private[0]) return s.private[0];
+  try {
+    const dns = (JSON.parse(await ts("status", "--json")) as { Self?: { DNSName?: string } }).Self?.DNSName?.replace(/\.$/, "");
+    return dns ? `https://${dns}${s?.connector ? `:${PRIVATE_PORT}` : ""}` : undefined;
+  } catch { return undefined; }
 }
 
 if (isMain(import.meta.url)) {
@@ -50,7 +45,9 @@ if (isMain(import.meta.url)) {
   }
   const up = await fetch(new URL("/v1/health", url), { signal: AbortSignal.timeout(8000) }).then((r) => r.ok, () => false);
   if (!up) {
-    console.error(`Nothing answered at ${url}, so your iPhone couldn't connect either.\n1. Is the server running? See ~/Library/Logs/claude-code-server.log\n2. Share it with your phone: tailscale serve --bg 8787\n   (With the Mac app: /Applications/Tailscale.app/Contents/MacOS/Tailscale serve --bg 8787)`);
+    // Taking 443 back would close the address your Projects report to.
+    const share = `serve --bg ${new URL(url).port === String(PRIVATE_PORT) ? `--https=${PRIVATE_PORT} ` : ""}${HELPER_PORT}`;
+    console.error(`Nothing answered at ${url}, so your iPhone couldn't connect either.\n1. Is the server running? See ~/Library/Logs/claude-code-server.log\n2. Share it with your phone: tailscale ${share}\n   (With the Mac app: /Applications/Tailscale.app/Contents/MacOS/Tailscale ${share})`);
     process.exit(1);
   }
   const { default: qr } = await import("qrcode-terminal");

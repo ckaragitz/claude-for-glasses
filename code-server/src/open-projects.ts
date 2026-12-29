@@ -35,14 +35,19 @@ export async function open(ts: Tailscale = tailscale): Promise<string> {
   if (before.connector) return before.connector;
   if (!before.private.some((p) => p.endsWith(`:${PRIVATE_PORT}`))) throw new Stopped("The iPhone doesn't have its new address yet.");
   // Off first. Otherwise what's private on 443 now would go public along with it.
-  if (before.private.some((p) => !new URL(p).port)) await ts("serve", "--https=443", "off");
-  await ts("funnel", "--bg", "--https=443", String(CONNECTOR_PORT));
+  const wasPrivate = before.private.some((p) => !new URL(p).port);
+  if (wasPrivate) await ts("serve", "--https=443", "off");
+  let why: unknown;
+  try { await ts("funnel", "--bg", "--https=443", String(CONNECTOR_PORT)); } catch (e) { why = e; }
   const after = await shares(ts);
   if (after.connector && !after.exposed.length) return after.connector;
+  // Something else is open now that wasn't before, or nothing is. Either way it goes back to how it was.
   if (after.exposed.length > before.exposed.length) await ts("funnel", "--https=443", "off");
   danger(after);
   if (after.connector) return after.connector;
-  throw new Stopped("Tailscale didn't open the address. It may need your OK first: run `tailscale funnel 8788` once and open the link it shows.");
+  if (wasPrivate) await ts("serve", "--bg", String(HELPER_PORT));
+  const said = why instanceof Error ? ` It said: ${why.message.split("\n").filter(Boolean).at(-1)?.slice(0, 300)}` : "";
+  throw new Stopped(`Tailscale didn't open the address, so nothing has changed for your iPhone.${said}\nIt may need your OK first: run \`tailscale funnel ${CONNECTOR_PORT}\` once and open the link it shows.`);
 }
 
 /** Back to how it was: nothing on the internet, and the iPhone's address on both ports. */

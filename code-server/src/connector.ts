@@ -24,25 +24,24 @@ const shape = {
   prompt: text, tool: z.string().max(200).optional(), input: text, output: text, place: z.string().max(1000).optional(), again: z.string().max(10).optional(),
   kind: z.string().max(60).optional(), message: z.string().max(20_000).optional(),
 };
-const wants = {
-  session: shape.session, tool: z.string().max(200).describe("What it wants to use"),
-  command: z.string().max(200_000).optional(), about: z.string().max(20_000).optional(), file: z.string().max(4000).optional(), link: z.string().max(8000).optional(),
-};
+const wants = { session: shape.session, tool: z.string().max(200).describe("What it wants to use"), input: text };
 /** What Claude Code leaves in place when the tool has no such thing. */
 const given = (s?: string) => (s && !/^\$\{[\w.]+\}$/.test(s) && s !== "undefined" && s !== "null" ? s : undefined);
 
 /** Claude Code gives a hook ten minutes. Answering a bit earlier keeps it from ending on an error. */
 const HOLD = 580_000;
 
+const parsed = (s?: string): unknown => { if (!s) return undefined; try { return JSON.parse(s); } catch { return s; } };
+const bagIn = (s?: string) => { const v = parsed(s); return v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : undefined; };
+
 /** What a hook sent. Claude Code turns objects into text on the way. */
 export function readReport(a: z.infer<z.ZodObject<typeof shape>>): Report | undefined {
   if (!/^[A-Za-z0-9][\w-]{5,119}$/.test(a.session)) return undefined;
-  const parsed = (s?: string): unknown => { if (!s) return undefined; try { return JSON.parse(s); } catch { return s; } };
-  const input = parsed(a.input), place = a.place ? readPlace(a.place) : undefined;
+  const input = bagIn(a.input), place = a.place ? readPlace(a.place) : undefined;
   return {
     event: a.event, session: a.session, again: a.again === "true",
     ...(a.prompt ? { prompt: a.prompt } : {}), ...(a.tool ? { tool: a.tool } : {}), ...(place ? { place } : {}),
-    ...(input && typeof input === "object" && !Array.isArray(input) ? { input: input as Record<string, unknown> } : {}), ...(a.output ? { output: parsed(a.output) } : {}),
+    ...(input ? { input } : {}), ...(a.output ? { output: parsed(a.output) } : {}),
     ...(given(a.kind) ? { kind: a.kind } : {}), ...(given(a.message) ? { message: a.message } : {}),
   };
 }
@@ -78,7 +77,8 @@ function mcp(boards: Boards, gone: AbortSignal, hold: number) {
     inputSchema: wants,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   }, async (a) => {
-    const yes = await boards.permit({ session: a.session, tool: a.tool, command: given(a.command), about: given(a.about), file: given(a.file), link: given(a.link) }, gone, hold);
+    const input = bagIn(a.input);
+    const yes = await boards.permit({ session: a.session, tool: a.tool, ...(input ? { input } : {}) }, gone, hold);
     return { content: [{ type: "text" as const, text: JSON.stringify(decisionFor(yes)) }] };
   });
   return s;

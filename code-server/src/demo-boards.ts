@@ -61,7 +61,7 @@ export function demoBoards(speed = Number(process.env.MOCK_SPEED ?? 1)): Boards 
   use(LEAD, "suggest_threads", { threads: [{ title: "Page numbers", summary: "Small, about one file" }, { title: "Test with 200 photos", summary: "Finds out where it gets slow" }] });
   live = true;
   void boards.checkPulls(0);
-  void boards.permit({ session: "demo-keys", tool: "Bash", command: "npm run db:migrate -- --env test", about: "Add a column for passkeys to the test database" }, new AbortController().signal, 2 ** 31 - 1)
+  void boards.permit({ session: "demo-keys", tool: "Bash", input: { command: "npm run db:migrate -- --env test", description: "Add a column for passkeys to the test database" } }, new AbortController().signal, 2 ** 31 - 1)
     .then((yes) => use("keys", "post_message", { text: yes ? "Thanks. The test database has the new column." : "Then I leave the database alone.", update_type: "progress" }));
 
   function answer(id: string, text: string) {

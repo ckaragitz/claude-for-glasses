@@ -48,13 +48,11 @@
     ],
     "PermissionRequest": [
       {
+        "matcher": "^(?!AskUserQuestion$|ExitPlanMode$).+",
         "hooks": [
           {
             "type": "mcp_tool", "server": "Glasses", "tool": "ask", "timeout": 600,
-            "input": {
-              "session": "${session_id}", "tool": "${tool_name}", "command": "${tool_input.command}",
-              "about": "${tool_input.description}", "file": "${tool_input.file_path}", "link": "${tool_input.url}"
-            }
+            "input": { "session": "${session_id}", "tool": "${tool_name}", "input": "${tool_input}" }
           }
         ]
       }

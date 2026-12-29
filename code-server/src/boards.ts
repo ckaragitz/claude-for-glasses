@@ -3,10 +3,10 @@
 // Reports are Claude Code's own hooks. Threads in the cloud send them through a connector (connector.ts), threads on
 // this Mac send them straight here (sessions.ts). In a Project, Claude talks through tools, so what a thread says,
 // asks and plans is read from those. Every report can get lost, so each one is enough to put its thread right again.
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { Cloud } from "./cloud.ts";
-import { textIn, titleFor, type PlanItem } from "./events.ts";
+import { approvalAction, exactTarget, textIn, titleFor, type PlanItem } from "./events.ts";
 import type { Pull } from "./pulls.ts";
 import { HttpError } from "./sessions.ts";
 
@@ -17,7 +17,7 @@ export interface BoardAsk {
   id: string; text: string; options: string[]; best?: number; at: number;
   /** It wants to use this tool, and waits for a yes or no. */
   tool?: string;
-  /** The command, file or address it's about. */
+  /** Exactly what it would do: the command, the change to a file, or everything a tool is given. */
   detail?: string;
   /** Too late to answer from here. It still waits in the Claude app. */
   late?: boolean;
@@ -77,8 +77,8 @@ export interface Report {
   cwd?: string;
 }
 export interface Place { cloud: string; name?: string }
-/** What a thread wants an OK for. */
-export interface Wants { session: string; tool: string; command?: string; about?: string; file?: string; link?: string }
+/** What a thread wants an OK for: the tool, and everything it would be given. */
+export interface Wants { session: string; tool: string; input?: Record<string, unknown> }
 
 interface Thread {
   id: string;
@@ -105,8 +105,10 @@ interface Thread {
   at: number;
   /** When it last reported in itself, and not only through the orchestrator. */
   own?: number;
+  /** It reports from the cloud. */
+  away?: boolean;
 }
-interface Project { id: string; name: string; named: boolean; lead: Thread; threads: Record<string, Thread>; told: Told[]; ideas: Idea[]; ideasAt?: number; at: number }
+interface Project { id: string; name: string; named: boolean; lead: Thread; threads: Record<string, Thread>; told: Told[]; ideas: Idea[]; ideasAt?: number; /** Messages of yours that were passed on, so each one is only news once. */ passed: string[]; at: number }
 interface Seat { project?: string; thread?: string; place?: Place; at: number }
 interface Kept { projects: Record<string, Project>; seats: Record<string, Seat> }
 
@@ -118,20 +120,20 @@ const QUIET = 4 * HOUR;
 const DONE = DAY, OLD = 14 * DAY;
 /** Suggestions nobody took up aren't news for long. */
 const IDEAS = 2 * DAY;
-const MOST = { projects: 30, threads: 60, said: 20, told: 40, seats: 500, next: 20, made: 12, permits: 5, ideas: 8 };
+const MOST = { projects: 30, threads: 60, said: 20, told: 40, seats: 500, next: 20, made: 12, permits: 5, ideas: 8, passed: 200 };
 
 /** Ids come from outside, and in here "constructor" is a key like any other. */
 const bag = <T>(all: Record<string, T> = {}): Record<string, T> => Object.assign(Object.create(null) as Record<string, T>, all);
 const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 /** Whole letters only: a cut can leave half an emoji. */
-const cut = (s: string, n: number) => { const c = [...s]; return c.length > n ? c.slice(0, n - 1).join("") + "…" : s; };
+const cut = (s: string, n: number) => { const c = [...s.slice(0, 2 * n + 2)]; return c.length > n ? c.slice(0, n - 1).join("") + "…" : s; };
 const unescape = (s: string) => s.replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|(lt|gt|quot|apos|amp));/gi, (all, d, x, name) => {
   if (name) return { lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" }[String(name).toLowerCase()]!;
   const n = d ? Number(d) : parseInt(x, 16);
   return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : all;
 });
-/** Without Markdown, on one line. */
-const flat = (s: string) => s.replace(/!?\[([^\]]*)\]\([^)\s]*\)/g, "$1").replace(/```[\s\S]*?(```|$)/g, " ").replace(/(\*\*|__|`|^#+ |^> ?)/gm, "").replace(/\s+/g, " ").trim();
+/** Without Markdown, on one line. Only ever for the start of something, so odd text can't keep us busy. */
+const flat = (s: string) => s.slice(0, 20_000).replace(/!?\[([^\][]*)\]\([^()\s]*\)/g, "$1").replace(/```[\s\S]*?(```|$)/g, " ").replace(/(\*\*|__|`|^#+ |^> ?)/gm, "").replace(/\s+/g, " ").trim();
 
 // What starts a turn --------------------------------------------------------------
 
@@ -144,6 +146,8 @@ export interface Wake {
   leadCloud?: string;
   title?: string;
   you: string[];
+  /** Your messages that another Claude passed on. They can be older ones, there for context. */
+  cited: string[];
   told: { from: string; text: string }[];
   /** What the orchestrator hears about one of its threads. */
   news?: News;
@@ -152,14 +156,36 @@ export interface News { thread: string; cloud?: string; title?: string; said?: s
 
 const CLOUD = /^(?:cse|session)_\w+$/;
 const attr = (attrs: string, name: string) => { const v = new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(attrs)?.[1]; return v === undefined ? undefined : unescape(v); };
-const all = (s: string, tag: string) => [...s.matchAll(new RegExp(`<${tag}\\b([^>]*)>([\\s\\S]*?)</${tag}>`, "g"))].map((m) => ({ attrs: m[1]!, text: unescape(m[2]!).trim(), raw: m[2]! }));
+/** What's in a tag, by hand: a pattern would go over a long text again and again when a tag is never closed. */
+function all(s: string, tag: string) {
+  const found: { attrs: string; text: string; raw: string }[] = [];
+  for (let at = s.indexOf(`<${tag}`); at >= 0; at = s.indexOf(`<${tag}`, at + 1)) {
+    if (/[\w-]/.test(s[at + tag.length + 1] ?? "")) continue;
+    const from = s.indexOf(">", at), to = from < 0 ? -1 : s.indexOf(`</${tag}>`, from);
+    if (to < 0) break;
+    const raw = s.slice(from + 1, to);
+    found.push({ attrs: s.slice(at + tag.length + 1, from), text: unescape(raw).trim(), raw });
+    at = to;
+  }
+  return found;
+}
+const opening = (s: string, tag: string) => {
+  for (let at = s.indexOf(`<${tag}`); at >= 0; at = s.indexOf(`<${tag}`, at + 1)) {
+    if (/[\w-]/.test(s[at + tag.length + 1] ?? "")) continue;
+    const to = s.indexOf(">", at);
+    return to < 0 ? "" : s.slice(at + tag.length + 1, to);
+  }
+  return "";
+};
+/** The Claude app leaves notes to itself in some messages. */
+const clean = (s: string) => s.split("<!--").map((part, i) => (i ? part.split("-->").slice(1).join("-->") : part)).join("").trim();
 
 /** Reads who a thread is and what it was told, from the prompt a Project gives it. */
 export function readWake(prompt: string): Wake {
-  const w: Wake = { lead: false, you: [], told: [] };
+  const w: Wake = { lead: false, you: [], cited: [], told: [] };
   // The newest one counts, because older ones can come along for context.
   const wake = prompt.slice(Math.max(0, prompt.lastIndexOf("<wake ")));
-  const open = (tag: string) => new RegExp(`<${tag}\\b([^>]*)>`).exec(wake)?.[1] ?? "";
+  const open = (tag: string) => opening(wake, tag);
   const id = (v?: string) => (v && /^[\w-]{1,120}$/.test(v) ? v : undefined);
   const project = id(attr(open("project"), "id")), thread = id(attr(open("thread"), "ts")), reason = attr(open("wake"), "reason") ?? "";
   if (project) w.project = project;
@@ -173,7 +199,7 @@ export function readWake(prompt: string): Wake {
   const noted = (name: string) => id(notes.flatMap((n) => new RegExp(`^${name}=(\\S+)$`, "m").exec(n)?.[1] ?? [])[0]);
   // A tap on one of the answers says so in a sentence.
   const words = (said: string) => /^Chose ["“]([\s\S]+?)["”] on the decision card/.exec(said)?.[1] ?? said;
-  for (const m of messages) if (m.text && attr(m.attrs, "trigger") === "true" && attr(m.attrs, "from") === "human" && attr(m.attrs, "trust") === "principal") w.you.push(words(m.text));
+  for (const m of messages) if (m.text && attr(m.attrs, "trigger") === "true" && attr(m.attrs, "from") === "human" && attr(m.attrs, "trust") === "principal") w.you.push(words(clean(m.text)));
 
   const about = w.lead ? thread ?? noted("thread_id") : undefined;
   if (about) {
@@ -191,18 +217,19 @@ export function readWake(prompt: string): Wake {
   for (const r of all(prompt, "relay")) {
     const by = attr(r.attrs, "from") ?? "", session = attr(r.attrs, "session"), lead = by === "coordinator";
     if (lead && session && CLOUD.test(session)) w.leadCloud = session;
-    for (const c of all(r.raw, "cited")) if (attr(c.attrs, "author") === "user" && c.text) w.you.push(c.text);
+    for (const c of all(r.raw, "cited")) if (attr(c.attrs, "author") === "user" && clean(c.text)) w.cited.push(clean(c.text));
     const note = all(r.raw, "note").map((n) => n.text).filter(Boolean).join("\n");
     if (note) w.told.push({ from: lead ? LEAD : id(attr(r.attrs, "thread") ?? attr(r.attrs, "thread_id") ?? attr(r.attrs, "ts")) ?? "", text: note });
   }
   // Words sent with `claude --cloud` arrive bare.
   if (!/<(?:wake|relay|coordinator-relay|system-note|task-notification)\b/.test(prompt) && prompt.trim() && !prompt.trimStart().startsWith("<")) w.you.push(prompt.trim());
+  w.you = w.you.filter(Boolean);
   return w;
 }
 
 /** A checklist as threads write it: a header, then a line for each step that starts with ✓, ✱ or ○. */
 export function readSteps(text: string): PlanItem[] {
-  return text.split("\n").flatMap((l): PlanItem[] => {
+  return text.slice(0, 40_000).split("\n").flatMap((l): PlanItem[] => {
     const m = /^\s*(?:[-*] )?([✓✔☑✅]|[✱✳*◐▶►⏳]|[○◯☐])\s*(.+)$/u.exec(l);
     if (!m) return [];
     return [{ text: cut(flat(m[2]!), 120), state: /[✓✔☑✅]/u.test(m[1]!) ? "done" : /[○◯☐]/u.test(m[1]!) ? "todo" : "doing" }];
@@ -215,6 +242,7 @@ export function readPlace(path: string): Place | undefined {
   return m ? { cloud: m[1]!, ...(m[2] ? { name: m[2] } : {}) } : undefined;
 }
 
+const short = (s: string) => createHash("sha256").update(s).digest("base64url").slice(0, 12);
 /** "photo-book" is what a repository is called, "Photo book" what a person calls it. */
 const nice = (s: string) => { const t = s.replace(/\.git$/, "").replace(/[-_]+/g, " ").trim(); return t && t[0]!.toUpperCase() + t.slice(1); };
 const PLAIN = /^(home|user|claude|root|workspace|tmp|project|app|repo)$/i;
@@ -247,6 +275,7 @@ export class Boards {
       for (const p of Object.values(this.kept.projects)) {
         p.threads = bag(p.threads);
         p.ideas ??= [];
+        p.passed ??= [];
         // Whoever was waiting for a yes has lost its connection to us.
         for (const t of [p.lead, ...Object.values(p.threads)]) { t.made ??= []; t.permits = (t.permits ?? []).map((a) => ({ ...a, late: true })); }
       }
@@ -354,7 +383,9 @@ export class Boards {
     const p = this.open(seat.project, seat.place?.name ?? r.cwd?.split("/").filter(Boolean).pop());
     const t = seat.thread === LEAD ? p.lead : this.thread(p, seat.thread);
     if (seat.place) t.cloud = seat.place.cloud;
-    if (r.here) t.session = r.session;
+    // A thread in the cloud can have a helper on this computer that carries its id. The thread speaks for itself.
+    if (r.here && t.away) return undefined;
+    if (r.here) t.session = r.session; else if (seat.place) { t.away = true; delete t.session; }
     t.at = t.own = this.now();
     if (wake) this.began(p, t, wake);
     if (r.event === "PostToolUse" && r.tool) this.used(p, t, r.tool, r.input ?? {}, r.output);
@@ -377,11 +408,13 @@ export class Boards {
     const seat = this.kept.seats[w.session], p = seat?.project ? this.kept.projects[seat.project] : undefined;
     const t = p && (seat!.thread === LEAD ? p.lead : p.threads[seat!.thread ?? ""]);
     if (!p || !t || gone.aborted) return Promise.resolve(undefined);
-    const detail = [w.command, w.file, w.link].map(str).find(Boolean);
-    const ask: BoardAsk = { id: `ok-${randomUUID()}`, text: cut(flat(str(w.about)) || toolWants(w.tool), 300), options: [], tool: cut(w.tool, 80), at: this.now(), ...(detail ? { detail: cut(detail, 6000) } : {}) };
+    // All of it, so nothing gets a yes unseen. When we can't tell what it is, a yes has to come in the Claude app.
+    const detail = w.input && exactTarget(w.tool, w.input), about = w.tool === "Bash" ? flat(str(w.input?.description)) : "";
+    const ask: BoardAsk = { id: `ok-${randomUUID()}`, text: cut(about || toolWants(w.tool), 300), options: [], tool: cut(w.tool, 80), at: this.now(), ...(detail ? { detail } : {}), ...(w.input ? {} : { late: true }) };
     t.permits = [...t.permits, ask].slice(-MOST.permits);
     t.at = t.own = this.now();
     this.changed(p);
+    if (ask.late) return Promise.resolve(undefined);
     return new Promise((resolve) => {
       const over = (yes?: boolean) => {
         clearTimeout(timer);
@@ -414,9 +447,16 @@ export class Boards {
     if (w.news && w.news.thread !== t.id) this.news(p, w.news);
     for (const m of w.told) this.tells(p, m.from || "", t.id, m.text);
     for (const y of w.you) this.heard(t, y);
+    // What another Claude passes on may be old. It only settles a question when you said it after that was asked.
+    for (const c of w.cited) {
+      const said = cut(c, 4000), first = p.lead.said.filter((s) => s.who === "you" && s.text === said).at(-1);
+      if (t.ask && first && first.at >= t.ask.at) this.answered(t);
+      if (t.id !== LEAD && !p.passed.includes(short(said))) { p.passed = [...p.passed, short(said)].slice(-MOST.passed); if (!t.said.some((s) => s.text === said)) this.push(t, { who: "you", text: said, at: this.now() }); }
+    }
     // Your own words settle what it asked. A timer or another thread doesn't.
-    if (w.you.length) { this.answered(t); t.resolved = false; }
-    if (!t.named && t.title === UNNAMED) { const first = w.you[0] ?? w.told[0]?.text; if (first) t.title = titleFor(cut(flat(first), 80)); }
+    if (w.you.length) this.answered(t);
+    if (w.you.length || w.cited.length || w.told.length) t.resolved = false;
+    if (!t.named && t.title === UNNAMED) { const first = w.you[0] ?? w.cited.at(-1) ?? w.told[0]?.text; if (first) t.title = titleFor(cut(flat(first), 80)); }
   }
 
   /** In a Project, Claude talks through these tools. */
@@ -552,7 +592,7 @@ export class Boards {
   }
 
   private open(id: string, called?: string): Project {
-    const p = (this.kept.projects[id] ??= { id, name: "Project", named: false, lead: fresh(LEAD, "Orchestrator", this.now()), threads: bag(), told: [], ideas: [], at: this.now() });
+    const p = (this.kept.projects[id] ??= { id, name: "Project", named: false, lead: fresh(LEAD, "Orchestrator", this.now()), threads: bag(), told: [], ideas: [], passed: [], at: this.now() });
     if (!p.named && called && !PLAIN.test(called)) p.name = cut(nice(called), 60);
     p.at = this.now();
     return p;
@@ -649,7 +689,7 @@ const fresh = (id: string, title: string, at: number): Thread => ({ id, title, n
 /** "mcp__github__merge" reads as "Use github: merge". */
 const toolWants = (tool: string) => {
   const [, server, name] = /^mcp__(.+?)__(.+)$/.exec(tool) ?? [];
-  return server ? `Use ${server.replace(/_/g, " ")}: ${name!.replace(/_/g, " ")}` : { Bash: "Run a command", Write: "Write a file", Edit: "Change a file", WebFetch: "Open a web page" }[tool] ?? `Use ${tool}`;
+  return server ? `Use ${server.replace(/_/g, " ")}: ${name!.replace(/_/g, " ")}` : approvalAction(tool);
 };
 
 /** "resets 3:45pm" or "resets Mon 12:00am", as a moment. In the cloud that's in UTC, unless it says otherwise. */

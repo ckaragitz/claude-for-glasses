@@ -41,7 +41,7 @@ function project(cloud?: { send(id: string, text: string): Promise<void> }) {
     uses: (tool: string, input: Record<string, unknown>, output?: unknown) => boards.report({ event: "PostToolUse", session, tool: `mcp__hearthbot__${tool}`, input, output }),
     stops: (again = false) => boards.report({ event: "Stop", session, again }),
     fails: (message: string, kind = "unknown") => boards.report({ event: "StopFailure", session, kind, message }),
-    asks: (command: string, gone = new AbortController().signal, ms = 60_000) => boards.permit({ session, tool: "Bash", command, about: "Try it" }, gone, ms),
+    asks: (command: string, gone = new AbortController().signal, ms = 60_000) => boards.permit({ session, tool: "Bash", input: { command, description: "Try it" } }, gone, ms),
     is: (cloud: string, name = "photo-book") => boards.report({ event: "FileChanged", session, place: { cloud, name } }),
   });
   const thread = (id = "cmsg_A") => boards.list()[0]?.threads.find((t) => t.id === id);
@@ -69,7 +69,7 @@ test("only your own words count as yours", () => {
 
 test("the orchestrator's note and the words it passes on are told apart", () => {
   const w = readWake(`<coordinator-relay>\n<relay from="coordinator" session="cse_01Lead">\n<cited author="user">Make it blue</cited>\n<note>Dana wants it blue.</note>\n</relay>\n</coordinator-relay>`);
-  assert.deepEqual([w.you, w.told, w.leadCloud], [["Make it blue"], [{ from: "lead", text: "Dana wants it blue." }], "cse_01Lead"]);
+  assert.deepEqual([w.cited, w.told, w.leadCloud], [["Make it blue"], [{ from: "lead", text: "Dana wants it blue." }], "cse_01Lead"]);
 });
 
 test("a question with answers puts a thread on top until you answer", () => {
@@ -272,6 +272,53 @@ test("steps and places read as they're written", () => {
   assert.equal(readPlace("/tmp/claude-glasses/../../etc/passwd"), undefined);
 });
 
+test("older messages that are passed on again settle nothing, and show once", () => {
+  const { as, thread, boards, wait } = project();
+  const relay = (...said: string[]) => wake(`<relay from="coordinator" session="cse_01Lead">${said.map((s, i) => `<cited author="user">${s} &lt;!-- reply ${i} --&gt;</cited>`).join("")}<note>Go on.</note></relay>`);
+  const t = as("s-one"), lead = as("s-lead");
+  t.begins(relay("Make an album", "Use blue"));
+  assert.deepEqual(thread()!.said.map((s) => s.text), ["Make an album", "Use blue"]);
+  t.uses("request_decision", { question: "A or B?", options: [{ label: "A" }, { label: "B" }] }, '{"message_id":"cmsg_card"}');
+  wait(3600_000);
+  t.begins(relay("Make an album", "Use blue"));
+  assert.equal(thread()!.state, "needs", "none of that answers it");
+  assert.equal(thread()!.said.length, 2);
+  lead.begins(wake(message("Take A"), null));
+  t.begins(relay("Use blue", "Take A"));
+  assert.equal(thread()!.state, "working", "you said this one after it asked");
+  assert.deepEqual(boards.list()[0]!.threads[0]!.said.map((s) => s.text), ["Make an album", "Use blue", "Take A"]);
+});
+
+test("a helper on this computer doesn't speak for its thread in the cloud", async () => {
+  const sent: string[] = [];
+  const { boards, as, thread } = project({ send: async (id) => { sent.push(id); } });
+  boards.tell = async (session) => { sent.push(session); };
+  const here = (event: string) => boards.report({ event, session: "s-mac", here: true, ...(event === "UserPromptSubmit" ? { prompt: wake(message("Go")) } : {}) });
+  here("UserPromptSubmit");
+  assert.equal(thread()!.session, "s-mac");
+  as("s-one").begins(wake(message("Go")));
+  as("s-one").is("cse_01A");
+  here("Stop");
+  assert.deepEqual([thread()!.state, thread()!.session], ["working", undefined]);
+  await boards.say("chan_1", "cmsg_A", "Hello");
+  assert.deepEqual(sent, ["cse_01A"]);
+});
+
+test("odd text doesn't keep the helper busy", () => {
+  const { as, thread } = project();
+  const t = as("s-one"), from = Date.now();
+  t.begins(wake(message("Go")));
+  for (const odd of ["[", "![](", "<relay ", "<relay>", "<message ", "`", "<!--", "✓ ["]) {
+    const long = odd.repeat(400_000 / odd.length);
+    t.begins(long);
+    t.begins(`${long}${wake(message("Go on"))}${long}`);
+    t.uses("post_message", { text: long, update_type: "progress" });
+    t.uses("update_progress_checklist", { text: long });
+  }
+  assert.ok(Date.now() - from < 4000, `${Date.now() - from} ms`);
+  assert.equal(thread()!.state, "working");
+});
+
 test("a thread that ended on an error waits for you, until it goes on", () => {
   const { as, thread } = project();
   const t = as("s-one");
@@ -418,13 +465,19 @@ test("the connector holds a call for an OK until you answer, and gives it back l
   await report({ event: "UserPromptSubmit", prompt: wake(message("Go")) });
   const ask = async (a: Record<string, string>) => JSON.parse(((await client.callTool({ name: "ask", arguments: { session: "s-one-1", tool: "Bash", ...a } })).content as { text: string }[])[0]!.text);
   const waits = async () => { for (let i = 0; i < 200 && !boards.list()[0]!.threads[0]!.ask; i++) await new Promise((r) => setTimeout(r, 5)); return boards.list()[0]!.threads[0]!.ask!; };
-  const yes = ask({ command: "npm test", about: "${tool_input.description}" }), a = await waits();
-  assert.deepEqual([a.text, a.detail], ["Run a command", "npm test"], "what Claude Code left unfilled isn't shown");
+  const yes = ask({ input: JSON.stringify({ command: "npm test" }) }), a = await waits();
+  assert.deepEqual([a.text, a.detail], ["Run a command", "npm test"]);
   boards.decide("chan_1", "cmsg_A", a.id, true);
   assert.deepEqual(await yes, { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow" } } });
-  const no = ask({ command: "rm -rf build" });
+  const no = ask({ input: JSON.stringify({ command: "rm -rf build" }) });
   boards.decide("chan_1", "cmsg_A", (await waits()).id, false);
   assert.equal((await no).hookSpecificOutput.decision.behavior, "deny");
+  const other = ask({ tool: "mcp__till__refund", input: JSON.stringify({ order: 1234, dollars: 500 }) }), card = await waits();
+  assert.deepEqual([card.text, card.detail], ["Use till: refund", "dollars: 500\norder: 1234"], "a yes is never for something you can't see");
+  boards.decide("chan_1", "cmsg_A", card.id, false);
+  await other;
+  assert.deepEqual(await ask({ tool: "mcp__till__refund", input: "${tool_input}" }), {}, "so without that, it's for the Claude app");
+  assert.equal((await waits()).late, true);
 });
 
 test("anyone without the address gets nothing", async () => {
@@ -530,6 +583,15 @@ test("opening it moves the iPhone first, and only the connector ends up on the i
   assert.deepEqual(t.on, { 443: { to: "http://127.0.0.1:8787" }, 8443: { to: "http://127.0.0.1:8787" } });
 });
 
+test("pairing uses the iPhone's own address, wherever that is", async () => {
+  const { tailscaleURL } = await import("../src/pair.ts");
+  const at = (on?: Parameters<typeof fakeTailscale>[0]) => tailscaleURL(async (...a) => (a[0] === "status" ? '{"Self":{"DNSName":"mac.example.ts.net."}}' : fakeTailscale(on).ts(...a)));
+  assert.equal(await at(), "https://mac.example.ts.net");
+  assert.equal(await at({ 443: { to: "http://127.0.0.1:8788", public: true }, 8443: { to: "http://127.0.0.1:8787" } }), "https://mac.example.ts.net:8443");
+  assert.equal(await at({ 443: { to: "http://127.0.0.1:8788", public: true } }), "https://mac.example.ts.net:8443", "never the public one");
+  assert.equal(await at({}), "https://mac.example.ts.net");
+});
+
 test("it stops before anything that would put the helper or something else at risk", async () => {
   await assert.rejects(prepare(fakeTailscale({ 443: { to: "http://127.0.0.1:8787", public: true } }).ts), (e) => e instanceof Stopped && /whole helper is open/.test(e.message));
   await assert.rejects(prepare(fakeTailscale({ 443: { to: "http://127.0.0.1:3000" } }).ts), /Something else is shared/);
@@ -537,6 +599,7 @@ test("it stops before anything that would put the helper or something else at ri
   await assert.rejects(open(fakeTailscale().ts), /doesn't have its new address/);
   const no = fakeTailscale({ 443: { to: "http://127.0.0.1:8787" }, 8443: { to: "http://127.0.0.1:8787" } }, true);
   await assert.rejects(open(no.ts), /didn't open/);
+  assert.deepEqual(no.on, { 443: { to: "http://127.0.0.1:8787" }, 8443: { to: "http://127.0.0.1:8787" } }, "the iPhone's address is back");
   assert.equal(readShares("").private.length, 0);
 });
 

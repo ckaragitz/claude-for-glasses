@@ -43,6 +43,8 @@ const expand = (p: string) => p.replace(/^~(?=$|\/)/, homedir());
 const roots = (env.CODE_ROOTS ?? (mock ? "" : "~/code")).split(",").map((s) => s.trim()).filter(Boolean).map(expand);
 
 /** Folders the wearer calls something else: {"~/code/api2": "Shop"}. Read again when the file changes. */
+/** Not ~/.claude-glasses-projects.json: that one belongs to `claude-glasses projects`. */
+const BOARDS = expand(env.BOARDS_FILE ?? "~/.claude-glasses-boards.json");
 const NAMES = expand(env.PROJECT_NAMES ?? "~/.claude-glasses-names.json");
 let named: { at: number; names: Record<string, string> } = { at: 0, names: {} };
 export function names(file = NAMES): Record<string, string> {
@@ -194,7 +196,7 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
                            claude = mock ? { linkMemory: async () => ({ code: true, restart: false }), askClaudeApp: async () => "sent" as const } : { linkMemory, askClaudeApp },
                            planner: Planning = mock ? new MockPlanner() : new ProjectPlanner(env.PLAN_MODEL ? { model: env.PLAN_MODEL } : {}),
                            reports: Reporting = mock ? new MockIssues() : new GitHubIssues(),
-                           boards = mock ? demoBoards() : new Boards(expand(env.BOARDS_FILE ?? "~/.claude-glasses-projects.json"), new ClaudeCloud(env.CLAUDE_BIN)),
+                           boards = mock ? demoBoards() : new Boards(BOARDS, new ClaudeCloud(env.CLAUDE_BIN)),
                            shared: () => Promise<Shares> = mock ? async () => ({ private: [], exposed: [], taken: [] }) : shares) {
   boards.tell = (session, text) => sessions.message(session, text, false);
   boards.look = (session) => sessions.standing(session);
@@ -405,7 +407,7 @@ if (isMain(import.meta.url)) {
   const host = env.HOST ?? "127.0.0.1";
   // For test harnesses: stop when the parent closes our stdin.
   if (env.EXIT_WITH_PARENT === "1") process.stdin.on("end", () => process.exit(0)).resume();
-  const boards = mock ? demoBoards() : new Boards(expand(env.BOARDS_FILE ?? "~/.claude-glasses-projects.json"), new ClaudeCloud(env.CLAUDE_BIN));
+  const boards = mock ? demoBoards() : new Boards(BOARDS, new ClaudeCloud(env.CLAUDE_BIN));
   const server = makeServer(undefined, undefined, undefined, undefined, undefined, undefined, boards);
   for (const s of ["SIGTERM", "SIGINT"] as const) process.once(s, () => { boards.save(); process.exit(0); });
   if (!mock) {
