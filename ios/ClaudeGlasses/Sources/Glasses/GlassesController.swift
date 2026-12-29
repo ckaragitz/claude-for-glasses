@@ -73,7 +73,15 @@ final class GlassesController {
   /// This session got as far as the display.
   private var shown = false
   /// The wearer left, so nothing here may take the display back on its own.
-  private var closed = false
+  private(set) var closed = GlassesController.leftLately {
+    didSet { if !closed { UserDefaults.standard.removeObject(forKey: Self.leftKey) } }
+  }
+  private static let leftKey = "leftGlasses"
+  /// iOS can end this app at any time, and the wearer doesn't see that. So when they left is written down.
+  /// It counts for 8 hours: on another day, Claude is there again when the app opens.
+  private static var leftLately: Bool {
+    (UserDefaults.standard.object(forKey: leftKey) as? Date).map { Date().timeIntervalSince($0) < 8 * 3600 } ?? false
+  }
   /// What happened, never what was said.
   let log = Logger(subsystem: "ClaudeGlasses", category: "glasses")
 
@@ -132,6 +140,7 @@ final class GlassesController {
 
   /// Opens the Meta AI app so the wearer can allow this app to use the glasses.
   func register() async {
+    closed = false
     do {
       try await wearables?.startRegistration()
     } catch {
@@ -154,6 +163,7 @@ final class GlassesController {
       g.unfold()
       g.don()
       mock = g
+      closed = false
     } catch {
       status = .failed("Simulated glasses failed: \(error.localizedDescription)")
     }
@@ -186,10 +196,15 @@ final class GlassesController {
   func close() {
     guard session != nil else { return }
     log.notice("Left from the home screen")
-    closed = true
     retry?.cancel()
     drop()
+    leave()
+  }
+
+  private func leave() {
+    closed = true
     status = .closed
+    if mock == nil { UserDefaults.standard.set(Date(), forKey: Self.leftKey) }
   }
 
   /// Opens Claude on the glasses, because the wearer asked for it. An attempt that's stuck gives way to a new one.
@@ -267,7 +282,7 @@ final class GlassesController {
       let link = d?.linkState ?? .disconnected, worn = d?.donState ?? .unknown, hinge = d?.hingeState ?? .unknown
       self.log.notice("Session ended. Link: \(String(describing: link), privacy: .public), worn: \(String(describing: worn), privacy: .public), hinge: \(String(describing: hinge), privacy: .public)")
       if link == .connected, worn != .doffed, hinge != .closed {
-        self.status = .closed
+        self.leave()
       } else {
         self.closed = false
         self.reconnectLater()

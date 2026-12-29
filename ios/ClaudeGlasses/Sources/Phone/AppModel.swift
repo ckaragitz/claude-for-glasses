@@ -593,6 +593,8 @@ final class AppModel {
     glasses.onInput = { [weak self] input in self?.handle(input) }
     glasses.start()
     if settings.simulatedGlasses { glasses.useSimulatedGlasses() }
+    // They left before this app was restarted. "Hey Meta" has to reach it all the same.
+    else if glasses.closed, settings.stayAwake { awake.start() }
   }
 
   func updateAwake() {
