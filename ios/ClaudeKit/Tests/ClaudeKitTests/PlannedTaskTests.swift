@@ -369,7 +369,7 @@ final class PlannedTaskTests: XCTestCase {
     func does(_ said: String, _ options: [String]? = nil) -> Bool {
       var c = VoiceContext()
       c.codeReady = true
-      return VoiceRouter.plan(said, question: options).map { VoiceRouter.means(VoiceRouter.route(said, c), ratherThan: $0) } ?? true
+      return VoiceRouter.plan(said, question: options).map { VoiceRouter.means(VoiceRouter.route(said, c), ratherThan: $0, said: said) } ?? true
     }
     for said in ["set a timer for ten minutes", "go home", "next", "remind me at five to call Sam", "smaller text", "help", "what's the weather in Leiden?"] { XCTAssertTrue(does(said), said) }
     for said in ["add a search box too", "make it blue", "leave the calendar page alone", "also fix the footer", "use the front cover only", "go ahead", "queue it", "stop"] { XCTAssertFalse(does(said), said) }

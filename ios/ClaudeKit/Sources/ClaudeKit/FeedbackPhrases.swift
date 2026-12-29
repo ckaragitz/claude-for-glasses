@@ -165,9 +165,10 @@ extension VoiceRouter {
   }
 
   /// Anything can be a change to a report, or an answer. But "set a timer" and "go home" mean the same as always.
-  public static func means(_ route: VoiceCommand, ratherThan c: FeedbackCommand) -> Bool {
+  public static func means(_ route: VoiceCommand, ratherThan c: FeedbackCommand, said: String) -> Bool {
     switch c {
-    case .change(let text), .answer(let text): means(route, ratherThan: PlanCommand.change(text))
+    case .change(let text): means(route, ratherThan: PlanCommand.change(text), said: said)
+    case .answer(let text): means(route, ratherThan: PlanCommand.answer(text), said: said)
     default: false
     }
   }

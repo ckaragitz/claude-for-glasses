@@ -49,6 +49,8 @@ extension VoiceRouter {
     if meansAllProjects(t) { return !answers || begins("show|open|how") }
     // "In Photo Book, make it blue" can be about the plan. "Tell Photo Book to…" can't.
     guard case .project(let c) = route, !begins("in|for|on|have|get") else { return false }
+    // "Go through them" can be about anything a plan asks.
+    if c == .catchUp { return t.contains("project") || t.contains("thread") }
     // "Show the page numbers" is a change, also when a thread is called "Page numbers".
     if begins("show|open|go to|pull up|check on|take me to") {
       if case .open(let spot) = c, spot.isLead { return true }

@@ -119,7 +119,7 @@ final class FeedbackPhrasesTests: XCTestCase {
     XCTAssertEqual(route("no, there's a bug in that command") { $0.runUp = true; $0.approvalUp = true }, .approve(false))
     // An answer that's up is that answer.
     XCTAssertEqual(route("report a bug") { $0.runUp = true; $0.options = ["Report a bug", "Do nothing"] }, .answer("Report a bug"))
-    XCTAssertTrue(VoiceRouter.means(.feedback(.bug, nil, sure: true), ratherThan: PlanCommand.change("I found a bug")), "over a plan it isn't a change to it")
+    XCTAssertTrue(VoiceRouter.means(.feedback(.bug, nil, sure: true), ratherThan: PlanCommand.change("I found a bug"), said: "I found a bug"), "over a plan it isn't a change to it")
   }
 
   func testTheNameTheWayItsHeard() {

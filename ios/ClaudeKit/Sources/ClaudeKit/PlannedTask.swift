@@ -471,12 +471,13 @@ extension VoiceRouter {
     plain(said).range(of: "^((ok|okay|no|oh) )*(stop|wait|pause|hold on|hang on|hush|shush|shh|enough|that's enough|stop (it|that|talking|reading|speaking))( (please|now|claude|there|a (second|moment|minute)))*$", options: .regularExpression) != nil
   }
 
-  /// Anything can be a change to a plan, or an answer. But "set a timer" and "go home" mean the same as always.
-  public static func means(_ route: VoiceCommand, ratherThan c: PlanCommand) -> Bool {
-    let said: String, answers: Bool
+  /// Anything can be a change to a plan, or an answer. But "set a timer" and "go home" mean the same as always. `said` is all of it: an
+  /// answer is only the option they picked.
+  public static func means(_ route: VoiceCommand, ratherThan c: PlanCommand, said: String) -> Bool {
+    let answers: Bool
     switch c {
-    case .change(let t): (said, answers) = (t, false)
-    case .answer(let t): (said, answers) = (t, true)
+    case .change: answers = false
+    case .answer: answers = true
     default: return false
     }
     return switch route {
