@@ -9,6 +9,8 @@ struct HomeView: View {
   @State private var mode: Mode = .chat
   /// They picked this tab while what they sent was still being answered, or starting.
   @State private var stays = false
+  /// The last question, plan or approval that came up here.
+  @State private var asked: String?
   @State private var showSettings = false
   @State private var pickedPhoto: PhotosPickerItem?
   /// Waiting in the composer for a question about it.
@@ -81,8 +83,8 @@ struct HomeView: View {
     var mode: Mode
     /// The question, plan or approval it shows, when that waits for them.
     var asks: String?
-    /// It's one from Agents that runs in Claude Code, so both tabs show it.
-    var handed = false
+    /// The Agents tab has it in its list, with the same buttons.
+    var onAgents = false
   }
 
   private var shown: Shown {
@@ -91,7 +93,8 @@ struct HomeView: View {
     case .approval(let id), .question(let id), .plan(let id): snap.run(id)
     default: nil
     }
-    return Shown(screen: snap.screen, mode: snap.mode, asks: run?.feed.approval?.id ?? run?.feed.question?.id, handed: run?.handed == true)
+    let onAgents = run.map { $0.handed || $0.mode != .code } ?? false
+    return Shown(screen: snap.screen, mode: snap.mode, asks: run?.feed.approval?.id ?? run?.feed.question?.id, onAgents: onAgents)
   }
 
   private var tab: Binding<Mode> {
@@ -104,18 +107,25 @@ struct HomeView: View {
   }
 
   private func follow(_ old: Shown, _ now: Shown) {
-    // The tab they picked is kept while it only begins. A question or a problem ends that, and so does anything else.
-    let begins = switch now.screen {
-    case .chat: model.chat.isBusy
-    case .starting, .plan, .run: now.asks == nil
-    default: false
+    // The tab they picked is kept until what they sent has begun, or needs them.
+    let kept = stays
+    var begins = false
+    switch now.screen {
+    case .chat: begins = kept && model.chat.isBusy
+    case .starting, .plan: begins = kept && now.asks == nil
+    case .run: begins = kept
+    default: break
     }
-    if !begins { stays = false }
+    stays = begins
+    // Only until then: another one that comes up later is news.
+    if case .run = now.screen { stays = false }
+    let new = now.asks != nil && now.asks != asked
+    if new { asked = now.asks }
     // Not while they're typing: the field would go from under their fingers.
     guard now.screen != .home, !keyboardUp else { return }
     // Something new that waits for them comes up, whatever tab they're on. Unless it's there already.
-    let needsThem = now.asks != nil && now.asks != old.asks && !(now.handed && mode == .agents)
-    if needsThem || old.mode != now.mode && !stays { mode = now.mode }
+    let here = now.onAgents && mode == .agents
+    if new ? !here : old.mode != now.mode && !begins { mode = now.mode }
   }
 
   /// Chat is done with it, so nothing's going to start any more. What they open next comes up on its own tab again.
