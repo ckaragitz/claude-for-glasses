@@ -139,7 +139,7 @@ extension AppModel {
     if let macChat { Task { await macChat.prepare() } }
     updateMicrophone()
     if !already {
-      if over { speaker.forgetEcho(soon: true) }
+      speaker.forgetEcho(soon: true)
       glasses.listenAfresh(now: over)
     }
     if draft != nil { armDraftDeadline() } else { armListenDeadline(seconds: 12) }
@@ -202,6 +202,7 @@ extension AppModel {
       if listenIntent == .command, partial.split(separator: " ").count > Self.long, isForCode(partial) {
         draft = Draft(intent: .command)
         calledByName = false
+        cutOff = false
         if isFinal { draft?.words = partial; partial = "" }
         return armDraftDeadline()
       }
@@ -228,13 +229,15 @@ extension AppModel {
 
   func cancelListening() {
     listenDeadline?.cancel()
+    cutOff = false
     if screen == .listening { screen = before }
     updateMicrophone()
   }
 
   func finishListening(_ text: String) {
-    let intent = listenIntent
+    let intent = listenIntent, over = cutOff
     cancelListening()
+    cutOff = over
     asSpoken(true) { submit(text, intent: intent) }
     cutOff = false
   }
@@ -519,8 +522,7 @@ extension AppModel {
       hint = "A few match “\(words)”. Say which, or tap it."
     case .help: show(.help)
     case .showLast:
-      showLast()
-      if chat.done { sayAll(chat.text) }
+      if showLast(), chat.done, bySpeech { sayAll(chat.text) }
     case .readAloud: readAloud(text)
     case .voice(let on): switchVoice(text, on)
     case .textSize(let bigger):

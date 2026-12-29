@@ -89,7 +89,11 @@ final class SpokenWordsOutLoudTests: XCTestCase {
     XCTAssertEqual(Spoken.wearer("Claude, stop", over: said), "Claude, stop")
     XCTAssertEqual(Spoken.wearer("tomorrow will be sunny with Claude, stop", over: said), "Claude, stop")
     XCTAssertEqual(Spoken.wearer("tomorrow will be sunny hey Claude what about Sunday?", over: said), "hey Claude what about Sunday?")
+    // The name, or a word like it, may come up again in what they want.
+    XCTAssertEqual(Spoken.wearer("tomorrow will be sunny with a high of Claude, run it in the cloud", over: said), "Claude, run it in the cloud")
+    XCTAssertEqual(Spoken.wearer("tomorrow will be sunny with Claude, ask Claude Code to fix the login", over: said), "Claude, ask Claude Code to fix the login")
     XCTAssertEqual(Spoken.wearer("Claude, stop", over: "Claude can do that for you."), "Claude, stop")
+    XCTAssertEqual(Spoken.wearer("ask Claude about it Claude, stop", over: "You can ask Claude about it."), "Claude, stop")
     XCTAssertEqual(Spoken.wearer("could you pass me the salt please", over: said), "could you pass me the salt please", "someone else, so it goes where it always does")
   }
 }

@@ -554,7 +554,7 @@ extension AppModel {
       let shown = screen == .alert && alerts.first?.id == id
       alerts.removeAll { $0.id == id }
       notifier.clear(kind: "alert", id: id)
-      if shown { show(alerts.isEmpty ? .home : .alert) }
+      if shown { show(alerts.isEmpty ? .home : .alert, byItself: true) }
     case .needsYou(let x):
       refreshCodeSessions()
       // A session that's open here already shows its own cards.

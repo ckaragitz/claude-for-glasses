@@ -30,10 +30,12 @@ extension AppModel {
   }
 
   /// The answer that's coming in, as far as it can be said.
+  /// Only what it says since its last step: "I'll look that up" isn't the answer.
   func sayAnswer(done: Bool) {
-    guard let lines = answerVoice?.next(chat.text, done: done) else { return }
+    guard let lines = answerVoice?.next(chat.answer, done: done) else { return }
     if done { answerVoice = nil }
-    speak(lines)
+    // With the voice off, there's only something to say when they asked to hear it.
+    speak(lines, asked: true)
   }
 
   /// All of something that's there already, or only its first line.
@@ -46,7 +48,8 @@ extension AppModel {
   func announce(_ lines: [String], while still: @escaping @MainActor () -> Bool) {
     guard talks else { return }
     Task { @MainActor [weak self] in
-      for _ in 0..<120 {
+      // A long answer or a long message can take minutes. After ten, it's old news.
+      for _ in 0..<1200 {
         guard let self, still() else { return }
         if !self.speaker.speaking, ![.listening, .check].contains(self.screen), !self.chat.isBusy { return self.speak(lines) }
         try? await Task.sleep(for: .milliseconds(500))
@@ -61,6 +64,11 @@ extension AppModel {
   func readAloud(_ said: String) {
     screen = before
     guard voice != nil else { return tell(said, Self.noVoice) }
+    // Still being written, so the rest is said as it comes.
+    if before.runId == nil, chat.isBusy {
+      answerVoice = SpokenAnswer(.everything)
+      return sayAnswer(done: false)
+    }
     let text = before.runId.map { id in runs.first { $0.id == id }?.feed.answer ?? "" } ?? (chat.text.isEmpty ? turns.first?.feed.text ?? "" : chat.text)
     guard !text.isEmpty else { return tell(said, "There's nothing to read yet.") }
     sayAll(text, .everything)

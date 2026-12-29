@@ -137,6 +137,8 @@ final class RunModel: Identifiable {
   var reopened = false
   /// What it shows is what was written down when it ended. Its computer hasn't said anything yet.
   var fromNotes = false
+  /// The approval or question that was said out loud last, so it's said once.
+  @ObservationIgnored var announced: String?
   /// The answer as it was written down, in case its computer has lost it.
   @ObservationIgnored var notes = ""
   /// How it ended, when that wasn't on its own. Its computer forgets that when the helper starts again.
@@ -667,10 +669,10 @@ final class AppModel {
   }
 
   /// Puts a card away for now, back to whatever it interrupted.
-  func later() {
+  func later(byItself: Bool = false) {
     let back = beforeCard
     beforeCard = .home
-    show(assisting != nil ? .assistant : back == .chat ? .chat : .home)
+    show(assisting != nil ? .assistant : back == .chat ? .chat : .home, byItself: byItself)
   }
 
   /// A card needs a moment on the display before a pinch can allow it. The pinch may have been for what was there before.
@@ -827,12 +829,13 @@ final class AppModel {
 
   // MARK: Navigation
 
-  func show(_ s: GlassesScreen) {
+  /// `byItself` when a card went away without them doing anything.
+  func show(_ s: GlassesScreen, byItself: Bool = false) {
     // Going to a result, or on from it, takes a press. So they've seen it.
     for id in [screen.runId, s.runId] { if let id { saw(id) } }
     if screen == .listening { cancelListening() }
     // Moving on ends what's being said, but not going from an answer to the rest of it.
-    if Self.answer(on: s) == nil || Self.answer(on: s) != Self.answer(on: screen) { hush() }
+    if !byItself, Self.answer(on: s) == nil || Self.answer(on: s) != Self.answer(on: screen) { hush() }
     // A task that was waiting for somewhere to run goes when they do something else.
     if s != .code, s != .destinations, waitingTask != nil { waitingTask = nil; giveBack() }
     hint = nil
@@ -1021,10 +1024,11 @@ final class AppModel {
     again()
   }
 
-  /// The last answer, wherever they've been since.
-  func showLast() {
+  /// The last answer, wherever they've been since. False when there's none, and that's what it says.
+  @discardableResult
+  func showLast() -> Bool {
     if chat.text.isEmpty, chat.error == nil, !chat.isBusy {
-      guard let last = turns.first else { return tell(nil, "There's no answer to show yet.") }
+      guard let last = turns.first else { tell(nil, "There's no answer to show yet."); return false }
       turns.removeFirst()
       prompt = last.prompt
       photo = last.photo
@@ -1032,6 +1036,7 @@ final class AppModel {
     }
     page = 0
     screen = .chat
+    return true
   }
 
   /// Whether a job is paid for with the key, rather than the plan on their own computer.
@@ -1107,6 +1112,8 @@ final class AppModel {
           UIImpactFeedbackGenerator(style: .soft).impactOccurred()
           self.glasses.log.notice("First words after \(GlassesController.seconds(since: asked), format: .fixed(precision: 1)) s, photo: \(image != nil)")
         }
+        // It looks something up first, so what it said until now wasn't the answer.
+        if case .step = e, self.chat.answer.isEmpty, let v = self.answerVoice { self.answerVoice = SpokenAnswer(v.mode) }
         if case .text = e { self.sayAnswer(done: false) }
         if case .spent(let d) = e { self.spent(d) }
         if case .done = e {
@@ -1403,11 +1410,13 @@ final class AppModel {
         if free { screen = .approval(model.id) }
         let notice = approvalNotice(a.code)
         notifier.post(kind: "run", id: model.id, request: a.id, category: "approval", title: fullAction(a.action, tool: a.tool), subtitle: model.title, body: notice)
-        announce(Spoken.needsOK(spokenName(model), a.action)) { model.feed.approval?.id == a.id }
+        if model.announced != a.id { announce(Spoken.needsOK(spokenName(model), a.action)) { model.feed.approval?.id == a.id } }
+        model.announced = a.id
       } else if let q = model.feed.question {
         if free { screen = .question(model.id) }
         notifier.post(kind: "run", id: model.id, request: q.id, category: "question", title: "Claude has a question", subtitle: model.title, body: q.text)
-        announce(Spoken.question(spokenName(model), q.text, choices: !q.options.isEmpty)) { model.feed.question?.id == q.id }
+        if model.announced != q.id { announce(Spoken.question(spokenName(model), q.text, choices: !q.options.isEmpty)) { model.feed.question?.id == q.id } }
+        model.announced = q.id
       }
     }
   }

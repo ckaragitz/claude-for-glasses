@@ -11,7 +11,7 @@ public enum SpeechMode: String, Codable, Sendable, CaseIterable {
 
 /// An answer as it's said out loud, while it's still being written.
 public struct SpokenAnswer: Sendable {
-  let mode: SpeechMode
+  public let mode: SpeechMode
   private var said = 0, letters = 0
   public private(set) var finished = false
   /// About a minute and a half. Nobody can skim a voice.
@@ -200,7 +200,8 @@ public enum Spoken {
     if meant(heard) { return heard }
     // They talked over it, so its words come first: "…sunny with a high of Claude, stop".
     let marks = heard.ranges(of: /(?i)\b(?:(?:hey|ok|okay)[,.]? )?(?:claude|claud|cloud|clawed|clod)\b/)
-    for r in marks.reversed() where r.lowerBound > heard.startIndex {
+    // The first one is where they came in: "Claude, run it in the cloud". Unless Claude says its own name, then it's the last.
+    for r in own.contains(name) ? marks.reversed() : marks where r.lowerBound > heard.startIndex {
       let mine = String(heard[r.lowerBound...])
       if echo(String(heard[..<r.lowerBound])), meant(mine) { return mine }
     }
