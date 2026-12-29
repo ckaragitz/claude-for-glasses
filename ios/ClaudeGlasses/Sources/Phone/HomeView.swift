@@ -36,6 +36,9 @@ struct HomeView: View {
     .sheet(isPresented: Binding(get: { model.memoryOpen }, set: { model.memoryOpen = $0 })) {
       NavigationStack { MemoryView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.memoryOpen = false } } } }.tint(Theme.accent)
     }
+    .sheet(isPresented: Binding(get: { model.feedbackOpen }, set: { model.feedbackOpen = $0 })) {
+      NavigationStack { FeedbackView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.feedbackOpen = false } } } }.tint(Theme.accent)
+    }
     .sheet(item: Binding(get: { model.pairing }, set: { model.pairing = $0 })) { PairingSheet(link: $0) }
     // The phone follows whatever the glasses are doing.
     // Not while they're typing: the field would go from under their fingers.
@@ -45,6 +48,7 @@ struct HomeView: View {
     // A scanned code matters more than the settings it was scanned from.
     .onChange(of: model.pairing, initial: true) { _, link in if link != nil { showSettings = false } }
     .onChange(of: model.memoryOpen) { _, open in if open { showSettings = false } }
+    .onChange(of: model.feedbackOpen) { _, open in if open { showSettings = false } }
     .onChange(of: pickedPhoto) { _, item in
       guard let item else { return }
       photoProblem = false
@@ -59,6 +63,7 @@ struct HomeView: View {
       // The one that came up just now. Others may have been waiting for longer.
       guard let id = model.raised else { return }
       if let t = model.task(id), t.needsYou { return announce(t.question.map { "Claude has a question. \($0.asked.text)" } ?? "\(t.plan == nil || t.problem != nil ? "This needs a look" : "The plan is ready"). \(t.title)") }
+      if let r = model.report(id), r.needsYou { return announce(r.stage == .asking ? "A question about your report. \(r.question?.text ?? "")" : "Your report is ready to read. \(r.title)") }
       guard let r = model.runs.first(where: { $0.id == id && $0.feed.needsYou }) else { return }
       announce(r.feed.approval.map { "Needs your OK. \($0.action). \(r.title)" } ?? "Claude has a question. \(r.feed.question?.text ?? "")")
     }
@@ -314,7 +319,7 @@ struct HomeView: View {
         }
         .buttonStyle(.plain).accessibilityLabel("Remove the photo")
       }
-      TextField("Ask Claude anything", text: $draft, prompt: SwiftUI.Text(attached == nil ? "Ask Claude anything" : "Ask about this photo").foregroundStyle(Theme.secondary), axis: .vertical)
+      TextField("Ask Claude anything", text: $draft, prompt: SwiftUI.Text(attached == nil ? model.reportAsks ?? "Ask Claude anything" : "Ask about this photo").foregroundStyle(Theme.secondary), axis: .vertical)
         .lineLimit(1...4)
         .focused($typing)
         .submitLabel(.send)

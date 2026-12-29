@@ -141,6 +141,15 @@ final class CodeModeTests: XCTestCase {
     await run.dismiss()
   }
 
+  func testClaudeCodeServerLogsAReportOnce() async throws {
+    let client = try XCTUnwrap(CodeServerClient(url: try CodeServer.url().absoluteString, token: CodeServer.token))
+    var r = FeedbackReport(.bug, said: "the timer doesn't ring", scene: FeedbackScene(screen: "Home", setup: "App 1.0 (1)"))
+    r.wrote(FeedbackText(title: "The timer doesn't ring", parts: [.init("What happened", "It ran out & nothing rang."), .init("Where", FeedbackWriter.whereItWas(r))]), for: r.turn)
+    let first = try await client.log(r), again = try await client.log(r)
+    XCTAssertEqual(first, again)
+    XCTAssertEqual(first.link, "https://github.com/\(FeedbackPost.repo)/issues/\(try XCTUnwrap(first.number))")
+  }
+
   func testClaudeCodeServerListsAndPicksUpKeyboardSessions() async throws {
     let client = try XCTUnwrap(CodeServerClient(url: try CodeServer.url().absoluteString, token: CodeServer.token))
     let engine = CodeServerEngine(client: client, autoApprove: true)

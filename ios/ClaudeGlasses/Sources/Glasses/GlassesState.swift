@@ -25,6 +25,8 @@ enum GlassesScreen: Equatable, Sendable {
   case question(String)
   /// A task that isn't running yet: Claude's questions, the plan, or its place in the queue.
   case plan(String)
+  /// A bug or an idea about this app: what it is, what goes on GitHub, and back to what they were doing.
+  case feedback(String)
   /// A longer message for Claude Code, as a short list to check before it goes.
   case check
   /// It was sent, and its session is on the way.
@@ -59,6 +61,43 @@ extension GlassesScreen {
 
   /// The task it's about, when that isn't running yet.
   var planId: String? { if case .plan(let id) = self { id } else { nil } }
+
+  var feedbackId: String? { if case .feedback(let id) = self { id } else { nil } }
+
+  /// What this screen is called in a report, which anyone can read. So nothing of what's on it.
+  var called: String {
+    switch self {
+    case .home: "Home"
+    case .listening: "Listening"
+    case .chat: "An answer in Chat"
+    case .assistant: "Assistant"
+    case .wrapUp: "Assistant's notes"
+    case .agents: "The list of jobs"
+    case .code: "The Code board"
+    case .destinations: "Where code runs"
+    case .run: "A job"
+    case .approval: "A job that asks for a yes"
+    case .question: "A job's question"
+    case .plan: "The plan for a job"
+    case .feedback: "Feedback"
+    case .check: "A longer message, before it's sent"
+    case .starting: "A job that's starting"
+    case .desktop: "A job, the way it looks on the computer"
+    case .full: "A whole answer"
+    case .ideas: "What to do next in a job"
+    case .alert: "A session that needs them"
+    case .help: "What you can say"
+    case .reminder: "A reminder"
+    case .headsUp: "A word before a meeting"
+    case .quiet: "Quiet"
+    }
+  }
+
+  /// The same as one of the last things they did: "saw an answer in Chat".
+  var seen: String {
+    let c = called, small = ["A ", "An ", "The ", "What ", "Where "].contains { c.hasPrefix($0) }
+    return self == .home ? "went home" : "saw \(small ? c.prefix(1).lowercased() + c.dropFirst() : c)"
+  }
 }
 
 /// A longer message for Claude Code. Pausing doesn't send it: they do.
@@ -109,6 +148,8 @@ enum ListenIntent: Equatable, Sendable {
   case answer(runId: String, questionId: String)
   /// An answer to a question about a task, a change to its plan, or a yes.
   case plan(String)
+  /// What's wrong with the app, or what they say to the report about it. `asks` is what they were asked.
+  case feedback(String, asks: String)
 
   var prompt: String {
     switch self {
@@ -121,11 +162,13 @@ enum ListenIntent: Equatable, Sendable {
     case .codePickup: "What should it look into?"
     case .answer: "What's your answer?"
     case .plan: "What should be different?"
+    case .feedback(_, let asks): asks
     }
   }
 
   /// The task it's about, when that isn't running yet.
   var planned: String? { if case .plan(let id) = self { id } else { nil } }
+  var feedback: String? { if case .feedback(let id, _) = self { id } else { nil } }
 
   var mode: Mode {
     switch self {
@@ -290,6 +333,8 @@ struct GlassesSnapshot: Sendable {
   var canRetry = false
   var offer: Offer? = nil
   var headsUp: DayPlan.HeadsUp? = nil
+  /// The report that's up.
+  var feedback: FeedbackPanel? = nil
   /// The first look of the day: "Good morning, Sam", and what's first.
   var greeting: String? = nil
   var greetingLine: String? = nil
@@ -310,7 +355,7 @@ struct GlassesSnapshot: Sendable {
 
   var mode: Mode {
     switch screen {
-    case .home, .chat, .help, .reminder, .quiet: .chat
+    case .home, .chat, .help, .reminder, .quiet, .feedback: .chat
     case .listening: draft != nil ? .code : listenIntent.planned.flatMap(run)?.mode ?? (listenIntent == .command && assistant != nil ? .assistant : listenIntent.mode)
     case .assistant, .wrapUp, .headsUp: .assistant
     case .agents: .agents
@@ -373,4 +418,6 @@ struct GlassesActions: Sendable {
   var stopSending: @Sendable @MainActor () -> Void = {}
   /// Answers, changes, starts or drops a task that's being planned.
   var plan: @Sendable @MainActor (_ id: String, PlanPress) -> Void = { _, _ in }
+  /// Answers, changes, logs or drops a report about this app, or goes on with what they were doing.
+  var feedback: @Sendable @MainActor (_ id: String, FeedbackPress) -> Void = { _, _ in }
 }

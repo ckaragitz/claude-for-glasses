@@ -385,7 +385,7 @@ extension AppModel {
 
   /// Nothing has to wait for a computer to be thought about while there's a key that may be used.
   func thinkWithKey() {
-    if hasKey, !isDemo, overToday == nil { unpark() }
+    if hasKey, !isDemo, overToday == nil { unpark(); reportsGoOn() }
   }
 
   /// That computer isn't connected any more, so nothing can wait for it.

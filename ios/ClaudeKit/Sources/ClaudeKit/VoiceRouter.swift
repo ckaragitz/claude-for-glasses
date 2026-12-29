@@ -83,6 +83,9 @@ public enum VoiceCommand: Sendable, Equatable {
   case stopSession(String)
   /// More than one goes by that name. What they wanted said waits until they pick.
   case whichSession(String, [String], task: String?)
+  /// A bug or an idea to log, with everything they said when there's more than "I found a bug".
+  /// Not `sure` when it could also be about the work that's going on.
+  case feedback(FeedbackKind, String?, sure: Bool)
 }
 
 /// The views of one job, and what they can do from there.
@@ -150,6 +153,10 @@ public struct VoiceContext: Sendable {
   public var projects: [String] = []
   /// A job of Claude Code is up, with something it suggests to do next.
   public var ideaUp = false
+  /// A task's plan or one of its questions is up.
+  public var planUp = false
+  /// They were asked if a bug is in this app, and it isn't.
+  public var notFeedback = false
   /// What's up is waiting for a yes, a no or an answer.
   public var needsAnswer: Bool { approvalUp || approvalChanged || options != nil }
   /// The project of the session on the display.
@@ -163,7 +170,7 @@ public enum VoiceRouter {
   public static func addressed(_ text: String) -> String? {
     let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
     // "cloud" is a real word, so it only counts with a greeting or a pause after it.
-    let pattern = #"^(?:(?:(?:um|uh|so|oh|well|now|and|yes|yeah|no|alright|all right|please|excuse me)[,.]?\s+){1,3}(?=(?:(?:hey|hi|hello|ok|okay)[,.!]?\s+)?claud))?(?:(?:um|uh|so|oh|well|excuse me)[,.]?\s+)?(?:(?:hey|hi|hello)[,.!]?\s+(?:claude|claud|clawed|clod|cloud)|(?:ok|okay|yo)[,.!]?\s+(?:claude|claud|clawed|clod|cloud(?=$|[,.!?]))|claude|claud|(?:clod|clawed)(?=$|[,.!?])|(?:cloud|clod|clawed)(?=[,.!?]|\s+(?:what's|what is|what are|who's|who is|where's|when's|how do|how long|how many|how much|remind me|set (?:a|an)|take notes|wrap up|never mind|stop$|undo|brief me|show me|tell me|give me|make me|make a|open|start (?:a|an)|look at|look up|can you|could you|switch to|go (?:back|home)|my sessions|be quiet|help(?: me)?|find me|read)\b))(?=$|[\s,.!?:])[\s,.!?:]*"#
+    let pattern = #"^(?:(?:(?:um|uh|so|oh|well|now|and|yes|yeah|no|alright|all right|please|excuse me)[,.]?\s+){1,3}(?=(?:(?:hey|hi|hello|ok|okay)[,.!]?\s+)?claud))?(?:(?:um|uh|so|oh|well|excuse me)[,.]?\s+)?(?:(?:hey|hi|hello)[,.!]?\s+(?:claude|claud|clawed|clod|cloud)|(?:ok|okay|yo)[,.!]?\s+(?:claude|claud|clawed|clod|cloud(?=$|[,.!?]))|claude|claud|(?:clod|clawed)(?=$|[,.!?])|(?:cloud|clod|clawed)(?=[,.!?]|\s+(?:what's|what is|what are|who's|who is|where's|when's|how do|how long|how many|how much|remind me|set (?:a|an)|take notes|wrap up|never mind|stop$|undo|brief me|show me|tell me|give me|make me|make a|open|start (?:a|an)|look at|look up|can you|could you|switch to|go (?:back|home)|my sessions|be quiet|help(?: me)?|find me|read|i (?:just )?(?:found|think there's|think there is|have an idea)|there's a (?:bug|glitch)|there is a (?:bug|glitch)|report a (?:bug|problem))\b))(?=$|[\s,.!?:])[\s,.!?:]*"#
     guard let r = t.range(of: pattern, options: [.regularExpression, .caseInsensitive]) else { return nil }
     let rest = String(t[r.upperBound...])
     // "Claude, has the market closed?" is to Claude: they paused, or asked.
@@ -232,6 +239,9 @@ public enum VoiceRouter {
   public static func route(_ said: String, _ ctx: VoiceContext = VoiceContext(), now: Date = Date()) -> VoiceCommand {
     let text = said.trimmingCharacters(in: .whitespacesAndNewlines)
     let t = normalize(text)
+
+    // Before anything else, because it's for any screen. It never allows or denies what's up: that waits.
+    if ctx.options?.contains(where: { normalize($0) == t }) != true, let f = feedback(text, ctx) { return .feedback(f.kind, f.said, sure: f.sure) }
 
     // Approvals match whole phrases only: "allow me to explain" must never approve anything.
     if ctx.approvalUp || ctx.approvalChanged {

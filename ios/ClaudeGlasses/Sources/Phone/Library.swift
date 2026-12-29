@@ -57,6 +57,8 @@ struct Library: Codable, Equatable {
   var runs: [RunRecord] = []
   /// Tasks that aren't running yet, with what was said about them.
   var planned: [PlannedTask] = []
+  /// Bugs and ideas about this app, with what they said about them until they're logged.
+  var reports: [FeedbackReport] = []
   var spend = Spend()
   /// Things still to be deleted from the wearer's Anthropic account.
   var cleanup: [RemoteItem] = []
@@ -71,7 +73,7 @@ struct Library: Codable, Equatable {
   /// Nothing is saved over it until it can be.
   var locked = false
 
-  private enum CodingKeys: CodingKey { case notes, memory, draft, reminders, runs, planned, spend, cleanup, kept, toldAbout, greeted, awaySince }
+  private enum CodingKeys: CodingKey { case notes, memory, draft, reminders, runs, planned, reports, spend, cleanup, kept, toldAbout, greeted, awaySince }
 
   init() {}
 
@@ -84,6 +86,7 @@ struct Library: Codable, Equatable {
     reminders = (try? c.decodeIfPresent([Reminder].self, forKey: .reminders)) ?? []
     runs = (try? c.decodeIfPresent([RunRecord].self, forKey: .runs)) ?? []
     planned = (try? c.decodeIfPresent([PlannedTask].self, forKey: .planned)) ?? []
+    reports = (try? c.decodeIfPresent([FeedbackReport].self, forKey: .reports)) ?? []
     spend = (try? c.decodeIfPresent(Spend.self, forKey: .spend)) ?? Spend()
     cleanup = (try? c.decodeIfPresent([RemoteItem].self, forKey: .cleanup)) ?? []
     kept = (try? c.decodeIfPresent([RemoteItem].self, forKey: .kept)) ?? []

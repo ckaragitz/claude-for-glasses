@@ -1,0 +1,182 @@
+import Foundation
+
+// What people say to report a bug or an idea, and what they say while the report is up.
+
+/// What someone says to a report that's up.
+public enum FeedbackCommand: Sendable, Equatable {
+  /// Yes to the text that's up.
+  case log
+  case answer(String)
+  /// Nothing to add to the question.
+  case skip
+  case change(String)
+  /// Listens for what should be different.
+  case askWhat
+  /// Not now. It's kept on the iPhone.
+  case later
+  /// Never mind the whole report.
+  case drop
+  /// Back to what they were doing.
+  case goOn
+  /// Not back there: home.
+  case leave
+}
+
+extension VoiceRouter {
+  /// "I found a bug", "I think there is a bug", "I have an idea for the app": the kind, and what else they said about it.
+  /// `sure` is false when it could just as well be about the work that's going on. Nil when it's about something else.
+  static func feedback(_ text: String, _ ctx: VoiceContext) -> (kind: FeedbackKind, said: String?, sure: Bool)? {
+    guard !ctx.notFeedback else { return nil }
+    let t = plain(text)
+    // "No, there's a bug in it" says no to what's up.
+    let lead = "((claude|hey|ok|okay|so|well|oh|um|uh|wait|hold on|hang on|actually|also|by the way|btw|sorry|yeah|yes|listen|and|but|please|can you|could you|i want to|i'd like to|i would like to|i need to|let me|let's)\\b ?)*"
+    let sounds = "((i|we) (just )?(think|believe|guess|feel like|noticed|noticed that)|(i'm|i am) pretty sure|(it )?(looks|seems|feels) like|maybe|apparently|probably)( that)?"
+    let one = "(a|an|another|one more|some kind of|some sort of|some)( (little|small|tiny|minor|big|weird|strange|odd|possible|new|real|serious|annoying))*"
+    let there = "(there's|there is|there might be|there may be|there must be|there seems to be|this is|that's|that is|that was|this was|it's|this looks like|that looks like|this might be|that might be|this could be|that could be|here's|we have|we've got|you have|you've got)( (probably|definitely|clearly|actually|maybe|just))?"
+    let found = "(i|we|i've|we've|i have|i think i|i think i've|i think we)( (just|also|think i))* ?(found|find|hit|have|had|got|see|saw|noticed|spotted|discovered|ran into|came across|want to report|need to report)"
+    let log = "(report|log|file|submit|note down|write up|open)"
+    let bug = "(bug|glitch)", idea = "(idea|suggestion|feature request|feature idea|bit of feedback|feedback)"
+    func starts(_ p: String) -> String? {
+      t.range(of: "^\(lead)(\(p))(?= |$)", options: .regularExpression).map { t[$0.upperBound...].trimmingCharacters(in: .whitespaces) }
+    }
+    let kind: FeedbackKind, rest: String
+    if let r = starts("(\(sounds) )?(\(there)|\(found)) \(one) \(bug)|\(sounds) \(one) \(bug)|\(log) (\(one) |(this|that)( as)?( a)? |it as a |the )?\(bug)|bug report|\(bug)$") { (kind, rest) = (.bug, r) }
+    // A problem is only one of the app when they say so.
+    else if let r = starts("(\(sounds) )?(\(there)|\(found)) \(one) (problem|issue)|\(log) (\(one) |(this|that)( as)?( a)? )?(problem|issue)|(something's|something is) (wrong|broken|off|not right|not working)"),
+            r.range(of: "^(with|in|on) \(Self.thisApp)\\b", options: .regularExpression) != nil { (kind, rest) = (.bug, r) }
+    else if let r = starts("(\(sounds) )?(\(found)|here's|here is|there's) (\(one) )?(\(idea))|\(log) (\(one) |(this|my) |this as an )?(\(idea))|(give|leave|send) (you |them )?(\(one) |my )?feedback|(feature request|feedback)$") { (kind, rest) = (.idea, r) }
+    else { return nil }
+
+    // A bug bite, a bug report form.
+    if rest.range(of: "^(bites?|bounty|spray|list|tracker|hunt|report|form|fix(es)?)\\b", options: .regularExpression) != nil { return nil }
+    if rest.isEmpty || rest.range(of: "^(please|claude|for you|to (log|report|file|share|add|tell you about)|i (want|need|would like|'d like) to (log|report|file|share)( it)?|now|again)$", options: .regularExpression) != nil { return (kind, nil, true) }
+    // "…in the shop project", "…for my presentation": not this app.
+    if let r = rest.range(of: "^(with|in|on|for|about|to|of) ", options: .regularExpression) {
+      let about = String(rest[r.upperBound...])
+      if about.range(of: "^\(Self.thisApp)( app)?( please)?$", options: .regularExpression) != nil { return (kind, nil, true) }
+      // "Here" and "this" could be the work that's up.
+      if about.range(of: "^\(Self.thisApp)\\b", options: .regularExpression) == nil { return about.range(of: "^(this|that|it|here|there)\\b", options: .regularExpression) != nil && busy(ctx) ? (kind, text, false) : nil }
+      return (kind, text, true)
+    }
+    if rest.range(of: #"^(here|there)( (too|again))?$"#, options: .regularExpression) != nil { return (kind, nil, true) }
+    // "There's a bug, fix it" is an order. "I have an idea, make slides about it" is another one.
+    if rest.range(of: #"^(so |and |now |then |please |can you |could you |would you )*(fix|debug|look into|investigate|solve|repair)\b"#, options: .regularExpression) != nil, busy(ctx) || ctx.codeReady { return nil }
+    if kind == .idea, rest.range(of: #"^(so |and |now |then |please |can you |could you |let's )*(set|start|make|create|remind|remember|add|build|draft|write|put|turn|open|show|take|ask|tell|have|get|give|send|look)\b"#, options: .regularExpression) != nil {
+      var later = ctx
+      later.notFeedback = true
+      switch route(rest, later) { case .ask, .followUp, .code, .agent, .look, .lookIsOff, .answer, .confirmByTap: break; default: return nil }
+    }
+    if rest.range(of: "\\b(\(Self.onlyHere))\\b", options: .regularExpression) != nil { return (kind, text, true) }
+    // In a meeting, "Claude, there's a bug in how we bill, what do I say?" is for Assistant.
+    if ctx.assistantOn { return nil }
+    if busy(ctx) || ctx.codeReady && rest.range(of: "\\b(\(Self.alsoHere))\\b", options: .regularExpression) == nil { return (kind, text, false) }
+    return (kind, text, true)
+  }
+
+  /// There's work up that a bug could be in.
+  private static func busy(_ ctx: VoiceContext) -> Bool { ctx.runUp || ctx.onCode || ctx.draftOpen || ctx.planUp }
+
+  /// This app, or a part of it, as the thing that has the bug.
+  private static let thisApp = "((the|this|your|these|my|claude's|claude|meta|iphone|phone|smart) )*(app|glasses|claude|claude app|glasses app|screen|display|home screen|menu|wearable|mic|microphone|voice|speech|listening|timers?|reminders?|settings|chat|assistant|agents? (screen|list|page)|code (mode|screen|page)|interface|wristband|band|you|yourself|how you|the way you|what you)"
+  /// Words nobody says about their own project.
+  private static let onlyHere = "glasses|this app|claude app|neural band|wristband|pinch(ed|ing)?|swip(e|ed|ing)|hands free|your voice|you (said|say|didn't|did not|don't|stopped|stop|keep|kept|froze|misheard|heard|never|answered|cut)|my (glasses|wrist)|in my eye|the lens"
+  /// Parts of this app. A project can have some of these too, but with none of its work up, this app is meant.
+  private static let alsoHere = "app|screen|display|timers?|reminders?|answers?|microphone|voice|battery|text size|font|notifications?|assistant|agents?|memory"
+
+  /// Reads what's said while a report is up. Nil when it's about something else.
+  public static func feedback(_ said: String, at report: FeedbackReport) -> FeedbackCommand? {
+    let text = said.trimmingCharacters(in: .whitespacesAndNewlines), t = normalize(text), whole = plain(text)
+    func has(_ p: String) -> Bool { whole.range(of: "^(\(p))$", options: .regularExpression) != nil }
+    let please = "( please| now| then| claude)*"
+    if report.isSettled {
+      if has("((yes|yeah|yep|sure|ok|okay|alright|great|good|perfect|cool|thanks|thank you|please|continue|carry on|go on|keep going|resume|go back|back|back to it|let's (continue|go on|go back|keep going)|take me back|unpause|do that|go ahead)( |$))+\(please)") { return .goOn }
+      if has("(no|nope|nah)( thanks| thank you)?|(no )?(i'm done|that's all|that's it|stop|home|go home|never mind|nevermind|not now|later)\(please)") { return .leave }
+      return nil
+    }
+    if let options = report.stage == .asking ? report.question?.options : nil, let exact = picked(said, from: options) { return .answer(exact) }
+    if has("(no )?(never mind|nevermind|forget (it|this|that|about it)|cancel( it| this| that| the report)?|drop (it|this|that)|scrap (it|this|that)|throw it away|delete (it|this|that|the report)|(don't|do not) (log|post|send|file|report) (it|this|that)|stop)\(please)") { return .drop }
+    if has("(not now|later|not yet|maybe later|hold on|wait|(keep|save|do) (it|this|that) (for )?later)\(please)") { return .later }
+    let log = "(log|post|send|file|submit|report|publish)( (it|this|that|the report))?( to github| on github| in)?"
+    switch report.stage {
+    case .sorting, .telling: return isNewQuestion(t) && text.hasSuffix("?") ? nil : .answer(text)
+    case .asking:
+      if has("(just )?\(log)( like that| as it is| anyway)?\(please)|(that's|that is) (all|it|everything)|nothing( else)?|no|nope|skip( it| this| that)?|i (don't|do not) (know|remember)|(i'm )?not sure|no idea|(it )?doesn't matter|you decide") { return .skip }
+      return isNewQuestion(t) && text.hasSuffix("?") ? nil : .answer(match(text, report.question?.options ?? []))
+    case .writing: return isNewQuestion(t) ? nil : .change(text)
+    default: break
+    }
+    let yes = "(yes|yeah|yep|ok|okay|sure|alright|perfect|great|good|sounds good|looks good|that works|that's (good|right|fine|it))"
+    if has("(\(yes) )*(and |just |please |you can )*\(log)( like that| as it is)?\(please)") || has("(\(yes) ?)+\(please)") || has("(\(yes) )*(go ahead|do it|go for it)\(please)") { return .log }
+    if has("no|nope|nah|change( it| this| that| something)?|make (a|some) changes?|i want (a|some) changes?|not (quite|like that|right)|that's (not right|wrong|not it)|redo( it)?|try again|(edit|adjust|revise|fix)( it| the text)?|different") { return .askWhat }
+    return isNewQuestion(t) ? nil : .change(text)
+  }
+
+  /// Whether it's about this app, when they were asked that. Nil when they said something else.
+  public static func aboutThisApp(_ said: String) -> Bool? {
+    let t = plain(said), more = "( (please|claude|thanks))*"
+    let yes = "(yes|yeah|yep|yup|sure|correct|right|exactly|it is|ok|okay)", no = "(no|nope|nah|not really|it isn't|it's not|neither)"
+    let app = "((it's|it is|that's|this is) )?((a|the) (bug|problem|glitch|idea) )?((about|in|with|for|on) )?(the|this|your) (glasses|glasses app|app|claude app|claude|screen|display)( app)?"
+    let work = "((it's|it is|that's|this is) )?((about|in|with|for|on) )?((my|the|our) )?(own )?(work|project|code|job|website|site|session|task)"
+    if t.range(of: "^\(yes)( \(yes))*\(more)$|^((\(yes)|no) )*\(app)\(more)$", options: .regularExpression) != nil { return true }
+    if t.range(of: "^\(no)( \(no))*\(more)$|^(\(no) )*\(work)\(more)$", options: .regularExpression) != nil { return false }
+    return nil
+  }
+
+  /// Anything can be a change to a report, or an answer. But "set a timer" and "go home" mean the same as always.
+  public static func means(_ route: VoiceCommand, ratherThan c: FeedbackCommand) -> Bool {
+    switch c {
+    case .change(let text), .answer(let text): means(route, ratherThan: PlanCommand.change(text))
+    default: false
+    }
+  }
+}
+
+extension VoiceCommand {
+  /// What kind of thing this was, for the steps before a bug. Only the kind: what they said stays out of it.
+  public var step: String? {
+    switch self {
+    case .approve(let yes): yes ? "allowed something" : "denied something"
+    case .confirmByTap, .readFirst: "said yes to something"
+    case .help: "asked what to say"
+    case .showLast: "asked for the last answer"
+    case .readAloud: "asked to have it read out"
+    case .voice(let on): "turned the voice \(on ? "on" : "off")"
+    case .textSize: "changed the text size"
+    case .lookIsOff: "asked about something in view, with Look off"
+    case .keepGoing: "let Assistant go on"
+    case .remind(let r): r.timer ? "set a timer" : "set a reminder"
+    case .cancelReminder: "cancelled a reminder"
+    case .reminderDone, .reminderAgain: "answered a reminder"
+    case .offer: "answered an offer"
+    case .quiet: "asked for quiet"
+    case .saveAnswer: "saved an answer"
+    case .newChat: "started a new chat"
+    case .missed: "asked what they missed"
+    case .rememberSeen, .remember: "had something remembered"
+    case .away: "said where they are"
+    case .todo, .finished: "changed the to-do list"
+    case .forget: "had something forgotten"
+    case .undo: "undid something"
+    case .brief: "asked for a briefing"
+    case .answer: "answered a question"
+    case .ask: "asked Claude something"
+    case .look: "asked about something in view"
+    case .agent: "gave an agent a job"
+    case .code: "gave Claude Code a job"
+    case .followUp: "told a job something"
+    case .switchTo: "switched to another computer"
+    case .switchPlace: "switched between Local and Remote"
+    case .assistant: "started Assistant"
+    case .wrapUp: "wrapped up Assistant"
+    case .capture: "added a photo to the notes"
+    case .nudge: "asked what to say in a meeting"
+    case .make: "asked for a document"
+    case .stop: "said stop"
+    case .home, .next, .back, .showAgents, .showCode, .nextSession, .openSession, .whichSession, .view: "moved between screens by voice"
+    case .dictate: "started a long message"
+    case .tellSession: "told a session something"
+    case .stopSession: "stopped a session"
+    case .feedback: nil
+    }
+  }
+}

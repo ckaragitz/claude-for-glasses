@@ -179,7 +179,7 @@ public struct TaskPlanner: Sendable {
 
   // MARK: Reading what came back
 
-  private static func tidy(_ s: String?, _ most: Int) -> String {
+  static func tidy(_ s: String?, _ most: Int) -> String {
     // Without Markdown, but PRINT_SHOP_KEY, __init__.py and #12 stay what they are.
     let t = (s ?? "").replacingOccurrences(of: #"(?<!\w)(_{1,3})(\S(?:[^_]*\S)?)\1(?!\w|\.\w)"#, with: "$2", options: .regularExpression)
       .replacingOccurrences(of: #"^#{1,3}\s+|[*`]{1,3}(?=\S)|(?<=\S)[*`]{1,3}"#, with: "", options: .regularExpression)
@@ -187,6 +187,19 @@ public struct TaskPlanner: Sendable {
     guard t.count > most else { return t }
     let cut = t.prefix(most)
     return (cut.lastIndex(of: " ").map { String(cut[..<$0]) } ?? String(cut)) + "…"
+  }
+
+  /// The answers to pick from.
+  static func choices(_ j: JSON?) -> [String] {
+    var options: [String] = []
+    for a in (j?.array ?? []).compactMap(\.string).map({ tidy($0, 36) }) where !a.isEmpty {
+      // The screen has its own way out, and these would only take the place of an answer.
+      let same = VoiceRouter.normalize(a)
+      if ["other", "something else", "not sure", "you decide", "it depends", "skip"].contains(same) || same.range(of: #"^((yes|yeah|no|ok) )?(i'?ll|i will|let me) (tell|say|send|give|show|paste|type|explain|describe|let|share|add|pick)\b"#, options: .regularExpression) != nil
+        || options.contains(where: { VoiceRouter.normalize($0) == same }) { continue }
+      options.append(a)
+    }
+    return Array(options.prefix(3))
   }
 
   static func look(from text: String) -> FirstLook? {
@@ -199,15 +212,7 @@ public struct TaskPlanner: Sendable {
     for q in list {
       let text = tidy(q["question"]?.string, 110)
       guard !text.isEmpty, !out.questions.contains(where: { $0.text == text }) else { continue }
-      var options: [String] = []
-      for a in (q["answers"]?.array ?? []).compactMap(\.string).map({ tidy($0, 36) }) where !a.isEmpty {
-        // The screen has its own way out, and these would only take the place of an answer.
-        let same = VoiceRouter.normalize(a)
-        if ["other", "something else", "not sure", "you decide", "it depends", "skip"].contains(same) || same.range(of: #"^((yes|yeah|no|ok) )?(i'?ll|i will|let me) (tell|say|send|give|show|paste|type|explain|describe|let|share|add|pick)\b"#, options: .regularExpression) != nil
-          || options.contains(where: { VoiceRouter.normalize($0) == same }) { continue }
-        options.append(a)
-      }
-      out.questions.append(Asked(text, options: Array(options.prefix(3))))
+      out.questions.append(Asked(text, options: choices(q["answers"])))
     }
     out.questions = Array(out.questions.prefix(2))
     return out
