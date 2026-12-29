@@ -148,15 +148,14 @@ passes it on, so it works while the Mac is awake. [What's sent and what's open](
   ```
 
   It says so if Tailscale needs your OK first. Your iPhone gets the Mac's new private address by itself.
-- [ ] A form opens in the browser with everything filled in. Press **Add**, then **Connect** if it asks, and keep the name **Glasses**. Terminal says when Claude is connected.
-- [ ] The next page opens, [claude.ai/customize/plugins](https://claude.ai/customize/plugins). Choose **Add**, then **Upload plugin**, and pick `glasses-projects.zip` in Downloads.
+- [ ] A page opens, [claude.ai/customize/plugins](https://claude.ai/customize/plugins). If there's a **glasses-projects** already, remove it. Choose **Add**, then **Upload plugin**, and pick `glasses-projects.zip` in Downloads. That file is only for you: it holds a key.
 - [ ] Turn that plugin off for Claude Code on this Mac, where it has nothing to do:
 
   ```bash
   claude plugin disable glasses-projects@synced
   ```
 
-- [ ] Say something to one of your Projects in the Claude app. Terminal says when it has reported, and it shows up on the iPhone under **Projects**. Then try *"Claude, my projects"*.
+- [ ] Start a new thread in one of your Projects in the Claude app. Terminal says when it has reported, and it shows up on the iPhone under **Projects**. If nothing comes after five minutes, Terminal says what to change. Then try *"Claude, my projects"*.
 
 **Threads that should work on your Mac:** update Claude Code with `claude update` (2.1.321 or newer). In a new Terminal window, start the link in
 the project's folder and leave it open. In the Claude app, choose **Work locally** from the Project's **+** menu, and pick that folder.
@@ -185,7 +184,7 @@ If it says the folder isn't trusted, run `claude` there once, read what it asks,
 | **The app stopped opening after a week** | That's the free Apple account. Plug in the iPhone and press Run in Xcode again. |
 | **The Mac isn't found** | Wake it, and check Tailscale is on for both. The log is `~/Library/Logs/claude-code-server.log`. |
 | **`claude-glasses` isn't found** | Open a new Terminal window. Still missing? `echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc`, then open another. |
-| **A Project isn't on the iPhone** | **Settings → Projects → Cloud threads** shows which step is missing. A thread that was already running joins in after your next message to it. |
+| **A Project isn't on the iPhone** | **Settings → Projects → Cloud threads** shows which step is missing. Then start a new thread: one that was already running may not have the plugin yet. |
 | **A thread on your Mac isn't on the board** | Check the `claude-glasses projects` window is still open, and that the thread is working in that folder. |
 | **Claude Code on the Mac says a hook isn't connected** | That's the plugin from Part 7. Turn it off on the Mac with `claude plugin disable glasses-projects@synced`. |
 

@@ -1,6 +1,6 @@
 // Claude Projects on the glasses: each project's orchestrator and its threads, put together from what they report.
 //
-// Reports are Claude Code's own hooks. Threads in the cloud send them through a connector (connector.ts), threads on
+// Reports are Claude Code's own hooks. Threads in the cloud send them to an address of their own (reports.ts), threads on
 // this Mac send them straight here (sessions.ts). In a Project, Claude talks through tools, so what a thread says,
 // asks and plans is read from those. Every report can get lost, so each one is enough to put its thread right again.
 import { createHash, randomUUID } from "node:crypto";
@@ -61,7 +61,7 @@ export interface BoardThread {
 export interface Idea { title: string; note: string }
 export interface Board { id: string; name: string; url: string; lead: BoardThread; threads: BoardThread[]; told: Told[]; ideas: Idea[]; at: number }
 
-/** One hook, as Claude Code or the connector passes it on. */
+/** One hook, as Claude Code passes it on. */
 export interface Report {
   event: string;
   session: string;
@@ -80,7 +80,7 @@ export interface Report {
   here?: boolean;
   cwd?: string;
 }
-export interface Place { cloud: string; name?: string }
+export interface Place { cloud: string; name?: string; /** Which project and thread it is, in case the prompt that says so got lost. */ project?: string; thread?: string }
 /** What a thread wants an OK for: the tool, and everything it would be given. */
 export interface Wants { session: string; tool: string; input?: Record<string, unknown>; helper?: string }
 
@@ -119,9 +119,9 @@ interface Thread {
   /** It reports from the cloud. */
   away?: boolean;
 }
-interface Project { id: string; name: string; named: boolean; /** Its name is what its repository is called, which says more than a folder here. */ placed?: boolean; lead: Thread; threads: Record<string, Thread>; told: Told[]; ideas: Idea[]; ideasAt?: number; /** Messages of yours that were passed on, so each one is only news once. */ passed: string[]; at: number }
+interface Project { id: string; name: string; named: boolean; /** Its name is what its repository is called, which says more than a folder here. */ placed?: boolean; /** Its name is the one in the Claude app. */ called?: boolean; lead: Thread; threads: Record<string, Thread>; told: Told[]; ideas: Idea[]; ideasAt?: number; /** Messages of yours that were passed on, so each one is only news once. */ passed: string[]; at: number }
 interface Seat { project?: string; thread?: string; place?: Place; at: number }
-interface Kept { projects: Record<string, Project>; seats: Record<string, Seat>; /** When a thread in the cloud last reported in. */ heard?: number; /** Claude has asked the connector what it can do. */ connected?: boolean; /** Which key both were true for, not the key itself. */ door?: string }
+interface Kept { projects: Record<string, Project>; seats: Record<string, Seat>; /** When a thread in the cloud last reported in. */ heard?: number; /** Which key that was with, not the key itself. */ door?: string }
 
 export const LEAD = "lead";
 export type BoardEvent = { type: "board"; id: string } | { type: "boards" };
@@ -165,6 +165,8 @@ export interface Wake {
   /** The orchestrator's own id in the cloud, when it sent this. */
   leadCloud?: string;
   title?: string;
+  /** What the project is called in the Claude app. */
+  name?: string;
   you: string[];
   /** Your messages that another Claude passed on. They can be older ones, there for context. */
   cited: string[];
@@ -209,12 +211,17 @@ export function readWake(prompt: string): Wake {
   const id = (v?: string) => (v && /^[\w-]{1,120}$/.test(v) ? v : undefined);
   const project = id(attr(open("project"), "id")), thread = id(attr(open("thread"), "ts")), reason = attr(open("wake"), "reason") ?? "";
   if (project) w.project = project;
+  const name = flat(attr(open("project"), "name") ?? "");
+  if (project && name) w.name = name;
   const title = /\bthread(?:'s)? (?:title|name)\b(?: is)?:?\s*["“]([^"”\n]{2,120})["”]/i.exec(prompt);
   if (title) w.title = unescape(title[1]!).trim();
-  w.lead = !!project && (/^(thread|project)-activity$/.test(reason) ? "sure" : !thread);
+  const messages = all(wake, "message");
+  // A new thread hears about itself too: the message that started it.
+  const own = !!thread && reason === "project-activity" && messages.some((m) => attr(m.attrs, "role") === "initiator" && attr(m.attrs, "id") === thread);
+  w.lead = !!project && (/^(thread|project)-activity$/.test(reason) && !own ? "sure" : !thread);
   if (thread && !w.lead) w.thread = thread;
 
-  const messages = all(wake, "message"), notes = all(wake, "system-note").map((n) => n.text);
+  const notes = all(wake, "system-note").map((n) => n.text);
   const trigger = messages.find((m) => attr(m.attrs, "trigger") === "true"), from = trigger && attr(trigger.attrs, "from");
   const noted = (name: string) => id(notes.flatMap((n) => new RegExp(`^${name}=(\\S+)$`, "m").exec(n)?.[1] ?? [])[0]);
   // A tap on one of the answers says so in a sentence.
@@ -262,8 +269,8 @@ export function readSettled(path: string): Report["settled"] {
   return m ? { ago: Number(m[2]), ...(m[1] ? { helper: m[1] } : {}) } : undefined;
 }
 export function readPlace(path: string): Place | undefined {
-  const m = /\/claude-glasses\/((?:cse|session)_[A-Za-z0-9]+)\/([A-Za-z0-9._-]*)$/.exec(path);
-  return m ? { cloud: m[1]!, ...(m[2] ? { name: m[2] } : {}) } : undefined;
+  const m = /\/claude-glasses\/((?:cse|session)_[A-Za-z0-9]+)\/([A-Za-z0-9._-]*)(?:@([\w-]{1,120})@([\w-]{1,120}))?$/.exec(path);
+  return m ? { cloud: m[1]!, ...(m[2] ? { name: m[2] } : {}), ...(m[3] && m[4] ? { project: m[3], thread: m[4] } : {}) } : undefined;
 }
 
 const short = (s: string) => createHash("sha256").update(s).digest("base64url").slice(0, 12);
@@ -300,7 +307,7 @@ export class Boards {
     if (!file) return;
     try {
       const k = JSON.parse(readFileSync(file, "utf8")) as Partial<Kept>;
-      if (k.projects && k.seats) this.kept = { projects: bag(k.projects), seats: bag(k.seats), ...(k.heard ? { heard: k.heard } : {}), ...(k.connected ? { connected: true } : {}), ...(k.door ? { door: k.door } : {}) };
+      if (k.projects && k.seats) this.kept = { projects: bag(k.projects), seats: bag(k.seats), ...(k.heard ? { heard: k.heard } : {}), ...(k.door ? { door: k.door } : {}) };
       for (const p of Object.values(this.kept.projects)) {
         p.threads = bag(p.threads);
         p.ideas ??= [];
@@ -327,21 +334,20 @@ export class Boards {
   look?: (session: string) => { state: string; note?: string } | undefined;
   /** Asks GitHub how a pull request is doing. */
   pulls?: (url: string) => Promise<Pull | undefined>;
-  /** When a thread in the cloud last reported in, so the app can tell that the connector works. */
+  /** When a thread in the cloud last reported in, so the app can tell that it works. */
   get heardAt() { return this.kept.heard ?? 0; }
-  /** Claude has been at the connector, so it's connected there. */
-  get connected() { return !!this.kept.connected || !!this.kept.heard; }
-  connect() { if (!this.kept.connected) { this.kept.connected = true; this.save(); this.nudge(); } }
-  /** The key that Claude has to come with. After a new one, what worked with the old one doesn't count. */
+  /** The key that reports have to come with. After a new one, what worked with the old one doesn't count. */
   behind(key: string) {
     const door = short(key);
     if (this.kept.door === door) return;
-    if (this.kept.door) { delete this.kept.heard; delete this.kept.connected; }
+    if (this.kept.door) delete this.kept.heard;
     this.kept.door = door;
     this.save();
   }
   /** The address closed. What worked before says nothing about the next time. */
-  closed() { delete this.kept.heard; delete this.kept.connected; this.save(); }
+  closed() { delete this.kept.heard; this.save(); }
+  /** It has told us which thread it is. */
+  knows(session: string) { return !!this.kept.seats[session]?.thread; }
   private hears() { this.kept.heard = this.now(); }
   private strangers = new Map<string, Seat>();
   private waiting = new Map<string, (yes?: boolean) => void>();
@@ -433,6 +439,8 @@ export class Boards {
       // Which one it is never changes, and an odd message shouldn't make it.
       seat.thread = wake.lead === "sure" ? LEAD : seat.thread ?? (wake.lead ? LEAD : wake.thread);
     }
+    // The first report can get lost, because Claude only connects to us with the first call. Any later one says where it is, too.
+    if (!seat.project && r.place?.project) { seat.project = r.place.project; seat.thread = r.place.thread; }
     // Other Claude Code sessions use the same plugin, and they aren't in a Project.
     if (!seat.project || !seat.thread) { if (wake) this.strangers.delete(r.session); return undefined; }
     this.strangers.delete(r.session);
@@ -440,6 +448,7 @@ export class Boards {
 
     // Claude Code gives some threads their own copy of the folder, a few folders down.
     const p = this.open(seat.project, seat.place?.name ?? r.cwd?.split("/.claude/worktrees/")[0]!.split("/").filter(Boolean).pop(), !!seat.place?.name);
+    if (wake?.name && !p.named) { p.name = cut(wake.name, 60); p.called = true; }
     const t = seat.thread === LEAD ? p.lead : this.thread(p, seat.thread);
     if (seat.place) t.cloud = seat.place.cloud;
     // A thread in the cloud can have a helper on this computer that carries its id. The thread speaks for itself.
@@ -501,7 +510,7 @@ export class Boards {
         gone.removeEventListener("abort", lost);
         this.waiting.delete(ask.id);
         // Cut off on the way, or it waited too long: we can't tell, so it stays up until the thread goes on.
-        if (yes === undefined && gone.reason !== SETTLED) ask.late = true; else t.permits = t.permits.filter((a) => a !== ask);
+        if (yes === undefined) ask.late = true; else t.permits = t.permits.filter((a) => a !== ask);
         if (yes !== undefined) t.running = true;
         this.changed(p);
         resolve(yes);
@@ -703,7 +712,7 @@ export class Boards {
   private open(id: string, called?: string, placed = false): Project {
     const p = (this.kept.projects[id] ??= { id, name: NAMELESS, named: false, lead: fresh(LEAD, "Orchestrator", this.now()), threads: bag(), told: [], ideas: [], passed: [], at: this.now() });
     // The first name stays, so threads in different folders don't take turns.
-    if (!p.named && called && !PLAIN.test(called) && (p.name === NAMELESS || (placed && !p.placed))) { p.name = cut(nice(called), 60); p.placed = placed; }
+    if (!p.named && called && !PLAIN.test(called) && !p.called && (p.name === NAMELESS || (placed && !p.placed))) { p.name = cut(nice(called), 60); p.placed = placed; }
     p.at = this.now();
     return p;
   }
@@ -803,8 +812,6 @@ export class Boards {
   }
 }
 
-/** Why a call for an OK ended: Claude Code took it back, because it was answered in the Claude app. */
-export const SETTLED = "settled";
 const UNNAMED = "New thread";
 const fresh = (id: string, title: string, at: number): Thread => ({ id, title, named: id === LEAD, running: false, resolved: false, closed: [], permits: [], made: [], steps: [], said: [], next: [], since: at, at });
 

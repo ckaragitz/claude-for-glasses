@@ -10,9 +10,9 @@ export function bridgeKey(pairingToken: string) {
 }
 
 /**
- * The secret part of the one address that's open to the internet (connector.ts). It only takes in reports from the
+ * The secret part of the one address that's open to the internet (reports.ts). It only takes in reports from the
  * threads of your Projects. Nothing about this computer or the pairing token can be worked out from it.
  */
-export function connectorKey(pairingToken: string) {
-  return createHmac("sha256", pairingToken).update("glasses-connector-v1").digest("hex");
+export function reportsKey(pairingToken: string) {
+  return createHmac("sha256", pairingToken).update("glasses-reports-v1").digest("hex");
 }

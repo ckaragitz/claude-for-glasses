@@ -1,12 +1,13 @@
 // How this computer is shared through Tailscale: privately with your own iPhone, and one address on the internet that
-// only takes in reports from your Projects (connector.ts).
+// only takes in reports from your Projects (reports.ts).
 //
-// The Claude app only calls connectors on port 443. So that one is for the connector, and the iPhone gets port 8443.
+// Not every network lets a cloud thread out on another port than 443. So that one is for the reports, and the iPhone gets
+// port 8443.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { isMain } from "./main.ts";
 
-export const HELPER_PORT = 8787, CONNECTOR_PORT = 8788;
+export const HELPER_PORT = 8787, REPORTS_PORT = 8788;
 /** Where the iPhone finds this computer once Projects are on. Only your own devices can reach it. */
 export const PRIVATE_PORT = 8443;
 
@@ -29,8 +30,8 @@ export const tailscale: Tailscale = async (...args) => {
 export interface Shares {
   /** Where your own devices reach the helper. The one on port 8443 first. */
   private: string[];
-  /** Where the internet reaches the connector, on the only port the Claude app uses. */
-  connector?: string;
+  /** Where the internet can send reports. */
+  reports?: string;
   /** Addresses open to the internet that lead somewhere else. The helper must never be one of them. */
   exposed: { address: string; to: string[] }[];
   /** What else is shared on port 443, privately. */
@@ -49,7 +50,7 @@ export function readShares(json: string): Shares {
     const to = handlers.map(([path, h]) => `${path === "/" ? "" : `${path} to `}${h.Proxy ?? h.Path ?? "text"}`);
     const leads = (p: number) => handlers.length > 0 && handlers.every(([path, h]) => path === "/" && new RegExp(`^(https?://)?(127\\.0\\.0\\.1|localhost):${p}/?$`).test(h.Proxy ?? ""));
     if (c.AllowFunnel?.[at]) {
-      if (port === "443" && leads(CONNECTOR_PORT)) out.connector = address; else out.exposed.push({ address, to });
+      if (port === "443" && leads(REPORTS_PORT)) out.reports = address; else out.exposed.push({ address, to });
     } else if (leads(HELPER_PORT)) out.private.push(address);
     else if (port === "443") out.taken.push(...to);
   }
@@ -62,12 +63,11 @@ export const shareCommand = (projects: boolean) => `tailscale serve --bg ${proje
 
 export const shares = async (ts: Tailscale = tailscale) => readShares(await ts("serve", "status", "--json"));
 
-/** Opens Claude's own form for adding a connector, filled in. Adding it stays with the person. */
-export const connectorLink = (address: string, key: string) =>
-  `https://claude.ai/customize/connectors?${new URLSearchParams({ modal: "add-custom-connector", connectorName: "Glasses", connectorUrl: `${address}/${key}/mcp` })}`;
+/** Where the plugin sends what the hooks were told. */
+export const hookAddress = (address: string, key: string) => `${address}/${key}/hook`;
 
 // For install.sh: how to share it, or nothing when that's done.
 if (isMain(import.meta.url)) {
   const s = await shares().catch(() => undefined);
-  if (!s?.private.length) console.log(shareCommand(!!s?.connector));
+  if (!s?.private.length) console.log(shareCommand(!!s?.reports));
 }

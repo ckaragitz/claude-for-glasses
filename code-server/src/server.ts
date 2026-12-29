@@ -18,13 +18,13 @@ import { isMain } from "./main.ts";
 import { askClaudeApp, linkMemory } from "./memory-link.ts";
 import { Memory } from "./memory.ts";
 import { Boards, LEAD } from "./boards.ts";
-import { answerFor, makeConnector } from "./connector.ts";
+import { answerFor, makeReports } from "./reports.ts";
 import { demoBoards } from "./demo-boards.ts";
 import { lookUp } from "./pulls.ts";
 import { ClaudeRoster } from "./roster.ts";
 import { idleSeconds } from "./presence.ts";
-import { bridgeKey, connectorKey } from "./secrets.ts";
-import { CONNECTOR_PORT, connectorLink, PRIVATE_PORT, shares, type Shares } from "./share.ts";
+import { bridgeKey, reportsKey } from "./secrets.ts";
+import { PRIVATE_PORT, REPORTS_PORT, shares, type Shares } from "./share.ts";
 import { HttpError, Sessions, type Config, type SessionSummary } from "./sessions.ts";
 
 const env = process.env;
@@ -150,7 +150,7 @@ async function bridge(sessions: Sessions, memory: Memory, boards: Boards, phone:
     phone.opened();
     return send(res, 200, { ok: true });
   }
-  if (id === "projects" && req.method === "GET") return send(res, 200, { connected: boards.connected, heard: boards.heardAt });
+  if (id === "projects" && req.method === "GET") return send(res, 200, { heard: boards.heardAt });
   if (id === "cowork" && req.method === "POST") {
     const b = await body(req);
     const code = String(b.session ?? "").trim();
@@ -245,15 +245,14 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
   const setup = async (host: string) => {
     const s = await sharing(), to = s?.private.find((p) => p.endsWith(`:${PRIVATE_PORT}`));
     return {
-      open: !!s?.connector, connected: boards.connected, ...(boards.heardAt ? { heard: boards.heardAt } : {}),
-      ...(s?.connector ? { link: connectorLink(s.connector, connectorKey(token)) } : {}),
+      open: !!s?.reports, ...(s?.reports ? { host: new URL(s.reports).host } : {}), ...(boards.heardAt ? { heard: boards.heardAt } : {}),
       ...(to && host && !host.endsWith(`:${PRIVATE_PORT}`) && to === `https://${host.split(":")[0]}:${PRIVATE_PORT}` ? { address: to } : {}),
     };
   };
   return createServer(async (req, res) => {
     try {
       const url = new URL("http://x" + (req.url ?? "/")); // in here, because a strange address throws
-      // Never from the internet, even if someone shares the wrong port by mistake. The connector is the part that's open.
+      // Never from the internet, even if someone shares the wrong port by mistake. Only reports.ts is open to it.
       if (req.headers["tailscale-funnel-request"]) return send(res, 404, { error: "Not found" });
       const parts = url.pathname.split("/").filter(Boolean); // v1, sessions, :id, action
       if (url.pathname === "/v1/health") return send(res, 200, { ok: true, mock });
@@ -436,9 +435,9 @@ if (isMain(import.meta.url)) {
   for (const s of ["SIGTERM", "SIGINT"] as const) process.once(s, () => { boards.save(); process.exit(0); });
   if (!mock) {
     // Only this computer can reach it, until you open it with `npm run projects`.
-    const connector = makeConnector(boards, connectorKey(token)), at = Number(env.CONNECTOR_PORT ?? CONNECTOR_PORT);
-    connector.on("error", (e: NodeJS.ErrnoException) => console.error(e.code === "EADDRINUSE" ? `Port ${at} is taken, so your Projects in the cloud can't report here.` : e.message));
-    connector.listen(at, "127.0.0.1");
+    const reports = makeReports(boards, reportsKey(token)), at = Number(env.REPORTS_PORT ?? REPORTS_PORT);
+    reports.on("error", (e: NodeJS.ErrnoException) => console.error(e.code === "EADDRINUSE" ? `Port ${at} is taken, so your Projects in the cloud can't report here.` : e.message));
+    reports.listen(at, "127.0.0.1");
   }
   server.on("error", (e: NodeJS.ErrnoException) => {
     console.error(e.code === "EADDRINUSE" ? `Port ${port} is already in use. The server may already be running.` : e.message);

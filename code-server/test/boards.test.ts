@@ -2,24 +2,22 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
-import type { Server } from "node:http";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { createServer, type Server } from "node:http";
 
 process.env.CODE_SERVER_MOCK = "1";
 process.env.CODE_SERVER_TOKEN = "test-token-1234567890";
 process.env.MOCK_SPEED = "50";
 const { Boards, readPlace, readReset, readSettled, readSteps, readWake } = await import("../src/boards.ts");
-const { makeConnector } = await import("../src/connector.ts");
+const { makeReports } = await import("../src/reports.ts");
 const { demoBoards } = await import("../src/demo-boards.ts");
 const { makeServer, makeSessions } = await import("../src/server.ts");
-const { connectorKey, bridgeKey } = await import("../src/secrets.ts");
+const { reportsKey, bridgeKey } = await import("../src/secrets.ts");
 const { readPull } = await import("../src/pulls.ts");
-const { connectorLink, readShares, tailscale } = await import("../src/share.ts");
+const { readShares, tailscale } = await import("../src/share.ts");
 const { close, guide, open, pack, prepare, Stopped } = await import("../src/open-projects.ts");
 
 const servers: Server[] = [];
@@ -390,6 +388,7 @@ test("steps and places read as they're written", () => {
   assert.deepEqual(readSteps("- ✅ One\n✳ Two\n☐ Three").map((s) => s.state), ["done", "doing", "todo"]);
   assert.deepEqual(readPlace("/tmp/claude-glasses/cse_01A/photo-book"), { cloud: "cse_01A", name: "photo-book" });
   assert.deepEqual(readPlace("/tmp/claude-glasses/session_01A/"), { cloud: "session_01A" });
+  assert.deepEqual(readPlace("/tmp/claude-glasses/cse_01A/photo-book@chan_1@cmsg_A"), { cloud: "cse_01A", name: "photo-book", project: "chan_1", thread: "cmsg_A" });
   assert.equal(readPlace("/tmp/claude-glasses/../../etc/passwd"), undefined);
 });
 
@@ -562,14 +561,34 @@ test("GitHub's answer about a pull request, in our words", () => {
   assert.equal(readPull("u", {}), undefined);
 });
 
-// The connector -------------------------------------------------------------------
+// What comes in from the cloud ----------------------------------------------------
+
+test("the plugin says which project and thread it's in, from the first prompt that does", () => {
+  const where = (...prompts: string[]) => {
+    const dir = mkdtempSync(join(tmpdir(), "place-")), run = (mode: string, prompt?: string) => execFileSync("sh", [join(import.meta.dirname, "../projects-plugin/scripts/place.sh"), mode],
+      { input: JSON.stringify({ session_id: "s", prompt }), encoding: "utf8", env: { ...process.env, TMPDIR: dir, CLAUDE_CODE_REMOTE_SESSION_ID: "cse_01A", CLAUDE_PROJECT_DIR: dir } });
+    run("watch");
+    for (const p of prompts) run("touch", p);
+    const files = readdirSync(join(dir, "claude-glasses/cse_01A"));
+    assert.equal(files.length, 1);
+    return readPlace(join("/tmp/claude-glasses/cse_01A", files[0]!));
+  };
+  const at = (thread?: string) => ({ cloud: "cse_01A", name: "project", ...(thread ? { project: "chan_1", thread } : {}) });
+  assert.deepEqual(where("Hi"), at());
+  assert.deepEqual(where('<relay from="coordinator"><note>Go on</note></relay>', wake(message("Go")), wake(message("Go"), "cmsg_B")), at("cmsg_A"), "which one it is never changes");
+  assert.deepEqual(where(wake(message("Go"), null)), at("lead"));
+  assert.deepEqual(where(`${wake("", "cmsg_OLD", "chan_OLD")}\n${wake(message("Go"))}`), at("cmsg_A"), "the newest one counts");
+  assert.deepEqual(where(activity("thread-activity", said("A", "On it."))), at("lead"));
+  assert.deepEqual(where(activity("project-activity", '<message trigger="true" from="system" trust="relay">question: A or B?</message>')), at("lead"));
+  assert.deepEqual(where(activity("project-activity", '<thread ts="cmsg_A"><message trigger="true" from="agent" role="initiator" id="cmsg_A">Fix it</message></thread>')), at("cmsg_A"), "a new thread hears about itself");
+});
 
 test("the plugin says when a request was answered in the Claude app, and nothing else about it", () => {
   const dir = mkdtempSync(join(tmpdir(), "place-")), at = join(dir, "claude-glasses/cse_01A");
   const run = (mode: string, more: Record<string, unknown> = {}, id = "cse_01A") => execFileSync("sh", [join(import.meta.dirname, "../projects-plugin/scripts/place.sh"), mode],
     { input: JSON.stringify({ session_id: "s", ...more, tool_name: "Bash", tool_input: { command: "echo secret", agent_id: "a-9" } }), encoding: "utf8", env: { ...process.env, TMPDIR: dir, CLAUDE_CODE_REMOTE_SESSION_ID: id, CLAUDE_PROJECT_DIR: dir } });
   const said = () => readdirSync(`${at}.asks/done`).sort().map((f) => readSettled(`${at}.asks/done/${f}`)?.helper ?? "self");
-  assert.deepEqual(JSON.parse(run("watch")).hookSpecificOutput.watchPaths, [`${at}/project`, `${at}.asks/done`]);
+  assert.deepEqual(JSON.parse(run("watch")).hookSpecificOutput.watchPaths, [at, `${at}.asks/done`]);
   run("settled");
   assert.deepEqual(said(), [], "a step without a request is no news");
   for (const who of [{}, { agent_id: "a-1" }, { agent_id: "a-2" }]) run("asked", who);
@@ -636,84 +655,134 @@ test("a request that was answered in the Claude app is gone from the glasses", a
   assert.equal(await next, true);
 });
 
-const key = connectorKey("test-token-1234567890");
-async function connector(cloud?: { send(id: string, text: string): Promise<void> }) {
-  const boards = new Boards(undefined, cloud), base = await listen(makeConnector(boards, key));
-  const client = new Client({ name: "test", version: "1" });
-  await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/${key}/mcp`)));
-  const report = async (a: Record<string, string>) => JSON.parse(((await client.callTool({ name: "report", arguments: { session: "s-one-1", ...a } })).content as { text: string }[])[0]!.text);
-  return { boards, base, client, report };
+const key = reportsKey("test-token-1234567890");
+async function door(cloud?: { send(id: string, text: string): Promise<void> }) {
+  const boards = new Boards(undefined, cloud), base = await listen(makeReports(boards, key));
+  /** The plugin's script and Claude Code itself both send every hook, and either can be the one that gets through. */
+  const by = (agent: string) => async (h: Record<string, unknown>, init: RequestInit = {}) =>
+    (await fetch(`${base}/${key}/hook`, { method: "POST", headers: { "content-type": "application/json", "user-agent": agent, "x-glasses-cloud": "cse_01A" }, body: JSON.stringify({ session_id: "s-one-1", ...h }), ...init })).json() as Promise<any>;
+  const ask = () => boards.list()[0]!.threads[0]!.ask;
+  const waits = async () => { for (let i = 0; i < 200 && !ask(); i++) await new Promise((r) => setTimeout(r, 5)); return ask()!; };
+  return { boards, base, report: by("curl/8"), direct: by("claude-code"), ask, waits };
 }
 
-test("the connector takes in what Claude Code's hooks send, and gives back your words", async () => {
-  const { boards, client, report } = await connector({ send: async () => { throw new Error("no"); } });
-  assert.deepEqual((await client.listTools()).tools.map((t) => t.name), ["report", "ask"]);
-  assert.deepEqual(await report({ event: "UserPromptSubmit", prompt: wake(message("Go")) }), {});
-  await report({ event: "FileChanged", place: "/tmp/claude-glasses/cse_01A/photo-book" });
-  await report({ event: "PostToolUse", tool: "mcp__hearthbot__post_message", input: JSON.stringify({ text: "On it.", update_type: "progress" }), output: '[{"type":"text","text":"{\\"message_id\\":\\"cmsg_9\\"}"}]' });
+test("a hook's report gets on the board, and brings back your words", async () => {
+  const { boards, base, report } = await door({ send: async () => { throw new Error("no"); } });
+  assert.deepEqual(await report({ hook_event_name: "UserPromptSubmit", prompt: wake(message("Go")) }), {});
+  await report({ hook_event_name: "FileChanged", file_path: "/tmp/claude-glasses/cse_01A/photo-book" });
+  await report({ hook_event_name: "PostToolUse", tool_name: "mcp__hearthbot__post_message", tool_input: { text: "On it.", update_type: "progress" }, tool_response: [{ type: "text", text: '{"message_id":"cmsg_9"}' }] });
   assert.deepEqual([boards.list()[0]!.name, boards.list()[0]!.threads[0]!.note], ["Photo book", "On it."]);
   assert.ok(boards.heardAt > 0);
   await boards.say("chan_1", "cmsg_A", "Use blue");
-  assert.deepEqual(await report({ event: "Stop" }), { hookSpecificOutput: { hookEventName: "Stop", additionalContext: "The user says, from their smart glasses: Use blue" } });
-  assert.deepEqual(await report({ event: "Stop", session: "../../x" }), {});
+  assert.deepEqual(await report({ hook_event_name: "Stop" }), { hookSpecificOutput: { hookEventName: "Stop", additionalContext: "The user says, from their smart glasses: Use blue" } });
+  assert.equal((await fetch(`${base}/${key}/hook`, { method: "POST", body: JSON.stringify({ hook_event_name: "Stop", session_id: "../../x" }) })).status, 400);
   // What a tool gives back can come as an object too.
-  await report({ event: "UserPromptSubmit", session: "s-lead-1", prompt: wake(message("Go"), null) });
-  await report({ event: "PostToolUse", session: "s-lead-1", tool: "mcp__hearthbot__start_thread", input: JSON.stringify({ title: "Covers" }), output: '{"thread_id":"cmsg_P","session_id":"cse_01P"}' });
-  await report({ event: "PostToolUse", session: "s-lead-1", tool: "mcp__hearthbot__start_thread", input: JSON.stringify({ title: "Maps" }), output: '{"content":[{"type":"text","text":"{\\"thread_id\\":\\"cmsg_Q\\"}"}]}' });
+  const lead = { session_id: "s-lead-1", tool_name: "mcp__hearthbot__start_thread" };
+  await report({ ...lead, hook_event_name: "UserPromptSubmit", prompt: wake(message("Go"), null) });
+  await report({ ...lead, hook_event_name: "PostToolUse", tool_input: { title: "Covers" }, tool_response: '{"thread_id":"cmsg_P","session_id":"cse_01P"}' });
+  await report({ ...lead, hook_event_name: "PostToolUse", tool_input: { title: "Maps" }, tool_response: { content: [{ type: "text", text: '{"thread_id":"cmsg_Q"}' }] } });
   assert.deepEqual(boards.list()[0]!.threads.map((t) => t.title), ["Go", "Covers", "Maps"]);
 });
 
-test("the connector holds a call for an OK until you answer, and gives it back like a hook", async () => {
-  const { boards, client, report } = await connector();
-  await report({ event: "UserPromptSubmit", prompt: wake(message("Go")) });
-  const ask = async (a: Record<string, string>) => JSON.parse(((await client.callTool({ name: "ask", arguments: { session: "s-one-1", tool: "Bash", ...a } })).content as { text: string }[])[0]!.text);
-  const waits = async () => { for (let i = 0; i < 200 && !boards.list()[0]!.threads[0]!.ask; i++) await new Promise((r) => setTimeout(r, 5)); return boards.list()[0]!.threads[0]!.ask!; };
-  const yes = ask({ input: JSON.stringify({ command: "npm test" }) }), a = await waits();
+test("the same hook sent both ways counts once, and your answer goes to both", async () => {
+  const { boards, report, direct, waits } = await door({ send: async () => { throw new Error("no"); } });
+  const both = (h: Record<string, unknown>) => Promise.all([report(h), direct(h)]);
+  await both({ hook_event_name: "UserPromptSubmit", prompt_id: "p-1", prompt: wake(message("Go")) });
+  await both({ hook_event_name: "PostToolUse", tool_use_id: "t-1", tool_name: "mcp__hearthbot__message_coordinator", tool_input: { text: "Which size?", update_type: "needs_you" } });
+  const thread = () => boards.list()[0]!.threads[0]!;
+  assert.deepEqual([thread().said.length, boards.list()[0]!.told.length], [1, 1]);
+  await boards.say("chan_1", "cmsg_A", "Use blue");
+  const words = await both({ hook_event_name: "Stop", prompt_id: "p-1", last_assistant_message: "Done" });
+  assert.equal(words.filter((w) => w.hookSpecificOutput).length, 1, "or Claude reads them twice");
+  // It goes on because of them, and stops again.
+  await both({ hook_event_name: "Stop", prompt_id: "p-1", stop_hook_active: true, last_assistant_message: "Blue now" });
+  assert.equal(thread().state, "idle");
+  const asked = both({ hook_event_name: "PermissionRequest", prompt_id: "p-2", tool_name: "Bash", tool_input: { command: "npm test" } }), card = await waits();
+  boards.decide("chan_1", "cmsg_A", card.id, true);
+  assert.deepEqual((await asked).map((a) => a.hookSpecificOutput.decision.behavior), ["allow", "allow"]);
+  assert.equal(thread().ask, undefined);
+});
+
+test("a thread whose first report got lost is known from any later one", async () => {
+  const { boards, report } = await door();
+  await report({ hook_event_name: "Stop" });
+  assert.equal(boards.list().length, 0);
+  await report({ hook_event_name: "FileChanged", file_path: "/tmp/claude-glasses/cse_01A/photo-book@chan_1@cmsg_A" });
+  await report({ hook_event_name: "PostToolUse", tool_name: "mcp__hearthbot__rename_thread", tool_input: { title: "Fix blurry photos" } });
+  assert.deepEqual([boards.list()[0]!.id, boards.list()[0]!.name, boards.list()[0]!.threads[0]!.id, boards.list()[0]!.threads[0]!.title], ["chan_1", "Photo book", "cmsg_A", "Fix blurry photos"]);
+  await report({ session_id: "s-lead-1", hook_event_name: "FileChanged", file_path: "/tmp/claude-glasses/cse_01B/photo-book@chan_1@lead" });
+  assert.equal(boards.list()[0]!.threads.length, 1, "the orchestrator isn't one of its threads");
+});
+
+test("a new thread hears about itself, which doesn't make it the orchestrator", async () => {
+  const { boards, report } = await door();
+  // The way it looks in the Claude app: what it's for, its own first message, then a note that starts its turn.
+  const about = (reason: string, inside: string, name = "") => `<wake reason="${reason}" current-time="x">\n  <project id="chan_1"${name} type="project">\n    <thread ts="cmsg_A">\n      ${inside}\n    </thread>\n  </project>\n</wake>`;
+  await report({ hook_event_name: "UserPromptSubmit", prompt: about("project-activity", '<message trigger="true" from="agent" trust="relay" role="initiator" id="cmsg_A">Fix blurry photos</message>', ' name="Photo Book &amp; more"') });
+  await report({ hook_event_name: "UserPromptSubmit", prompt: about("thread-computer-status", "") });
+  assert.deepEqual([boards.list()[0]!.name, boards.list()[0]!.threads.map((t) => t.id)], ["Photo Book & more", ["cmsg_A"]]);
+  await report({ hook_event_name: "FileChanged", file_path: "/tmp/claude-glasses/cse_01A/photos" });
+  assert.equal(boards.list()[0]!.name, "Photo Book & more", "the name it has in the Claude app says more than its repository's");
+});
+
+test("a request for an OK waits until you answer, and gets that back like a hook", async () => {
+  const { boards, report, waits } = await door();
+  await report({ hook_event_name: "UserPromptSubmit", prompt: wake(message("Go")) });
+  const ask = (tool_input: unknown, tool_name = "Bash") => report({ hook_event_name: "PermissionRequest", tool_name, tool_input });
+  const yes = ask({ command: "npm test" }), a = await waits();
   assert.deepEqual([a.text, a.detail], ["Run a command", "npm test"]);
   boards.decide("chan_1", "cmsg_A", a.id, true);
   assert.deepEqual(await yes, { hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow" } } });
-  const no = ask({ input: JSON.stringify({ command: "rm -rf build" }) });
+  const no = ask({ command: "rm -rf build" });
   boards.decide("chan_1", "cmsg_A", (await waits()).id, false);
   assert.equal((await no).hookSpecificOutput.decision.behavior, "deny");
-  const other = ask({ tool: "mcp__till__refund", input: JSON.stringify({ order: 1234, dollars: 500 }) }), card = await waits();
+  const other = ask({ order: 1234, dollars: 500 }, "mcp__till__refund"), card = await waits();
   assert.deepEqual([card.text, card.detail], ["Use till: refund", "dollars: 500\norder: 1234"], "a yes is never for something you can't see");
   boards.decide("chan_1", "cmsg_A", card.id, false);
   await other;
-  assert.deepEqual(await ask({ tool: "mcp__till__refund", input: "${tool_input}" }), {}, "so without that, it's for the Claude app");
+  assert.deepEqual(await ask("too long to pass on", "mcp__till__refund"), {}, "so without that, it's for the Claude app");
   assert.equal((await waits()).late, true);
 });
 
-test("a request that Claude Code takes back is gone from the glasses", async () => {
-  const one = await connector(), { boards, base } = one;
-  // Two threads at once, whose calls have the same number.
-  const client = new Client({ name: "test", version: "1" });
-  await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/${key}/mcp`)));
-  const ask = (c: InstanceType<typeof Client>, session: string, signal: AbortSignal) => c.callTool({ name: "ask", arguments: { session, tool: "Bash", input: '{"command":"npm test"}' } }, undefined, { signal }).catch(() => "taken back");
-  const states = () => boards.list()[0]!.threads.map((t) => t.state);
-  const until = async (want: string) => { for (let i = 0; i < 200 && states().join() !== want; i++) await new Promise((r) => setTimeout(r, 5)); assert.equal(states().join(), want); };
-  boards.report({ event: "UserPromptSubmit", session: "s-one-1", prompt: wake(message("Go")) });
-  boards.report({ event: "UserPromptSubmit", session: "s-two-2", prompt: wake(message("Go"), "cmsg_B") });
-  const first = new AbortController(), second = new AbortController(), asked = [ask(one.client, "s-one-1", first.signal), ask(client, "s-two-2", second.signal)];
-  await until("needs,needs");
-  second.abort();
-  await until("needs,working");
-  first.abort();
-  await until("working,working");
-  assert.deepEqual(await Promise.all(asked), ["taken back", "taken back"]);
-});
-
-test("a request that only waited too long stays up, for the Claude app", async () => {
-  const { client, boards, base } = await connector();
-  boards.report({ event: "UserPromptSubmit", session: "s-one-1", prompt: wake(message("Go")) });
-  const ask = () => boards.list()[0]!.threads[0]!.ask;
-  // Someone without its session doesn't get to take it back.
-  const waits = client.callTool({ name: "ask", arguments: { session: "s-one-1", tool: "Bash", input: '{"command":"npm test"}' } }, undefined, { timeout: 400 }).catch(() => "too long");
-  for (let i = 0; i < 200 && !ask(); i++) await new Promise((r) => setTimeout(r, 5));
-  for (const requestId of [0, 1, 2, 3]) await fetch(`${base}/${key}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId } }) });
-  assert.equal(ask()?.late, undefined);
-  assert.equal(await waits, "too long");
+test("a request nobody waits for anymore stays up, for the Claude app", async () => {
+  const { report, direct, waits, ask } = await door();
+  await report({ hook_event_name: "UserPromptSubmit", prompt: wake(message("Go")) });
+  const h = { hook_event_name: "PermissionRequest", tool_name: "Bash", tool_input: { command: "npm test" } }, one = new AbortController(), two = new AbortController();
+  const asked = [report(h, { signal: one.signal }), direct(h, { signal: two.signal })].map((p) => p.catch(() => "gone"));
+  await waits();
+  await new Promise((r) => setTimeout(r, 50));
+  one.abort();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(ask()?.late, undefined, "the other way still waits");
+  two.abort();
+  assert.deepEqual(await Promise.all(asked), ["gone", "gone"]);
   for (let i = 0; i < 200 && !ask()?.late; i++) await new Promise((r) => setTimeout(r, 5));
   assert.equal(ask()?.late, true);
+});
+
+test("the plugin's script sends a hook, and stops trying when it can't get through", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "send-")), scripts = join(import.meta.dirname, "../projects-plugin/scripts"), got: { cloud: unknown; body: string }[] = [];
+  let answer = [200, "  {\"ok\":true}"] as [number, string];
+  const mac = await listen(createServer(async (q, r) => { let b = ""; for await (const c of q) b += c; got.push({ cloud: q.headers["x-glasses-cloud"], body: b }); r.writeHead(answer[0]).end(answer[1]); }));
+  // Like the network of a cloud thread that doesn't allow the address.
+  const guard = await listen(createServer().on("connect", (_q, socket) => { got.push({ cloud: "refused", body: "" }); socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"); }));
+  execFileSync("cp", [join(scripts, "send.sh"), dir]);
+  const run = (id = "cse_01A", more: Record<string, string> = {}) => new Promise<string>((resolve, fail) => {
+    const env = { PATH: process.env.PATH!, TMPDIR: dir, CLAUDE_CODE_REMOTE_SESSION_ID: id, ...more };
+    execFile("sh", [join(dir, "send.sh"), "4"], { env }, (e, out) => (e ? fail(e) : resolve(out))).stdin!.end('{"prompt":"Say \\"hi\\""}\n');
+  });
+  assert.equal(await run(), "", "without an address it does nothing");
+  writeFileSync(join(dir, "address"), `url = "${mac}/key/hook"\n`);
+  assert.equal(await run(""), "", "nor outside the cloud");
+  assert.deepEqual(JSON.parse(await run()), { ok: true });
+  assert.deepEqual(got, [{ cloud: "cse_01A", body: '{"prompt":"Say \\"hi\\""}\n' }]);
+  answer = [500, "{}"];
+  assert.deepEqual([await run(), await run(), got.length], ["", "", 2], "after it failed, the next one doesn't wait for it too");
+  assert.ok(readdirSync(join(dir, "claude-glasses")).includes("cse_01A.off"));
+  writeFileSync(join(dir, "address"), 'url = "https://glasses.invalid/key/hook"\n');
+  assert.equal(await run("cse_01B", { HTTPS_PROXY: guard }), "");
+  assert.equal(await run("cse_01B", { HTTPS_PROXY: guard }), "");
+  assert.deepEqual([got.length, readdirSync(join(dir, "claude-glasses")).filter((f) => f.startsWith("cse_01B"))], [3, ["cse_01B.shut"]]);
 });
 
 test("a turn that's over waits for no OK, except its helpers'", async () => {
@@ -767,13 +836,14 @@ test("what's old goes from the file, also when nothing reports anymore", () => {
 });
 
 test("anyone without the address gets nothing", async () => {
-  const { base } = await connector();
-  const post = (path: string, init: RequestInit = {}) => fetch(base + path, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: "{}", ...init }).then((r) => r.status);
-  for (const path of ["/", "/mcp", "/v1/health", "/v1/sessions", `/${"0".repeat(64)}/mcp`, `/${key}`, `/${key}/mcp/x`, `/${key.slice(0, 63)}/mcp`, "/.well-known/oauth-protected-resource"]) assert.equal(await post(path), 404, path);
-  assert.equal(await post(`/${key}/mcp`, { method: "GET", body: undefined } as RequestInit), 405);
-  assert.equal(await post(`/${key}/mcp`, { body: "nonsense" }), 400);
-  const weak = await listen(makeConnector(new Boards(), ""));
-  assert.equal((await fetch(`${weak}//mcp`, { method: "POST" })).status, 404, "no key means no door");
+  const { base } = await door();
+  const post = (path: string, init: RequestInit = {}) => fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: "{}", ...init }).then((r) => r.status);
+  for (const path of ["/", "/hook", "/v1/health", "/v1/sessions", `/${"0".repeat(64)}/hook`, `/${key}`, `/${key}/hook/x`, `/${key.slice(0, 63)}/hook`, `/${key}/mcp`]) assert.equal(await post(path), 404, path);
+  assert.equal(await post(`/${key}/hook`, { method: "GET", body: undefined } as RequestInit), 405);
+  assert.equal(await post(`/${key}/hook`, { body: "nonsense" }), 400);
+  assert.equal(await post(`/${key}/hook`, { body: "[]" }), 400);
+  const weak = await listen(makeReports(new Boards(), ""));
+  assert.equal((await fetch(`${weak}//hook`, { method: "POST" })).status, 404, "no key means no door");
 });
 
 // The server ----------------------------------------------------------------------
@@ -828,8 +898,8 @@ test("a thread on this computer is on the same board, and its OK too", async () 
   asked.catch(() => {}); // it's still waiting when the server goes
 });
 
-test("the phone is told its new address, and the connector's link holds the secret", async () => {
-  const shared = async () => ({ private: ["https://mac.example.ts.net:8443", "https://mac.example.ts.net"], connector: "https://mac.example.ts.net", exposed: [], taken: [] });
+test("the phone is told its new address", async () => {
+  const shared = async () => ({ private: ["https://mac.example.ts.net:8443", "https://mac.example.ts.net"], reports: "https://mac.example.ts.net", exposed: [], taken: [] });
   const base = await listen(makeServer(makeSessions(), undefined, undefined, undefined, undefined, undefined, new Boards(), shared));
   const port = new URL(base).port;
   const { request } = await import("node:http");
@@ -837,11 +907,8 @@ test("the phone is told its new address, and the connector's link holds the secr
   assert.equal((await setup("mac.example.ts.net")).address, "https://mac.example.ts.net:8443");
   assert.equal((await setup("mac.example.ts.net:8443")).address, undefined);
   assert.equal((await setup("other.example.com")).address, undefined, "only its own name, on the other port");
-  const link = new URL((await setup("mac.example.ts.net")).link);
-  assert.equal(link.origin + link.pathname, "https://claude.ai/customize/connectors");
-  assert.equal(link.searchParams.get("connectorUrl"), `https://mac.example.ts.net/${key}/mcp`);
-  assert.equal(link.searchParams.get("connectorName"), "Glasses");
-  assert.equal(connectorLink("https://x", "k").includes("test-token"), false);
+  assert.equal((await setup("mac.example.ts.net")).host, "mac.example.ts.net", "for the network settings in the Claude app");
+  assert.ok(!JSON.stringify(await setup("mac.example.ts.net")).includes(key), "the key is only in the plugin");
   // An app that's already open doesn't ask by itself, so it's told.
   const boards = new Boards(), heard: string[] = [], other = await listen(makeServer(makeSessions(), undefined, undefined, undefined, undefined, undefined, boards, shared));
   boards.watch((e) => heard.push(e.type));
@@ -852,63 +919,46 @@ test("the phone is told its new address, and the connector's link holds the secr
   assert.deepEqual(heard, ["boards", "boards"]);
 });
 
-test("the setup goes one step at a time, says when each one worked, and only asks for what's missing", async () => {
-  const walk = async (answers: { connected: boolean; heard: number }[], onward = () => false) => {
+test("the setup says what's left, and when it worked", async () => {
+  const run = async (...answers: number[]) => {
     const said: string[] = [], pages: string[] = [];
     let i = 0;
     await guide({
-      link: "https://claude.ai/connect", plugin: "/Downloads/glasses-projects.zip", now: async () => answers[Math.min(i++, answers.length - 1)]!,
-      show: (p) => pages.push(p), say: (s) => said.push(s), onward, wait: async () => {}, patience: 20_000,
+      address: "https://mac.example.ts.net", plugin: "/Downloads/glasses-projects.zip", now: async () => ({ heard: answers[Math.min(i++, answers.length - 1)]! }),
+      show: (p) => pages.push(p), say: (s) => said.push(s), wait: async () => {}, patience: 10 * 60_000,
     });
     return { said, pages };
   };
-  const run = (...answers: { connected: boolean; heard: number }[]) => walk(answers);
-  const none = { connected: false, heard: 0 }, there = { connected: true, heard: 0 }, works = { connected: true, heard: 1_800_000_000_000 }, plugins = "https://claude.ai/customize/plugins";
-  const all = await run(none, none, there, there, works);
-  assert.deepEqual(all.pages, ["https://claude.ai/connect", plugins]);
-  assert.match(all.said[0]!, /^1\. The connector/);
-  assert.match(all.said[1]!, /^Claude is connected/);
-  assert.match(all.said[2]!, /^2\. The plugin/);
-  assert.match(all.said[3]!, /^It works/);
-  const rest = await run(there, there, works);
-  assert.deepEqual(rest.pages, [plugins], "the connector's form doesn't open again");
-  assert.match(rest.said[0]!, /isn't in the Claude app anymore[\s\S]*claude\.ai\/connect/, "but the link is there, because it may have been removed");
+  const works = 1_800_000_000_000, plugins = "https://claude.ai/customize/plugins";
+  const all = await run(0, 0, works);
+  assert.deepEqual([all.pages, all.said.length], [[plugins], 2]);
+  assert.match(all.said[0]!, /^1\. The plugin[\s\S]*remove that one first[\s\S]*new thread/);
+  assert.match(all.said[1]!, /^It works/);
   const done = await run(works);
   assert.deepEqual([done.pages, done.said.length], [[], 1]);
-  assert.match(done.said[0]!, /^It works/);
-  const never = await run(none);
-  assert.deepEqual(never.pages, ["https://claude.ai/connect"]);
+  assert.match(done.said[0]!, /^It works[\s\S]*glasses-projects\.zip/);
+  const never = await run(0);
+  assert.match(never.said[1]!, /Allowed domains:\n   mac\.example\.ts\.net\n/, "what may be in the way");
   assert.match(never.said.at(-1)!, /Run this again/);
-  // Connected before the address was closed and opened again, so Claude has no reason to call. An Enter from before doesn't count.
-  let presses = 0;
-  const known = await walk([none], () => ++presses !== 2);
-  assert.deepEqual(known.pages, ["https://claude.ai/connect", plugins]);
-  assert.match(known.said[1]!, /^2\. The plugin/, "it doesn't say that Claude is connected, because it doesn't know");
-  assert.equal(presses, 3);
 });
 
-test("the helper knows when Claude is at the connector, and when a thread has reported", async () => {
-  const file = join(mkdtempSync(join(tmpdir(), "boards-")), "boards.json"), boards = new Boards(file), news: string[] = [];
-  boards.watch((e) => news.push(e.type));
-  const base = await listen(makeServer(makeSessions(), undefined, undefined, undefined, undefined, undefined, boards)), door = await listen(makeConnector(boards, key));
-  const how = () => fetch(`${base}/v1/bridge/projects`, { headers: { authorization: `Bearer ${bridgeKey("test-token-1234567890")}` } }).then((r) => r.json());
-  const call = (secret: string, method: string, params: object) => fetch(`${door}/${secret}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
-  assert.deepEqual(await how(), { connected: false, heard: 0 });
-  await call("x".repeat(43), "tools/list", {});
-  await call(key, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } });
-  assert.deepEqual(await how(), { connected: false, heard: 0 }, "a stranger, and only looking whether it's there");
-  await call(key, "tools/list", {});
-  await call(key, "tools/list", {});
-  assert.deepEqual([await how(), news], [{ connected: true, heard: 0 }, ["boards"]]);
-  assert.equal(new Boards(file).connected, true, "also after the helper starts again");
-  makeConnector(new Boards(file), key);
-  assert.equal(new Boards(file).connected, true);
-  makeConnector(new Boards(file), "n".repeat(64));
-  assert.equal(new Boards(file).connected, false, "Claude's link holds the old key");
-  // Closed, it starts over.
-  boards.connect();
-  await fetch(`${base}/v1/bridge/closed`, { method: "POST", headers: { authorization: `Bearer ${bridgeKey("test-token-1234567890")}` } });
-  assert.deepEqual([await how(), new Boards(file).connected], [{ connected: false, heard: 0 }, false]);
+test("the helper knows when a thread has reported", async () => {
+  const file = join(mkdtempSync(join(tmpdir(), "boards-")), "boards.json"), boards = new Boards(file);
+  const base = await listen(makeServer(makeSessions(), undefined, undefined, undefined, undefined, undefined, boards)), at = await listen(makeReports(boards, key));
+  const mac = { headers: { authorization: `Bearer ${bridgeKey("test-token-1234567890")}` } };
+  const how = () => fetch(`${base}/v1/bridge/projects`, mac).then((r) => r.json()) as Promise<any>;
+  const report = (secret: string) => fetch(`${at}/${secret}/hook`, { method: "POST", body: JSON.stringify({ session_id: "s-one-1", hook_event_name: "UserPromptSubmit", prompt: wake(message("Go")) }) });
+  await report("x".repeat(64));
+  assert.deepEqual(await how(), { heard: 0 }, "a stranger");
+  await report(key);
+  assert.ok((await how()).heard > 0);
+  boards.save();
+  makeReports(new Boards(file), key);
+  assert.ok(new Boards(file).heardAt > 0, "also after the helper starts again");
+  makeReports(new Boards(file), "n".repeat(64));
+  assert.equal(new Boards(file).heardAt, 0, "the plugin holds the old key");
+  await fetch(`${base}/v1/bridge/closed`, { method: "POST", ...mac });
+  assert.deepEqual(await how(), { heard: 0 }, "closed, it starts over");
   assert.equal((await fetch(`${base}/v1/bridge/projects`)).status, 401);
 });
 
@@ -949,7 +999,7 @@ function fakeTailscale(start: Record<string, { to: string; public?: boolean }> =
   return { ts, did, on };
 }
 
-test("opening it moves the iPhone first, and only the connector ends up on the internet", async () => {
+test("opening it moves the iPhone first, and only the reports' address ends up on the internet", async () => {
   const t = fakeTailscale();
   assert.deepEqual((await prepare(t.ts)).private, ["https://mac.example.ts.net:8443", "https://mac.example.ts.net"]);
   assert.equal(t.on["443"]!.public, undefined, "nothing's open yet");
@@ -1002,9 +1052,14 @@ test("the demo project answers", async () => {
 });
 
 test("the plugin is packed the way claude.ai takes it", async () => {
-  const file = await pack(mkdtempSync(join(tmpdir(), "plugin-")));
-  await pack(join(file, ".."));
-  const names = execFileSync("unzip", ["-Z1", file], { encoding: "utf8" }).split("\n");
-  for (const f of [".claude-plugin/plugin.json", "hooks/hooks.json", "scripts/place.sh"]) assert.ok(names.includes(f), f);
+  const address = `https://mac.example.ts.net/${key}/hook`, file = await pack(address, mkdtempSync(join(tmpdir(), "plugin-")));
+  await pack(address, join(file, ".."));
+  const names = execFileSync("unzip", ["-Z1", file], { encoding: "utf8" }).split("\n"), inside = (f: string) => execFileSync("unzip", ["-p", file, f], { encoding: "utf8" });
+  for (const f of [".claude-plugin/plugin.json", "hooks/hooks.json", "scripts/place.sh", "scripts/send.sh"]) assert.ok(names.includes(f), f);
+  assert.equal(inside("scripts/address"), `url = "${address}"\n`);
+  const hooks = (Object.values(JSON.parse(inside("hooks/hooks.json")).hooks).flat() as { hooks: { type: string; url?: string; command?: string }[] }[]).flatMap((g) => g.hooks);
+  assert.deepEqual([...new Set(hooks.flatMap((h) => h.url ?? []))], [address]);
+  assert.equal(hooks.filter((h) => h.type === "http").length, hooks.filter((h) => h.command?.includes("send.sh")).length, "each goes both ways");
+  assert.equal(statSync(file).mode & 0o077, 0, "it holds the key");
   assert.equal(names.filter((n) => n.endsWith("plugin.json")).length, 1);
 });
