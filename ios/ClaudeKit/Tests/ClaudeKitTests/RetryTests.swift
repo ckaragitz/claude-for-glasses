@@ -53,6 +53,23 @@ final class RetryTests: XCTestCase {
     XCTAssertLessThan(ContinuousClock.now - began, .seconds(5))
   }
 
+  func testACheckGetsMoreTimeWhenItNeedsIt() async {
+    let given = Given()
+    let ask: @Sendable (Double) async -> Bool = { await given.add($0); return false }
+    _ = await Retry.reaches(failed: false, ask)
+    Retry.looking = true
+    _ = await Retry.reaches(failed: false, ask)
+    // The connection may be slow.
+    _ = await Retry.reaches(failed: true, ask)
+    let all = await given.all
+    XCTAssertEqual(all, [20, 5, 10])
+  }
+
+  private actor Given {
+    var all: [Double] = []
+    func add(_ s: Double) { all.append(s) }
+  }
+
   /// A Mac that's asleep doesn't refuse, it says nothing. That may not hold up the next try for a minute.
   func testAComputerThatSaysNothingIsGivenUpOnSoon() async throws {
     #if canImport(Glibc)
@@ -71,8 +88,11 @@ final class RetryTests: XCTestCase {
       } ? UInt16(bigEndian: $0.pointee.sin_port) : nil
     }
     let client = try XCTUnwrap(CodeServerClient(url: "http://127.0.0.1:\(try XCTUnwrap(port))", token: "test"))
-    XCTAssertGreaterThanOrEqual(Retry.patience, 15)
-    Retry.looking = true
+    // The first check begins in a pocket, where it may take long. Opening the app starts it over.
+    async let opened: Void = {
+      try? await Task.sleep(for: .milliseconds(500))
+      Retry.looking = true
+    }()
     let began = ContinuousClock.now
     var first: CodeAlert?
     for await a in client.alerts() {
@@ -81,5 +101,6 @@ final class RetryTests: XCTestCase {
     }
     guard case .online(false)? = first else { return XCTFail("\(String(describing: first))") }
     XCTAssertLessThan(ContinuousClock.now - began, .seconds(15))
+    await opened
   }
 }

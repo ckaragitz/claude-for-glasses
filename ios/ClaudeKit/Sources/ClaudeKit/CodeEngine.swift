@@ -511,10 +511,12 @@ public struct CodeServerClient: Sendable {
   public func alerts() -> AsyncStream<CodeAlert> {
     AsyncStream { c in
       let task = Task {
-        var delay: UInt64 = 2_000_000_000
+        var delay: UInt64 = 2_000_000_000, failed = false
         while !Task.isCancelled {
           // A computer that's asleep doesn't say so, it only stays silent.
-          if await awake(within: Retry.patience), await health(), let s = try? open(request("GET", "/v1/events")) {
+          let there = await Retry.reaches(failed: failed) { await awake(within: $0) }
+          failed = !there
+          if there, await health(), let s = try? open(request("GET", "/v1/events")) {
             do {
               c.yield(.online(true))
               for try await e in s {
@@ -554,12 +556,9 @@ public struct CodeServerClient: Sendable {
 
   /// A quick look at whether the computer is awake, so nobody waits a minute to find out it isn't.
   public func awake(within seconds: Double = 4) async -> Bool {
-    guard var req = try? request("GET", "/v1/health") else { return false }
-    req.timeoutInterval = seconds
-    let probe = req
-    return await withCheckedContinuation { c in
-      quietSession.dataTask(with: probe) { _, r, _ in c.resume(returning: (r as? HTTPURLResponse)?.statusCode == 200) }.resume()
-    }
+    // This one ends right away when its task is cancelled.
+    guard let probe = try? request("GET", "/v1/health", timeout: seconds), let (_, r) = try? await quietSession.data(for: probe) else { return false }
+    return (r as? HTTPURLResponse)?.statusCode == 200
   }
 
   public func health() async -> Bool {
@@ -888,10 +887,13 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
         } catch {
           // Dropped connection (phone slept, network changed): reconnect and catch up.
         }
+        var failed = false
         while !Task.isCancelled {
           if await Retry.wait(delay) { delay = min(delay * 2, 30_000_000_000) }
           // A computer that's asleep doesn't say so, it only stays silent. Asking it first is quicker than waiting for the stream.
-          if await client.awake(within: Retry.patience) { break }
+          let client = client
+          if await Retry.reaches(failed: failed, { await client.awake(within: $0) }) { break }
+          failed = true
         }
       }
   }
