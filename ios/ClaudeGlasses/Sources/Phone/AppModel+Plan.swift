@@ -19,6 +19,9 @@ private struct Asleep: Error {
   var name: String
 }
 
+/// The session a task was planned for isn't there any more.
+private struct SessionGone: Error {}
+
 extension AppModel {
   func task(_ id: String) -> PlannedTask? { plans.first { $0.id == id } }
 
@@ -33,7 +36,7 @@ extension AppModel {
     guard isSetUp else { return tell(words, Unavailable.notSetUp.description) }
     // With only a key, and nothing left to spend today, nobody can even write the plan.
     if computers.isEmpty, let over = overToday { return tell(words, over) }
-    var t = PlannedTask(words, kind: kind, title: titled, project: project, session: session, place: place ?? VoiceRouter.place(in: words))
+    var t = PlannedTask(words, kind: kind, title: titled, project: project, session: session, on: settings.code.active?.id, place: place ?? VoiceRouter.place(in: words))
     if kind == .code, project == nil { t.project = VoiceRouter.project(in: words, codeProjects.map(\.name)) }
     t.handed = given && kind == .code
     t.notes = notes
@@ -125,7 +128,8 @@ extension AppModel {
     guard !up.isEmpty || key != nil else { return nil }
     // The projects are the ones on the computer that's in use.
     let mine = settings.code.active.flatMap(client(for:))
-    return TaskPlanner(computers: up, key: key, remoteFirst: order(for: .chat).first == .remote, reader: up.first { $0.identity == mine?.identity })
+    let reader = up.first { $0.identity == mine?.identity }
+    return TaskPlanner(computers: up, key: key, remoteFirst: order(for: .chat).first == .remote, reader: reader, away: mine != nil && reader == nil)
   }
 
   /// Who and where they are, and what's remembered that bears on it.
@@ -216,6 +220,7 @@ extension AppModel {
 
   /// A question or a plan that's waiting for them.
   private func bringUp(_ t: PlannedTask) {
+    raised = t.id
     approvalsRaised += 1
     Self.haptic(.warning)
     let shown = (screen == .listening ? before : screen) == .plan(t.id), free = shown || canInterrupt && screen != .quiet
@@ -278,9 +283,16 @@ extension AppModel {
       change(id) { $0.change(text) }
       goOn(id)
     case .move(let place):
-      change(id) { $0.place = place }
+      var moved = t
+      moved.move(to: place)
+      let there = spots(for: moved).pick(place == .remote ? .cloud : .computer)
+      // It only leaves the queue for somewhere it can go now.
+      if t.stage == .queued, place == .local || there.spot == nil {
+        hint = place == .local ? "That's what it's waiting for." : there.hint
+        return
+      }
+      change(id) { $0.move(to: place) }
       cardSince = .now
-      let there = spots(for: t).pick(place == .remote ? .cloud : .computer)
       hint = there.hint ?? "Say “go ahead” when it's right."
     case .askWhat where t.stage == .ready && t.plan == nil: press(id, .retry)
     case .askWhat: listen(.plan(id))
@@ -334,6 +346,12 @@ extension AppModel {
       guard let self else { return "" }
       self.plans.insert(t, at: 0)
       self.think(id)
+      // What it was waiting for may have happened in the meantime.
+      if let mac = t.waitsFor {
+        if !self.settings.code.targets.contains(where: { $0.id == mac }) { self.stopWaiting(for: mac) }
+        else if self.online[mac] == true { self.woke(mac) }
+        else { self.updateAwake(); self.followAlerts(restart: mac) }
+      }
       return "It's back: \(t.title)"
     }
     guard inView else { return }
@@ -343,15 +361,11 @@ extension AppModel {
 
   // MARK: After their yes
 
-  /// Their computer is back. What nobody could think about goes on, and what they'd said yes to starts.
+  /// Their computer is back. What nobody could think about goes on, on any of them, and what they'd said yes to starts.
   func woke(_ target: String) {
     let name = settings.code.targets.first { $0.id == target }?.name ?? "Your Mac"
-    for t in plans where t.waitsFor == target {
-      if t.isParked {
-        change(t.id) { $0.unpark() }
-        think(t.id)
-        continue
-      }
+    unpark()
+    for t in plans where t.stage == .queued && t.waitsFor == target {
       var go = false
       change(t.id) { go = $0.release() }
       guard go else { continue }
@@ -359,6 +373,19 @@ extension AppModel {
       // It doesn't take the display, unless they're looking at it.
       start(t.id, Spot(.computer, target: target, name: name, detail: ""), quietly: screen != .plan(t.id))
     }
+  }
+
+  /// There's someone to think again: a computer that's back, or a key that's new or may be used again today.
+  private func unpark() {
+    for t in plans where t.isParked {
+      change(t.id) { $0.unpark() }
+      think(t.id)
+    }
+  }
+
+  /// Nothing has to wait for a computer to be thought about while there's a key that may be used.
+  func thinkWithKey() {
+    if hasKey, !isDemo, overToday == nil { unpark() }
   }
 
   /// That computer isn't connected any more, so nothing can wait for it.
@@ -381,14 +408,19 @@ extension AppModel {
     case .code where spot.target == nil: startJob(t, .agent, on: nil, quietly: quietly)
     case .code:
       guard let target, let engine = engine(for: target) else { return didntStart(id, CodeModeError("\(spot.name) isn't set up any more."), inView: !quietly) }
-      let mac = client(for: target), told = t.told, project = t.project, title = t.title
+      // Only their own words can name the project. The plan has other names in it.
+      let mac = client(for: target), told = t.told, words = t.words, project = spot.repo ?? t.project, title = t.title
       let inCloud = spot.kind == .cloud && target.backend == .server
-      let session = !inCloud && target.id == settings.code.active?.id ? codeSessions.first { $0.id == t.session } : nil
-      open(told, on: target.id, sending: Sending(title: title, project: project, handed: t.handed), plan: id, quietly: quietly) {
+      let session = inCloud ? nil : t.session(on: target.id)
+      open(told, on: target.id, sending: Sending(title: title, project: t.project, handed: t.handed), plan: id, quietly: quietly) {
         if let mac, !(await mac.awake(within: 3)) { throw Asleep(target: target.id, name: target.name) }
-        if inCloud { return try await engine.start(told, at: .cloud, project: project) }
-        if let session { return try await engine.resume(session, with: told) }
-        return try await engine.start(told, project: project, title: title)
+        if inCloud { return try await engine.start(told, at: .cloud, project: project, said: words) }
+        if let session {
+          // Asked now: after the app was closed, the list here is still empty.
+          guard let there = try await engine.sessions().first(where: { $0.id == session }) else { throw SessionGone() }
+          return try await engine.resume(there, with: told)
+        }
+        return try await engine.start(told, project: project, title: title, said: words)
       }
     }
   }
@@ -430,15 +462,19 @@ extension AppModel {
         follow(m)
       } catch {
         guard epoch == mine else { return }
-        didntStart(t.id, error, inView: settle(mark).inView)
+        let was = settle(mark)
+        didntStart(t.id, error, inView: was.inView, stopped: was.stop)
       }
     }
   }
 
   /// Back to the plan, with the reason. One that was in the queue stays there when the computer only fell asleep again.
-  func didntStart(_ id: String, _ error: Error, inView: Bool) {
-    let off = error as? Asleep
-    change(id) { $0.couldntStart(off.map { "\($0.name) fell asleep before this could start." } ?? Self.why(error, "Couldn't start"), wait: off != nil) }
+  /// One they stopped doesn't start later by itself either.
+  func didntStart(_ id: String, _ error: Error, inView: Bool, stopped: Bool = false) {
+    let off = error as? Asleep, gone = error is SessionGone
+    if gone { change(id) { $0.loseSession() } }
+    let why = stopped ? "You stopped this before it began." : gone ? "The session this was for is gone. It can start in a new one." : off.map { "\($0.name) fell asleep before this could start." } ?? Self.why(error, "Couldn't start")
+    change(id) { $0.couldntStart(why, wait: off != nil && !stopped) }
     if let off { asleep(off.target) }
     if inView { screen = .plan(id) }
     if let t = task(id), t.needsYou { bringUp(t) }

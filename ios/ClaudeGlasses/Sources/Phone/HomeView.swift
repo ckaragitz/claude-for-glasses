@@ -56,8 +56,10 @@ struct HomeView: View {
     .onChange(of: model.answerLanded) { announce(plainInline(model.chat.text)) }
     .onChange(of: model.chat.error) { _, e in if let e { announce(e) } }
     .onChange(of: model.approvalsRaised) {
-      if let t = model.plans.first(where: \.needsYou) { return announce(t.question.map { "Claude has a question. \($0.asked.text)" } ?? "The plan is ready. \(t.title)") }
-      guard let r = model.runs.first(where: { $0.feed.needsYou }) else { return }
+      // The one that came up just now. Others may have been waiting for longer.
+      guard let id = model.raised else { return }
+      if let t = model.task(id), t.needsYou { return announce(t.question.map { "Claude has a question. \($0.asked.text)" } ?? "\(t.plan == nil || t.problem != nil ? "This needs a look" : "The plan is ready"). \(t.title)") }
+      guard let r = model.runs.first(where: { $0.id == id && $0.feed.needsYou }) else { return }
       announce(r.feed.approval.map { "Needs your OK. \($0.action). \(r.title)" } ?? "Claude has a question. \(r.feed.question?.text ?? "")")
     }
     .onChange(of: model.alerts.map(\.id)) { old, _ in

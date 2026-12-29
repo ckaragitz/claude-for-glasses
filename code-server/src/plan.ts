@@ -19,10 +19,18 @@ export interface Planning {
 
 const TOOLS = ["Read", "Glob", "Grep"];
 
-/** Files that hold keys and passwords. A plan never needs one, and it ends up on a display. */
-const SECRET = /^(\.env(\..+)?|\.netrc|\.npmrc|\.pypirc|id_(rsa|dsa|ecdsa|ed25519)|.*\.(pem|key|p12|pfx|keystore|mobileprovision)|.*(secrets?|credentials?)\.(json|ya?ml|toml|env|txt|plist))$/i;
-/** The same for a search through everything, which Claude Code itself leaves these out of. */
-const UNREAD = [".env", ".env.*", "*.pem", "*.key", "*.p12", "id_rsa*", "id_ed25519*"].map((f) => `Read(**/${f})`);
+/** Files that hold keys and passwords. A plan never needs one, and it ends up on a display. One list for both ways in. */
+const KEYS = [
+  ".env", ".env.*", "*.env", "*.tfvars", ".netrc", ".npmrc", ".pypirc", ".pgpass", ".git-credentials", ".htpasswd", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
+  "*.pem", "*.key", "*.p8", "*.p12", "*.pfx", "*.jks", "*.keystore", "*.mobileprovision",
+  ...["secret", "secrets", "credential", "credentials"].flatMap((n) => ["json", "yml", "yaml", "toml", "ini", "env", "txt", "plist", "xml", "properties"].map((e) => `*${n}.${e}`)),
+];
+/** Whole folders of them. Only these: a project may well keep its code in one that's called "credentials". */
+const VAULTS = [".aws", ".ssh", ".gnupg"];
+/** By name, for a step that says which file it wants. */
+const SECRET = new RegExp(`^(${KEYS.map((k) => k.replaceAll(".", "\\.").replaceAll("*", ".*")).join("|")})$`, "i");
+/** For a search through everything, which Claude Code itself leaves these out of. Capitals count there, so each letter goes in as both. */
+export const UNREAD = [...KEYS, ...VAULTS.map((v) => `${v}/**`)].map((k) => `Read(**/${k.replace(/[a-z]/g, (c) => `[${c}${c.toUpperCase()}]`)})`);
 const HARMLESS = /\.(example|sample|template|dist)$/i;
 
 /** Where a path really leads, also when the end of it isn't there. */
@@ -42,9 +50,11 @@ export function refused(tool: string, input: Record<string, unknown>, cwd: strin
   // A pattern can leave the project too.
   const pattern = tool === "Glob" ? input.pattern : tool === "Grep" ? input.glob : undefined;
   if (typeof pattern === "string" && (/(^|[/{,])\.\.([/},]|$)/.test(pattern) || /^[~/]/.test(pattern))) return "Stay inside the project.";
-  const names = [at, pattern].filter((p): p is string => typeof p === "string").map((p) => basename(p));
-  if (typeof at === "string" && existsSync(resolve(cwd, at))) names.push(basename(real(resolve(cwd, at))));
-  if (names.some((n) => SECRET.test(n) && !HARMLESS.test(n))) return "That file may hold keys. Leave it alone.";
+  const paths = [at, pattern].filter((p): p is string => typeof p === "string");
+  // Where the project itself is doesn't matter, and a link can have another name than what it leads to.
+  if (typeof at === "string") paths.push(relative(home, real(resolve(cwd, at))));
+  const inside = paths.map((p) => (isAbsolute(p) ? relative(resolve(cwd), p) : p));
+  if (paths.some((p) => SECRET.test(basename(p)) && !HARMLESS.test(p)) || inside.some((p) => p.split("/").some((d) => VAULTS.includes(d.toLowerCase())))) return "That file may hold keys. Leave it alone.";
   return undefined;
 }
 

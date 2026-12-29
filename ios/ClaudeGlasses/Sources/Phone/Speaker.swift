@@ -32,8 +32,9 @@ final class Speaker {
   private static let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: ElevenLabs.rate, channels: 1, interleaved: false)!
   private static var session: AVAudioSession { .sharedInstance() }
   private static var outputs: [AVAudioSessionPortDescription] { session.currentRoute.outputs }
-  /// What Claude says is for one person, so never through the phone's own speaker.
-  private static var inEar: Bool { !outputs.isEmpty && !outputs.contains { [.builtInSpeaker, .builtInReceiver].contains($0.portType) } }
+  /// What Claude says is for one person, so never through the phone's own speaker, a car or a TV. A Bluetooth or USB speaker
+  /// can't be told from glasses or headphones here.
+  private static var inEar: Bool { !outputs.isEmpty && outputs.allSatisfy { [.bluetoothA2DP, .bluetoothLE, .bluetoothHFP, .headphones, .usbAudio].contains($0.portType) } }
 
   init() {
     let center = NotificationCenter.default
@@ -79,10 +80,10 @@ final class Speaker {
   /// They may have cut in halfway through what the microphone was hearing, and gone on for a while.
   private static let lingers = Duration.seconds(20)
 
-  /// The microphone is done with what it heard. `soon` when it's starting over, and only the last bit may still come.
+  /// The microphone is done with what it heard. `soon` when it's starting over, and only what was said in the last two seconds may still come.
   func forgetEcho(soon: Bool = false) {
     guard !speaking else { return }
-    if soon { for i in spoken.indices { spoken[i].until = ContinuousClock.now - Self.lingers + .seconds(2) } } else { spoken = [] }
+    if soon { for i in spoken.indices { spoken[i].until = spoken[i].until - (Self.lingers - .seconds(2)) } } else { spoken = [] }
   }
 
   private func run(_ mine: Int, _ voice: String, _ client: ElevenLabs) async {

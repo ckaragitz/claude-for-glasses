@@ -61,6 +61,8 @@ no has to be answered at the computer, in `claude agents`.
    with that same account. `claude mcp list` then shows **claude.ai Gmail**.
 2. Add `CHAT_GMAIL=1` to `~/.claude-code-server.env` and run `./deploy/mac/install.sh` again.
 
+With more than one computer connected, do this on each. A question goes to the one that answered last, and that one can't pass it on.
+
 It only reads. Four of the connector's tools are allowed by name (search, open a thread, open a message, list labels), so it can't send, move or
 delete anything.
 
@@ -228,7 +230,7 @@ All calls need `Authorization: Bearer <CODE_SERVER_TOKEN>`.
 | `GET /v1/health` | Liveness check (no token needed) |
 | `GET /v1/projects` | Project names it can work in |
 | `GET /v1/sessions` | Every session: open, in the background and recent. `state` is `needs`, `working`, `done` or `earlier`, and `note` says what about. |
-| `POST /v1/sessions` `{prompt, project?, auto?, where?}` | Start a session. `where` is `cowork` for the Claude app, `cloud` for a cloud session, or `desk` (with a `title`) for work that isn't about a project. |
+| `POST /v1/sessions` `{prompt, project?, said?, auto?, where?}` | Start a session. Without a `project` it goes to the one that's named in `said`, or in the prompt. `where` is `cowork` for the Claude app, `cloud` for a cloud session, or `desk` (with a `title`) for work that isn't about a project. |
 | `GET /v1/sessions/:id/files/:name` | A file that a `desk` session made |
 | `POST /v1/chat`, `POST /v1/chat/warm` | One answer (SSE), and getting ready for one while you're still talking |
 | `POST /v1/plan` `{system, question, schema, project}` | A plan for a task (SSE), made by looking at that project. Claude Code only gets tools that read, only inside that folder, and not files that hold keys. |

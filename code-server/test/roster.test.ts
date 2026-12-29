@@ -259,3 +259,14 @@ test("claude-glasses can stand in for claude", () => {
   for (const a of [["agents"], ["-p", "hi"], ["--model", "x", "--bg", "do it"], ["mcp", "list"], ["--version"]]) assert.equal(plainRun(a), true, a.join(" "));
   for (const a of [[], ["--continue"], ["fix the agents page"], ["--resume", "abc"], ["--", "-p"]]) assert.equal(plainRun(a), false, a.join(" "));
 });
+
+test("one that was stopped at the computer isn't told as done after a restart", async () => {
+  for (const [state, cut, end] of [["done", true, "closed"], ["done", false, "end_turn"], ["failed", true, "error"], ["needs", true, "end_turn"]] as const) {
+    const { m, sessions } = machine([seat("aaaa-1", state, { background: false })]);
+    Object.assign(m, { cutOff: async () => cut });
+    await sessions.open("aaaa-1", true);
+    const got: any[] = [];
+    sessions.subscribe("aaaa-1", 0, (e) => got.push(e))();
+    assert.equal(got.at(-1).stopReason, end, `${state}, ${cut ? "cut off" : "answered"}`);
+  }
+});

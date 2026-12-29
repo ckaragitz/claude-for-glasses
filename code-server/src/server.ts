@@ -278,10 +278,10 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
         const prompt = str(b.prompt);
         if (!prompt) throw new HttpError(400, "Say what to do");
         return send(res, 201, await once(str(b.request), () =>
-          b.where === "cloud" ? sessions.createInCloud(prompt, str(b.project))
+          b.where === "cloud" ? sessions.createInCloud(prompt, str(b.project), str(b.said))
             : b.where === "cowork" ? sessions.createInCowork(prompt)
             : b.where === "desk" ? Promise.resolve(sessions.createAtDesk(prompt, str(b.title) ?? "Job", b.auto === true))
-            : sessions.create(prompt, str(b.project), b.auto === true, str(b.about)?.slice(0, 8000), str(b.title)?.slice(0, 80))));
+            : sessions.create(prompt, str(b.project), b.auto === true, str(b.about)?.slice(0, 8000), str(b.title)?.slice(0, 80), str(b.said))));
       }
       if (!id) throw new HttpError(405, "Method not allowed");
 

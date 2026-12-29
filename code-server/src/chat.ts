@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { query, type Options, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { Wire } from "./events.ts";
-import { asksMail, findGmail, GMAIL_SIGN_IN, HIDDEN, MAIL_HINT, MAIL_MARK, MAIL_RULES, mailOptions, NoMarks, type Mailbox } from "./mail.ts";
+import { asksMail, findGmail, GMAIL_SIGN_IN, HIDDEN, MAIL_HINT, MAIL_RULES, mailOptions, MailWatch, NoMarks, type Mailbox } from "./mail.ts";
 import { TurnMapper } from "./runner.ts";
 
 /** Where chat runs. Claude Code lists it like any session someone opened, but it's no project of the wearer's. */
@@ -135,6 +135,11 @@ class Live {
     }
   }
 
+  /** How one of its connectors is doing. */
+  async connector(name: string) {
+    return (await this.q.mcpServerStatus()).find((s) => s.name === name)?.status;
+  }
+
   close() {
     if (this.closed) return;
     this.closed = true;
@@ -156,12 +161,12 @@ export class Reason extends Error {}
 /** The connector didn't let Claude Code in. */
 class NoMail extends Error {}
 
-const digest = (answer: string) => createHash("sha256").update(answer.trim()).digest("base64");
+const digest = (t: Said) => createHash("sha256").update(`${t.q.trim()}\0${t.a.trim()}`).digest("base64");
 
 export class Chats implements Chatting {
   /** By conversation, least recently used first. */
   private kept = new Map<string, Live>();
-  /** Which answers came from their mail, so the one that searches the web is never told what they said. */
+  /** Which exchanges came from their mail, so the one that searches the web is never told what they said. */
   private mailed = new Set<string>();
   private box?: Promise<Mailbox | string>;
 
@@ -182,9 +187,12 @@ export class Chats implements Chatting {
   private get starter(): Start { return this.opts.start ?? ((prompt, options) => query({ prompt, options })); }
   private get model() { return this.opts.model ?? "sonnet"; }
 
-  /** The conversation as the one without mail may know it. */
-  private apart<T extends Conversation>(a: T): T {
-    return { ...a, system: a.system + MAIL_HINT, history: a.history.map((t) => (t.mail || this.mailed.has(digest(t.a)) ? { q: t.q, a: HIDDEN } : t)) };
+  /**
+   * The conversation as the one without mail may know it. That's also so when mail is off here: another computer may have read it.
+   * `hint` when it can pass the question on.
+   */
+  private apart<T extends Conversation>(a: T, hint: boolean): T {
+    return { ...a, system: hint ? a.system + MAIL_HINT : a.system, history: a.history.map((t) => (t.mail || this.mailed.has(digest(t)) ? { q: t.q, a: HIDDEN } : t)) };
   }
 
   close() {
@@ -220,7 +228,7 @@ export class Chats implements Chatting {
 
   warm(c: Conversation) {
     if (this.kept.get(c.chat)?.busy) return;
-    const a = this.opts.mail ? this.apart(c) : c;
+    const a = this.apart(c, !!this.opts.mail);
     const live = this.waiting(a) ?? this.start(a, keyOf(a));
     this.keep(a.chat, live);
     this.rest(a.chat, live);
@@ -229,35 +237,41 @@ export class Chats implements Chatting {
   async ask(a: Ask, emit: (e: ChatWire) => void, signal: AbortSignal): Promise<void> {
     const started = Date.now();
     emit({ type: "phase", phase: "thinking", label: a.photo ? "Looking" : "Thinking" });
-    const mail = !!this.opts.mail && !a.once && !a.schema;
-    let end = mail && asksMail(a.question) ? "mail" : await this.turn(mail ? this.apart(a) : a, emit, signal, { hint: mail });
-    const mailed = end === "mail";
-    if (mailed) end = await this.readMail(a, emit, signal);
-    if (end) emit({ type: "done", stopReason: end, elapsedMs: Date.now() - started, ...(mailed ? { mail: true } : {}) });
+    // All the wearer gets to see of this answer. The phone sends it back with the next question.
+    let text = "", gap = "";
+    const tell = (e: ChatWire) => {
+      if (e.type === "text") { e = { ...e, text: gap + e.text }; gap = ""; text += e.text; }
+      emit(e);
+    };
+    const hint = !!this.opts.mail && !a.once && !a.schema;
+    let end = hint && asksMail(a.question) ? "mail" : await this.turn(this.apart(a, hint), tell, signal, { hint });
+    let mail = false;
+    if (end === "mail") {
+      if (text) gap = "\n\n";
+      ({ end, mail } = await this.readMail(a, tell, signal));
+    }
+    if (mail) this.mailed.add(digest({ q: a.question, a: text }));
+    for (const d of this.mailed) { if (this.mailed.size > 500) this.mailed.delete(d); }
+    if (end) emit({ type: "done", stopReason: end, elapsedMs: Date.now() - started, ...(mail ? { mail: true } : {}) });
   }
 
-  /** Answers from their Gmail, and only from that. */
-  private async readMail(a: Ask, emit: (e: ChatWire) => void, signal: AbortSignal): Promise<string | undefined> {
+  /** Answers from their Gmail, and only from that. `mail` when it did, and not when it only said that it can't. */
+  private async readMail(a: Ask, emit: (e: ChatWire) => void, signal: AbortSignal): Promise<{ end?: string; mail: boolean }> {
     emit({ type: "phase", phase: "searching", label: "Opening your email" });
-    const instead = (text: string) => { emit({ type: "text", text }); return "end_turn"; };
+    const instead = (text: string) => { emit({ type: "text", text }); return { end: "end_turn", mail: false }; };
     const box = await this.gmail().catch((err) => { console.error("mail:", err); return GMAIL_SIGN_IN; });
-    if (signal.aborted) return undefined;
+    if (signal.aborted) return { mail: false };
     if (typeof box === "string") return instead(box);
     const marks = new NoMarks();
-    let answer = "";
     const only = (e: ChatWire) => {
       // Suggestions for what to say next would be an email's words, a press away from being said.
       if (e.type === "next") return;
       if (e.type !== "text") return emit(e);
       const text = marks.take(e.text);
-      answer += text;
       if (text) emit({ type: "text", text });
     };
     try {
-      const end = await this.turn({ ...a, chat: `${a.chat} mail`, system: a.system + MAIL_RULES, web: false }, only, signal, { box });
-      if (end) this.mailed.add(digest(answer));
-      for (const d of this.mailed) { if (this.mailed.size > 500) this.mailed.delete(d); }
-      return end;
+      return { end: await this.turn({ ...a, chat: `${a.chat} mail`, system: a.system + MAIL_RULES, web: false }, only, signal, { box }), mail: true };
     } catch (err) {
       if (!(err instanceof NoMail)) throw err;
       this.box = undefined;
@@ -315,41 +329,49 @@ export class Chats implements Chatting {
   private async answer(live: Live, a: Ask, fresh: boolean, said: { text: boolean }, emit: (e: ChatWire) => void, how: How): Promise<string> {
     // What's said on the way to an answer in a set shape isn't part of it.
     let plain = "";
-    // The start is held back until it's clear that it isn't the mark for a question about their mail.
-    let held = how.hint ? "" : undefined, mail = false;
-    const map = new TurnMapper((e) => {
-      if (e.type === "text" && a.schema) { plain += e.text; return; }
-      if (held !== undefined && (e.type === "text" || (e.type === "phase" && e.phase === "writing"))) {
-        if (e.type === "phase") return;
-        held += e.text;
-        const start = held.trim().toLowerCase();
-        if (start.startsWith(MAIL_MARK)) mail = true;
-        if (mail || MAIL_MARK.startsWith(start)) return;
-        return release();
-      }
-      if (e.type === "text") said.text = true;
-      emit(e);
-    });
-    const release = () => {
-      const text = held;
-      held = undefined;
-      if (!text?.trim()) return;
+    // It may turn out to be a question about their mail. The mark that says so is never shown.
+    const watch = how.hint ? new MailWatch() : undefined;
+    let writing = false;
+    const say = (text: string) => {
+      if (!text) return;
       said.text = true;
-      emit({ type: "phase", phase: "writing", label: "Writing" });
+      if (watch && !writing) emit({ type: "phase", phase: "writing", label: "Writing" });
+      writing = true;
       emit({ type: "text", text });
     };
+    const map = new TurnMapper((e) => {
+      if (e.type === "text" && a.schema) { plain += e.text; return; }
+      if (e.type === "text") return say(watch ? watch.take(e.text) : e.text);
+      if (e.type === "phase") {
+        // That waits until there's something to show.
+        if (watch && e.phase === "writing") return;
+        writing = false;
+      }
+      emit(e);
+    });
     const refused = () => {
       emit({ type: "text", text: said.text ? "\n\nI can't help with that one." : "I can't help with that one." });
       return "refusal";
     };
+    let connecting = false;
     for await (const m of live.say(content(a, fresh))) {
       if (m.type === "system") {
         // The wearer is told this is on their plan and costs nothing more, so it has to be.
         if (m.subtype === "init" && KEYED.includes(m.apiKeySource)) {
           throw new Reason("Claude Code on your computer is signed in with an API account, not a Claude plan.");
         }
-        if (m.subtype === "init" && how.box && !["connected", "pending"].includes(m.mcp_servers?.find((s) => s.name === how.box!.name)?.status ?? "")) throw new NoMail();
+        if (m.subtype === "init" && how.box) {
+          const status = m.mcp_servers?.find((s) => s.name === how.box!.name)?.status ?? "";
+          if (!["connected", "pending"].includes(status)) throw new NoMail();
+          connecting = status === "pending";
+        }
         continue;
+      }
+      // Without its connector Claude could only guess, so look again before it says something.
+      if (connecting && (m.type !== "stream_event" || m.event.type === "content_block_start")) {
+        const status = await live.connector(how.box!.name).catch(() => undefined);
+        if (status && !["connected", "pending"].includes(status)) throw new NoMail();
+        connecting = status === "pending";
       }
       if (m.type === "assistant" && m.error) {
         // Declining isn't failing. Asking again somewhere else would only cost money.
@@ -362,8 +384,8 @@ export class Chats implements Chatting {
           const text = m.structured_output ? JSON.stringify(m.structured_output) : plain.trim();
           if (text) { said.text = true; emit({ type: "text", text }); }
         }
-        if (mail && m.subtype === "success" && !m.is_error) return "mail";
-        if (!mail) release();
+        if (watch?.found && m.subtype === "success" && !m.is_error) return "mail";
+        if (watch) say(watch.rest());
         if (m.subtype !== "success" || m.is_error || !said.text) throw new Reason(reason(""));
         return "end_turn";
       }

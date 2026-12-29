@@ -124,17 +124,21 @@ public struct TaskPlanner: Sendable {
   let brain: any AssistantBrain
   /// The one that has their projects. It can read there before it plans.
   let reader: CodeServerClient?
+  /// Their projects are on a computer that isn't there to read them now.
+  let away: Bool
 
   /// The computer comes first unless `remoteFirst`. Whatever's there steps in for the other.
-  public init(computers: [CodeServerClient], key: ClaudeConfig?, remoteFirst: Bool = false, reader: CodeServerClient? = nil) {
+  public init(computers: [CodeServerClient], key: ClaudeConfig?, remoteFirst: Bool = false, reader: CodeServerClient? = nil, away: Bool = false) {
     let keyed = key.map { KeyBrain(http: ClaudeHTTP(config: $0)) }
     if let keyed, remoteFirst || computers.isEmpty { brain = keyed } else { brain = MacBrain(computers: computers, key: keyed) }
     self.reader = reader
+    self.away = away
   }
 
-  init(brain: any AssistantBrain, reader: CodeServerClient? = nil) {
+  init(brain: any AssistantBrain, reader: CodeServerClient? = nil, away: Bool = false) {
     self.brain = brain
     self.reader = reader
+    self.away = away
   }
 
   /// What to ask before planning. Nil when that didn't work out in time: then it goes on without questions.
@@ -154,20 +158,21 @@ public struct TaskPlanner: Sendable {
   /// The plan, or a new one when there's something to change. `doing` hears what it's reading on the way.
   public func plan(_ task: PlannedTask, known: String?, doing: @escaping @Sendable (String) -> Void = { _ in }) async throws -> Written {
     let ask = PlanPrompts.toPlan(task, known: known)
-    var why: Error?
+    var why: Error?, unread = task.kind == .code && task.project != nil && away
     if case .code = task.kind, let project = task.project, let reader {
       do {
         let text = try await reader.plan(["system": .string(PlanPrompts.plan + PlanPrompts.looking), "question": .string(ask), "schema": PlanPrompts.planSchema, "project": .string(project)], doing: doing)
         if let p = Self.plan(from: text) { return Written(plan: p, looked: true) }
       } catch is CancellationError { throw CancellationError() } catch { why = error }
       try Task.checkCancellation()
+      unread = true
       doing("Writing the plan")
     }
     do {
       let t = try await brain.think(system: PlanPrompts.plan, content: [["type": "text", "text": .string(ask)]], schema: PlanPrompts.planSchema, careful: false, timeout: 60)
       guard var p = Self.plan(from: t.text) else { throw ClaudeAPIError(status: 0, type: "bad_response", message: "Claude didn't come up with a plan.") }
       // They should know that this one is written from the task alone.
-      if why != nil, p.note == nil { p.note = "I couldn't read \(task.project ?? "the project") first, so this may need a change." }
+      if unread { p.unread = "I couldn't read \(task.project ?? "the project") first, so this may need a change." }
       return Written(plan: p, cost: t.cost)
     } catch is CancellationError { throw CancellationError() } catch { throw why ?? error }
   }

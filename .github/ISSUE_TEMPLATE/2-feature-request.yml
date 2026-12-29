@@ -1,0 +1,20 @@
+name: Feature request
+description: Something new.
+labels: ["feature-request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public. Leave out keys, pairing codes, and the names of private projects and people, also in screenshots.
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What you'd like
+      description: What the wearer gets, and why it matters. How it's built can come later.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: What done looks like
+      description: A short list of things that can be seen or tested.

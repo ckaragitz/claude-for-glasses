@@ -281,6 +281,11 @@ export class Sessions {
     return p;
   }
 
+  /** Stopped, or cut off when this server or the computer did. That's no answer, whatever it said before. */
+  private async cutOff(id: string, cwd: string): Promise<boolean> {
+    return await this.cfg.roster?.cutOff?.(id, cwd).catch(() => false) ?? false;
+  }
+
   /** Asks Claude Code what's on this machine, once at a time. */
   private look(): Promise<void> {
     if (!this.cfg.roster) return Promise.resolve();
@@ -331,8 +336,11 @@ export class Sessions {
       false, () => this.seats.get(s.sessionId)?.state === s.state);
   }
 
-  /** Shows where a session is that only Claude Code can see into. `when` is when it got there, if it wasn't just now. */
-  private async report(l: Live, s: Seat, when?: number) {
+  /**
+   * Shows where a session is that only Claude Code can see into. `when` is when it got there, if it wasn't just now.
+   * `back`: see `open`.
+   */
+  private async report(l: Live, s: Seat, when?: number, back = false) {
     if (s.state === "working") {
       l.status = "running";
       l.emit({ type: "phase", phase: "working", label: s.background ? "Working in the background" : "Working at your computer" });
@@ -340,6 +348,7 @@ export class Sessions {
       return;
     }
     const { text: said, ideas } = takeIdeas(await this.lastSaid(s));
+    const cut = back && s.state === "done" && await this.cutOff(s.sessionId, s.cwd);
     if (l.seat !== s) return;
     l.emit({ type: "phase", phase: "writing", label: "Latest" });
     const ask = s.state === "needs" ? `**${needs(s)}.** Answer it at your computer.` : s.state === "failed" ? "**It stopped with an error.**" : "";
@@ -348,7 +357,7 @@ export class Sessions {
     l.status = s.state === "needs" ? "waiting" : "idle";
     if (ideas.length && s.state === "done") l.emit({ type: "next", ideas });
     l.emit({ type: "phase", phase: "done", label: s.state === "needs" ? needs(s) : "Done" });
-    l.emit({ type: "done", stopReason: s.state === "failed" ? "error" : "end_turn", elapsedMs: 0 }, when);
+    l.emit({ type: "done", stopReason: s.state === "failed" ? "error" : cut ? "closed" : "end_turn", elapsedMs: 0 }, when);
   }
 
   /** Shows what it's doing, for as long as someone is looking. */
@@ -423,10 +432,9 @@ export class Sessions {
     const l = new Live(id, found.title, found.cwd, found.origin, true);
     this.live.set(id, l);
     l.emit({ type: "session", id, title: l.title });
-    if (seat) { l.seat = seat; return this.report(l, seat, found.lastModified); }
+    if (seat) { l.seat = seat; return this.report(l, seat, found.lastModified, back); }
     const { text, ideas } = takeIdeas(await this.cfg.roster?.lastWords(id, found.cwd).catch(() => "") ?? "");
-    // Stopped, or cut off when this server or the computer did. That's no answer, whatever it said before.
-    const cut = back && await this.cfg.roster?.cutOff?.(id, found.cwd).catch(() => false);
+    const cut = back && await this.cutOff(id, found.cwd);
     if (l.events.length > 1) return; // they've already said something
     // The phone may have the answer already. This takes its place, and doesn't end up behind it.
     if (back && text) l.emit({ type: "began" });
@@ -481,9 +489,9 @@ export class Sessions {
       ...(state === "done" && cutShort(l) ? { cut: true as const } : {}), ...(note ? { note } : {}), ...(l.url ? { url: l.url } : {}) };
   }
 
-  /** Starts a new Claude Code session in a project. */
-  async create(prompt: string, project: string | undefined, auto: boolean, about?: string, title?: string): Promise<SessionSummary> {
-    return this.begin(prompt, await this.resolveProject(project, prompt), auto, title, about);
+  /** Starts a new Claude Code session in a project. `said` is where that's named, when the prompt has more in it than their own words. */
+  async create(prompt: string, project: string | undefined, auto: boolean, about?: string, title?: string, said = prompt): Promise<SessionSummary> {
+    return this.begin(prompt, await this.resolveProject(project, said), auto, title, about);
   }
 
   /** Starts something that isn't about a project, in a new folder of its own. What it makes there goes to the phone. */
@@ -524,9 +532,9 @@ export class Sessions {
   }
 
   /** Starts a session on Anthropic's servers, which carries on when this computer sleeps. */
-  async createInCloud(prompt: string, project: string | undefined): Promise<SessionSummary> {
+  async createInCloud(prompt: string, project: string | undefined, said = prompt): Promise<SessionSummary> {
     if (!this.cfg.cloud) throw new HttpError(400, "Cloud sessions aren't set up on this machine");
-    const cwd = await this.resolveProject(project, prompt);
+    const cwd = await this.resolveProject(project, said);
     const s = await this.cfg.cloud.start(prompt, cwd).catch((e: Error) => { throw new HttpError(502, e.message); });
     const l = new Live(s.id, titleFor(prompt), cwd, "cloud", true);
     l.url = s.url;
@@ -1379,7 +1387,7 @@ function noteFor(l: Live, state: SessionSummary["state"]): string | undefined {
 /** Its last turn didn't get to its end. */
 function cutShort(l: Live) {
   const e = l.events.filter((e) => e.type === "done").at(-1);
-  return e?.type !== "done" ? undefined : e.stopReason === "interrupted" ? "Stopped" : e.stopReason.startsWith("error") ? "Stopped with an error" : undefined;
+  return e?.type !== "done" ? undefined : e.stopReason === "interrupted" ? "Stopped" : e.stopReason.startsWith("error") ? "Stopped with an error" : e.stopReason === "closed" ? "Didn't finish" : undefined;
 }
 
 /** The last thing Claude wrote, for a "finished" alert. */

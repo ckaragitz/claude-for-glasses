@@ -1,0 +1,11 @@
+name: Question to answer first
+description: Something to find out before building. It ends with an answer, not with a feature.
+labels: ["spike"]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: The question
+      description: And what we'd do with the answer. This page is public, so leave out keys and the names of private projects and people.
+    validations:
+      required: true

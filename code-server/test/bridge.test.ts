@@ -443,6 +443,10 @@ test("project names are heard the way people say them", async () => {
   assert.equal(await where("in the photobook project, fix the cover"), "PhotoBook");
   assert.equal(await where("in photo book, fix the cover"), "PhotoBook");
   assert.equal((await s.resolveProject("Photo Book", "hi")).slice(root.length + 1), "PhotoBook");
+  // A plan has other names in it. Only what they said themselves says where.
+  const plan = "write a script that renames photos\n\nI've agreed to this plan:\n1. Put notes on how to run it next to the site";
+  assert.equal((await s.create(plan, undefined, true, undefined, "A")).project, "site");
+  assert.equal((await s.create(plan, undefined, true, undefined, "B", "write a script that renames photos")).cwd, root);
   await assert.rejects(where("in the garden project, fix the bug"), /no garden project/, "better than starting in the wrong folder");
   mkdirSync(join(root, "PhotoGlassesClaude"));
   for (const said of ["tell me what's in the photo glasses claude folder", "tell me what's in the photo glass cloud app folder", "list what's in the Photo Glasses cloth folder.", "In the PhotoGlassesClaude project, tell me what's in this folder",

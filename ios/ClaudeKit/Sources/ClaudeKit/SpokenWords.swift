@@ -11,13 +11,19 @@ public enum SpeechMode: String, Codable, Sendable, CaseIterable {
 
 /// An answer as it's said out loud, while it's still being written.
 public struct SpokenAnswer: Sendable {
-  let mode: SpeechMode
+  public let mode: SpeechMode
   private var said = 0, letters = 0
+  private var lines: [String] = []
   public private(set) var finished = false
   /// About a minute and a half. Nobody can skim a voice.
   static let most = 1500
 
   public init(_ mode: SpeechMode) { self.mode = mode }
+
+  /// It goes and does something first, so what it said until now wasn't the answer, and the one line is still to come.
+  public mutating func goesOn() {
+    if mode == .short { finished = false }
+  }
 
   /// What to say next, now that this much is there. `done` when nothing more is coming.
   public mutating func next(_ text: String, done: Bool) -> [String] {
@@ -27,6 +33,9 @@ public struct SpokenAnswer: Sendable {
     if mode == .short {
       guard let line = Spoken.short(all, done: done) else { return done && !text.isEmpty ? [Spoken.onDisplay] : [] }
       finished = true
+      // Nothing came after what it did, so this is what it said before.
+      if lines.contains(line) { return [] }
+      lines.append(line)
       return [line]
     }
     var out: [String] = []
@@ -208,7 +217,8 @@ public enum Spoken {
     if meant(heard) { return heard }
     // They talked over it, so its words come first: "…sunny with a high of Claude, stop".
     let marks = heard.ranges(of: /(?i)\b(?:(?:hey|ok|okay)[,.]? )?(?:claude|claud|cloud|clawed|clod)\b/)
-    for r in marks.reversed() where r.lowerBound > heard.startIndex {
+    // The first one is where they came in: "Claude, run it in the cloud". Unless Claude says its own name, then it's the last.
+    for r in own.contains(name) ? marks.reversed() : marks where r.lowerBound > heard.startIndex {
       let mine = String(heard[r.lowerBound...])
       if echo(String(heard[..<r.lowerBound])), meant(mine) { return mine }
     }

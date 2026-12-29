@@ -275,7 +275,7 @@ extension AppModel {
     var out = runs.filter(\.feed.needsYou).map { "**Needs you:** \($0.title)" }
     out += plans.filter(\.needsYou).map { "**\($0.stage == .asking ? "Has a question" : "Plan to look at"):** \($0.title)" }
     out += alerts.filter { $0.attention.kind != .finished }.map { "**\($0.attention.headline):** \($0.attention.title)" }
-    out += runs.filter { ($0.ended ?? .distantPast) > since && !$0.feed.needsYou }.map { "**\($0.feed.error == nil ? "Done" : "Stopped"):** \($0.title)" }
+    out += runs.filter { ($0.ended ?? .distantPast) > since && !$0.feed.needsYou }.map { "**\(GlassesScreens.outcome($0.feed)):** \($0.title)" }
     out += rung.values.filter { $0.at > since }.sorted { $0.at < $1.at }.map { "**Went off:** \($0.title), \($0.at.formatted(date: .omitted, time: .shortened))" }
     return out
   }
@@ -321,13 +321,13 @@ extension AppModel {
     UIImpactFeedbackGenerator(style: .soft).impactOccurred()
     Task { @MainActor [weak self] in
       try? await Task.sleep(for: .seconds(25))
-      if let self, self.screen == .headsUp, self.headsUp == h { self.endHeadsUp() }
+      if let self, self.screen == .headsUp, self.headsUp == h { self.endHeadsUp(byItself: true) }
     }
   }
 
-  func endHeadsUp() {
+  func endHeadsUp(byItself: Bool = false) {
     headsUp = nil
-    later()
+    later(byItself: byItself)
   }
 
   func settleOffer(_ yes: Bool) {
@@ -449,7 +449,7 @@ extension AppModel {
         m.feed.phaseLabel = GlassesScreens.outcome(m.feed)
         m.fromNotes = !cloud
         m.notes = cloud ? "" : r.text
-        m.reason = cloud || r.reason == "end_turn" ? nil : r.reason
+        m.reason = !cloud && GlassesScreens.stopped(m.feed) ? r.reason : nil
       }
       runs.append(m)
       follow(m)
@@ -593,6 +593,8 @@ extension AppModel {
     if glassesStatus != .connected { glasses.reconnect() }
     // It can only start from here, if it couldn't while the phone was locked.
     updateAwake()
+    // It may be another day, with its own limit for the key.
+    thinkWithKey()
     watchCalendar()
     // It may have stopped trying over something that's been fixed since, like credit.
     if let assisting, assistant?.problem != nil, assistant?.checkingIn == false { Task { await assisting.pause(false) } }

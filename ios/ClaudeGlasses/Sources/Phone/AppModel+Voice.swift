@@ -111,7 +111,7 @@ extension AppModel {
     }
     if ![.listening, .check].contains(screen) { before = screen }
     // Claude lets them talk. "Stop" is about its voice then, not about the work that's going on.
-    let over = speaker.speaking
+    let over = speaker.speaking, heardItself = speaker.echo != nil
     cutOff = over && already
     hush()
     if talks { voice?.getReady() }
@@ -140,8 +140,9 @@ extension AppModel {
     if let macChat { Task { await macChat.prepare() } }
     updateMicrophone()
     if !already {
-      if over { speaker.forgetEcho(soon: true) }
-      glasses.listenAfresh(now: over)
+      speaker.forgetEcho(soon: true)
+      // What it's in the middle of hearing may still have Claude's own words in it.
+      glasses.listenAfresh(now: over || heardItself)
     }
     if draft != nil { armDraftDeadline() } else { armListenDeadline(seconds: 12) }
   }
@@ -203,6 +204,7 @@ extension AppModel {
       if listenIntent == .command, partial.split(separator: " ").count > Self.long, isForCode(partial) {
         draft = Draft(intent: .command)
         calledByName = false
+        cutOff = false
         if isFinal { draft?.words = partial; partial = "" }
         return armDraftDeadline()
       }
@@ -229,13 +231,15 @@ extension AppModel {
 
   func cancelListening() {
     listenDeadline?.cancel()
+    cutOff = false
     if screen == .listening { screen = before }
     updateMicrophone()
   }
 
   func finishListening(_ text: String) {
-    let intent = listenIntent
+    let intent = listenIntent, over = cutOff
     cancelListening()
+    cutOff = over
     asSpoken(true) { submit(text, intent: intent) }
     cutOff = false
   }
@@ -261,7 +265,10 @@ extension AppModel {
   private func isForCode(_ said: String) -> Bool {
     guard codeReady else { return false }
     switch VoiceRouter.route(said, voiceContext) {
-    case .code, .tellSession: return true
+    case .tellSession: return true
+    // With a plan up it's a change to that, however long it is.
+    case _ where before.planId != nil: return false
+    case .code: return true
     case .followUp: return runInView.map { id in runs.first { $0.id == id }?.isCode == true } ?? false
     default: return false
     }
@@ -450,8 +457,13 @@ extension AppModel {
     let run = runInView.flatMap { id in runs.first { $0.id == id } }
     if let c = choosing, let id = VoiceRouter.choose(text, from: spokenSessions.filter { c.ids.contains($0.id) }) { return openSession(id) }
     // With a plan or its question up, what they say is about that. Except "set a timer", and things like that.
-    if case .plan(let id) = screen, let t = task(id), let c = VoiceRouter.plan(text, question: t.question?.asked.options),
-       !VoiceRouter.means(VoiceRouter.route(text, voiceContext), ratherThan: c) { return follow(c, id) }
+    // What they type in Chat is for Chat: a plan has a field of its own on the iPhone.
+    if bySpeech, case .plan(let id) = screen, let t = task(id) {
+      let options = t.question?.asked.options, picked = options.flatMap { VoiceRouter.picked(text, from: $0) } != nil
+      // Claude was reading it out, so this is about the voice. The task stays.
+      if cutOff, !picked, VoiceRouter.onlyHushes(text) { hint = "It's still here. Say “Claude, drop it” if you don't want it."; return }
+      if let c = VoiceRouter.plan(text, question: options), picked || !VoiceRouter.means(VoiceRouter.route(text, voiceContext), ratherThan: c) { return follow(c, id) }
+    }
     switch VoiceRouter.route(text, voiceContext) {
     case .approve(let yes):
       guard let asked = requestWhenAsked else { return }
@@ -523,8 +535,7 @@ extension AppModel {
       hint = "A few match “\(words)”. Say which, or tap it."
     case .help: show(.help)
     case .showLast:
-      showLast()
-      if chat.done { sayAll(chat.text) }
+      if showLast(), chat.done, bySpeech { sayAll(chat.text) }
     case .readAloud: readAloud(text)
     case .voice(let on): switchVoice(text, on)
     case .textSize(let bigger):

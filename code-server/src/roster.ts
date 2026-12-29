@@ -136,6 +136,16 @@ export function latest(lines: string, most = 14): Now {
   return { steps: steps.slice(-most), plan: plan.items, ...(since ? { since } : {}) };
 }
 
+const TAGS = /^\s*<(command-(name|message|args)|local-command-\w+|bash-(input|stdout|stderr)|task-notification|system-reminder)>/;
+const FILLER = /^\s*(This session is being continued from a previous conversation|No response requested\b)/;
+
+/** A command such as /exit and what came out of it, the summary that /compact leaves, or a filler. */
+function isItsOwn(m: { type: string; message: unknown }): boolean {
+  const content = (m.message as { content?: unknown } | undefined)?.content;
+  const text = Array.isArray(content) ? content.find((c) => c?.type === "text")?.text : content;
+  return typeof text === "string" && (m.type === "user" && TAGS.test(text) || FILLER.test(text));
+}
+
 export class ClaudeRoster implements Roster {
   constructor(private bin = "claude") {}
 
@@ -160,11 +170,12 @@ export class ClaudeRoster implements Roster {
   }
 
   async cutOff(sessionId: string, cwd: string): Promise<boolean> {
-    const last = (await getSessionMessages(sessionId, { dir: cwd }).catch(() => [])).filter((m) => m.type !== "system" && !m.parent_tool_use_id).at(-1);
-    const { content, stop_reason } = (last?.message ?? {}) as { content?: unknown; stop_reason?: unknown };
-    if (last?.type === "assistant") return !stop_reason || stop_reason === "tool_use";
-    // A command such as /exit isn't a question.
-    return !!last && !(typeof content === "string" && content.startsWith("<"));
+    // What Claude Code puts in by itself isn't a question or an answer, so what counts is what came before it.
+    const last = (await getSessionMessages(sessionId, { dir: cwd }).catch(() => [])).filter((m) => m.type !== "system" && !m.parent_tool_use_id && !isItsOwn(m)).at(-1);
+    if (last?.type !== "assistant") return !!last;
+    const { model, stop_reason } = (last.message ?? {}) as { model?: unknown; stop_reason?: unknown };
+    // Claude Code writes down its own errors ("API Error: …") as if Claude had said them.
+    return model === "<synthetic>" || !stop_reason || stop_reason === "tool_use";
   }
 
   async doing(sessionId: string, cwd: string): Promise<Now> {

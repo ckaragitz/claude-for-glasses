@@ -408,7 +408,13 @@ var long2 = planning { answered(&$0); $0.planned(TaskPlan(title: "Fix the date o
 long2.page = 1
 write("89b-plan-long-end", "Where it runs is on the last one", long2)
 write("89c-plan-large", "The plan in bigger text", planning(large: true) { planned(&$0) })
+var guessed = coverPlan
+guessed.unread = "I couldn't read Photo Book first, so this may need a change."
+write("89d-plan-unread", "Written without a look at the project, and it says so", onLastPage(planning(spots: [whenBack]) { answered(&$0); $0.planned(guessed, for: $0.turn) }))
 write("90-plan-home", "Home, with a plan that's ready", planning(.home) { planned(&$0) })
+var both = planning(.home) { planned(&$0) }
+both.alert = longAsk
+write("90c-plan-home-alert", "Work that's stuck goes before a plan", both)
 write("90b-plan-home-queued", "Home, with one in the queue", planning(.home) { planned(&$0); _ = $0.approve(turn: $0.turn, whenBack) })
 var lists = handedOver(.agents)
 lists.runs += [planning { planned(&$0) }.runs[0], planning(kind: .job(.slides), title: "Slides about bees", project: nil) { $0.skip() }.runs[0], planning(kind: .job(.agent), title: "Find an e-bike", project: nil) { $0.skip(); $0.planned(coverPlan, for: $0.turn); $0.title = "Find an e-bike"; _ = $0.approve(turn: $0.turn, whenBack) }.runs[0]]

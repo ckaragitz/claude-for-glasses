@@ -137,6 +137,8 @@ final class RunModel: Identifiable {
   var reopened = false
   /// What it shows is what was written down when it ended. Its computer hasn't said anything yet.
   var fromNotes = false
+  /// The approval or question that was said out loud last, so it's said once.
+  @ObservationIgnored var announced: String?
   /// The answer as it was written down, in case its computer has lost it.
   @ObservationIgnored var notes = ""
   /// How it ended, when they stopped it. After a restart of the helper, their computer only knows that it was cut off.
@@ -195,6 +197,7 @@ final class AppModel {
       if settings.code.targets != oldValue.code.targets { followAlerts() }
       if settings.calendar != oldValue.calendar || settings.headsUps != oldValue.headsUps || settings.memory != oldValue.memory { watchCalendar() }
       if settings.stayAwake != oldValue.stayAwake { updateAwake() }
+      if settings.dailyCents != oldValue.dailyCents { thinkWithKey() }
       if settings.speech == .off, oldValue.speech != .off { hush() }
       updateMicrophone()
       scheduleRender()
@@ -391,6 +394,8 @@ final class AppModel {
   // Moments the phone UI animates on (each bump triggers its animation once).
   var answerLanded = 0
   var approvalsRaised = 0
+  /// The job or the task that did that last, by its id. Nil for something from a session that isn't open here.
+  @ObservationIgnored var raised: String?
 
   /// Animation frame for the glasses, advanced only while something is in progress.
   var tick = 0
@@ -444,6 +449,7 @@ final class AppModel {
     if let problem, problem.contains("didn't accept") { return problem }
     guard KeyStore.save(k) else { return "Couldn't save the key on this iPhone." }
     rebuildEngines()
+    thinkWithKey()
     scheduleRender()
     return problem.map { "Saved. \($0)" }
   }
@@ -674,10 +680,10 @@ final class AppModel {
   }
 
   /// Puts a card away for now, back to whatever it interrupted.
-  func later() {
+  func later(byItself: Bool = false) {
     let back = beforeCard
     beforeCard = .home
-    show(assisting != nil ? .assistant : back == .chat ? .chat : .home)
+    show(assisting != nil ? .assistant : back == .chat ? .chat : .home, byItself: byItself)
   }
 
   /// A card needs a moment on the display before a pinch can allow it. The pinch may have been for what was there before.
@@ -840,12 +846,13 @@ final class AppModel {
 
   // MARK: Navigation
 
-  func show(_ s: GlassesScreen) {
+  /// `byItself` when a card went away without them doing anything.
+  func show(_ s: GlassesScreen, byItself: Bool = false) {
     // Going to a result, or on from it, takes a press. So they've seen it.
     for id in [screen.runId, s.runId] { if let id { saw(id) } }
     if screen == .listening { cancelListening() }
     // Moving on ends what's being said, but not going from an answer to the rest of it.
-    if Self.answer(on: s) == nil || Self.answer(on: s) != Self.answer(on: screen) { hush() }
+    if !byItself, Self.answer(on: s) == nil || Self.answer(on: s) != Self.answer(on: screen) { hush() }
     hint = nil
     choosing = nil
     greeting = nil
@@ -960,6 +967,7 @@ final class AppModel {
       r.ours = true
       r.patient = false
       r.fresh = false
+      r.reason = nil
       r.feed = Feed(phase: .thinking, phaseLabel: "Sending")
       screen = .run(id)
       finishing {
@@ -1033,10 +1041,11 @@ final class AppModel {
     again()
   }
 
-  /// The last answer, wherever they've been since.
-  func showLast() {
+  /// The last answer, wherever they've been since. False when there's none, and that's what it says.
+  @discardableResult
+  func showLast() -> Bool {
     if chat.text.isEmpty, chat.error == nil, !chat.isBusy {
-      guard let last = turns.first else { return tell(nil, "There's no answer to show yet.") }
+      guard let last = turns.first else { tell(nil, "There's no answer to show yet."); return false }
       turns.removeFirst()
       prompt = last.prompt
       photo = last.photo
@@ -1044,6 +1053,7 @@ final class AppModel {
     }
     page = 0
     screen = .chat
+    return true
   }
 
   /// Whether a job is paid for with the key, rather than the plan on their own computer.
@@ -1119,6 +1129,8 @@ final class AppModel {
           UIImpactFeedbackGenerator(style: .soft).impactOccurred()
           self.glasses.log.notice("First words after \(GlassesController.seconds(since: asked), format: .fixed(precision: 1)) s, photo: \(image != nil)")
         }
+        // It looks something up first, so what it said until now wasn't the answer.
+        if case .step = e, self.chat.answer.isEmpty { self.answerVoice?.goesOn() }
         if case .text = e { self.sayAnswer(done: false) }
         if case .spent(let d) = e { self.spent(d) }
         if case .done = e {
@@ -1337,7 +1349,10 @@ final class AppModel {
           model.patient = false
         case .text, .thinking: model.working = model.working ?? Date()
         case .next: model.ideasAt = .now
-        case .phase(let p, _) where p != .done: model.working = model.working ?? Date()
+        case .phase(let p, _) where p != .done:
+          model.working = model.working ?? Date()
+          // It got more to do, here or at the computer. How it ended before doesn't matter any more.
+          if p == .thinking || p == .working, let at = model.feed.heard, let ended = model.ended, at > ended { model.reason = nil }
         default: break
         }
         model.feed.apply(e)
@@ -1360,11 +1375,14 @@ final class AppModel {
           model.notes = ""
           // Its computer says when that was. It may have been while this app was closed.
           let at = model.feed.heard ?? Date()
-          let missed = model.reopened && at > (model.ended.map { $0 + 30 } ?? model.started - 5)
+          let later = at > (model.ended.map { $0 + 30 } ?? model.started - 5), missed = model.reopened && later
+          let latest = at >= model.ended ?? at
           model.ended = max(model.ended ?? at, at)
-          // Its computer only knows that it was cut off. That they stopped it is known here.
-          if reason == "closed", let known = model.reason { model.feed.stopReason = known }
-          model.reason = GlassesScreens.stopped(model.feed) ? model.feed.stopReason : nil
+          // Its computer only knows that it was cut off, or not even that. That they stopped it is known here.
+          if reason == "closed" || reason == "end_turn" && !later, let known = model.reason { model.feed.stopReason = known }
+          let ending = model.feed.stopReason
+          // When all of it is told again, how an earlier turn ended says nothing about the last one.
+          if latest { model.reason = GlassesScreens.stopped(model.feed) ? ending : nil }
           if model.feed.error == nil { model.feed.phaseLabel = GlassesScreens.outcome(model.feed) }
           if [.approval(model.id), .question(model.id), .desktop(model.id)].contains(self.screen) { self.screen = .run(model.id) }
           self.suggest(model)
@@ -1375,7 +1393,7 @@ final class AppModel {
           let watched = self.screen == .run(model.id) && self.glassesStatus == .connected
           if news, !watched, model.ours || model.handed, !GlassesScreens.stopped(model.feed) { model.fresh = true }
           await self.record(model)
-          if reason == "end_turn", news {
+          if ending == "end_turn", news {
             model.resumed = false
             Self.haptic(.success)
             self.notifier.post(kind: "run", id: model.id, category: "done", title: "Done", subtitle: model.title, body: model.detailed ? model.feed.answer : model.feed.text)
@@ -1390,7 +1408,7 @@ final class AppModel {
               self.hint = "“\(splitTitle(model.title).project ?? titleFor(model.title))” is done."
             }
           }
-        case .error(_, retryable: false) where model.detailed && !model.feed.done:
+        case .error(CodeServerRun.gone, _) where !model.feed.done:
           // Its computer doesn't have it any more, so no end will come. Without one it'd be back as running the next time.
           model.feed.apply(.done(stopReason: "closed", elapsedMs: 0))
           model.ended = model.ended ?? Date()
@@ -1413,6 +1431,7 @@ final class AppModel {
       if let asked, let early = pendingReplies.removeValue(forKey: asked), Date().timeIntervalSince(early.at) < 120 {
         return reply(early.reply, to: model, request: asked)
       }
+      raised = model.id
       approvalsRaised += 1
       Self.haptic(.warning)
       let free = canInterrupt && screen != .quiet || screen == .run(model.id)
@@ -1421,11 +1440,13 @@ final class AppModel {
         if free { screen = .approval(model.id) }
         let notice = approvalNotice(a.code)
         notifier.post(kind: "run", id: model.id, request: a.id, category: "approval", title: fullAction(a.action, tool: a.tool), subtitle: model.title, body: notice)
-        announce(Spoken.needsOK(spokenName(model), a.action)) { model.feed.approval?.id == a.id }
+        if model.announced != a.id { announce(Spoken.needsOK(spokenName(model), a.action)) { model.feed.approval?.id == a.id } }
+        model.announced = a.id
       } else if let q = model.feed.question {
         if free { screen = .question(model.id) }
         notifier.post(kind: "run", id: model.id, request: q.id, category: "question", title: "Claude has a question", subtitle: model.title, body: q.text)
-        announce(Spoken.question(spokenName(model), q.text, choices: !q.options.isEmpty)) { model.feed.question?.id == q.id }
+        if model.announced != q.id { announce(Spoken.question(spokenName(model), q.text, choices: !q.options.isEmpty)) { model.feed.question?.id == q.id } }
+        model.announced = q.id
       }
     }
   }

@@ -277,7 +277,7 @@ Every new job starts the same way, in Agents, in Code, and for slides and docume
 
 1. **A question or two**, when the answer changes the work. Pick one, say your own, or *"skip"*.
 2. **A plan** in a few short steps, and what you get at the end. If it's about a project on your Mac, Claude Code reads that project
-   first. It can only look: it can't change or run anything.
+   first. It can only look: it can't change or run anything, and it stays out of files that hold keys.
 3. **Your changes.** *"Leave the calendar page alone"* brings a new plan, as often as you like.
 4. **Where it runs.** On your Mac, or in the cloud. *"Switch it to the cloud"* moves it. Mac offline? It says so, and you can queue the job
    until your Mac is back.
@@ -679,7 +679,8 @@ on a Mac. The newest parts haven't been on the glasses yet, so here's what has b
 | **With other services** | Reading Gmail, from the Mac | Google Drive, ElevenLabs, and the agent's files in Microsoft Office itself |
 
 The tests use stand-ins for Claude, Google and ElevenLabs, and run on [every pull request](#changing-it). The design kit's sample files were
-built, looked at and pass a format check.
+built, looked at and pass a format check. Have the glasses? The [open questions](https://github.com/ckaragitz/claude-for-glasses/issues?q=is%3Aissue+is%3Aopen+label%3Aspike)
+say what to try.
 
 Meta's speech feature is experimental for now. It works for your own glasses in developer
 mode, but can't go into an app released to the public.
