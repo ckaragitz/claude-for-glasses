@@ -665,7 +665,7 @@ final class AppModel {
       let was = self.glassesStatus
       self.glassesStatus = s
       // Looking for them goes back and forth. That mustn't make it stay awake for longer each time.
-      if !was.looking || !s.looking { self.updateAwake() }
+      if !was.looking || !s.looking || !self.awake.isEnding { self.updateAwake() }
       guard s == .connected else {
         if was == .connected { self.glassesLeft() }
         return
