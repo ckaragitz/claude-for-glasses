@@ -222,6 +222,39 @@ final class MemorySyncTests: XCTestCase {
     XCTAssertEqual(g.news(in: MemoryText.read(MemoryText.write(g))), [])
   }
 
+  func testForgettingOrFinishingOneOfSeveral() throws {
+    var g = MemoryGraph()
+    let boat = "It has a blue hull\nThe engine is from 1994\nI bought it from Per"
+    g.add([Entry(kind: .project, name: "Boat", note: boat), Entry(kind: .todo, name: "Garden", note: "Prune the roses\nOrder new soil", owner: "me")])
+    let before = g
+    // "Forget that the engine is from 1994"
+    var hit = try XCTUnwrap(g.pick("the engine is from 1994"))
+    XCTAssertEqual([hit.node.name, hit.fact], ["Boat", "The engine is from 1994"])
+    let at = try XCTUnwrap(g.forget("The engine is from 1994", in: hit.node.id))
+    XCTAssertEqual(g.nodes[0].note, "It has a blue hull\nI bought it from Per")
+    XCTAssertEqual(verdict(g, Entry(kind: .project, name: "Boat", note: "The engine is from 1994", adds: true)), .skip, "it doesn't come back")
+    g.restore("The engine is from 1994", in: hit.node.id, at: at)
+    XCTAssertEqual(g, before, "undone")
+    // "Forget the boat" is all of it, and "forget that" is what came in last.
+    XCTAssertNil(try XCTUnwrap(g.pick("boat")).fact)
+    g.arrive([Entry(kind: .project, name: "Boat", note: "It sleeps four", adds: true)], at: Date(timeIntervalSinceNow: 9))
+    XCTAssertEqual(g.pick("")?.fact, "It sleeps four")
+    XCTAssertNil(MemoryGraph().pick(""))
+    // One to-do is done, and the other one isn't.
+    hit = try XCTUnwrap(g.pick("order the new soil", kind: .todo))
+    let done = try XCTUnwrap(g.finish("Order new soil", in: hit.node.id))
+    XCTAssertEqual(g.openTodos.map(\.note), ["Prune the roses"])
+    XCTAssertEqual(verdict(g, Entry(kind: .todo, name: "Garden", note: "Order new soil", adds: true)), .skip)
+    g.reopen(done.id, "Order new soil", in: hit.node.id, at: done.at)
+    XCTAssertEqual(g.openTodos.map(\.note), ["Prune the roses\nOrder new soil"])
+    XCTAssertNil(g.forget("Something else", in: hit.node.id))
+    // A second line under something they said themselves.
+    g = MemoryGraph()
+    g.remember("buy milk", kind: .todo)
+    g.edit(g.nodes[0].id, name: g.nodes[0].name, note: "Buy milk\nGet eggs")
+    XCTAssertEqual(g.nodes[0].name, "Buy milk")
+  }
+
   func testACorrectionTakesAwayOnlyWhatItCorrects() {
     func boat(_ note: String) -> Entry { Entry(kind: .project, name: "Boat", note: note) }
     let was = "It has a blue hull\nThe engine is from 1994"

@@ -271,7 +271,7 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
     arrivals.removeAll { $0.id == id }
     // One that was named after its own first words still is.
     if nodes[i].isSentence, name == nodes[i].name, !note.isEmpty {
-      let words = note.split(separator: " ")
+      let words = (Self.lines(note).first ?? note).split(whereSeparator: \.isWhitespace)
       nodes[i].name = words.prefix(6).joined(separator: " ") + (words.count > 6 ? "…" : "")
     } else if !name.isEmpty { nodes[i].name = name }
     nodes[i].note = note
@@ -303,16 +303,77 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
   }
 
   /// The thing a phrase clearly points at: the newest, if a few fit. Nil when nothing does.
-  public func find(_ said: String, kind: MemoryNode.Kind? = nil) -> MemoryNode? {
+  public func find(_ said: String, kind: MemoryNode.Kind? = nil) -> MemoryNode? { pick(said, kind: kind)?.node }
+
+  /// The same, with the one fact it points at when the entry has several, or nil there when it's all of it. Nothing said is the last thing that came in.
+  public func pick(_ said: String, kind: MemoryNode.Kind? = nil) -> (node: MemoryNode, fact: String?)? {
+    let newest = nodes.filter { $0.done == nil && (kind == nil || $0.kind == kind) }.sorted { $0.updated > $1.updated }
+    if said.isEmpty { return newest.first.map { n in (n, Self.several(n.note)?.last) } }
     let want = Self.words(said)
     guard !want.isEmpty else { return nil }
-    var best: MemoryNode?, top = want.count / 2
+    var best: (node: MemoryNode, fact: String?)?, top = want.count / 2
     // Newest first, so of two that fit equally well it's the one they said last.
-    for n in nodes.sorted(by: { $0.updated > $1.updated }) where n.done == nil && (kind == nil || n.kind == kind) {
-      let hits = Self.words(n.name + " " + n.note).intersection(want).count
-      if hits > top { best = n; top = hits }
+    for n in newest {
+      guard let facts = Self.several(n.note) else {
+        let hits = Self.words(n.name + " " + n.note).intersection(want).count
+        if hits > top { best = (n, nil); top = hits }
+        continue
+      }
+      let named = Self.words(n.name).intersection(want).count
+      if named > top { best = (n, nil); top = named }
+      for f in facts.reversed() {
+        let hits = Self.words(n.name + " " + f).intersection(want).count
+        if hits > top { best = (n, f); top = hits }
+      }
     }
     return best
+  }
+
+  private static func several(_ note: String) -> [String]? {
+    let all = lines(note)
+    return all.count > 1 ? all : nil
+  }
+
+  /// Takes one fact out of an entry with several. Returns where it was.
+  private mutating func take(_ fact: String, from id: String) -> Int? {
+    guard let i = nodes.firstIndex(where: { $0.id == id }) else { return nil }
+    var all = Self.lines(nodes[i].note)
+    guard all.count > 1, let at = all.firstIndex(of: fact) else { return nil }
+    all.remove(at: at)
+    nodes[i].note = all.joined(separator: "\n")
+    arrivals.removeAll { $0.id == id }
+    return at
+  }
+
+  /// Forgets one fact, and leaves the others by that name. Returns where it was, to put it back.
+  public mutating func forget(_ fact: String, in id: String) -> Int? {
+    guard let n = nodes.first(where: { $0.id == id }), let at = take(fact, from: id) else { return nil }
+    drop(n.name, fact)
+    return at
+  }
+
+  public mutating func restore(_ fact: String, in id: String, at: Int) {
+    guard let i = nodes.firstIndex(where: { $0.id == id }) else { return }
+    welcome(nodes[i].name, fact)
+    var all = Self.lines(nodes[i].note)
+    guard !all.contains(fact) else { return }
+    all.insert(fact, at: min(max(at, 0), all.count))
+    nodes[i].note = all.joined(separator: "\n")
+  }
+
+  /// One of several to-dos by the same name is done, and the others stay open. Returns the finished one, and where it was.
+  public mutating func finish(_ fact: String, in id: String, at date: Date = Date()) -> (id: String, at: Int)? {
+    guard let n = nodes.first(where: { $0.id == id }), let at = take(fact, from: id) else { return nil }
+    var done = MemoryNode(kind: n.kind, name: n.name, note: fact, updated: n.updated, owner: n.owner, due: n.due)
+    done.done = date
+    nodes.append(done)
+    return (done.id, at)
+  }
+
+  /// It isn't done after all.
+  public mutating func reopen(_ done: String, _ fact: String, in id: String, at: Int) {
+    nodes.removeAll { $0.id == done }
+    restore(fact, in: id, at: at)
   }
 
   /// Open to-dos that are about someone: linked to them, naming them, or theirs.
