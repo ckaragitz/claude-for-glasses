@@ -179,6 +179,9 @@ type-checked there too, against stand-ins for Apple's frameworks and Meta's real
 
 The toolkit's speech runs for about a minute at a time and then goes silent while its state stays `started`
 ([Meta's issue 360](https://github.com/facebook/meta-wearables-dat-ios/issues/360)). `GlassesController` starts it again every 45 seconds, and when Talk is pressed late in a run.
+It can also stop, or hang while it starts or stops, without anything else happening, and a photo needs it off. So `HearingWatch` looks every two
+seconds whether it hears, starts it again if it should and doesn't, and until then the display doesn't ask for "Claude, …". The log says why
+the microphone is off each time that changes.
 
 The glasses often write "Claude" as "cloud", "cloth" or "clod", and the toolkit takes no list of expected words. `CalledByName.swift` has what
 counts as the name anyway: one of those words with a pause or a request after it, not "cloud storage". For each thing it hears, the log says

@@ -77,6 +77,9 @@ final class Speaker {
     return recent.isEmpty ? nil : recent.map(\.text).joined(separator: " ")
   }
 
+  /// Claude stopped talking a few seconds ago, so a new sentence isn't its own.
+  var silentAgain: Bool { !speaking && spoken.allSatisfy { ContinuousClock.now - $0.until > .seconds(3) } }
+
   /// They may have cut in halfway through what the microphone was hearing, and gone on for a while.
   private static let lingers = Duration.seconds(20)
 

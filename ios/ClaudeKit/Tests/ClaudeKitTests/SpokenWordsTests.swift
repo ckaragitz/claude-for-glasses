@@ -119,6 +119,13 @@ final class SpokenWordsTests: XCTestCase {
     XCTAssertEqual(Spoken.wearer("Clock, add a clock to the page", over: "It's sunny with a high of 75.", learned: mine), "cloud, add a clock to the page")
     XCTAssertNil(Spoken.wearer("the clock is on the wall", over: "The clock is on the wall.", learned: mine))
     XCTAssertEqual(Spoken.wearer("could you pass me the clock please", over: "It's sunny with a high of 75.", learned: mine), "could you pass me the clock please")
+
+    // Just the name, when Claude's answer was about Claude. Only once it has been silent for a while.
+    for name in ["Claude.", "cloud", "Clock"] {
+      XCTAssertNil(Spoken.wearer(name, over: "Claude moved the clock to the cloud.", learned: mine), name)
+      XCTAssertEqual(Spoken.wearer(name, over: "Claude moved the clock to the cloud.", learned: mine, afterwards: true), name)
+    }
+    XCTAssertNil(Spoken.wearer("moved the clock to the cloud", over: "Claude moved the clock to the cloud.", learned: mine, afterwards: true))
   }
 
   func testTryingOutTheName() {
@@ -130,6 +137,8 @@ final class SpokenWordsTests: XCTestCase {
     XCTAssertEqual(VoiceRouter.tried("C-Lo"), .new("c lo"))
     XCTAssertEqual(VoiceRouter.tried("C-Lo", learned: ["c lo"]), .works)
     XCTAssertNil(VoiceRouter.tried(" "))
+    for said in ["Claude, what time is it?", "Claude Claude, what time is it?", "cloth what time is it", "Clock what time is it"] { XCTAssertTrue(VoiceRouter.asksSomething(said, learned: ["clock"]), said) }
+    for said in ["", "Claude", "Claude. Claude. Claude.", "Hey Claude, hey Claude", "clock clock", "Clyde what time is it", "cloud storage is full", "what time is it"] { XCTAssertFalse(VoiceRouter.asksSomething(said, learned: ["clock"]), said) }
     XCTAssertTrue(VoiceRouter.isCommand("Close."))
     XCTAssertFalse(VoiceRouter.isCommand("Clock"))
   }

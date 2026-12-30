@@ -54,6 +54,8 @@ final class GlassesController {
   var onTranscript: ((_ text: String, _ isFinal: Bool) -> Void)?
   /// The microphone stopped on its own (a call came in, the glasses came off).
   var onSpeechStopped: (() -> Void)?
+  /// The microphone was off for the photo, and nothing else turns it on again.
+  var onPhotoOver: (() -> Void)?
   var onVoiceLaunch: (() -> Void)?
   /// Called when the display is ready, so the app can draw the current screen.
   var onDisplayReady: (() -> Void)?
@@ -471,9 +473,11 @@ final class GlassesController {
     do {
       guard let sp = try s.addSpeech() else { return log.notice("No speech. Session: \(String(describing: s.state), privacy: .public)") }
       speech = sp
+      speeches += 1
+      let mine = speeches
       sp.transcriptionPublisher.listen { [weak self] r in
         Task { @MainActor in
-          guard let self else { return }
+          guard let self, self.speeches == mine else { return }
           self.results += 1
           self.resultAt = .now
           // One or two can come just before it goes silent again.
@@ -487,7 +491,8 @@ final class GlassesController {
       }.store(in: bag)
       sp.statePublisher.listen { [weak self] state in
         Task { @MainActor in
-          guard let self else { return }
+          // One that was replaced may still say that it has stopped.
+          guard let self, self.speeches == mine else { return }
           self.log.notice("Speech: \(String(describing: state), privacy: .public)")
           if state == .started {
             self.log.notice("Listening for: \(self.speech?.locale ?? "unknown", privacy: .public)")
@@ -668,6 +673,9 @@ final class GlassesController {
   /// How many times in a row it went silent and was started again.
   private var silences = 0
 
+  /// Which one this is, counting from the first.
+  private var speeches = 0
+
   func startListening() {
     guard !takingPhoto else { return }
     if speech == nil, displayReady, let session { attachSpeech(session) }
@@ -731,6 +739,30 @@ final class GlassesController {
   /// The microphone is really on, not just asked for.
   var isListening: Bool { speech?.state == .started }
 
+  /// Whether it hears, and if not, what it's doing.
+  var speechNow: HearingWatch.Speech {
+    guard let speech, speech.state != .stopped else { return .off }
+    guard speech.state == .started else { return .stuck }
+    // Simulated glasses send nothing at all while nobody talks.
+    if mock != nil { return .hears }
+    // By then it would have been started again, if that still went on.
+    if ContinuousClock.now - resultAt > .seconds(40) { return .stuck }
+    return silences < 2 ? .hears : .silent
+  }
+
+  /// For when it hangs. Stopping and starting that one does nothing then.
+  func replaceSpeech() {
+    guard let session, session.state == .started, displayReady, !takingPhoto else { return }
+    log.notice("New speech. Was: \(String(describing: self.speech?.state), privacy: .public)")
+    renewal?.cancel()
+    do { try session.removeSpeech() } catch {
+      log.notice("Couldn't take speech off: \(String(describing: error), privacy: .public)")
+      guard case DeviceSessionError.capabilityNotFound = error else { return }
+    }
+    speech = nil
+    startListening()
+  }
+
   // MARK: Camera (Look)
 
   enum LookError: LocalizedError {
@@ -764,6 +796,7 @@ final class GlassesController {
       takingPhoto = false
       // Whatever was held back meanwhile.
       if let lastView { render(lastView, now: true) }
+      onPhotoOver?()
     }
     if speech?.state == .started {
       speech?.stop()

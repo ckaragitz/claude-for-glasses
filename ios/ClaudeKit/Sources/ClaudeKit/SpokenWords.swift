@@ -207,8 +207,10 @@ public enum Spoken {
   // MARK: Hearing itself
 
   /// The glasses' microphone hears their own speakers. This is what the wearer said, out of what was heard while `said`
-  /// was being spoken. Nil when it was only Claude.
-  public static func wearer(_ heard: String, over said: String, projects: [String] = [], learned: [String] = []) -> String? {
+  /// was being spoken. Nil when it was only Claude. `afterwards` when it had been silent for a while by then.
+  public static func wearer(_ heard: String, over said: String, projects: [String] = [], learned: [String] = [], afterwards: Bool = false) -> String? {
+    // Just the name is them calling, also when Claude's answer was about Claude.
+    if afterwards, VoiceRouter.soundsLikeName(VoiceRouter.withName(heard, learned)) { return heard }
     // Their own word for the name counts wherever they came in.
     let named = VoiceRouter.withName(heard, learned, over: said)
     if named != heard, let mine = wearer(named, over: said, projects: projects), VoiceRouter.addressed(mine, projects: projects) != nil || VoiceRouter.soundsLikeName(mine) { return mine }

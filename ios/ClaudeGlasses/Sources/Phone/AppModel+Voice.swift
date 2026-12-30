@@ -10,14 +10,49 @@ extension AppModel {
   /// Nothing can be heard: the glasses are off, asleep or out of range.
   var deaf: Bool { !settings.simulatedGlasses && glassesStatus != .connected }
 
-  private var microphoneWanted: Bool {
-    guard microphoneAllowed || settings.simulatedGlasses, !onCall, !glasses.takingPhoto else { return false }
-    return [.listening, .check].contains(screen) || handsFreeOn || nameTries != nil || assisting != nil && assistant?.checkingIn != true
+  /// Why the microphone is off, for the log. Nil when it should be on.
+  private var microphoneOff: String? {
+    if !microphoneAllowed, !settings.simulatedGlasses { return "not allowed" }
+    if onCall { return "on a call" }
+    if glasses.takingPhoto { return "taking a photo" }
+    if [.listening, .check].contains(screen) || handsFreeOn || nameTries != nil || assisting != nil && assistant?.checkingIn != true { return nil }
+    return quiet ? "quiet" : settings.handsFree ? "not connected" : "hands-free is off"
   }
+  private var microphoneWanted: Bool { microphoneOff == nil }
 
   /// The one place that decides whether the microphone is on.
   func updateMicrophone() {
-    if microphoneWanted { glasses.startListening() } else { glasses.stopListening() }
+    let off = microphoneOff
+    if off != whyOff {
+      whyOff = off
+      glasses.log.notice("Microphone: \(off.map { "off, \($0)" } ?? "on", privacy: .public)")
+    }
+    if off == nil { glasses.startListening() } else { glasses.stopListening() }
+  }
+
+  /// Looks every two seconds whether they're heard, for as long as the glasses are connected. Whatever made it stop, and also when nothing
+  /// says that it has, it starts again. The display only asks for "Claude, …" while it works.
+  func watchHearing() {
+    hearingClock?.cancel()
+    micWorks = true
+    hearingClock = Task { @MainActor [weak self] in
+      var hearing = HearingWatch()
+      while true {
+        try? await Task.sleep(for: .seconds(2))
+        guard let self, !Task.isCancelled, self.glassesStatus == .connected else { return }
+        let step = hearing.look(self.glasses.speechNow, wanted: self.microphoneWanted, at: ProcessInfo.processInfo.systemUptime)
+        if self.micWorks != hearing.works {
+          self.micWorks = hearing.works
+          self.glasses.log.notice("The microphone \(hearing.works ? "works again" : "should be on, and hears nothing", privacy: .public)")
+          self.scheduleRender()
+        }
+        switch step {
+        case .nothing: break
+        case .start: self.microphoneStopped()
+        case .replace: self.glasses.replaceSpeech()
+        }
+      }
+    }
   }
 
   /// The recognizer stops now and then, sometimes for good reason. Back at once the first time, then
@@ -32,10 +67,8 @@ extension AppModel {
         self.updateMicrophone()
         try? await Task.sleep(for: .milliseconds(700))
         if self.glasses.isListening { break }
-        if wait >= 2, self.micWorks { self.micWorks = false; self.scheduleRender() }
       }
       self?.micRetry = nil
-      if let self, !self.micWorks { self.micWorks = true; self.scheduleRender() }
     }
   }
 
@@ -79,6 +112,8 @@ extension AppModel {
       if screen == .listening { draft?.words.isEmpty == false ? checkDraft() : cancelListening() }
       checkIn(.call)
       updateMicrophone()
+      // What's up may still ask them to say "Claude".
+      scheduleRender()
     } else if onCall {
       callEnding = Task { @MainActor in
         try? await Task.sleep(for: .seconds(2))
@@ -172,15 +207,21 @@ extension AppModel {
     var text = text
     // The microphone hears Claude too. Only what they said over it counts.
     if let own = speaker.echo {
-      let mine = Spoken.wearer(text, over: own, projects: projectNames, learned: settings.learnedNames)
+      let mine = Spoken.wearer(text, over: own, projects: projectNames, learned: settings.learnedNames, afterwards: speaker.silentAgain)
       if isFinal { speaker.forgetEcho() }
-      guard let mine else { return }
+      guard let mine else {
+        if isFinal { glasses.log.notice("Heard Claude's own voice. Words: \(text.split(separator: " ").count)") }
+        return
+      }
       text = mine
     }
-    // They're trying out the name on the iPhone, so none of this is a request. Unless they've pressed Talk, or Assistant listens to everyone.
+    // They're trying out the name on the iPhone, so only a whole request is one. Unless they've pressed Talk, or Assistant listens to everyone.
     if let tries = nameTries, assisting == nil, ![.listening, .check].contains(screen) {
-      if isFinal { nameTries = Array(([NameAttempt(heard: text)] + tries).prefix(8)) }
-      return
+      guard isFinal else { return }
+      nameTries = Array(([NameAttempt(heard: text)] + tries).prefix(8))
+      let asks = VoiceRouter.asksSomething(text, learned: settings.learnedNames, projects: projectNames)
+      glasses.log.notice("Trying the name. Words: \(text.split(separator: " ").count), a request: \(asks)")
+      guard asks else { return }
     }
     // The recognizer may write just the name as a word like it. That only counts once it's sure nothing follows.
     let named = VoiceRouter.withName(text, settings.learnedNames)
