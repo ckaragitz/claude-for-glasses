@@ -49,9 +49,9 @@ struct AppSettings: Codable, Equatable {
   /// Other words the glasses write when this wearer says "Claude".
   var learnedNames: [String] = []
   /// How much Claude says out loud on the glasses, once there's an ElevenLabs key, and in which voice.
-  var speech = SpeechMode.usual
-  /// Whether `speech` was saved since whole answers are the usual. Before that, it may say one short line without anyone having picked it.
-  var speechIsPick = true
+  var speech = SpeechMode.usual { didSet { if speech != .off { speechWhenOn = speech } } }
+  /// What "voice on" goes back to. Versions that saved one short line without anyone picking it didn't have this one.
+  private(set) var speechWhenOn = SpeechMode.usual
   var voiceId = SpeakingVoice.british[0].id
   /// Assistant remembers people, projects and decisions (on this phone only).
   var memory = true
@@ -100,7 +100,9 @@ struct AppSettings: Codable, Equatable {
     stayAwake = (try? c.decodeIfPresent(Bool.self, forKey: .stayAwake)) ?? d.stayAwake
     handsFree = (try? c.decodeIfPresent(Bool.self, forKey: .handsFree)) ?? d.handsFree
     learnedNames = (try? c.decodeIfPresent([String].self, forKey: .learnedNames)) ?? d.learnedNames
-    speech = SpeechMode.saved(try? c.decodeIfPresent(SpeechMode.self, forKey: .speech), pick: (try? c.decodeIfPresent(Bool.self, forKey: .speechIsPick)) ?? false)
+    let whenOn = try? c.decodeIfPresent(SpeechMode.self, forKey: .speechWhenOn)
+    speech = SpeechMode.saved(try? c.decodeIfPresent(SpeechMode.self, forKey: .speech), pick: whenOn != nil)
+    speechWhenOn = whenOn ?? d.speechWhenOn
     voiceId = (try? c.decodeIfPresent(String.self, forKey: .voiceId)) ?? d.voiceId
     memory = (try? c.decodeIfPresent(Bool.self, forKey: .memory)) ?? d.memory
     shareMemory = (try? c.decodeIfPresent(Bool.self, forKey: .shareMemory)) ?? d.shareMemory

@@ -193,7 +193,7 @@ extension AppModel {
       self.ringing = next
       self.screen = .reminder
       Self.haptic(.warning)
-      self.announce(Spoken.reminder(next)) { [weak self] in self?.ringing?.id == next.id }
+      self.announce(Spoken.reminder(next), soon: true) { [weak self] in self?.ringing?.id == next.id }
       self.watchReminders()
     }
   }
@@ -310,7 +310,7 @@ extension AppModel {
     offer = Offer(text: "Take notes?", yes: "Take notes")
     offered = { [weak self] in self?.startAssistant(about: "\(h.title), with \(h.with)") }
     screen = .headsUp
-    announce(Spoken.headsUp(h)) { [weak self] in self?.headsUp == h }
+    announce(Spoken.headsUp(h), soon: true) { [weak self] in self?.headsUp == h }
     UIImpactFeedbackGenerator(style: .soft).impactOccurred()
     Task { @MainActor [weak self] in
       try? await Task.sleep(for: .seconds(25))

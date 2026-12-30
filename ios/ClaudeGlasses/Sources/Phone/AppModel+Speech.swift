@@ -8,11 +8,11 @@ extension AppModel {
 
   static let noVoice = "I don't have a voice yet. Add your ElevenLabs key in the app's Settings, under Claude's voice."
 
-  /// `asked` when they want to hear it now, also with the voice off.
-  func speak(_ lines: [String], asked: Bool = false) {
+  /// `asked` when they want to hear it now, also with the voice off. `next` when it goes before what's still to be said.
+  func speak(_ lines: [String], asked: Bool = false, next: Bool = false) {
     guard let voice, talks || asked, !quiet, !onCall, assisting == nil, !glasses.takingPhoto, !deaf else { return }
     // Simulated glasses sound through whatever the iPhone uses.
-    speaker.say(lines, as: settings.voiceId, with: voice, anywhere: settings.simulatedGlasses)
+    speaker.say(lines, as: settings.voiceId, with: voice, anywhere: settings.simulatedGlasses, next: next)
   }
 
   /// Quiet, now. What's left of the answer isn't said either.
@@ -52,8 +52,10 @@ extension AppModel {
   }
 
   /// Says something they didn't just ask for. It waits for a sentence or an answer to end, and by then it may not matter any more.
-  func announce(_ lines: [String], while still: @escaping @MainActor () -> Bool) {
+  /// `soon` for what has its own time, like a timer: a long answer goes on after it.
+  func announce(_ lines: [String], soon: Bool = false, while still: @escaping @MainActor () -> Bool) {
     guard talks else { return }
+    if soon, speaker.speaking { return speak(lines, next: true) }
     Task { @MainActor [weak self] in
       // A long answer or a long message can take minutes. After ten, it's old news.
       for _ in 0..<1200 {
@@ -87,7 +89,7 @@ extension AppModel {
 
   func switchVoice(_ said: String, _ on: Bool) {
     guard voice != nil else { return tell(said, Self.noVoice) }
-    if !on { settings.speech = .off } else if settings.speech == .off { settings.speech = .usual }
+    if !on { settings.speech = .off } else if settings.speech == .off { settings.speech = settings.speechWhenOn }
     tell(said, on ? "My voice is on. Say “voice off” when you want quiet." : "My voice is off. Say “voice on” to hear me again.")
   }
 
@@ -103,7 +105,7 @@ extension AppModel {
     if let problem, problem.badKey { return problem.description }
     guard KeyStore.save(k, .elevenLabs) else { return "Couldn't save the key on this iPhone." }
     voice = client
-    if settings.speech == .off { settings.speech = .usual }
+    if settings.speech == .off { settings.speech = settings.speechWhenOn }
     return problem.map { "Saved. \($0)" }
   }
 
