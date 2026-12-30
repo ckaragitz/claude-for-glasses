@@ -9,7 +9,8 @@ import UIKit
 /// What Claude on their computer sent, on the home screen and at the top of Memory.
 struct MemoryOffersCard: View {
   @Environment(AppModel.self) private var model
-  @State private var looking = false
+  /// What they're looking through. It stays as it is while more comes in.
+  @State private var looking: [MemoryOffer]?
 
   var body: some View {
     let offers = model.memoryOffers, changes = offers.filter { $0.was != nil }.count
@@ -23,15 +24,17 @@ struct MemoryOffersCard: View {
       }
       SwiftUI.Text(offers.prefix(3).map(\.fact.entry.name).joined(separator: ", ") + (offers.count > 3 ? "…" : "")).font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(2)
       HStack {
-        Button(offers.count == 1 ? "Keep" : "Keep all") { model.settleOffers() }.buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(.black)
-        Button("Look first") { looking = true }.buttonStyle(.bordered)
+        Button(offers.count == 1 ? "Keep" : "Keep all") { model.settleOffers(offers) }.buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(.black)
+        Button("Look first") { looking = offers }.buttonStyle(.bordered)
       }
     }
     .padding(14)
     .card()
-    .sheet(isPresented: $looking) {
-      MemoryReview(news: offers.map { .init(entry: $0.fact.entry, was: $0.was) }) { kept in
-        model.settleOffers(keeping: Set(kept.map { offers[$0].id }))
+    .sheet(isPresented: Binding(get: { looking != nil }, set: { if !$0 { looking = nil } })) {
+      if let shown = looking {
+        MemoryReview(news: shown.map { .init(entry: $0.fact.entry, was: $0.was) }) { kept in
+          model.settleOffers(shown, keeping: Set(kept.map { shown[$0].id }))
+        }
       }
     }
   }

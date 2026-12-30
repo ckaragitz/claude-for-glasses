@@ -13,7 +13,7 @@ const { makeServer, makeSessions } = await import("../src/server.ts");
 const { Memory } = await import("../src/memory.ts");
 const { ASK, askClaudeApp, daily, linkCode } = await import("../src/memory-link.ts");
 const { ClaudeDesktop, chatLink } = await import("../src/cowork.ts");
-const { bridgeKey, syncCode } = await import("../src/secrets.ts");
+const { bridgeKey } = await import("../src/secrets.ts");
 
 const dir = mkdtempSync(join(tmpdir(), "glasses-memory-"));
 const file = join(dir, "memory.json");
@@ -92,40 +92,43 @@ test("Claude here knows only what the phone shares, and the phone keeps only wha
 
 test("only the daily task's facts can be saved without a yes, and Claude says which happens", async () => {
   const { claude, tool } = await connect();
-  const facts = [{ kind: "person", name: "Bo", note: "A neighbor" }], sync = syncCode("test-token-1234567890");
+  const facts = [{ kind: "person", name: "Bo", note: "A neighbor" }];
   const waiting = async () => (await call("GET", "/v1/memory")).json.waiting;
+  const setUp = async () => { await call("POST", "/v1/memory/ask", { daily: true }); return /"sync" set to "([0-9a-f]{24})"/.exec(asked.at(-1)!)![1]!; };
   try {
-    await call("PUT", "/v1/memory", { about: "", facts: [] });
-    assert.match(await tool("remember", { facts, sync }), /nothing is saved until/, "the phone still asks about everything");
     await call("PUT", "/v1/memory", { about: "", facts: [], saves: true });
-    assert.equal(new Memory(file).saves, true, "a restart doesn't change that");
+    const sync = await setUp();
+    assert.equal(asked.at(-1), daily(sync));
+    assert.ok(chatLink(daily(sync)).endsWith("each%20way."), "none of it is cut off");
+    assert.equal(await setUp(), sync, "making it again doesn't end the one that's there");
     assert.match(await tool("remember", { facts, sync }), /Sent one fact.*saves what's new, and asks/);
     const [first] = await waiting();
     assert.equal(first.sync, true);
     // Any other chat may have read a web page.
-    for (const other of [{}, { sync: "" }, { sync: "0000000000000000" }]) {
+    for (const other of [{}, { sync: "" }, { sync: "0".repeat(24) }]) {
       assert.match(await tool("remember", { facts, ...other }), /nothing is saved until/);
       assert.deepEqual([(await waiting())[0].sync, (await waiting())[0].id], [undefined, first.id], "the same words aren't news");
     }
+    // They told Claude to remember it, and then the task sends the same.
     await tool("remember", { facts, asked: true });
-    assert.equal((await waiting())[0].asked, true);
+    await tool("remember", { facts, sync });
+    assert.deepEqual([(await waiting())[0].asked, (await waiting())[0].sync], [true, true]);
+    // A restart changes nothing. Turning it off ends what the old task may do.
+    assert.deepEqual([new Memory(file).saves, new Memory(file).isTask(sync)], [true, true]);
+    await call("PUT", "/v1/memory", { about: "", facts: [] });
+    assert.equal(new Memory(file).isTask(sync), false);
+    assert.match(await tool("remember", { facts, sync }), /nothing is saved until/);
+    await call("PUT", "/v1/memory", { about: "", facts: [], saves: true });
+    assert.notEqual(await setUp(), sync);
+    assert.equal(new Memory().isTask(undefined), false);
   } finally {
     await claude.close();
     await call("DELETE", "/v1/memory");
     await call("POST", "/v1/memory/settled", {});
   }
-});
-
-test("the phone can have the daily task set up, with the code only that task gets", async () => {
-  asked.length = 0;
-  assert.equal((await call("POST", "/v1/memory/ask", { daily: true })).json.outcome, "sent");
-  assert.equal((await call("POST", "/v1/memory/ask", {})).json.outcome, "sent");
-  const code = syncCode("test-token-1234567890");
-  assert.deepEqual(asked, [daily(code), ASK]);
-  assert.ok(daily(code).includes(`"sync" set to "${code}"`));
-  assert.ok(!ASK.includes(code));
-  assert.notEqual(code, bridgeKey("test-token-1234567890").slice(0, 16));
-  assert.ok(chatLink(daily(code)).endsWith("each%20way."), "none of it is cut off");
+  assert.equal(existsSync(file), false);
+  await call("POST", "/v1/memory/ask", {});
+  assert.equal(asked.at(-1), ASK);
 });
 
 test("the Claude app has the same two tools beside the ones for Cowork", async () => {

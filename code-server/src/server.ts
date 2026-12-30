@@ -23,7 +23,7 @@ import { demoBoards } from "./demo-boards.ts";
 import { lookUp } from "./pulls.ts";
 import { ClaudeRoster } from "./roster.ts";
 import { idleSeconds } from "./presence.ts";
-import { bridgeKey, reportsKey, syncCode } from "./secrets.ts";
+import { bridgeKey, reportsKey } from "./secrets.ts";
 import { PRIVATE_PORT, REPORTS_PORT, shares, TUNNEL_PORT, type Shares } from "./share.ts";
 import { homeOf, makeTunnel, type Home } from "./tunnel.ts";
 import { HttpError, Sessions, type Config, type SessionSummary } from "./sessions.ts";
@@ -165,7 +165,7 @@ async function bridge(sessions: Sessions, memory: Memory, boards: Boards, phone:
     const b = await body(req, 2_000_000);
     if (action === "recall") return send(res, 200, { known: memory.recall(str(b.about)) ?? null });
     if (action === "remember") {
-      const sync = b.sync === syncCode(token);
+      const sync = memory.isTask(b.sync);
       return send(res, 200, { sent: memory.offer(b.facts, { sync, asked: b.asked === true }), saves: sync && memory.saves });
     }
     throw new HttpError(404, "Not found");
@@ -321,7 +321,7 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
       }
       if (parts[1] === "memory") {
         // What's waiting for a yes on the phone, and whether this computer has a copy.
-        if (!parts[2] && req.method === "GET") return send(res, 200, { shared: memory.shared, waiting: memory.waiting });
+        if (!parts[2] && req.method === "GET") return send(res, 200, { shared: memory.shared, waiting: memory.waiting, daily: true });
         if (!parts[2] && req.method === "PUT") {
           const b = await body(req, 2_000_000), first = !memory.shared;
           memory.share(b.about, b.facts, b.saves);
@@ -335,7 +335,7 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
         }
         // Has the Claude app here send what it remembers about them, once or every day.
         if (parts[2] === "ask" && req.method === "POST") {
-          return send(res, 200, { outcome: await claude.askClaudeApp((await body(req)).daily === true ? daily(syncCode(token)) : ASK) });
+          return send(res, 200, { outcome: await claude.askClaudeApp((await body(req)).daily === true ? daily(memory.taskCode()) : ASK) });
         }
         throw new HttpError(404, "Not found");
       }

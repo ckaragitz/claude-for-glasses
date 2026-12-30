@@ -186,10 +186,10 @@ What the glasses remember lives on the iPhone. The same connector gives any chat
 - **`remember`** offers new facts or corrections. They wait here until you keep them on the iPhone, so a web page or a file can't slip something in.
 
 **Keep in step every day** (Settings → Memory) has the Claude app make a scheduled task that compares what Claude remembers with what's on the
-iPhone, and adds what's missing on either side. Its instructions hold a code, made from your pairing token, and `remember` takes it as `sync`.
-Only facts with that code can be saved without a tap, because the task reads nothing but the two memories. The iPhone lists them with an undo.
-It still asks when something could contradict what's there, or would change what you said yourself. What you undo, drop or forget doesn't come
-back in the same words.
+iPhone, and adds what's missing on either side. Its instructions hold a code, and `remember` takes that as `sync`. Only facts with the code can be saved without a tap, because
+the task reads nothing but the two memories. The chat that made the task has seen the code too, so don't go on in that chat. Turning the switch
+off ends the code. The iPhone lists what was saved, with an undo. It still asks when something looks like it could contradict what's there, or
+would change what you said yourself. That goes by the words, so do look at the list. What you undo, drop or forget doesn't come back in the same words.
 
 The task runs in Anthropic's cloud and reaches this Mac through the Claude app, so your Mac has to be awake with the Claude app open.
 

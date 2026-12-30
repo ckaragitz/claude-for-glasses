@@ -4,7 +4,7 @@
 // `recall` reads it. What Claude wants to add goes the other way: it waits here until they keep it on the phone, so
 // nothing a web page or a file says can slip into their memory. Only what the daily task sends, which reads nothing but
 // the two memories, can be saved there right away, if they've turned that on.
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { HttpError } from "./sessions.ts";
 
@@ -12,7 +12,7 @@ export const KINDS = ["person", "project", "decision", "todo", "fact"] as const;
 export type Kind = (typeof KINDS)[number];
 /** Something Claude wants to add, or a correction when the phone knows one of that kind and name. */
 export interface Offered { id: string; kind: Kind; name: string; note: string; at: number; sync?: true; asked?: true }
-interface Kept { about?: string; facts?: string[]; saves?: boolean; waiting: Offered[] }
+interface Kept { about?: string; facts?: string[]; saves?: boolean; code?: string; waiting: Offered[] }
 
 /** Small enough to give Claude all of it: about 5,000 tokens. */
 const ROOM = 20_000;
@@ -31,7 +31,7 @@ export class Memory {
     if (!file) return;
     try {
       const k = JSON.parse(readFileSync(file, "utf8")) as Partial<Kept>;
-      this.kept = { ...(Array.isArray(k.facts) ? { facts: k.facts.map(String), about: String(k.about ?? ""), saves: k.saves === true } : {}), waiting: Array.isArray(k.waiting) ? k.waiting : [] };
+      this.kept = { ...(Array.isArray(k.facts) ? { facts: k.facts.map(String), about: String(k.about ?? ""), saves: k.saves === true, ...(k.saves === true && typeof k.code === "string" ? { code: k.code } : {}) } : {}), waiting: Array.isArray(k.waiting) ? k.waiting : [] };
     } catch { /* nothing yet, or damaged: the phone sends its copy again */ }
   }
 
@@ -45,7 +45,9 @@ export class Memory {
   /** Replaces the copy with what the phone knows now. */
   share(about: unknown, facts: unknown, saves: unknown = false) {
     if (!Array.isArray(facts)) throw new HttpError(400, "Missing facts");
-    this.save({ ...this.kept, about: typeof about === "string" ? about.trim().slice(0, 8000) : "", facts: facts.map((f) => line(f, 4000)).filter(Boolean), saves: saves === true });
+    // Turning it off ends what the task may do. The next one gets a new code.
+    const { code, ...kept } = this.kept;
+    this.save({ ...kept, ...(saves === true && code ? { code } : {}), about: typeof about === "string" ? about.trim().slice(0, 8000) : "", facts: facts.map((f) => line(f, 4000)).filter(Boolean), saves: saves === true });
   }
 
   /** Forgets the copy. What's still waiting for the phone stays. */
@@ -61,6 +63,17 @@ export class Memory {
     this.watchers.add(on);
     return () => { this.watchers.delete(on); };
   }
+
+  /**
+   * The code in the daily task's instructions. Facts that come with it can be saved without a yes, because that task
+   * reads nothing but the two memories. The chat that made the task has seen it too, and is told not to use it.
+   */
+  taskCode(): string {
+    if (!this.kept.code) this.save({ ...this.kept, code: randomBytes(12).toString("hex") });
+    return this.kept.code!;
+  }
+
+  isTask(code: unknown): boolean { return this.kept.code !== undefined && code === this.kept.code; }
 
   // For Claude on this computer -----------------------------------------------
 
@@ -97,7 +110,7 @@ export class Memory {
     for (const w of fresh) {
       const had = next.get(same(w));
       // Word for word the same is nothing new to tell them about.
-      next.set(same(w), had?.note === w.note ? { ...w, id: had.id } : w);
+      next.set(same(w), had?.note === w.note ? { ...w, id: had.id, ...(had.asked ? { asked: true } : {}) } : w);
     }
     if (next.size > MOST_WAITING) throw new HttpError(409, "Too much is waiting on their iPhone already. They can keep or drop it there first");
     this.save({ ...this.kept, waiting: [...next.values()] });
@@ -108,7 +121,7 @@ export class Memory {
   private save(next: Kept) {
     this.kept = next;
     if (!this.file) return;
-    if (!next.facts && !next.waiting.length) return rmSync(this.file, { force: true });
+    if (!next.facts && !next.waiting.length && !next.code) return rmSync(this.file, { force: true });
     writeFileSync(`${this.file}.new`, JSON.stringify(next), { mode: 0o600 });
     renameSync(`${this.file}.new`, this.file);
   }

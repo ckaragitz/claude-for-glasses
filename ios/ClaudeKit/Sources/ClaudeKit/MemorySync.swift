@@ -41,14 +41,18 @@ extension MemoryGraph {
   }
 
   public func verdicts(on sent: [OfferedFact]) -> [Verdict] {
-    let known = nodes.map { marks($0.name + " " + $0.note) }, no = dropped.map { Set($0.marks) }
+    let known = nodes.map { (id: $0.id, marks: marks($0.name + " " + $0.note)) }, no = dropped.map { Set($0.marks) }
+    var coming: [Set<UInt64>] = [] // from the same batch
     return zip(sent, newsEach(sent.map(\.entry))).map { f, new in
       guard let new else { return .skip }
       let m = marks(f.entry.name + " " + f.entry.note)
       if no.contains(m) { return f.asked ? .ask(was: new.was) : .skip }
       guard f.sync else { return .ask(was: new.was) }
-      if let there = node(like: f.entry) { return fromClaude.contains(there.id) ? .save(was: new.was) : .ask(was: new.was) }
-      return (known + no).contains { Self.close(m, $0) } ? .ask(was: nil) : .save(was: nil)
+      let there = node(like: f.entry)
+      if let there, !fromClaude.contains(there.id) { return .ask(was: new.was) }
+      if known.contains(where: { $0.id != there?.id && Self.close(m, $0.marks) }) || (no + coming).contains(where: { Self.close(m, $0) }) { return .ask(was: new.was) }
+      coming.append(m)
+      return .save(was: new.was)
     }
   }
 
@@ -69,7 +73,9 @@ extension MemoryGraph {
   public mutating func takeBack(_ id: String) {
     guard let a = arrived.first(where: { $0.id == id }) else { return }
     guard let was = a.was else { return forget(id) }
-    edit(id, name: a.node.name, note: was)
+    drop(a.node.name + " " + a.node.note)
+    arrivals.removeAll { $0.id == id }
+    revert(id, to: was)
   }
 
   /// They've looked.
@@ -98,13 +104,14 @@ extension MemoryGraph {
     !a.isEmpty && !b.isEmpty && Double(a.intersection(b).count) >= 0.6 * Double(min(a.count, b.count))
   }
 
-  /// The words that carry meaning, "not", "was", numbers and single letters too, as salted numbers that don't show what they were.
+  /// The words that carry meaning, "not", "was", numbers and single letters too, as salted numbers that don't show what
+  /// they were. "Lives" is the same as "live".
   private func marks(_ text: String) -> Set<UInt64> {
     let plain = text.lowercased().replacingOccurrences(of: "’", with: "'")
       .replacingOccurrences(of: #"n't\b"#, with: " not", options: .regularExpression)
       .replacingOccurrences(of: #"'(s|m|re|ve|ll|d)\b"#, with: "", options: .regularExpression)
     return Set(plain.split { !$0.isLetter && !$0.isNumber }.filter { !Self.filler.contains(String($0)) }.map { w in
-      w.utf8.reduce(14_695_981_039_346_656_037 ^ salt) { ($0 ^ UInt64($1)) &* 1_099_511_628_211 }
+      (w.count > 3 && w.hasSuffix("s") && !w.hasSuffix("ss") ? w.dropLast() : w).utf8.reduce(14_695_981_039_346_656_037 ^ salt) { ($0 ^ UInt64($1)) &* 1_099_511_628_211 }
     })
   }
 

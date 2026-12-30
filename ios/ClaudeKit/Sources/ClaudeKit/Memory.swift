@@ -101,13 +101,16 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
   }
 
   /// Takes back one change, from what it was right after to what it was before, and leaves everything since as it is.
+  /// What it had added doesn't come in again by itself.
   public mutating func undo(from after: MemoryGraph, to before: MemoryGraph) {
     let was = Dictionary(before.nodes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }), then = Dictionary(after.nodes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    let undone = nodes.filter { then[$0.id] == $0 && was[$0.id] != $0 }
+    for n in undone where was[n.id]?.note != n.note { drop(n.name + " " + n.note) }
     nodes = nodes.compactMap { then[$0.id] == $0 ? was[$0.id] : $0 }
     let made = Set(after.links).subtracting(before.links), ids = Set(nodes.map(\.id))
     links = links.filter { !made.contains($0) } + before.links.filter { !after.links.contains($0) && !links.contains($0) }
     links.removeAll { !ids.contains($0.from) || !ids.contains($0.to) }
-    fromClaude = fromClaude.union(before.fromClaude).intersection(ids)
+    fromClaude = fromClaude.union(undone.map(\.id).filter(before.fromClaude.contains)).intersection(ids)
   }
 
   static func key(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
@@ -233,6 +236,13 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
     tie([id])
   }
 
+  /// Puts back what it said before. From then on that's theirs.
+  mutating func revert(_ id: String, to note: String) {
+    guard let i = nodes.firstIndex(where: { $0.id == id }) else { return }
+    nodes[i].note = note
+    fromClaude.remove(id)
+  }
+
   public var openTodos: [MemoryNode] { nodes.filter { $0.kind == .todo && $0.done == nil }.sorted { $0.updated > $1.updated } }
 
   public mutating func setDone(_ id: String, _ done: Bool, at date: Date = Date()) {
@@ -343,8 +353,12 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
     return lines.isEmpty ? nil : "What you remember that may help:\n" + lines.joined(separator: "\n")
   }
 
-  /// Everything but finished to-dos, newest first, for Claude on the wearer's own computer.
-  public var shared: [String] { nodes.filter { $0.done == nil }.sorted { $0.updated > $1.updated }.map(line) }
+  /// Everything, newest first, for Claude on the wearer's own computer. The to-dos finished last come at the end, so
+  /// Claude doesn't take them for something that's missing here.
+  public var shared: [String] {
+    nodes.filter { $0.done == nil }.sorted { $0.updated > $1.updated }.map(line)
+      + nodes.filter { $0.done != nil }.sorted { $0.done! > $1.done! }.prefix(50).map(line)
+  }
 
   private func line(_ n: MemoryNode) -> String {
     let day = DateFormatter()
@@ -352,6 +366,6 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
     day.dateFormat = "MMM d"
     let ties = linked(to: n.id).prefix(4).map { "\($0.label) \($0.node.name)" }.joined(separator: "; ")
     let who = [n.owner.map { "owner: \($0)" }, n.due.map { "due: \($0)" }].compactMap { $0 }.joined(separator: ", ")
-    return "[\(n.kind.rawValue)] \(n.said)" + (who.isEmpty ? "" : " [\(who)]") + (ties.isEmpty ? "" : " (\(ties))") + " (noted \(day.string(from: n.updated)))"
+    return "[\(n.kind.rawValue)\(n.done == nil ? "" : ", done")] \(n.said)" + (who.isEmpty ? "" : " [\(who)]") + (ties.isEmpty ? "" : " (\(ties))") + " (noted \(day.string(from: n.updated)))"
   }
 }

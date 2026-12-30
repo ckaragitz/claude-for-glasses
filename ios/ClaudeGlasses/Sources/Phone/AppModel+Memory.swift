@@ -35,18 +35,19 @@ extension AppModel {
   }
 
   func edit(_ id: String, name: String, note: String) {
+    undo = nil // it could take away what they've just written
     library.memory.edit(id, name: name, note: note)
     library.save()
   }
 
   // MARK: What Claude on their computer sends
 
-  /// Keeps these and drops the rest, which then doesn't come again. Without a list it keeps all of them.
-  func settleOffers(keeping kept: Set<String>? = nil) {
-    let all = memoryOffers, before = library.memory
+  /// Of the ones they were shown, keeps these and drops the rest, which then doesn't come again. Without a list it keeps all of them.
+  func settleOffers(_ all: [MemoryOffer], keeping kept: Set<String>? = nil) {
+    let before = library.memory, ids = Set(all.map(\.id))
     library.memory.decline(all.filter { kept?.contains($0.id) == false }.map(\.fact.entry))
     guard bringIn(all.filter { kept?.contains($0.id) != false }.map(\.fact.entry)) != nil else { library.memory = before; return }
-    memoryOffers = []
+    memoryOffers.removeAll { ids.contains($0.id) }
     for (target, offers) in Dictionary(grouping: all, by: \.target) {
       notifier.clear(kind: "memory", id: target)
       guard let c = memoryComputers.first(where: { $0.target.id == target })?.client else { continue }
@@ -125,6 +126,7 @@ extension AppModel {
       guard await c.awake(within: 4) else { continue }
       do {
         let allow = "If it asks about the glasses, choose Always allow."
+        if daily, try await !c.memory().daily { why = Self.tooOld; continue }
         return switch try await c.askForMemory(daily: daily) {
         case .sent: daily ? "The Claude app on \(t.name) is making a task for every morning. Click Schedule there. \(allow)"
           : "The Claude app on \(t.name) is going through what it remembers. It shows up here when it's done."
@@ -140,36 +142,49 @@ extension AppModel {
   /// Keeping in step with what Claude itself remembers, every day. Returns what to tell them.
   func keepInStep(_ on: Bool) async -> String? {
     settings.saveMemory = on
-    guard on else { return "What Claude sends waits for your yes again. To stop the task too, delete “Glasses memory” under Scheduled in the Claude app." }
-    // The task has to see what's here.
-    if let said = await shareMemory(true) { return said + " Then tap Set it up again." }
+    guard on else { return "What Claude sends waits for your yes again. " + Self.stopTask }
+    // The task has to see what's here. One computer that's off doesn't stop another.
+    let (restart, _) = await share()
+    if let restart { return restart + " Then tap Set it up again." }
     return await askMacForMemory(daily: true)
   }
 
-  private static func old(_ error: Error) -> String? {
-    (error as? CodeModeError)?.status == 404 ? "The helper on your Mac is too old for this. Update it first." : nil
-  }
+  private static let tooOld = "The helper on your Mac is too old for this. Update it first."
+  private static func old(_ error: Error) -> String? { (error as? CodeModeError)?.status == 404 ? tooOld : nil }
 
   // MARK: What Claude on their computer may look up
 
+  static let stopTask = "To stop the task too, delete “Glasses memory” under Scheduled in the Claude app."
+
   /// Turns it on or off. Returns what to tell them, if there's anything.
   func shareMemory(_ on: Bool) async -> String? {
-    if !on { settings.saveMemory = false } // the two can't be compared without it
+    if on {
+      let (restart, problem) = await share()
+      return restart ?? problem
+    }
+    let stop = settings.saveMemory ? Self.stopTask : nil // the two can't be compared without it
+    settings.saveMemory = false
     memorySync?.cancel()
-    settings.shareMemory = on
-    var said: String?
+    settings.shareMemory = false
+    var problem: String?
+    for (t, c) in memoryComputers {
+      do { try await c.unshareMemory() } catch { problem = Self.old(error) ?? "\(t.name) isn't answering. Its copy is deleted when it's back." }
+    }
+    let all = [problem, stop].compactMap { $0 }
+    return all.isEmpty ? nil : all.joined(separator: " ")
+  }
+
+  /// Gives every computer a copy. Returns whether the Claude app has to be opened again, and what didn't work.
+  private func share() async -> (restart: String?, problem: String?) {
+    memorySync?.cancel()
+    settings.shareMemory = true
+    var restart: String?, problem: String?
     for (t, c) in memoryComputers {
       do {
-        if on {
-          if try await share(with: c)?.restart == true {
-            said = "Quit the Claude app on \(t.name) and open it again, once. Then it can use this too."
-          }
-        } else { try await c.unshareMemory() }
-      } catch {
-        said = Self.old(error) ?? (on ? "\(t.name) isn't answering. It gets the copy when it's back." : "\(t.name) isn't answering. Its copy is deleted when it's back.")
-      }
+        if try await share(with: c)?.restart == true { restart = "Quit the Claude app on \(t.name) and open it again, once. Then it can use this too." }
+      } catch { problem = Self.old(error) ?? "\(t.name) isn't answering. It gets the copy when it's back." }
     }
-    return said
+    return (restart, problem)
   }
 
   /// Sends the newest copy, a moment after the last change.

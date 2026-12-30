@@ -110,6 +110,38 @@ final class MemorySyncTests: XCTestCase {
     XCTAssertEqual(verdict(g, Entry(kind: .person, name: "Bo", note: "A colleague")), .ask(was: "Moves out in May"))
   }
 
+  func testMoreThatCouldContradictSomething() {
+    // One of Claude's own is brought up to date, against what they've said since.
+    var g = MemoryGraph()
+    sync(&g, [fact("Likes almonds", "Nuts")])
+    g.remember("I do not eat nuts")
+    XCTAssertEqual(verdict(g, fact("I eat nuts", "Nuts")), .ask(was: "Likes almonds"))
+    // Two in one go that don't agree.
+    g = MemoryGraph()
+    XCTAssertEqual(sync(&g, [fact("I eat nuts", "Nuts"), fact("I do not eat nuts", "Diet"), fact("Has a boat", "Boat")]), ["I do not eat nuts"])
+    XCTAssertEqual(g.nodes.map(\.name), ["Nuts", "Boat"])
+    g.remember("I live in Oslo")
+    XCTAssertEqual(verdict(g, fact("Lives in Oslo and Bergen", "Home")), .ask(was: nil))
+    // Finished here, so it isn't missing here.
+    g = MemoryGraph()
+    g.remember("renew the passport", kind: .todo)
+    g.setDone(g.nodes[0].id, true)
+    XCTAssertTrue(g.shared[0].hasPrefix("[todo, done] Renew the passport"))
+    XCTAssertEqual(verdict(g, fact("Needs to renew the passport", "Passport", .todo)), .ask(was: nil))
+  }
+
+  func testUndoingAChangeKeepsTheName() {
+    var g = MemoryGraph()
+    sync(&g, [Entry(kind: .person, name: "Ana", note: "My sister, a vet")])
+    g.looked()
+    let teacher = Entry(kind: .person, name: "Ana", note: "Ana is my sister, now a teacher")
+    sync(&g, [teacher])
+    g.takeBack(g.nodes[0].id)
+    XCTAssertEqual(said(g), ["Ana: My sister, a vet"])
+    XCTAssertEqual(verdict(g, teacher), .skip)
+    XCTAssertEqual(verdict(g, Entry(kind: .person, name: "Ana", note: "My cousin")), .ask(was: "My sister, a vet"), "they chose that one")
+  }
+
   func testAnythingButTheDailyTaskWaitsForAYes() {
     let g = MemoryGraph()
     XCTAssertEqual(verdict(g, fact("Has a boat"), sync: false), .ask(was: nil))
@@ -132,6 +164,16 @@ final class MemorySyncTests: XCTestCase {
     XCTAssertEqual(said(g), ["Ana: My sister", "Treehouse: The roof is next", "Tea: Black", "Boat: Has a small boat", "Bo likes cake"])
     XCTAssertEqual(g.links, [])
     XCTAssertEqual(g.arrived.map(\.node.name), ["Boat"])
+    XCTAssertEqual(verdict(g, Entry(kind: .person, name: "Bo", note: "Helps with the Treehouse")), .skip, "what was undone doesn't come in by itself")
+    // What they've rewritten since is still theirs.
+    var h = MemoryGraph()
+    sync(&h, [Entry(kind: .project, name: "Treehouse", note: "The roof is next")])
+    let early = h
+    h.add([Entry(kind: .fact, name: "Tea", note: "Green")])
+    let late = h
+    h.edit(h.nodes[0].id, name: "Treehouse", note: "Only the paint is missing")
+    h.undo(from: late, to: early)
+    XCTAssertEqual(verdict(h, Entry(kind: .project, name: "Treehouse", note: "Sold")), .ask(was: "Only the paint is missing"))
   }
 
   func testAnOlderFileOpensAndWhatWasForgottenLeavesNoWords() throws {

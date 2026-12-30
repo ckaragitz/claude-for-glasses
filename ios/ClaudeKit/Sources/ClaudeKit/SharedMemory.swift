@@ -20,6 +20,8 @@ extension CodeServerClient {
     /// Whether that computer has a copy.
     public var shared: Bool
     public var waiting: [OfferedFact]
+    /// It can have the daily task set up. An older helper can't.
+    public var daily = false
   }
 
   /// What turning it on did there.
@@ -37,7 +39,7 @@ extension CodeServerClient {
       guard let id = w["id"]?.string, let name = w["name"]?.string, !name.isEmpty else { return nil }
       return OfferedFact(id: id, entry: .init(kind: MemoryNode.Kind(rawValue: w["kind"]?.string ?? "") ?? .fact, name: name, note: w["note"]?.string ?? ""), sync: w["sync"]?.bool == true, asked: w["asked"]?.bool == true)
     }
-    return MemoryState(shared: r["shared"]?.bool == true, waiting: waiting)
+    return MemoryState(shared: r["shared"]?.bool == true, waiting: waiting, daily: r["daily"]?.bool == true)
   }
 
   /// Sends the copy. The first time, it also connects the Claude app and Claude Code there, and says how that went.
