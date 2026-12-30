@@ -61,6 +61,12 @@ extension AppModel {
   /// less and less often, so it never fights for the microphone.
   func microphoneStopped() {
     flushUnfinished()
+    // No more of this sentence is coming. When it was only the name, the next one is the request, and doesn't need the name.
+    if partial.isEmpty { calledByName = false }
+    sentence = nil
+    namePause = NamePause()
+    nameClock?.cancel()
+    nameClock = nil
     guard micRetry == nil else { return }
     micRetry = Task { @MainActor [weak self] in
       for wait in [0.1, 1, 2, 5, 10] + Array(repeating: 30.0, count: 100) {
@@ -207,6 +213,14 @@ extension AppModel {
 
   func heard(_ text: String, isFinal: Bool) {
     var text = text
+    if sentence == nil { sentence = (text, .now, .now) } else if sentence?.text != text { sentence?.text = text; sentence?.changed = .now }
+    defer {
+      if isFinal {
+        sentence = nil
+        namePause = NamePause()
+      }
+      if !namePause.alone { nameClock?.cancel(); nameClock = nil }
+    }
     // The microphone hears Claude too. Only what they said over it counts.
     if let own = speaker.echo {
       let mine = Spoken.wearer(text, over: own, projects: projectNames, learned: settings.learnedNames, afterwards: speaker.silentAgain)
@@ -227,8 +241,14 @@ extension AppModel {
     }
     // The recognizer may write just the name as a word like it. That only counts once it's sure nothing follows.
     let named = VoiceRouter.withName(text, settings.learnedNames)
-    let called = addressed(text, isFinal: isFinal) ?? (isFinal && VoiceRouter.soundsLikeName(named) ? "" : nil)
-    if isFinal { glasses.log.notice("Heard speech. Words: \(text.split(separator: " ").count), listening: \(self.screen == .listening), for Claude: \(called != nil), name: \(VoiceRouter.name(in: named).rawValue, privacy: .public)") }
+    var called = addressed(text, isFinal: isFinal) ?? (isFinal && VoiceRouter.soundsLikeName(named) ? "" : nil)
+    namePause.hear(text, learned: settings.learnedNames, at: ProcessInfo.processInfo.systemUptime)
+    // They said the name, saw that it was heard, and went on.
+    if called == nil, calledByName { called = namePause.alone ? "" : namePause.request(text, projects: projectNames) }
+    if isFinal {
+      glasses.log.notice("Heard speech. Words: \(text.split(separator: " ").count), listening: \(self.screen == .listening), for Claude: \(called != nil), name: \(VoiceRouter.name(in: named).rawValue, privacy: .public)")
+      if let s = sentence { glasses.log.notice("It took \(GlassesController.seconds(since: s.began), format: .fixed(precision: 2)) s, and the last new word came \(GlassesController.seconds(since: s.changed), format: .fixed(precision: 2)) s ago") }
+    }
     if let at = settledAt {
       if isFinal || Date().timeIntervalSince(at) > 4 { settledAt = nil }
       if Date().timeIntervalSince(at) <= 4 { return }
@@ -244,6 +264,7 @@ extension AppModel {
     }
     if screen == .listening, let r = listenIntent.feedback.flatMap(report), r.stage == .telling { return telling(text, isFinal: isFinal) }
     if screen == .listening {
+      if calledByName, called == nil, !isFinal, namePause.undecided(text) { return }
       // They may say "Claude" out of habit after pressing the button.
       let before = partial
       // "Close" is a command here, also when it's how the glasses write their "Claude". After pressing the button nobody needs the name.
@@ -270,9 +291,8 @@ extension AppModel {
       if isFinal, !partial.isEmpty { finishListening(partial) } else if isFinal || partial != before { armListenDeadline(seconds: Self.patience(partial)) }
     } else if let said = called {
       // Show the words as they arrive, from the moment Claude is called.
-      listen(.command, already: true)
+      nameCounts(isFinal ? "at the end" : "with words")
       calledByName = !isFinal
-      unfinished = ""
       partial = said
       if isFinal, !said.isEmpty { finishListening(said) } else { armListenDeadline(seconds: Self.patience(said)) }
     } else if let assisting, assistant?.checkingIn != true {
@@ -280,8 +300,24 @@ extension AppModel {
       assistant?.hearing = text
       unfinished = isFinal ? "" : text
       if isFinal { Task { await assisting.hear(text, toClaude: false) } }
+    } else if namePause.alone, nameClock == nil, !speaker.speaking {
+      nameClock = Task { @MainActor [weak self] in
+        try? await Task.sleep(for: .seconds(NamePause.sign))
+        // Not when they've pressed Talk meanwhile, or gone on.
+        guard let self, !Task.isCancelled, self.namePause.alone, self.assisting == nil, self.nameTries == nil, ![.listening, .check].contains(self.screen) else { return }
+        self.nameCounts("after a pause")
+        self.calledByName = true
+        self.armListenDeadline(seconds: Self.patience(""))
+      }
     }
     // Everything else wasn't for Claude, so it's dropped right here.
+  }
+
+  /// They're talking to Claude, so the listening screen comes up.
+  private func nameCounts(_ how: String) {
+    if let s = sentence { glasses.log.notice("The name counts \(how, privacy: .public), \(GlassesController.seconds(since: s.began), format: .fixed(precision: 2)) s after the first word") }
+    listen(.command, already: true)
+    unfinished = ""
   }
 
   /// The words after "Claude", also when the glasses write this wearer's name for it their own way.

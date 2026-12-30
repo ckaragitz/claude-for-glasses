@@ -377,6 +377,11 @@ final class AppModel {
   @ObservationIgnored var cutOff = false
   /// The recognizer hasn't settled on whether they're talking to Claude or about Claude.
   var calledByName = false
+  /// "Claude…" and nothing after it yet.
+  @ObservationIgnored var namePause = NamePause()
+  @ObservationIgnored var nameClock: Task<Void, Never>?
+  /// When this sentence began, and when a word was last added to it. Only for the times in the log.
+  @ObservationIgnored var sentence: (text: String, began: ContinuousClock.Instant, changed: ContinuousClock.Instant)?
   /// The words since the last finished phrase, so a stop halfway doesn't lose them.
   var unfinished = ""
   var micRetry: Task<Void, Never>?
