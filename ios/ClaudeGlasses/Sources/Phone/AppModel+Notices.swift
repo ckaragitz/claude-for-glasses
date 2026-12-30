@@ -332,7 +332,16 @@ extension AppModel {
       return
     }
     openNotice(next.id, all: true, after: r.had)
-    hint = said.map { "\($0) This is the next one." }
+    if hasRoom(next) { hint = said.map { "\($0) This is the next one." } }
+  }
+
+  /// Its screen can say what just happened as well. On the others that would take the place of what they're about.
+  private func hasRoom(_ n: Notice) -> Bool {
+    switch n.source {
+    case .plan, .report: false
+    case .thread(let spot): !spot.isLead || thread(spot)?.ask != nil
+    case .run, .alert, .reminder, .unstarted: true
+    }
   }
 
   /// "Later", on something from the bell.
