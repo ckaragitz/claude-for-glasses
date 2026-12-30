@@ -172,7 +172,7 @@ extension AppModel {
     var text = text
     // The microphone hears Claude too. Only what they said over it counts.
     if let own = speaker.echo {
-      let mine = Spoken.wearer(text, over: own)
+      let mine = Spoken.wearer(text, over: own, projects: projectNames)
       if isFinal { speaker.forgetEcho() }
       guard let mine else { return }
       text = mine
@@ -197,7 +197,7 @@ extension AppModel {
     if screen == .listening {
       // They may say "Claude" out of habit after pressing the button.
       let before = partial
-      partial = called ?? text
+      partial = called ?? VoiceRouter.addressed(text, projects: projectNames) ?? text
       if calledByName {
         if isFinal { calledByName = false }
         // "Claude said he'd send it" starts like a request. It was about Claude, not to Claude.
