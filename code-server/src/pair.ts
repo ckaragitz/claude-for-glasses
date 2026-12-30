@@ -6,8 +6,14 @@ import { join } from "node:path";
 import { isMain } from "./main.ts";
 import { PRIVATE_PORT, shareCommand, shares, tailscale, type Tailscale } from "./share.ts";
 
-export function pairingLink(url: string, token: string, name: string): string {
-  return `claudeglasses://pair?${new URLSearchParams({ url, token, name })}`.replaceAll("+", "%20");
+export function pairingLink(url: string, token: string, name: string, tunnel?: string): string {
+  return `claudeglasses://pair?${new URLSearchParams({ url, token, name, ...(tunnel ? { tunnel } : {}) })}`.replaceAll("+", "%20");
+}
+
+/** Shows the code to point the iPhone's camera at. */
+export async function showCode(url: string, token: string, tunnel?: string) {
+  const { default: qr } = await import("qrcode-terminal");
+  qr.generate(pairingLink(url, token, hostname().replace(/\.local$/, "").replaceAll("-", " "), tunnel), { small: true });
 }
 
 /** The token the server runs with, wherever it was set up. */
@@ -49,8 +55,12 @@ if (isMain(import.meta.url)) {
     console.error(`Nothing answered at ${url}, so your iPhone couldn't connect either.\n1. Is the server running? See ~/Library/Logs/claude-code-server.log\n2. Share it with your phone: ${share}\n   (With the Mac app: /Applications/Tailscale.app/Contents/MacOS/${share.replace("t", "T")})`);
     process.exit(1);
   }
-  const { default: qr } = await import("qrcode-terminal");
-  qr.generate(pairingLink(url, token, hostname().replace(/\.local$/, "").replaceAll("-", " ")), { small: true });
+  const s = await shares().catch(() => undefined);
+  if (s?.reports && !s.tunnel && s.private.includes(url)) {
+    console.error("Your Projects can report to this computer, and while they can, your iPhone may not find it by its name.\nRun this instead, it shows a code that works: npm run projects");
+    process.exit(1);
+  }
+  await showCode(url, token, s?.private.includes(url) && url.endsWith(`:${PRIVATE_PORT}`) ? s.tunnel : undefined);
   console.log(`Point your iPhone's camera at the code to connect the glasses to this computer (${url}).`);
   console.log("Treat it like a password: anyone who scans it can use Claude Code here.");
 }

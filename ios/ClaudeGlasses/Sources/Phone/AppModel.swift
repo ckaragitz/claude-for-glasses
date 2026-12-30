@@ -454,6 +454,8 @@ final class AppModel {
   /// What they've been told already.
   @ObservationIgnored var projectWatch = UserDefaults.standard.data(forKey: "projectWatch").flatMap { try? JSONDecoder().decode(ProjectWatch.self, from: $0) } ?? ProjectWatch()
   @ObservationIgnored var projectLoads: [String: Task<Void, Never>] = [:]
+  /// Computers whose new way in is being tried right now.
+  @ObservationIgnored var moving: Set<String> = []
   @ObservationIgnored var projectClock: Task<Void, Never>?
   /// Notifications about something that waits for them.
   @ObservationIgnored var projectRung: Set<String> = []
@@ -643,7 +645,7 @@ final class AppModel {
     // Where questions go can change in the middle of a conversation.
     let routes = Dictionary(uniqueKeysWithValues: [Work.chat, .web, .look].map { ($0, order(for: $0)) })
     defer { if let macChat { Task { await macChat.setRoutes(routes) } } }
-    let with = "\(made)|\(isDemo)|\(settings.chatWebSearch)|" + macs.map(\.identity).joined(separator: ",")
+    let with = "\(made)|\(isDemo)|\(settings.chatWebSearch)|" + macs.map(\.way).joined(separator: ",")
     guard with != chatMadeWith else { return }
     chatMadeWith = with
     if macs.isEmpty {

@@ -2,6 +2,8 @@
 # Sends what a hook was told to the user's own computer, and gives Claude Code back what that answers. $1 is how many
 # seconds that may take. Where it goes is in the file next to this one, which `npm run projects` writes into the plugin.
 # Outside the cloud this does nothing.
+# Claude Code takes it for an error when a hook is done before it has read everything, and a long answer from a tool takes a while.
+trap 'cat > /dev/null' EXIT
 id="$CLAUDE_CODE_REMOTE_SESSION_ID"
 case "$id" in *[!A-Za-z0-9_]*) exit 0 ;; cse_*|session_*) ;; *) exit 0 ;; esac
 to="$(dirname "$0")/address" most="${1:-4}"

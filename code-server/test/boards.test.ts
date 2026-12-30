@@ -597,7 +597,7 @@ test("the plugin says which project and thread it's in, from the first prompt th
 test("the plugin says when a request was answered in the Claude app, and nothing else about it", () => {
   const dir = mkdtempSync(join(tmpdir(), "place-")), at = join(dir, "claude-glasses/cse_01A");
   const run = (mode: string, more: Record<string, unknown> = {}, id = "cse_01A") => execFileSync("sh", [join(import.meta.dirname, "../projects-plugin/scripts/place.sh"), mode],
-    { input: JSON.stringify({ session_id: "s", ...more, tool_name: "Bash", tool_input: { command: "echo secret", agent_id: "a-9" } }), encoding: "utf8", env: { ...process.env, TMPDIR: dir, CLAUDE_CODE_REMOTE_SESSION_ID: id, CLAUDE_PROJECT_DIR: dir } });
+    { input: JSON.stringify({ session_id: "s", ...more, tool_name: "Bash", tool_input: { command: "echo secret", agent_id: "a-9" }, tool_response: "x".repeat(300_000) }), encoding: "utf8", env: { ...process.env, TMPDIR: dir, CLAUDE_CODE_REMOTE_SESSION_ID: id, CLAUDE_PROJECT_DIR: dir } });
   const said = () => readdirSync(`${at}.asks/done`).sort().map((f) => readSettled(`${at}.asks/done/${f}`)?.helper ?? "self");
   assert.deepEqual(JSON.parse(run("watch")).hookSpecificOutput.watchPaths, [at, `${at}.asks/done`]);
   run("settled");
@@ -818,6 +818,7 @@ test("a request nobody waits for anymore stays up, for the Claude app", async ()
 
 test("the plugin's script sends a hook, and stops trying when it can't get through", async () => {
   const dir = mkdtempSync(join(tmpdir(), "send-")), scripts = join(import.meta.dirname, "../projects-plugin/scripts"), got: { cloud: unknown; body: string }[] = [];
+  const said = JSON.stringify({ prompt: 'Say "hi"', long: "x".repeat(300_000) }) + "\n";
   let answer = [200, "  {\"ok\":true}"] as [number, string];
   const mac = await listen(createServer(async (q, r) => { let b = ""; for await (const c of q) b += c; got.push({ cloud: q.headers["x-glasses-cloud"], body: b }); if (answer[0]) r.writeHead(answer[0]).end(answer[1]); else r.destroy(); }));
   // Like the network of a cloud thread that doesn't allow the address.
@@ -825,16 +826,14 @@ test("the plugin's script sends a hook, and stops trying when it can't get throu
   execFileSync("cp", [join(scripts, "send.sh"), dir]);
   const run = (id = "cse_01A", more: Record<string, string> = {}, most = "4") => new Promise<string>((resolve, fail) => {
     const env = { PATH: process.env.PATH!, TMPDIR: dir, CLAUDE_CODE_REMOTE_SESSION_ID: id, ...more };
-    execFile("sh", [join(dir, "send.sh"), most], { env }, (e, out) => (e ? fail(e) : resolve(out)))
-      // It may be done before it has read this.
-      .stdin!.on("error", () => {}).end('{"prompt":"Say \\"hi\\""}\n');
+    execFile("sh", [join(dir, "send.sh"), most], { env }, (e, out) => (e ? fail(e) : resolve(out))).stdin!.on("error", fail).end(said);
   });
   const marks = (id: string) => readdirSync(join(dir, "claude-glasses")).filter((f) => f.startsWith(id));
   assert.equal(await run(), "", "without an address it does nothing");
   writeFileSync(join(dir, "address"), `url = "${mac}/key/hook"\n`);
   assert.equal(await run(""), "", "nor outside the cloud");
   assert.deepEqual(JSON.parse(await run()), { ok: true });
-  assert.deepEqual(got, [{ cloud: "cse_01A", body: '{"prompt":"Say \\"hi\\""}\n' }]);
+  assert.deepEqual(got, [{ cloud: "cse_01A", body: said }]);
   answer = [500, "{}"];
   assert.deepEqual([await run(), await run(), got.length], ["", "", 3], "a no to one of them says nothing about the next");
   answer = [0, ""];
@@ -965,21 +964,32 @@ test("a thread on this computer is on the same board, and its OK too", async () 
 });
 
 test("the phone is told its new address", async () => {
-  const shared = async () => ({ private: ["https://mac.example.ts.net:8443", "https://mac.example.ts.net"], reports: "https://mac.example.ts.net", exposed: [], taken: [] });
+  const shared = async () => ({ private: ["https://mac.example.ts.net:8443", "https://mac.example.ts.net"], reports: "https://mac.example.ts.net", tunnel: "100.64.0.7:8786", exposed: [], taken: [] });
   const base = await listen(makeServer(makeSessions(), undefined, undefined, undefined, undefined, undefined, new Boards(), shared));
   const port = new URL(base).port;
   const { request } = await import("node:http");
   const setup = (host: string) => new Promise<any>((resolve) => request({ port, path: "/v1/boards", headers: { host, authorization: "Bearer test-token-1234567890" } }, async (r) => { let b = ""; for await (const c of r) b += c; resolve(JSON.parse(b).setup); }).end());
   assert.equal((await setup("mac.example.ts.net")).address, "https://mac.example.ts.net:8443");
   assert.equal((await setup("mac.example.ts.net:8443")).address, undefined);
-  assert.equal((await setup("other.example.com")).address, undefined, "only its own name, on the other port");
+  assert.deepEqual([(await setup("mac.example.ts.net")).tunnel, (await setup("mac.example.ts.net:8443")).tunnel], ["100.64.0.7:8786", "100.64.0.7:8786"], "and the way there that needs no name");
+  assert.deepEqual([(await setup("other.example.com")).address, (await setup("other.example.com")).tunnel], [undefined, undefined], "only its own name, on the other port");
   assert.equal((await setup("mac.example.ts.net")).host, "mac.example.ts.net", "for the network settings in the Claude app");
   assert.ok(!JSON.stringify(await setup("mac.example.ts.net")).includes(key), "the key is only in the plugin");
   // An app that's already open doesn't ask by itself, so it's told.
-  const boards = new Boards(), heard: string[] = [], other = await listen(makeServer(makeSessions(), undefined, undefined, undefined, undefined, undefined, boards, shared));
+  let through = false;
+  const boards = new Boards(), heard: string[] = [], other = await listen(makeServer(makeSessions(), undefined, undefined, undefined, undefined, undefined, boards, shared, () => through));
   boards.watch((e) => heard.push(e.type));
   const moved = () => fetch(`${other}/v1/bridge/moved`, { method: "POST", headers: { authorization: `Bearer ${bridgeKey("test-token-1234567890")}` } }).then((r) => r.json());
   assert.deepEqual([await moved(), await moved(), heard], [{ moved: false }, { moved: false }, ["boards"]]);
+  const comes = (token: string, way?: string) => fetch(`${other}/v1/boards`, { headers: { authorization: `Bearer ${token}`, ...(way ? { "x-glasses-way": way } : {}) } });
+  await comes("test-token-1234567890", "tunnel");
+  assert.deepEqual(await moved(), { moved: false }, "nobody came through the tunnel, so it found the name after all");
+  through = true;
+  await comes("another-token-0987654321", "tunnel");
+  await comes("test-token-1234567890");
+  assert.deepEqual(await moved(), { moved: false }, "one that isn't paired, and an older app");
+  await comes("test-token-1234567890", "tunnel");
+  assert.deepEqual(await moved(), { moved: true });
   // Once the address is open, it hears that too.
   await fetch(`${other}/v1/bridge/opened`, { method: "POST", headers: { authorization: `Bearer ${bridgeKey("test-token-1234567890")}` } });
   assert.deepEqual(heard, ["boards", "boards"]);
@@ -1056,12 +1066,15 @@ test("the helper gets its answer from Tailscale without a terminal, and says so 
 /** Tailscale, as far as this needs it. */
 function fakeTailscale(start: Record<string, { to: string; public?: boolean }> = { 443: { to: "http://127.0.0.1:8787" } }, refuses = false) {
   const on = structuredClone(start), did: string[] = [];
+  let tunnel = false;
   const ts = async (...args: string[]) => {
+    if (args.join(" ") === "status --json") return JSON.stringify({ Self: { DNSName: "mac.example.ts.net.", TailscaleIPs: ["fd7a:115c:a1e0::7", "100.64.0.7"] } });
     if (args.join(" ") === "serve status --json") {
       const at = (p: string) => `mac.example.ts.net:${p}`;
-      return JSON.stringify({ TCP: {}, Web: Object.fromEntries(Object.entries(on).map(([p, s]) => [at(p), { Handlers: { "/": { Proxy: s.to } } }])), AllowFunnel: Object.fromEntries(Object.entries(on).filter(([, s]) => s.public).map(([p]) => [at(p), true])) });
+      return JSON.stringify({ TCP: tunnel ? { 8786: { TCPForward: "127.0.0.1:8786" }, 8443: { HTTPS: true } } : {}, Web: Object.fromEntries(Object.entries(on).map(([p, s]) => [at(p), { Handlers: { "/": { Proxy: s.to } } }])), AllowFunnel: Object.fromEntries(Object.entries(on).filter(([, s]) => s.public).map(([p]) => [at(p), true])) });
     }
     did.push(args.join(" "));
+    if (args.includes("--tcp=8786")) { tunnel = !refuses; return ""; }
     const port = /--https=(\d+)/.exec(args.join(" "))?.[1] ?? "443", last = args.at(-1)!;
     if (last === "off") delete on[port];
     else if (args[0] === "funnel" && refuses) return "";
@@ -1073,12 +1086,18 @@ function fakeTailscale(start: Record<string, { to: string; public?: boolean }> =
 
 test("opening it moves the iPhone first, and only the reports' address ends up on the internet", async () => {
   const t = fakeTailscale();
-  assert.deepEqual((await prepare(t.ts)).private, ["https://mac.example.ts.net:8443", "https://mac.example.ts.net"]);
+  const s = await prepare(t.ts);
+  assert.deepEqual([s.private, s.tunnel], [["https://mac.example.ts.net:8443", "https://mac.example.ts.net"], "100.64.0.7:8786"]);
   assert.equal(t.on["443"]!.public, undefined, "nothing's open yet");
   assert.equal(await open(t.ts), "https://mac.example.ts.net");
-  assert.deepEqual(t.did, ["serve --bg --https=8443 8787", "serve --https=443 off", "funnel --bg --https=443 8788"]);
+  assert.deepEqual(t.did, ["serve --bg --https=8443 8787", "serve --bg --tcp=8786 8786", "serve --https=443 off", "funnel --bg --https=443 8788"]);
   assert.deepEqual(t.on, { 443: { to: "http://127.0.0.1:8788", public: true }, 8443: { to: "http://127.0.0.1:8787" } });
   assert.equal(await open(t.ts), "https://mac.example.ts.net", "twice is fine");
+  const before = t.did.length;
+  await prepare(t.ts);
+  assert.equal(t.did.length, before, "nothing's left to prepare");
+  const older = fakeTailscale({ 443: { to: "http://127.0.0.1:8788", public: true }, 8443: { to: "http://127.0.0.1:8787" } });
+  assert.deepEqual([(await prepare(older.ts)).tunnel, older.did], ["100.64.0.7:8786", ["serve --bg --tcp=8786 8786"]], "set up before there was a tunnel");
   await close(t.ts);
   assert.deepEqual(t.on, { 443: { to: "http://127.0.0.1:8787" }, 8443: { to: "http://127.0.0.1:8787" } });
 });
@@ -1097,6 +1116,19 @@ test("it stops before anything that would put the helper or something else at ri
   await assert.rejects(prepare(fakeTailscale({ 443: { to: "http://127.0.0.1:3000" } }).ts), /Something else is shared/);
   await assert.rejects(prepare(fakeTailscale({ 443: { to: "http://127.0.0.1:3000", public: true } }).ts), /already open/);
   await assert.rejects(open(fakeTailscale().ts), /doesn't have its new address/);
+  await assert.rejects(prepare(fakeTailscale(undefined, true).ts), /didn't share the helper on its new ports/);
+  const plain = readShares(JSON.stringify({ TCP: { 443: { TCPForward: "127.0.0.1:8787" } }, AllowFunnel: { "mac.example.ts.net:443": true } }));
+  assert.deepEqual(plain.exposed, [{ address: "https://mac.example.ts.net", to: ["127.0.0.1:8787"], off: "tailscale funnel --tcp=443 off" }], "the helper is open without a web page too");
+  assert.deepEqual(readShares(JSON.stringify({ AllowFunnel: { "mac.example.ts.net:443": true } })).exposed, [], "Tailscale keeps this for one that's closed");
+  const window = { Foreground: { a1: { TCP: { 8443: { HTTPS: true } }, Web: { "mac.example.ts.net:8443": { Handlers: { "/": { Proxy: "http://127.0.0.1:8787" } } } }, AllowFunnel: { "mac.example.ts.net:8443": true } } } };
+  await assert.rejects(prepare(async () => JSON.stringify(window)), /whole helper is open[\s\S]*Ctrl\+C/, "also when it's only open as long as a Terminal window");
+  const at = (to: string, more = {}) => ({ Web: { "mac.example.ts.net:443": { Handlers: { "/": { Proxy: `http://127.0.0.1:${to}` } } } }, ...more }), on = { AllowFunnel: { "mac.example.ts.net:443": true } };
+  const look = (c: object) => { const s = readShares(JSON.stringify(c)); return [s.reports, s.private.length, s.exposed.length, s.taken.length]; };
+  assert.deepEqual(look({ Foreground: { a1: at("8788", on) } }), [undefined, 0, 1, 0], "that window closes some day, and the reports would stop");
+  assert.deepEqual(look({ Foreground: { a1: at("8787") } }), [undefined, 0, 0, 1]);
+  assert.deepEqual(look({ ...on, Foreground: { a1: at("8787") } }), [undefined, 0, 1, 0], "left open from before");
+  const around = async () => JSON.stringify({ TCP: { 10000: { TCPForward: "127.0.0.1:8786", TerminateTLS: "mac.example.ts.net" } }, AllowFunnel: { "mac.example.ts.net:10000": true } });
+  await assert.rejects(prepare(around), /whole helper is open[\s\S]*funnel --tls-terminated-tcp=10000 off/, "the iPhone's way in leads there as well");
   const no = fakeTailscale({ 443: { to: "http://127.0.0.1:8787" }, 8443: { to: "http://127.0.0.1:8787" } }, true);
   await assert.rejects(open(no.ts), /didn't open/);
   assert.deepEqual(no.on, { 443: { to: "http://127.0.0.1:8787" }, 8443: { to: "http://127.0.0.1:8787" } }, "the iPhone's address is back");

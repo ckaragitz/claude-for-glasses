@@ -24,7 +24,8 @@ import { lookUp } from "./pulls.ts";
 import { ClaudeRoster } from "./roster.ts";
 import { idleSeconds } from "./presence.ts";
 import { bridgeKey, reportsKey } from "./secrets.ts";
-import { PRIVATE_PORT, REPORTS_PORT, shares, type Shares } from "./share.ts";
+import { PRIVATE_PORT, REPORTS_PORT, shares, TUNNEL_PORT, type Shares } from "./share.ts";
+import { homeOf, makeTunnel, type Home } from "./tunnel.ts";
 import { HttpError, Sessions, type Config, type SessionSummary } from "./sessions.ts";
 
 const env = process.env;
@@ -206,7 +207,9 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
                            planner: Planning = mock ? new MockPlanner() : new ProjectPlanner(env.PLAN_MODEL ? { model: env.PLAN_MODEL } : {}),
                            reports: Reporting = mock ? new MockIssues() : new GitHubIssues(),
                            boards = mock ? demoBoards() : new Boards(BOARDS, new ClaudeCloud(env.CLAUDE_BIN)),
-                           shared: () => Promise<Shares> = mock ? async () => ({ private: [], exposed: [], taken: [] }) : shares) {
+                           shared: () => Promise<Shares> = mock ? async () => ({ private: [], exposed: [], taken: [] }) : shares,
+                           /** Whether anyone's coming through the tunnel. */
+                           tunneled: () => boolean = () => false) {
   boards.tell = (session, text) => sessions.message(session, text, false);
   boards.look = (session) => sessions.standing(session);
   if (!mock) boards.pulls ??= lookUp;
@@ -221,7 +224,7 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
   });
   const sharing = () => (known && known.at > Date.now() - 30_000 ? known : (known = { at: Date.now(), shares: ask() })).shares;
   let movedAt = 0, nudged = 0;
-  /** Whether the iPhone uses its new address. If not, it's told that there's one, because an open app doesn't ask by itself. */
+  /** Whether the iPhone uses its own way in. If not, it's told that there's one, because an open app doesn't ask by itself. */
   const moved = async () => {
     const yes = movedAt > Date.now() - 24 * 3600_000;
     if (!yes && nudged < Date.now() - 10_000) { nudged = Date.now(); known = undefined; boards.nudge(); }
@@ -242,12 +245,12 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
     setTimeout(() => starts.delete(key), 15 * 60_000).unref();
     return p;
   };
-  /** What's left to set up, and the iPhone's own address when it has a better one. */
+  /** What's left to set up, and the iPhone's own address when it has a better one, with the way there. */
   const setup = async (host: string) => {
-    const s = await sharing(), to = s?.private.find((p) => p.endsWith(`:${PRIVATE_PORT}`));
+    const s = await sharing(), to = s?.private.find((p) => p.endsWith(`:${PRIVATE_PORT}`)), mine = !!to && !!host && to === `https://${host.split(":")[0]}:${PRIVATE_PORT}`;
     return {
       open: !!s?.reports, ...(s?.reports ? { host: new URL(s.reports).host } : {}), ...(boards.heardAt ? { heard: boards.heardAt } : {}),
-      ...(to && host && !host.endsWith(`:${PRIVATE_PORT}`) && to === `https://${host.split(":")[0]}:${PRIVATE_PORT}` ? { address: to } : {}),
+      ...(mine && !host.endsWith(`:${PRIVATE_PORT}`) ? { address: to } : {}), ...(mine && s?.tunnel ? { tunnel: s.tunnel } : {}),
     };
   };
   return createServer(async (req, res) => {
@@ -260,7 +263,8 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
       if (parts[0] === "v1" && parts[1] === "bridge") return await bridge(sessions, memory, boards, { moved, opened }, req, res, parts.slice(2));
       if (!authorized(req)) return send(res, 401, { error: "Pair the app with this server's token" });
       if (parts[0] !== "v1") throw new HttpError(404, "Not found");
-      if (req.headers.host?.endsWith(`:${PRIVATE_PORT}`)) movedAt = Date.now();
+      // The app says when it's set up for that, and the tunnel knows if anyone's in there. Without it, the app got here by the name after all.
+      if (req.headers["x-glasses-way"] === "tunnel" && tunneled()) movedAt = Date.now();
 
       if (parts[1] === "projects" && req.method === "GET") {
         const all = sessions.projects();
@@ -432,13 +436,24 @@ if (isMain(import.meta.url)) {
   // For test harnesses: stop when the parent closes our stdin.
   if (env.EXIT_WITH_PARENT === "1") process.stdin.on("end", () => process.exit(0)).resume();
   const boards = mock ? demoBoards() : new Boards(BOARDS, new ClaudeCloud(env.CLAUDE_BIN));
-  const server = makeServer(undefined, undefined, undefined, undefined, undefined, undefined, boards);
+  let inTunnel = 0;
+  const server = makeServer(undefined, undefined, undefined, undefined, undefined, undefined, boards, undefined, () => inTunnel > 0);
   for (const s of ["SIGTERM", "SIGINT"] as const) process.once(s, () => { boards.save(); process.exit(0); });
   if (!mock) {
     // Only this computer can reach it, until you open it with `npm run projects`.
     const reports = makeReports(boards, reportsKey), at = Number(env.REPORTS_PORT ?? REPORTS_PORT);
     reports.on("error", (e: NodeJS.ErrnoException) => console.error(e.code === "EADDRINUSE" ? `Port ${at} is taken, so your Projects in the cloud can't report here.` : e.message));
     reports.listen(at, "127.0.0.1");
+    let known: { at: number; home: Home } | undefined;
+    const home = async () => {
+      if (known && known.at > Date.now() - 10 * 60_000) return known.home;
+      const h = homeOf(await shares().catch(() => undefined)) ?? known?.home;
+      if (h) known = { at: Date.now(), home: h };
+      return h;
+    };
+    const tunnel = makeTunnel(home, (open) => { inTunnel = open; });
+    tunnel.on("error", (e: NodeJS.ErrnoException) => console.error(e.code === "EADDRINUSE" ? `Port ${TUNNEL_PORT} is taken, so your iPhone may not find this computer while your Projects report to it.` : e.message));
+    tunnel.listen(TUNNEL_PORT, "127.0.0.1");
   }
   server.on("error", (e: NodeJS.ErrnoException) => {
     console.error(e.code === "EADDRINUSE" ? `Port ${port} is already in use. The server may already be running.` : e.message);
