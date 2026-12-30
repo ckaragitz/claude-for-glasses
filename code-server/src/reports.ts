@@ -23,11 +23,13 @@ const HOLD = 580_000;
 export function readHook(h: Record<string, unknown>, cloud?: string): Report | undefined {
   const s = (v: unknown, most: number) => (typeof v === "string" && v.length <= most ? v : undefined);
   const session = s(h.session_id, 120) ?? "", event = s(h.hook_event_name, 60), at = s(h.file_path, 1000);
+  // In the cloud, a repository is a folder in the home folder. The project is called after it until we know its name.
+  const cwd = /^\/home\/[\w.-]+\/[\w.-]+/.exec(s(h.cwd, 1000) ?? "")?.[0];
   if (!event || !/^[A-Za-z0-9][\w-]{5,119}$/.test(session)) return undefined;
   const place = (at && readPlace(at)) || (cloud && /^(?:cse|session)_[A-Za-z0-9]{1,80}$/.test(cloud) ? { cloud } : undefined), settled = at ? readSettled(at) : undefined;
   const prompt = s(h.prompt, MOST_BYTES), tool = s(h.tool_name, 200), kind = s(h.notification_type ?? h.error, 60), why = event === "StopFailure" ? s(h.last_assistant_message, 20_000) : undefined;
   return {
-    event, session, ...(prompt ? { prompt } : {}), ...(tool ? { tool } : {}), ...(place ? { place } : {}), ...(settled ? { settled } : {}), ...(kind ? { kind } : {}), ...(why ? { message: why } : {}),
+    event, session, ...(prompt ? { prompt } : {}), ...(tool ? { tool } : {}), ...(place ? { place } : {}), ...(settled ? { settled } : {}), ...(kind ? { kind } : {}), ...(why ? { message: why } : {}), ...(cwd ? { cwd } : {}),
     ...(h.tool_input && typeof h.tool_input === "object" && !Array.isArray(h.tool_input) ? { input: h.tool_input as Record<string, unknown> } : {}), ...(h.tool_response === undefined ? {} : { output: h.tool_response }),
   };
 }

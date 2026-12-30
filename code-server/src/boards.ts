@@ -264,10 +264,15 @@ export function readWake(prompt: string): Wake {
 /** A checklist as threads write it: a header, then a line for each step that starts with ✓, ✱ or ○. */
 export function readSteps(text: string): PlanItem[] {
   return text.slice(0, 40_000).split("\n").flatMap((l): PlanItem[] => {
-    const m = /^\s*(?:[-*] )?([✓✔☑✅]|[✱✳*◐▶►⏳]|[○◯☐])\s*(.+)$/u.exec(l);
+    const m = /^\s*(?:[-*] )?([✓✔☑✅]|[✱✳◐▶►⏳]|\*(?!\*)|[○◯☐])\s*(.+)$/u.exec(l);
     if (!m) return [];
     return [{ text: cut(flat(m[2]!), 120), state: /[✓✔☑✅]/u.test(m[1]!) ? "done" : /[○◯☐]/u.test(m[1]!) ? "todo" : "doing" }];
   }).slice(0, 30);
+}
+/** What a checklist is for, from the line above its steps. */
+export function readHeader(text: string): string {
+  const first = text.slice(0, 2000).split("\n").find((l) => l.trim()) ?? "";
+  return readSteps(first).length ? "" : flat(first);
 }
 
 /** What the plugin puts in the name of a file, because a hook that calls a tool can only pass on what Claude Code gives it. */
@@ -587,7 +592,13 @@ export class Boards {
         return;
       }
       case "close_decision": this.closes(t, str(input.message_id) || t.ask?.id); return;
-      case "update_progress_checklist": { const steps = readSteps(text); if (steps.length || !text) t.steps = steps; return; }
+      case "update_progress_checklist": {
+        const steps = readSteps(text), header = steps.length ? readHeader(text) : "";
+        if (steps.length || !text) t.steps = steps;
+        // A new thread doesn't say what it's called: the message with its title starts no turn, so no hook gets it.
+        if (header && !t.named && t.title === UNNAMED) t.title = cut(header, 80);
+        return;
+      }
       case "rename_thread": if (str(input.title)) { t.title = cut(str(input.title), 80); t.named = true; } return;
       case "set_thread_resolved": t.resolved = input.resolved !== false; if (t.resolved) this.answered(t); return;
       case "message_coordinator":

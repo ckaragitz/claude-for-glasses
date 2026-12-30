@@ -130,10 +130,13 @@ computer's own Tailscale address, port 8786, where [tunnel.ts](src/tunnel.ts) le
 can reach that, and the connection is encrypted for this computer's name from end to end. The app learns it by itself or from the code of
 `npm run pair`, so both have to be up to date.
 
-**What a thread sends.** Its title, checklist and messages, what you and the other threads said to it, questions, links to what it made,
-and exactly what a tool would do when it needs your yes. No other code, and no files. Claude Code adds things that aren't used and
-aren't kept, like the last message of a turn and the name of the thread's folder. The rest is kept in `~/.claude-glasses-boards.json`, which
-only your user can read, for two weeks after the last news.
+**What a thread sends.** Its checklist and messages, what you and the other threads said to it, questions, links to what it made, the name
+of its folder, and exactly what a tool would do when it needs your yes. No other code, and no files. Claude Code adds things that aren't
+used and aren't kept, like the last message of a turn. The rest is kept in `~/.claude-glasses-boards.json`, which only your user can read,
+for two weeks after the last news.
+
+**What things are called.** A thread doesn't say its title when it starts, so it's called after its checklist, and the project after its
+repository. The real names come from the project's own chat, once that reports too, or when Claude renames the thread.
 
 **What to expect:**
 

@@ -386,6 +386,7 @@ test("a project keeps your name for it, and what it knows, after a restart", () 
 
 test("steps and places read as they're written", () => {
   assert.deepEqual(readSteps("Title only"), []);
+  assert.deepEqual(readSteps("**Bold title**\n\n* One").map((s) => [s.text, s.state]), [["One", "doing"]]);
   assert.deepEqual(readSteps("- ✅ One\n✳ Two\n☐ Three").map((s) => s.state), ["done", "doing", "todo"]);
   assert.deepEqual(readPlace("/tmp/claude-glasses/cse_01A/photo-book"), { cloud: "cse_01A", name: "photo-book" });
   assert.deepEqual(readPlace("/tmp/claude-glasses/session_01A/"), { cloud: "session_01A" });
@@ -756,6 +757,27 @@ test("the same hook sent both ways counts once, and your answer goes to both", a
   boards.decide("chan_1", "cmsg_A", card.id, true);
   assert.deepEqual((await asked).map((a) => a.hookSpecificOutput.decision.behavior), ["allow", "allow"]);
   assert.equal(thread().ask, undefined);
+});
+
+test("a new thread is called after its checklist, and its project after the folder", async () => {
+  const { boards, report } = await door();
+  // What a new thread really reports first. The message with its title and the project's name starts no turn, so no hook gets it.
+  const cwd = "/home/claude/photo-book", names = () => [boards.list()[0]!.name, boards.list()[0]!.threads[0]!.title];
+  await report({ cwd, hook_event_name: "UserPromptSubmit", prompt: '<wake reason="thread-computer-status" current-time="x">\n  <project id="chan_1" type="project">\n    <thread ts="cmsg_A"></thread>\n  </project>\n  <system-note>Begin the work in the message above.</system-note>\n</wake>\n' });
+  assert.deepEqual(names(), ["Photo book", "New thread"]);
+  const list = (text: string) => report({ cwd: `${cwd}/src`, hook_event_name: "PostToolUse", tool_name: "mcp__hearthbot__update_progress_checklist", tool_input: { text } });
+  await list("✱ Look at one\n○ Fix it");
+  assert.equal(names()[1], "New thread", "a list without a header says nothing");
+  await list("**Fix the photos that are blurry on old phones**\n\n✱ Look at one\n○ Fix it");
+  assert.equal(names()[1], "Fix the photos that are blurry on old phones");
+  await list("Almost there\n\n✓ Look at one\n✱ Fix it");
+  assert.equal(names()[1], "Fix the photos that are blurry on old phones", "it keeps the first one");
+  await report({ cwd, hook_event_name: "PostToolUse", tool_name: "mcp__hearthbot__rename_thread", tool_input: { title: "Fix blurry photos" } });
+  await report({ cwd, hook_event_name: "FileChanged", file_path: "/tmp/claude-glasses/cse_01A/photo-book-app" });
+  assert.deepEqual(names(), ["Photo book app", "Fix blurry photos"]);
+  // With several repositories, a thread works in the folder above them.
+  await report({ session_id: "s-two-two", cwd: "/home/claude", hook_event_name: "UserPromptSubmit", prompt: wake(message("Go"), "cmsg_B", "chan_2") });
+  assert.equal(boards.list().find((b) => b.id === "chan_2")!.name, "Project");
 });
 
 test("a thread whose first report got lost is known from any later one", async () => {
