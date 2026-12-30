@@ -182,7 +182,8 @@ The toolkit's speech runs for about a minute at a time and then goes silent whil
 
 The glasses often write "Claude" as "cloud", "cloth" or "clod", and the toolkit takes no list of expected words. `CalledByName.swift` has what
 counts as the name anyway: one of those words with a pause or a request after it, not "cloud storage". For each thing it hears, the log says
-whether it was for Claude and where the name was (`first`, `alike`, `later` or `no`), and never the words.
+whether it was for Claude and where the name was (`first`, `alike`, `later` or `no`), and never the words. For a voice that comes out as yet
+another word, Settings shows what the glasses write, and the wearer can say that it was "Claude" (`LearnedName.swift`).
 
 iOS pauses the app when the phone is locked or another app is open, even with the Bluetooth background modes Meta asks for. The glasses keep
 showing the last screen, but a press on it goes nowhere. So while the glasses are connected the app plays silence (`StayAwake`), mixed with

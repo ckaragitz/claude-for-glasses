@@ -68,7 +68,7 @@ final class SpokenWordsTests: XCTestCase {
     XCTAssertEqual(VoiceRouter.addressed("okay cloth stop"), "stop")
     for talk in ["Cloud is cheaper", "Cloud computing changed everything", "Cloud build failed again", "Cloud build this morning failed", "Cloud review the other day", "Cloud does the heavy lifting", "Cloud or on-prem", "Cloud add-ons are pricey",
                  "Cloud next quarter", "Cloud can be slow", "Cloud where possible", "Cloud projects are late", "Cloud go-live is Friday", "Cloth napkins are nicer", "Cloth is softer", "Clawed my arm", "Clouds make the sky gray",
-                 "Cloud does my backups", "Cloud was there from the start", "Cloud how-tos are useful", "Cloud set the standard", "Cloud did it for us", "Cloud please", "Cloud build that failed again", "Cloud test all passed", "Cloud on a budget is what we could do, would you agree", "Cloud in the sky, can you see it", "Hey, cloth napkins are on sale"] {
+                 "Cloud does my backups", "Cloud was there from the start", "Cloud how-tos are useful", "Cloud set the standard", "Cloud did it for us", "Cloud please", "Cloud build that failed again", "Cloud test all passed", "Cloud on a budget is what we could do, would you agree", "Cloud in the sky, can you see it", "Hey, cloth napkins are on sale", "Hi Claus how are you", "Hey quad riders"] {
       XCTAssertNil(VoiceRouter.addressed(talk), talk)
       // Nor while they're still in the middle of it.
       let words = talk.split(separator: " ")
@@ -96,6 +96,42 @@ final class SpokenWordsTests: XCTestCase {
     XCTAssertEqual(VoiceRouter.addressed("okay cloud in my garden add a page", projects: mine), "in my garden add a page")
     XCTAssertNil(VoiceRouter.addressed("cloud in photo book add a page"))
     for talk in ["Cloud in my opinion is overrated", "Cloud in the enterprise is growing", "Cloud storage in the photo book project is full", "Cloud for storage in the photo book project is full", "Cloud in recipes is odd", "Cloud for Photo Book is getting expensive", "Cloud for the photo book app was down", "Cloud for Photo Book just went down", "Cloud for Photo Book doesn't scale"] { XCTAssertNil(VoiceRouter.addressed(talk, projects: mine), talk) }
+  }
+
+  /// Whatever the glasses make of this wearer's "Claude", once they've said that it was the name.
+  func testLearnedName() {
+    let mine = ["clock", "call it"]
+    func asked(_ s: String) -> String? { VoiceRouter.addressed(VoiceRouter.withName(s, mine)) }
+    XCTAssertNil(VoiceRouter.addressed("clock what time is it"))
+    XCTAssertEqual(asked("Clock what time is it"), "what time is it")
+    XCTAssertEqual(asked("Hey clock, draw me a cat"), "draw me a cat")
+    XCTAssertEqual(asked("call it what's next"), "what's next")
+    XCTAssertTrue(VoiceRouter.soundsLikeName(VoiceRouter.withName("Clock.", mine)))
+    for said in ["Clock radios are cheap", "The clock is slow", "Clocks run out", "Call it a day"] { XCTAssertNil(asked(said), said) }
+    XCTAssertEqual(VoiceRouter.withName("The clock is slow", mine), "The clock is slow")
+    XCTAssertEqual(VoiceRouter.withName("clock what time is it", []), "clock what time is it")
+    // Learned from "C-Lo" and "Klöd".
+    XCTAssertEqual(VoiceRouter.addressed(VoiceRouter.withName("C-Lo, what time is it?", ["c lo"])), "what time is it?")
+    XCTAssertEqual(VoiceRouter.addressed(VoiceRouter.withName("Klöd what time is it", ["kl d"])), "what time is it")
+
+    // Over Claude's voice.
+    XCTAssertEqual(Spoken.wearer("sunny with a high of clock stop", over: "It's sunny with a high of 75.", learned: mine), "cloud stop")
+    XCTAssertEqual(Spoken.wearer("Clock, add a clock to the page", over: "It's sunny with a high of 75.", learned: mine), "cloud, add a clock to the page")
+    XCTAssertNil(Spoken.wearer("the clock is on the wall", over: "The clock is on the wall.", learned: mine))
+    XCTAssertEqual(Spoken.wearer("could you pass me the clock please", over: "It's sunny with a high of 75.", learned: mine), "could you pass me the clock please")
+  }
+
+  func testTryingOutTheName() {
+    for said in ["Claude", "Cloth.", "Hey cloud", "Claude, what time is it?", "cloud cloud"] { XCTAssertEqual(VoiceRouter.tried(said), .works, said) }
+    for (said, name) in [("Clyde.", "clyde"), ("Okay clock", "clock"), ("Clock what time is it", "clock"), ("Call it", "call it"), ("Clyde Clyde", "clyde"), ("clock stop", "clock")] { XCTAssertEqual(VoiceRouter.tried(said), .new(name), said) }
+    for (said, name) in [("What time is it?", "what"), ("Yes", "yes"), ("what is", "what is"), ("K", "k")] { XCTAssertEqual(VoiceRouter.tried(said), .common(name), said) }
+    XCTAssertEqual(VoiceRouter.tried("Clock", learned: ["clock"]), .works)
+    XCTAssertEqual(VoiceRouter.tried("Clock radios are cheap", learned: ["clock"]), .works)
+    XCTAssertEqual(VoiceRouter.tried("C-Lo"), .new("c lo"))
+    XCTAssertEqual(VoiceRouter.tried("C-Lo", learned: ["c lo"]), .works)
+    XCTAssertNil(VoiceRouter.tried(" "))
+    XCTAssertTrue(VoiceRouter.isCommand("Close."))
+    XCTAssertFalse(VoiceRouter.isCommand("Clock"))
   }
 
   func testWhereTheNameWas() {

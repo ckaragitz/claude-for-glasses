@@ -46,6 +46,8 @@ struct AppSettings: Codable, Equatable {
   /// Saying "Claude, …" works without pressing anything while the glasses are connected.
   /// Anything not said to Claude is dropped on the phone.
   var handsFree = true
+  /// Other words the glasses write when this wearer says "Claude".
+  var learnedNames: [String] = []
   /// How much Claude says out loud on the glasses, once there's an ElevenLabs key, and in which voice.
   var speech = SpeechMode.short
   var voiceId = SpeakingVoice.british[0].id
@@ -91,6 +93,7 @@ struct AppSettings: Codable, Equatable {
     glassesAnimations = (try? c.decodeIfPresent(Bool.self, forKey: .glassesAnimations)) ?? d.glassesAnimations
     stayAwake = (try? c.decodeIfPresent(Bool.self, forKey: .stayAwake)) ?? d.stayAwake
     handsFree = (try? c.decodeIfPresent(Bool.self, forKey: .handsFree)) ?? d.handsFree
+    learnedNames = (try? c.decodeIfPresent([String].self, forKey: .learnedNames)) ?? d.learnedNames
     speech = (try? c.decodeIfPresent(SpeechMode.self, forKey: .speech)) ?? d.speech
     voiceId = (try? c.decodeIfPresent(String.self, forKey: .voiceId)) ?? d.voiceId
     memory = (try? c.decodeIfPresent(Bool.self, forKey: .memory)) ?? d.memory
@@ -288,6 +291,12 @@ final class AppModel {
   @ObservationIgnored var newsDrawn = ContinuousClock.now
   @ObservationIgnored var newsWaiting: Task<Void, Never>?
   var partial = "" { didSet { scheduleRender() } }
+  /// What the glasses wrote while the wearer tries out "Claude" in Settings, newest first. Nil when they aren't. It's never saved.
+  var nameTries: [NameAttempt]?
+  struct NameAttempt: Identifiable {
+    let id = UUID()
+    let heard: String
+  }
   var prompt: String?
   var photo: UIImage? { didSet { photoOnGlasses = photo.map(Self.forGlasses) } }
   /// The same photo, drawn to fit the glasses.

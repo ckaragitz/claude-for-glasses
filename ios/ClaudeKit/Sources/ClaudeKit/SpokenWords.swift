@@ -208,7 +208,10 @@ public enum Spoken {
 
   /// The glasses' microphone hears their own speakers. This is what the wearer said, out of what was heard while `said`
   /// was being spoken. Nil when it was only Claude.
-  public static func wearer(_ heard: String, over said: String, projects: [String] = []) -> String? {
+  public static func wearer(_ heard: String, over said: String, projects: [String] = [], learned: [String] = []) -> String? {
+    // Their own word for the name counts wherever they came in.
+    let named = VoiceRouter.withName(heard, learned, over: said)
+    if named != heard, let mine = wearer(named, over: said, projects: projects), VoiceRouter.addressed(mine, projects: projects) != nil || VoiceRouter.soundsLikeName(mine) { return mine }
     let own = words(said)
     /// How much of it is in what Claude's saying.
     func echo(_ s: String) -> Bool {
@@ -224,7 +227,7 @@ public enum Spoken {
     }
     if meant(heard) { return heard }
     // They talked over it, so its words come first: "…sunny with a high of Claude, stop".
-    let marks = heard.ranges(of: /(?i)\b(?:(?:hey|ok|okay)[,.]? )?(?:claude|claud|cloud|cloth|clod|clot|clawed|clawd)\b/)
+    let marks = heard.ranges(of: /(?i)\b(?:(?:hey|ok|okay)[,.]? )?(?:claude|claud|cloud|cloth|clod|clot|clawed|clawd|claw|clause|laud|quad)\b/)
     // The first one is where they came in: "Claude, run it in the cloud". Unless Claude says its own name, then it's the last.
     for r in own.contains(name) ? marks.reversed() : marks where r.lowerBound > heard.startIndex {
       let mine = String(heard[r.lowerBound...])
