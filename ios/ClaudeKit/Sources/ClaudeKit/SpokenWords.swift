@@ -208,7 +208,7 @@ public enum Spoken {
 
   /// The glasses' microphone hears their own speakers. This is what the wearer said, out of what was heard while `said`
   /// was being spoken. Nil when it was only Claude.
-  public static func wearer(_ heard: String, over said: String) -> String? {
+  public static func wearer(_ heard: String, over said: String, projects: [String] = []) -> String? {
     let own = words(said)
     /// How much of it is in what Claude's saying.
     func echo(_ s: String) -> Bool {
@@ -217,12 +217,14 @@ public enum Spoken {
     }
     /// "Claude, stop" is never an echo, unless that's really what Claude is saying.
     func meant(_ s: String) -> Bool {
-      guard let rest = VoiceRouter.addressed(s) ?? (VoiceRouter.soundsLikeName(s) ? "" : nil) else { return false }
-      return !own.contains(name) || !echo(rest) && !rest.isEmpty
+      guard let rest = VoiceRouter.addressed(s, projects: projects) ?? (VoiceRouter.soundsLikeName(s) ? "" : nil) else { return false }
+      if own.contains(name) { return !echo(rest) && !rest.isEmpty }
+      // "Wash the clothes. Add soda" can be heard as "cloth add soda".
+      return rest.isEmpty || VoiceRouter.name(in: s) == .first || !echo(rest)
     }
     if meant(heard) { return heard }
     // They talked over it, so its words come first: "…sunny with a high of Claude, stop".
-    let marks = heard.ranges(of: /(?i)\b(?:(?:hey|ok|okay)[,.]? )?(?:claude|claud|cloud|clawed|clod)\b/)
+    let marks = heard.ranges(of: /(?i)\b(?:(?:hey|ok|okay)[,.]? )?(?:claude|claud|cloud|cloth|clod|clot|clawed|clawd)\b/)
     // The first one is where they came in: "Claude, run it in the cloud". Unless Claude says its own name, then it's the last.
     for r in own.contains(name) ? marks.reversed() : marks where r.lowerBound > heard.startIndex {
       let mine = String(heard[r.lowerBound...])

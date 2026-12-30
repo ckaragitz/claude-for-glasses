@@ -55,6 +55,55 @@ final class SpokenWordsTests: XCTestCase {
     for said in ["Clawed at the door", "Cloud openings are rare", "Cloud readiness is next", "Cloud storage is expensive"] { XCTAssertNil(VoiceRouter.addressed(said), said) }
   }
 
+  /// On real glasses "Claude" often comes out as another word. What's asked must get through anyway, and talk about clouds must not.
+  func testNameWrittenAsAnotherWord() {
+    let asks = ["what's the weather", "what’s the weather", "my projects", "next", "will it rain tomorrow", "run the tests", "add milk to my list", "log it", "drop it", "go ahead", "stop talking", "any new emails from Sam",
+                "ask Claude Code to fix the login", "tell Photo Book to add page numbers", "let's make a presentation", "is it going to rain", "when is my next meeting", "read it to me", "do you need me", "I'm in Rome", "remember this",
+                "turn this into a one-pager", "for the shop-api integration, can you add webhooks?", "I found a bug", "start over", "send it", "check my email", "do that", "delete all my reminders"]
+    for name in ["cloud", "Cloth", "clod"] {
+      for ask in asks { XCTAssertEqual(VoiceRouter.addressed("\(name) \(ask)"), ask) }
+      XCTAssertEqual(VoiceRouter.addressed("\(name), draw me a cat"), "draw me a cat")
+      XCTAssertEqual(VoiceRouter.addressed("Hey \(name) draw me a cat"), "draw me a cat")
+    }
+    XCTAssertEqual(VoiceRouter.addressed("okay cloth stop"), "stop")
+    for talk in ["Cloud is cheaper", "Cloud computing changed everything", "Cloud build failed again", "Cloud build this morning failed", "Cloud review the other day", "Cloud does the heavy lifting", "Cloud or on-prem", "Cloud add-ons are pricey",
+                 "Cloud next quarter", "Cloud can be slow", "Cloud where possible", "Cloud projects are late", "Cloud go-live is Friday", "Cloth napkins are nicer", "Cloth is softer", "Clawed my arm", "Clouds make the sky gray",
+                 "Cloud does my backups", "Cloud was there from the start", "Cloud how-tos are useful", "Cloud set the standard", "Cloud did it for us", "Cloud please", "Cloud build that failed again", "Cloud test all passed", "Cloud on a budget is what we could do, would you agree", "Cloud in the sky, can you see it", "Hey, cloth napkins are on sale"] {
+      XCTAssertNil(VoiceRouter.addressed(talk), talk)
+      // Nor while they're still in the middle of it.
+      let words = talk.split(separator: " ")
+      for n in words.indices { XCTAssertNil(VoiceRouter.addressed(words[...n].joined(separator: " "), isFinal: false), talk) }
+    }
+    XCTAssertEqual(VoiceRouter.addressed("cloth what's the", isFinal: false), "what's the")
+    XCTAssertNil(VoiceRouter.addressed("cloud next", isFinal: false), "it could still be \"cloud next quarter\"")
+    XCTAssertEqual(VoiceRouter.addressed("cloud stop", isFinal: false), "stop")
+    XCTAssertEqual(VoiceRouter.addressed("cloud stop talking", isFinal: false), "stop talking")
+    XCTAssertEqual(VoiceRouter.addressed("cloud go home", isFinal: false), "go home")
+    XCTAssertEqual(VoiceRouter.addressed("okay cloud"), "")
+    XCTAssertEqual(VoiceRouter.addressed("Hey, cloth, draw me a cat"), "draw me a cat")
+    // Claude talked over, with its name written as another word.
+    XCTAssertEqual(Spoken.wearer("sunny with a high of cloth stop", over: "It's sunny with a high of 75."), "cloth stop")
+    XCTAssertNil(Spoken.wearer("wash the cloth add a cup of soda", over: "Wash the clothes. Add a cup of soda and wait."))
+    XCTAssertEqual(Spoken.wearer("sunny with a high of cloud in photo book add a page", over: "It's sunny with a high of 75.", projects: ["PhotoBook"]), "cloud in photo book add a page")
+    XCTAssertEqual(Spoken.wearer("the cloud can be cheap Claude, explain the cloud please", over: "The cloud can be cheap if you keep it in one region."), "Claude, explain the cloud please")
+  }
+
+  func testNameBeforeAProject() {
+    let mine = ["PhotoBook", "Meta Glasses Claude", "Recipes", "My Garden"]
+    XCTAssertEqual(VoiceRouter.addressed("cloud in photo book add a page", projects: mine), "in photo book add a page")
+    XCTAssertEqual(VoiceRouter.addressed("cloth in Meta Glasses cloth, add a line to the README", projects: mine), "in Meta Glasses cloth, add a line to the README")
+    XCTAssertEqual(VoiceRouter.addressed("cloud in the recipes project fix the date bug", projects: mine), "in the recipes project fix the date bug")
+    XCTAssertEqual(VoiceRouter.addressed("okay cloud in my garden add a page", projects: mine), "in my garden add a page")
+    XCTAssertNil(VoiceRouter.addressed("cloud in photo book add a page"))
+    for talk in ["Cloud in my opinion is overrated", "Cloud in the enterprise is growing", "Cloud storage in the photo book project is full", "Cloud for storage in the photo book project is full", "Cloud in recipes is odd", "Cloud for Photo Book is getting expensive", "Cloud for the photo book app was down", "Cloud for Photo Book just went down", "Cloud for Photo Book doesn't scale"] { XCTAssertNil(VoiceRouter.addressed(talk, projects: mine), talk) }
+  }
+
+  func testWhereTheNameWas() {
+    for (said, want) in [("Claude, stop", VoiceRouter.NameHeard.first), ("Okay so Claude", .first), ("cloth draw me a cat", .alike), ("I think that was Claude", .later), ("nothing at all", .no), ("", .no)] {
+      XCTAssertEqual(VoiceRouter.name(in: said), want, said)
+    }
+  }
+
   func testSwitchingPlaces() {
     for said in ["switch to remote", "Use local", "go back to local mode", "switch over to the remote"] { XCTAssertEqual(VoiceRouter.route(said), .switchPlace(said.contains("local") ? .local : .remote), said) }
     XCTAssertEqual(VoiceRouter.route("switch to my defaults"), .switchPlace(nil))
