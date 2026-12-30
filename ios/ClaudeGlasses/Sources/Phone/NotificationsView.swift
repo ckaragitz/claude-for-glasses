@@ -144,7 +144,7 @@ private struct NoticeCard: View {
     } else if let q = r.feed.question {
       asked(q.text)
       ForEach(q.options, id: \.self) { o in Choice(text: o) { model.answer(runId: r.id, questionId: q.id, with: o, quietly: true) } }
-      AnswerField(key: r.id) { model.answer(runId: r.id, questionId: q.id, with: $0, quietly: true) }
+      AnswerField(key: r.id) { if !model.answer(runId: r.id, questionId: q.id, with: $0, quietly: true) { model.drafts[r.id] = $0 } }
     }
   }
 
@@ -183,8 +183,8 @@ private struct NoticeCard: View {
   @ViewBuilder private func plan(_ t: PlannedTask) -> some View {
     if let q = t.question {
       asked(q.asked.text)
-      ForEach(q.asked.options, id: \.self) { o in Choice(text: o) { model.typed(o, about: t) } }
-      AnswerField(key: t.id) { model.typed($0, about: t) }
+      ForEach(q.asked.options, id: \.self) { o in Choice(text: o) { model.typed(o, about: t, to: q.asked.text) } }
+      AnswerField(key: t.id) { if !model.typed($0, about: t, to: q.asked.text) { model.drafts[t.id] = $0 } }
     } else {
       asked(t.problem ?? t.plan?.result.map { "You get: \($0)" } ?? "Nothing starts until you say so.")
       // They read all of it before they say yes.

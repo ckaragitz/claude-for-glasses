@@ -240,6 +240,7 @@ extension AppModel {
     case .needMe(let s): needMe(s)
     case .stop(let s): stopThread(s)
     case .retry(let s):
+      if tooSoon { return }
       let goesOn = round != nil
       tellProject(s, "Try again, please.", quietly: goesOn)
       if goesOn { goOnFromBell("Trying again.") }
@@ -319,6 +320,7 @@ extension AppModel {
       putBack[key] = all
     }
     projectProblem = (spot, why)
+    for n in notices.needs where n.source == .thread(spot) { stuck[n.id] = why }
     hint = why
     guard away, UIApplication.shared.applicationState != .active else { return }
     // Beside what the thread wants, which may be on the lock screen too.

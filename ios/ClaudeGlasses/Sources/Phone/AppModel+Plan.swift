@@ -344,10 +344,14 @@ extension AppModel {
   }
 
   /// The same, typed under its card on the iPhone. The glasses stay where they are, and only the buttons there start anything.
-  func typed(_ text: String, about t: PlannedTask) {
+  /// An answer is only for the question it was given to. False when that's not the one it asks now.
+  @discardableResult
+  func typed(_ text: String, about t: PlannedTask, to question: String? = nil) -> Bool {
+    guard question == nil || task(t.id)?.question?.asked.text == question else { return false }
     change(t.id) { if let q = $0.question?.asked { $0.answer(text, to: q.text) } else { $0.change(text) } }
     goOn(t.id)
     answered(t.id)
+    return true
   }
 
   /// Their yes. Nothing runs before this.
@@ -487,6 +491,7 @@ extension AppModel {
       // It may have said something already.
       if !r.feed.isBusy { r.feed = Feed(phase: .thinking, phaseLabel: "Sending") }
       given(r, t.title)
+      r.words = t.told
       r.handed = r.handed || t.handed
       let was = settle(mark)
       if was.stop { await r.run.interrupt() }

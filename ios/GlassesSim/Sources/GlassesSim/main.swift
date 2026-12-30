@@ -613,6 +613,9 @@ broke.failed?.canRetry = false
 broke.fromBell = false
 broke.nth = nil
 write("133c-failed-long", "A lot to say about it", bell(bellful, on: broke))
+broke.failed?.hears = false
+write("133e-failed-gone", "Its session is gone, so there's nothing to say to it", bell(bellful, on: broke))
+broke.failed?.hears = true
 broke.largeText = true
 write("133d-failed-large", "With bigger words", bell(bellful, on: broke))
 var reading = snap(.chat, prompt: "Will it rain in Lisbon next week?", chat: feed([.phase(.done, "Done"), .text("**Rain on Tuesday, then dry.** Around 64° most days, and cooler by the water in the evening."), .done(stopReason: "end_turn", elapsedMs: 4000)]))

@@ -46,6 +46,13 @@ public struct Notice: Codable, Sendable, Equatable, Identifiable {
   var bare = false
   var isThere: Bool { gone == nil && !bare }
 
+  /// It's only here so that it doesn't come up again. What it was called doesn't matter for that.
+  mutating func leave(at time: Date) {
+    gone = gone ?? time
+    title = ""
+    line = nil
+  }
+
   /// `at` is when it began, if anyone knows.
   public init(_ id: String, _ kind: Kind, from source: Source, title: String, line: String? = nil, at: Date? = nil) {
     self.id = id
@@ -106,6 +113,8 @@ public struct NoticeBook: Codable, Sendable, Equatable {
   public private(set) var all: [Notice] = []
   /// News is only worth keeping for a while.
   static let most = 24, days = 3.0
+  /// What they've dismissed is remembered longer, without what it was called, or it would come back after a few days without the app.
+  static let dismissedDays = 90.0
 
   public init() {}
 
@@ -209,9 +218,9 @@ public struct NoticeBook: Codable, Sendable, Equatable {
     let here = Set(next.map(\.id)), renewed = Set(next.filter { !$0.needsYou }.map(\.source)), told = Set(now.map(\.id))
     for var o in all where !here.contains(o.id) {
       let over = renewed.contains(o.source) || time.timeIntervalSince(o.at) > Self.days * 86400
-      if told.contains(o.id) {
+      if told.contains(o.id) || o.dismissed == true && time.timeIntervalSince(o.at) < Self.dismissedDays * 86400 {
         // They've dealt with it. Without it here it would need them again, so it only leaves the list.
-        if over { o.gone = o.gone ?? time }
+        if over { o.leave(at: time) }
       } else if o.passes {
         o.gone = o.gone ?? time
         guard time.timeIntervalSince(o.gone ?? time) < 86400 else { continue }
@@ -222,9 +231,9 @@ public struct NoticeBook: Codable, Sendable, Equatable {
     // Always in the same order, so what hasn't changed looks the same.
     all = next.compactMap { n in
       if n.needsYou || !n.isThere || kept.contains(n.id) { return n }
-      guard n.kind == .settled, told.contains(n.id) else { return nil }
+      guard n.dismissed == true || n.kind == .settled && told.contains(n.id) else { return nil }
       var off = n
-      off.gone = time
+      off.leave(at: time)
       return off
     }.sorted(by: Self.newest)
   }

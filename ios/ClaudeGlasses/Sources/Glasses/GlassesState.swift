@@ -167,6 +167,8 @@ struct FailedJob: Equatable, Sendable {
   var canRetry = true
   /// The job is here, so they can tell it something and read what it did say.
   var hasJob = true
+  /// It can still be told something.
+  var hears = true
 }
 
 /// Something the app can do for them, one tap or a "yes" away.

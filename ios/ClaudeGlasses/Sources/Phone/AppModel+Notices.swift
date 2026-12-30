@@ -324,6 +324,8 @@ extension AppModel {
   /// They've dealt with this one, or left it for later. On to the next, or back to the list when that was the last.
   func goOnFromBell(_ said: String? = nil) {
     guard let r = round else { return }
+    // What they just did may have settled more than the one that was up.
+    updateNotices()
     guard let next = notices.next(after: r.had) else {
       show(.notices)
       hint = said
@@ -402,9 +404,9 @@ extension AppModel {
     switch n.source {
     case .run(let r):
       guard let job = runs.first(where: { $0.id == r }) else { return nil }
-      // One that its computer has lost can't go on, and words that aren't here any more can't go out again.
-      let lost = job.feed.error == CodeServerRun.gone || job.feed.stopReason == "not_sent" && job.words == nil
-      return FailedJob(id: id, title: n.title, from: splitTitle(job.title).project ?? name(of: job.mode), mode: job.mode, why: whyItFailed(job.feed), at: n.at, canRetry: !lost)
+      // One whose session is gone can't go on, and words that aren't here any more can't go out again.
+      let hears = job.feed.error != CodeServerRun.gone && job.feed.stopReason != "terminated", sendable = job.feed.stopReason != "not_sent" || job.words != nil
+      return FailedJob(id: id, title: n.title, from: splitTitle(job.title).project ?? name(of: job.mode), mode: job.mode, why: whyItFailed(job.feed), at: n.at, canRetry: hears && sendable, hears: hears)
     case .unstarted(let u):
       return unstarted[u].map { FailedJob(id: id, title: n.title, from: name(of: $0.mode), mode: $0.mode, why: $0.why, at: n.at, canRetry: $0.again != nil, hasJob: false) }
     default: return nil

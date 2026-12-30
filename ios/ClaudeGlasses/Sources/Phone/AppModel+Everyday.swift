@@ -444,7 +444,7 @@ extension AppModel {
         m.feed.phaseLabel = GlassesScreens.outcome(m.feed)
         m.fromNotes = !cloud
         m.notes = cloud ? "" : r.text
-        m.reason = !cloud && GlassesScreens.stopped(m.feed) ? r.reason : nil
+        m.reason = !cloud && (GlassesScreens.stopped(m.feed) || r.reason == "not_sent") ? r.reason : nil
       }
       runs.append(m)
       follow(m)

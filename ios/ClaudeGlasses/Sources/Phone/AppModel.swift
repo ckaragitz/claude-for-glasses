@@ -1524,6 +1524,7 @@ final class AppModel {
         let run = try await engine.start(task, with: agent)
         guard epoch == mine else { _ = await run.dismiss(); return }
         let model = RunModel(run: run, title: agent.map { "\($0.name): \(titleFor(task))" }, place: .agent)
+        model.words = task
         runs.insert(model, at: 0)
         let was = settle(mark)
         if was.stop { await run.interrupt() }
@@ -1635,7 +1636,7 @@ final class AppModel {
           if reason == "closed" || reason == "end_turn" && !later, let known = model.reason { model.feed.stopReason = known }
           let ending = model.feed.stopReason
           // When all of it is told again, how an earlier turn ended says nothing about the last one.
-          if latest { model.reason = GlassesScreens.stopped(model.feed) ? ending : nil }
+          if latest { model.reason = GlassesScreens.stopped(model.feed) || ending == "not_sent" ? ending : nil }
           if model.feed.error == nil { model.feed.phaseLabel = GlassesScreens.outcome(model.feed) }
           if [.approval(model.id), .question(model.id), .desktop(model.id)].contains(self.screen) { self.screen = .run(model.id) }
           self.suggest(model)
@@ -1754,15 +1755,21 @@ final class AppModel {
     finishing { await r.run.decide(approvalId, allow: allow) }
   }
 
-  func answer(runId: String, questionId: String, with text: String, quietly: Bool = false) {
-    guard let r = runs.first(where: { $0.id == runId }) else { return }
-    guard r.feed.question?.id == questionId else { return quietly ? updateNotices() : show(.run(runId)) }
+  /// False when that's not what it asks any more, so nothing was sent.
+  @discardableResult
+  func answer(runId: String, questionId: String, with text: String, quietly: Bool = false) -> Bool {
+    guard let r = runs.first(where: { $0.id == runId }) else { return false }
+    guard r.feed.question?.id == questionId else {
+      if quietly { updateNotices() } else { show(.run(runId)) }
+      return false
+    }
     settled(.run(runId), Self.youSaid(text))
     r.said = (questionId, text)
     r.feed.question = nil
     notifier.clear(kind: "run", id: runId)
     if !quietly || screen == .question(runId) { afterCard(runId, "Answered.") }
     finishing { await r.run.answer(questionId, with: text) }
+    return true
   }
 
   /// Back to the job, or on to the next one when they came from the bell. Anything else that's waiting comes up by itself, unless they've put it off.

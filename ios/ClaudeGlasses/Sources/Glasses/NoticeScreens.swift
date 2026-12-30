@@ -95,11 +95,11 @@ extension GlassesScreens {
           // Here they came to deal with it, so there's a way to be done with it.
           let done = Button(label: "Dismiss", style: f.canRetry ? .outline : .primary, iconName: f.canRetry ? .x : .checkmark) { Task { @MainActor in act.notice(.dismiss(f.id)) } }
           if f.canRetry { done } else { done.actionRole(.primary) }
-        } else if f.hasJob {
+        } else if f.hasJob, f.hears {
           let say = Button(label: "Say it", style: f.canRetry ? .secondary : .primary, iconName: .speechBubble) { Task { @MainActor in act.notice(.say(f.id)) } }
           if f.canRetry { say } else { say.actionRole(.primary) }
         }
-        if !f.canRetry, !f.hasJob, !s.fromBell { later.actionRole(.primary) } else { later }
+        if !f.canRetry, !(f.hasJob && f.hears), !s.fromBell { later.actionRole(.primary) } else { later }
       }
     }
   }

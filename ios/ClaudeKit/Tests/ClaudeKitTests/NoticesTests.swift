@@ -376,6 +376,17 @@ final class NoticesTests: XCTestCase {
     b.reopen { _ in true }
     b.take([ask, stop], at: now + 700)
     XCTAssertEqual(b.needs.map(\.id), ["a"])
+    // The app was closed for a while, or a lot has happened since. It opens before the computer has said anything.
+    for more in [[], (0..<40).map { Notice("run/\($0)/done/1", .done, from: .run("job \($0)"), title: "Job", at: now + 4 * 86400) }] {
+      var later = b
+      later.take(more, at: now + 4 * 86400)
+      XCTAssertNil(later[stop.id])
+      XCTAssertFalse(later.all.contains { $0.title == stop.title }, "only that it was dismissed is still known")
+      later.take([stop], at: now + 4 * 86400 + 5)
+      XCTAssertEqual(later.needs, [])
+      later.take([], at: now + 100 * 86400)
+      XCTAssertEqual(later.all.filter { $0.dismissed == true }, [])
+    }
   }
 
   /// They answered the first question of a plan, and leave the second one for later. That isn't the next thing to look at.
