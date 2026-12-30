@@ -110,9 +110,13 @@ final class SpokenWordsTests: XCTestCase {
     for said in ["Clock radios are cheap", "The clock is slow", "Clocks run out", "Call it a day"] { XCTAssertNil(asked(said), said) }
     XCTAssertEqual(VoiceRouter.withName("The clock is slow", mine), "The clock is slow")
     XCTAssertEqual(VoiceRouter.withName("clock what time is it", []), "clock what time is it")
+    // Learned from "C-Lo" and "Klöd".
+    XCTAssertEqual(VoiceRouter.addressed(VoiceRouter.withName("C-Lo, what time is it?", ["c lo"])), "what time is it?")
+    XCTAssertEqual(VoiceRouter.addressed(VoiceRouter.withName("Klöd what time is it", ["kl d"])), "what time is it")
 
     // Over Claude's voice.
     XCTAssertEqual(Spoken.wearer("sunny with a high of clock stop", over: "It's sunny with a high of 75.", learned: mine), "cloud stop")
+    XCTAssertEqual(Spoken.wearer("Clock, add a clock to the page", over: "It's sunny with a high of 75.", learned: mine), "cloud, add a clock to the page")
     XCTAssertNil(Spoken.wearer("the clock is on the wall", over: "The clock is on the wall.", learned: mine))
     XCTAssertEqual(Spoken.wearer("could you pass me the clock please", over: "It's sunny with a high of 75.", learned: mine), "could you pass me the clock please")
   }
@@ -123,6 +127,8 @@ final class SpokenWordsTests: XCTestCase {
     for (said, name) in [("What time is it?", "what"), ("Yes", "yes"), ("what is", "what is"), ("K", "k")] { XCTAssertEqual(VoiceRouter.tried(said), .common(name), said) }
     XCTAssertEqual(VoiceRouter.tried("Clock", learned: ["clock"]), .works)
     XCTAssertEqual(VoiceRouter.tried("Clock radios are cheap", learned: ["clock"]), .works)
+    XCTAssertEqual(VoiceRouter.tried("C-Lo"), .new("c lo"))
+    XCTAssertEqual(VoiceRouter.tried("C-Lo", learned: ["c lo"]), .works)
     XCTAssertNil(VoiceRouter.tried(" "))
   }
 

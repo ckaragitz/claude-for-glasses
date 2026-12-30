@@ -17,22 +17,26 @@ extension VoiceRouter {
     var words = plain(heard).split(separator: " ").map(String.init)
     if words.count > 1, ["hey", "hi", "hello", "ok", "okay", "yo", "so", "oh", "well"].contains(words[0]) { words.removeFirst() }
     guard let first = words.first else { return nil }
-    func works(_ name: String) -> Bool { learned.contains(name) || addressed(withName(name + " what time is it", learned)) == "what time is it" }
+    func known(_ name: String) -> Bool { addressed(name + " what time is it") == "what time is it" }
     // One or two words are the name on its own. In a longer one they said more after it.
     let name = words.count == 2 ? words.joined(separator: " ") : first
-    if works(name) || works(first) { return .works }
+    if withName(heard, learned) != heard || known(name) || known(first) { return .works }
     return name.count < 3 || name.split(separator: " ").allSatisfy({ common.contains(String($0)) }) ? .common(name) : .new(name)
   }
 
   /// `text` with their own word for the name written as "cloud". Then everything that's known about "cloud" holds for it too: it counts before a
-  /// pause or a request, and not in the middle of a sentence. Over Claude's voice (`own`) it can come anywhere, unless Claude just said it.
+  /// pause or a request, and not in the middle of a sentence. Over Claude's voice (`own`) it can come later, unless Claude just said it.
   public static func withName(_ text: String, _ learned: [String], over own: String? = nil) -> String {
     let said = own.map { " \(plain($0)) " }
     let names = learned.map(plain).filter { !$0.isEmpty && said?.contains(" \($0) ") != true }.sorted { $0.count > $1.count }
-      .map { $0.replacingOccurrences(of: " ", with: "\\s+").replacingOccurrences(of: "'", with: "['’]") }
+      // They're kept without what `plain` drops: "C-Lo" is "c lo".
+      .map { $0.replacingOccurrences(of: "'", with: "['’]").replacingOccurrences(of: " ", with: "[^A-Za-z0-9']+") }
     guard !names.isEmpty else { return text }
-    let before = own == nil ? "^(\\s*(?:(?:um|uh|so|oh|well|ok|okay|yo|hey|hi|hello)[,.!]?\\s+)?)" : "(^|\\s)"
-    return text.replacingOccurrences(of: before + "(?:\(names.joined(separator: "|")))(?=$|[\\s,.!?:])", with: "$1cloud", options: [.regularExpression, .caseInsensitive])
+    let before = own == nil ? "^\\s*(?:(?:um|uh|so|oh|well|ok|okay|yo|hey|hi|hello)[,.!]?\\s+)?" : "(?<!\\S)", odd = "[^A-Za-z0-9'’\\s,.!?:]*"
+    // Only the first one: "clock, add a clock to the page".
+    guard let r = text.range(of: "\(before)\(odd)(?:\(names.joined(separator: "|")))\(odd)(?=$|[\\s,.!?:])", options: [.regularExpression, .caseInsensitive]),
+          let lead = text[r].range(of: before, options: [.regularExpression, .caseInsensitive]) else { return text }
+    return text.replacingCharacters(in: lead.upperBound..<r.upperBound, with: "cloud")
   }
 
   private static let common: Set<String> = [

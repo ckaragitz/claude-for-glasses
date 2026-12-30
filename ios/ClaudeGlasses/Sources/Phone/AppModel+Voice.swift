@@ -172,7 +172,10 @@ extension AppModel {
     var text = text
     // They're trying out the name on the iPhone, so none of this is a request. Unless they've pressed Talk.
     if let tries = nameTries, ![.listening, .check].contains(screen) {
-      if isFinal { nameTries = Array(([NameAttempt(heard: text)] + tries).prefix(8)) }
+      guard isFinal else { return }
+      nameTries = Array(([NameAttempt(heard: text)] + tries).prefix(8))
+      // What's going on around them still belongs in their notes.
+      if let assisting, assistant?.checkingIn != true { Task { await assisting.hear(text, toClaude: false) } }
       return
     }
     // The microphone hears Claude too. Only what they said over it counts.
@@ -250,7 +253,6 @@ extension AppModel {
   func startNaming() {
     guard nameTries == nil else { return }
     hush()
-    if quiet { quiet = false }
     nameTries = []
     updateMicrophone()
   }
