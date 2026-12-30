@@ -260,6 +260,7 @@ final class AppModel {
       if screen != oldValue {
         screenSince = .now
         leftTheBell()
+        if oldValue == .listening { dropAhead() }
       }
       if screen != .listening, screen.feedbackId == nil {
         didStep(screen.seen)
@@ -309,7 +310,13 @@ final class AppModel {
   /// When a job's news was last drawn, and the drawing that's waiting its turn.
   @ObservationIgnored var newsDrawn = ContinuousClock.now
   @ObservationIgnored var newsWaiting: Task<Void, Never>?
-  var partial = "" { didSet { scheduleRender() } }
+  var partial = "" {
+    didSet {
+      // They went on, or it's written another way now.
+      if ahead?.start.fits(partial) == false { dropAhead() }
+      scheduleRender()
+    }
+  }
   /// What the glasses wrote while the wearer tries out "Claude" in Settings, newest first. Nil when they aren't. It's never saved.
   var nameTries: [NameAttempt]?
   struct NameAttempt: Identifiable {
@@ -401,6 +408,8 @@ final class AppModel {
   var before: GlassesScreen = .home
   /// A phrase that was acted on before the recognizer finished with it, so it isn't acted on twice.
   var settledAt: Date?
+  /// What they've asked, as far as they've said it, while it isn't sure yet that they're done.
+  @ObservationIgnored var ahead: Ahead?
   /// A short explanation on the glasses, like why something needs a tap.
   var hint: String? {
     didSet {
@@ -1354,17 +1363,20 @@ final class AppModel {
     let jpeg = image.flatMap { Self.jpeg($0) }
     let engine = chatEngine
     let live = assistant?.result == nil ? assisting : nil
+    // It may be on its way already, with the same things to go by.
+    let head = image == nil && !forCode && seeing == nil && over == nil && live == nil ? takeAhead(text) : nil
+    if let head { glasses.log.notice("It had a head start of \(GlassesController.seconds(since: head.at), format: .fixed(precision: 1)) s") }
     // What Claude remembers about this goes along with the question.
-    let known = context(for: text)
+    let known = head == nil ? context(for: text) : ""
     let asked = ContinuousClock.now
     // The list as Chat sees it now. It answers with a number.
-    let listed = pointable, mayPass = image == nil && canHandOver, up = listed.firstIndex { $0.id == seeing }.map { $0 + 1 }
+    let listed = head?.listed ?? pointable, mayPass = head?.mayPass ?? (image == nil && canHandOver), up = listed.firstIndex { $0.id == seeing }.map { $0 + 1 }
     let task = Task { @MainActor [weak self] in
       let sofar = await live?.context()
-      await (engine as? MacChat)?.setPlanOnly(over != nil)
+      if head == nil { await (engine as? MacChat)?.setPlanOnly(over != nil) }
       let context = [known, sofar, forCode && mayPass ? HandOver.mustPass(seeing: up) : nil].compactMap { $0 }.joined(separator: "\n\n")
       var passing = mayPass ? HandOver() : nil
-      for await event in engine.ask(text, photo: jpeg, context: context.isEmpty ? nil : context) {
+      for await event in head?.start.answer ?? engine.ask(text, photo: jpeg, context: context.isEmpty ? nil : context) {
         guard let self, !Task.isCancelled else { return }
         var e = event
         if case .text(let piece) = event, passing != nil {

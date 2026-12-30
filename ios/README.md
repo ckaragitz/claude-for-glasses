@@ -195,6 +195,11 @@ word was said, `NamePause` brings up the listening screen after half a second, b
 goes away again if what follows isn't for Claude. For a voice that comes out as yet
 another word, Settings shows what the glasses write, and the wearer can say that it was "Claude" (`LearnedName.swift`).
 
+A request counts 2 seconds after the last word. Sooner would cut people off when they pause, and the glasses themselves take about as long to
+call a sentence over. So that they don't wait for nothing, a question for Chat already goes out after 1 second (`HeadStart`), with nothing new
+on the glasses yet. When they go on, that answer is dropped and the whole question goes out. Anything that does something, like a reminder or
+work for Claude Code, waits until it's sure. The log says how much of a head start an answer had.
+
 iOS pauses the app when the phone is locked or another app is open, even with the Bluetooth background modes Meta asks for. The glasses keep
 showing the last screen, but a press on it goes nowhere. So while the glasses are connected the app plays silence (`StayAwake`), mixed with
 other sound. It can only start while the app is open in front, so it also starts there without glasses, and goes on for ten minutes after
