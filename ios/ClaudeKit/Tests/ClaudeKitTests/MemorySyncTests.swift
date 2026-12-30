@@ -212,11 +212,13 @@ final class MemorySyncTests: XCTestCase {
     XCTAssertTrue(said.contains("Fact 9 ") && said.contains("Fact 150 ") && said.contains("There's more about this.") && said.contains("Per: Sold me the boat"), said)
     XCTAssertLessThan(said.count, 12_100)
     // A copy they saved brings all of it back on another phone.
-    g.add([Entry(kind: .todo, name: "Paint", note: "White for the hull\nBlack for the mast", owner: "me", due: "Friday")])
+    g.add([Entry(kind: .todo, name: "Paint", note: "White for the hull\nBlack for the mast", owner: "me", due: "Friday"),
+           Entry(kind: .person, name: "Ana", note: "Ana is my sister\nLives in Oslo")])
     var other = MemoryGraph()
     other.add(MemoryText.read(MemoryText.write(g)))
     XCTAssertEqual(Set(other.nodes.map(\.note)), Set(g.nodes.map { $0.note.replacingOccurrences(of: " \n", with: "\n").trimmingCharacters(in: .whitespaces) }))
     XCTAssertEqual(other.nodes.filter { $0.kind == .todo }.map(\.owner), ["me"])
+    XCTAssertEqual(Set(other.nodes.map(\.name)), ["Boat", "Per", "Paint", "Ana"])
     XCTAssertEqual(g.news(in: MemoryText.read(MemoryText.write(g))), [])
   }
 

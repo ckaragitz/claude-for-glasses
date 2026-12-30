@@ -26,8 +26,10 @@ public struct MemoryNode: Sendable, Equatable, Codable, Identifiable {
     self.updated = updated
   }
 
-  /// Something said in one sentence, which is named after its own first words.
-  public var isSentence: Bool { !note.isEmpty && note.hasPrefix(name.hasSuffix("…") ? String(name.dropLast()) : name) }
+  /// Something said in one sentence, which is named after its own first words. With more facts under it, a name is a name.
+  public var isSentence: Bool {
+    name.hasSuffix("…") ? note.hasPrefix(name.dropLast()) : !note.isEmpty && note.hasPrefix(name) && !note.contains(where: \.isNewline)
+  }
 
   /// Name and note in one line.
   public var said: String { note.isEmpty ? name : isSentence ? note : "\(name): \(note)" }

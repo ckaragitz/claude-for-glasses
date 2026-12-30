@@ -80,7 +80,7 @@ struct MemoryArrivedList: View {
         Section {
           ForEach(new) { a in
             HStack(alignment: .top, spacing: 12) {
-              MemoryWords(name: a.node.isSentence ? "" : a.node.name, note: a.added ?? a.node.note, was: a.changed ? a.was : nil)
+              MemoryWords(name: a.node.isSentence && a.added == nil ? "" : a.node.name, note: a.added ?? a.node.note, was: a.changed ? a.was : nil)
               Spacer(minLength: 0)
               Button("Undo") { model.takeBack([a.id]) }.buttonStyle(.bordered).controlSize(.small)
             }
