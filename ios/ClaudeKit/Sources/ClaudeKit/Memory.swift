@@ -71,15 +71,55 @@ public struct MemoryDelta: Sendable, Equatable {
 public struct MemoryGraph: Sendable, Equatable, Codable {
   public private(set) var nodes: [MemoryNode] = []
   public private(set) var links: [MemoryLink] = []
+  /// What was saved without asking and hasn't been looked at yet. See MemorySync.swift.
+  var arrivals: [Arrival] = []
+  /// What they took back or forgot, so it doesn't come in again by itself.
+  var dropped: [Dropped] = []
+  /// The ones whose words are Claude's, saved without asking. What they said, changed or kept is theirs.
+  var fromClaude: Set<String> = []
+  var salt = UInt64.random(in: 1 ... .max)
   public init() {}
 
-  private static func key(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
+  private enum CodingKeys: CodingKey { case nodes, links, arrivals, dropped, fromClaude, salt }
+
+  // Files from before there was more than nodes and links have to open too.
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    nodes = try c.decode([MemoryNode].self, forKey: .nodes)
+    links = try c.decode([MemoryLink].self, forKey: .links)
+    arrivals = (try? c.decodeIfPresent([Arrival].self, forKey: .arrivals)) ?? []
+    fromClaude = (try? c.decodeIfPresent(Set<String>.self, forKey: .fromClaude)) ?? []
+    if let salt = try? c.decodeIfPresent(UInt64.self, forKey: .salt) {
+      self.salt = salt
+      dropped = (try? c.decodeIfPresent([Dropped].self, forKey: .dropped)) ?? []
+    }
+  }
+
+  /// The salt is only there to blur what was dropped, so two that know the same are the same.
+  public static func == (a: Self, b: Self) -> Bool {
+    a.nodes == b.nodes && a.links == b.links && a.arrivals == b.arrivals && a.dropped == b.dropped && a.fromClaude == b.fromClaude
+  }
+
+  /// Takes back one change, from what it was right after to what it was before, and leaves everything since as it is.
+  /// What it had added doesn't come in again by itself.
+  public mutating func undo(from after: MemoryGraph, to before: MemoryGraph) {
+    let was = Dictionary(before.nodes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }), then = Dictionary(after.nodes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    let undone = nodes.filter { then[$0.id] == $0 && was[$0.id] != $0 }
+    for n in undone where was[n.id]?.note != n.note { drop(n.name + " " + n.note) }
+    nodes = nodes.compactMap { then[$0.id] == $0 ? was[$0.id] : $0 }
+    let made = Set(after.links).subtracting(before.links), ids = Set(nodes.map(\.id))
+    links = links.filter { !made.contains($0) } + before.links.filter { !after.links.contains($0) && !links.contains($0) }
+    links.removeAll { !ids.contains($0.from) || !ids.contains($0.to) }
+    fromClaude = fromClaude.union(undone.map(\.id).filter(before.fromClaude.contains)).intersection(ids)
+  }
+
+  static func key(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
 
   /// Adds what's new and updates what changed. Entries with the same kind and name are the same thing.
   public mutating func merge(_ d: MemoryDelta, at date: Date = Date()) {
     for e in d.entries where !e.name.isEmpty {
       if let i = nodes.firstIndex(where: { $0.kind == e.kind && Self.key($0.name) == Self.key(e.name) }) {
-        if !e.note.isEmpty { nodes[i].note = e.note }
+        if !e.note.isEmpty, e.note != nodes[i].note { nodes[i].note = e.note; fromClaude.remove(nodes[i].id) }
         nodes[i].updated = date
         if let o = e.owner, !o.isEmpty { nodes[i].owner = o }
         if let d = e.due, !d.isEmpty { nodes[i].due = d }
@@ -102,8 +142,9 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
   @discardableResult
   public mutating func remember(_ said: String, kind: MemoryNode.Kind = .fact, at date: Date = Date()) -> MemoryNode {
     let text = said.prefix(1).uppercased() + said.dropFirst()
+    welcome(text)
     // Saying the same thing twice doesn't make two of it.
-    if let i = nodes.firstIndex(where: { $0.kind == kind && $0.done == nil && Self.key($0.note) == Self.key(text) }) { nodes[i].updated = date; return nodes[i] }
+    if let i = nodes.firstIndex(where: { $0.kind == kind && $0.done == nil && Self.key($0.note) == Self.key(text) }) { nodes[i].updated = date; fromClaude.remove(nodes[i].id); return nodes[i] }
     let words = text.split(separator: " ")
     let node = MemoryNode(kind: kind, name: words.prefix(6).joined(separator: " ") + (words.count > 6 ? "…" : ""), note: text, updated: date)
     nodes.append(node)
@@ -135,21 +176,35 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
   }
 
   /// What these would add or change. Things that are known already, in any wording of name and note, are left out.
-  public func news(in entries: [MemoryDelta.Entry]) -> [News] {
+  public func news(in entries: [MemoryDelta.Entry]) -> [News] { newsEach(entries).compactMap { $0 } }
+
+  /// The same, with nil for each that's known.
+  func newsEach(_ entries: [MemoryDelta.Entry]) -> [News?] {
     let known = Set(nodes.flatMap { [Self.key($0.note), Self.key($0.name + $0.note)] }.filter { !$0.isEmpty })
-    return entries.compactMap { e in
-      let same = e.name.isEmpty ? nil : nodes.first { $0.kind == e.kind && Self.key($0.name) == Self.key(e.name) }
+    return entries.map { e in
+      let same = node(like: e)
       if e.note.isEmpty { return e.name.isEmpty || same != nil ? nil : News(entry: e) }
       if known.contains(Self.key(e.note)) || known.contains(Self.key(e.name + e.note)) { return nil }
-      if let same, Self.key(same.note).contains(Self.key(e.note)) { return nil }
+      // Said within what's here already, unless a "not" makes it the opposite.
+      if let same, Self.key(same.note).contains(Self.key(e.note)), Self.denies(same.note) == Self.denies(e.note) { return nil }
       return News(entry: e, was: same.flatMap { $0.note.isEmpty ? nil : $0.note })
     }
+  }
+
+  private static func denies(_ s: String) -> Bool {
+    s.range(of: #"\b(not|no|never|without|was|were|used to|former|formerly|ex)\b|n['’]t\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+  }
+
+  /// The one that's about the same thing: the same kind and name.
+  func node(like e: MemoryDelta.Entry) -> MemoryNode? {
+    e.name.isEmpty ? nil : nodes.first { $0.kind == e.kind && Self.key($0.name) == Self.key(e.name) }
   }
 
   /// Adds things from elsewhere, tied to the people and projects they name. One with the same kind and name is corrected.
   public mutating func add(_ entries: [MemoryDelta.Entry], at date: Date = Date()) {
     let had = Set(nodes.map(\.id))
     for e in entries {
+      welcome(e.name + " " + e.note)
       // Without a name it's a sentence, the same as something they said.
       if !e.name.isEmpty { merge(MemoryDelta(entries: [e]), at: date) }
       else if !e.note.isEmpty {
@@ -166,6 +221,10 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
     guard let i = nodes.firstIndex(where: { $0.id == id }) else { return }
     let name = name.trimmingCharacters(in: .whitespacesAndNewlines), note = note.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !name.isEmpty || !note.isEmpty, name != nodes[i].name || note != nodes[i].note else { return }
+    // It's theirs now, and what it said before shouldn't come back.
+    drop(nodes[i].name + " " + nodes[i].note)
+    fromClaude.remove(id)
+    arrivals.removeAll { $0.id == id }
     // One that was named after its own first words still is.
     if nodes[i].isSentence, name == nodes[i].name, !note.isEmpty {
       let words = note.split(separator: " ")
@@ -173,7 +232,15 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
     } else if !name.isEmpty { nodes[i].name = name }
     nodes[i].note = note
     nodes[i].updated = date
+    welcome(nodes[i].name + " " + note)
     tie([id])
+  }
+
+  /// Puts back what it said before. From then on that's theirs.
+  mutating func revert(_ id: String, to note: String) {
+    guard let i = nodes.firstIndex(where: { $0.id == id }) else { return }
+    nodes[i].note = note
+    fromClaude.remove(id)
   }
 
   public var openTodos: [MemoryNode] { nodes.filter { $0.kind == .todo && $0.done == nil }.sorted { $0.updated > $1.updated } }
@@ -186,6 +253,7 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
   /// Puts back something that was just forgotten.
   public mutating func restore(_ node: MemoryNode, _ ties: [MemoryLink]) {
     guard !nodes.contains(where: { $0.id == node.id }) else { return }
+    welcome(node.name + " " + node.note)
     nodes.append(node)
     links += ties.filter { l in [l.from, l.to].allSatisfy { id in nodes.contains { $0.id == id } } }
   }
@@ -231,6 +299,9 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
   }
 
   public mutating func forget(_ id: String) {
+    if let n = nodes.first(where: { $0.id == id }) { drop(n.name + " " + n.note) }
+    arrivals.removeAll { $0.id == id }
+    fromClaude.remove(id)
     nodes.removeAll { $0.id == id }
     links.removeAll { $0.from == id || $0.to == id }
   }
@@ -282,8 +353,12 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
     return lines.isEmpty ? nil : "What you remember that may help:\n" + lines.joined(separator: "\n")
   }
 
-  /// Everything but finished to-dos, newest first, for Claude on the wearer's own computer.
-  public var shared: [String] { nodes.filter { $0.done == nil }.sorted { $0.updated > $1.updated }.map(line) }
+  /// Everything, newest first, for Claude on the wearer's own computer. The to-dos finished last come at the end, so
+  /// Claude doesn't take them for something that's missing here.
+  public var shared: [String] {
+    nodes.filter { $0.done == nil }.sorted { $0.updated > $1.updated }.map(line)
+      + nodes.filter { $0.done != nil }.sorted { $0.done! > $1.done! }.prefix(50).map(line)
+  }
 
   private func line(_ n: MemoryNode) -> String {
     let day = DateFormatter()
@@ -291,6 +366,6 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
     day.dateFormat = "MMM d"
     let ties = linked(to: n.id).prefix(4).map { "\($0.label) \($0.node.name)" }.joined(separator: "; ")
     let who = [n.owner.map { "owner: \($0)" }, n.due.map { "due: \($0)" }].compactMap { $0 }.joined(separator: ", ")
-    return "[\(n.kind.rawValue)] \(n.said)" + (who.isEmpty ? "" : " [\(who)]") + (ties.isEmpty ? "" : " (\(ties))") + " (noted \(day.string(from: n.updated)))"
+    return "[\(n.kind.rawValue)\(n.done == nil ? "" : ", done")] \(n.said)" + (who.isEmpty ? "" : " [\(who)]") + (ties.isEmpty ? "" : " (\(ties))") + " (noted \(day.string(from: n.updated)))"
   }
 }

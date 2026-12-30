@@ -158,7 +158,9 @@ Notes stay on your iPhone. People, projects and decisions go into a
 
 **It can start with what Claude already knows about you.** In **Settings → Memory**, tap *Get it from my Mac*, or ask
 Claude on your iPhone and paste its answer. You see everything first, and one tap keeps it. Turn on *Use on my
-computer*, and the Claude app and Claude Code there know it too. What they learn waits on your phone for a tap.
+computer*, and the Claude app and Claude Code there know it too. What they learn waits on your phone for a tap. Or turn on
+*Keep in step every day*: a task in the Claude app then compares the two memories every morning and adds what's missing on either side. Your
+phone shows what was added, with an undo.
 
 **Slides and docs happen in Cowork.** *"Turn these ideas into a slide deck."* You agree on
 [a plan](#-it-plans-before-it-works) first. Say *"send"* and a new Cowork session starts in the Claude app on your Mac, with your

@@ -55,6 +55,8 @@ struct AppSettings: Codable, Equatable {
   var memory = true
   /// Claude on their own computer may look up what's remembered here. A copy is kept there while this is on.
   var shareMemory = false
+  /// What the daily task in the Claude app sends is saved without a yes, and listed so it can be taken back.
+  var saveMemory = false
   /// The wearer's own Managed Agents, connected from their Anthropic account.
   var agents: [ConnectedAgent] = []
   /// Code mode (optional): everywhere code can run, and which one is active.
@@ -98,6 +100,7 @@ struct AppSettings: Codable, Equatable {
     voiceId = (try? c.decodeIfPresent(String.self, forKey: .voiceId)) ?? d.voiceId
     memory = (try? c.decodeIfPresent(Bool.self, forKey: .memory)) ?? d.memory
     shareMemory = (try? c.decodeIfPresent(Bool.self, forKey: .shareMemory)) ?? d.shareMemory
+    saveMemory = (try? c.decodeIfPresent(Bool.self, forKey: .saveMemory)) ?? d.saveMemory
     agents = (try? c.decodeIfPresent([ConnectedAgent].self, forKey: .agents)) ?? d.agents
     code = (try? c.decodeIfPresent(CodeSettings.self, forKey: .code)) ?? d.code
     googleClientId = (try? c.decodeIfPresent(String.self, forKey: .googleClientId)) ?? d.googleClientId
@@ -207,7 +210,7 @@ final class AppModel {
     didSet {
       guard settings != oldValue else { return }
       UserDefaults.standard.set(try? JSONEncoder().encode(settings), forKey: "settings")
-      if settings.situation != oldValue.situation || settings.memory != oldValue.memory { memoryChanged() }
+      if settings.situation != oldValue.situation || settings.memory != oldValue.memory || settings.saveMemory != oldValue.saveMemory { memoryChanged() }
       if settings.simulatedGlasses != oldValue.simulatedGlasses {
         if settings.simulatedGlasses { glasses.useSimulatedGlasses() } else { microphoneAllowed = false; glasses.stopSimulating() }
       }
