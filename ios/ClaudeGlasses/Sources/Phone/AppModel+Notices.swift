@@ -331,6 +331,8 @@ extension AppModel {
       hint = said
       return
     }
+    // What was said about the last one isn't about this one.
+    hint = nil
     openNotice(next.id, all: true, after: r.had)
     if hasRoom(next) { hint = said.map { "\($0) This is the next one." } }
   }

@@ -612,6 +612,10 @@ nextUp.screen = .alert
 nextUp.hint = "There's more to read. Say “Claude, next”, then allow it."
 nextUp.alert = Attention(id: "a3", kind: .approval, sessionId: "demo-3", title: "Ship the auth fix, and look at the logs after", project: "shop-api", text: cut, requestId: "r3")
 write("132f-catch-up-terminal", "The same for a session at the desk", bell(bellful, on: nextUp))
+nextUp.hint = "I can't talk right now. The network connection was lost, and it's not known when it comes back."
+write("132g-catch-up-long-hint", "Whatever else there is to say, the top stays", bell(bellful, on: nextUp))
+nextUp.alert = Attention(id: "a4", kind: .approval, sessionId: "demo-3", title: "Ship the auth fix, and look at the logs after", project: "shop-api", text: String(repeating: exact + "\n", count: 3), requestId: "r4")
+write("132h-catch-up-long-hint", "And without the warning", bell(bellful, on: nextUp))
 var halfway = projects(.thread(ProjectSpot("book", "share")), [photoBook([stopped, upload])])
 halfway.fromBell = true
 write("132c-catch-up-stopped", "and a thread that stopped", bell(bellful, on: halfway))

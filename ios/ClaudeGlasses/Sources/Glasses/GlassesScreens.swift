@@ -1382,7 +1382,8 @@ enum GlassesScreens {
   /// Under what's being allowed: which job wants it, and what they can't see of it. What just happened comes after that, and never takes its place.
   @MainActor
   static func about(_ job: String, _ missing: String?, _ hint: String?) -> FlexBox {
-    let more = [missing, hint].compactMap { $0 }.joined(separator: " ")
+    // Two lines at most. Under a full page, a third one would push the top off the display.
+    let more = [missing, hint.map { head($0, missing == nil ? 95 : 60) }].compactMap { $0 }.joined(separator: " ")
     return FlexBox(direction: .column, spacing: 4) {
       Text(head(job, more.isEmpty ? 60 : 44), style: .meta, color: .secondary)
       if !more.isEmpty { Text(more, style: .meta, color: .secondary) }
