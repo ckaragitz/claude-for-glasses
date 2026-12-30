@@ -21,19 +21,25 @@ public enum SpeechMode: String, Codable, Sendable, CaseIterable {
 public struct SpokenAnswer: Sendable {
   public let mode: SpeechMode
   private var said = 0, letters = 0
+  /// How much was said by the time it last went and did something.
+  private var before = 0
   private var lines: [String] = []
   public private(set) var finished = false
-  /// About a minute and a half. Nobody can skim a voice.
-  static let most = 1500
+  /// In letters. 1500 is about a minute and a half, and nobody can skim a voice.
+  private let most: Int
 
-  public init(_ mode: SpeechMode) { self.mode = mode }
+  public init(_ mode: SpeechMode, most: Int = 1500) {
+    self.mode = mode
+    self.most = most
+  }
 
   /// It goes and does something first, like a search. What it said until now wasn't the answer, so the one line is still to come.
   /// When all of it is said, "I'll look that up" is said right away, and not together with what it found.
   public mutating func goesOn(_ text: String) -> [String] {
-    guard mode == .short else { return more(Spoken.sentences(text, done: true, headings: true)) }
-    finished = false
-    return []
+    if mode == .short { finished = false; return [] }
+    let out = more(Spoken.sentences(text, done: true, headings: true))
+    before = said
+    return out
   }
 
   /// What to say next, now that this much is there. `done` when nothing more is coming.
@@ -47,10 +53,17 @@ public struct SpokenAnswer: Sendable {
       // Nothing came after what it did, so this is what it said before.
       if lines.contains(line) { return [] }
       lines.append(line)
-      return [line]
+      // What it leads into is a list, and that's on the display.
+      if line.hasSuffix(":") { return [line.dropLast() + ".", Spoken.onDisplay] }
+      // Without a word about it, a line that ends early sounds like the voice broke off.
+      let start = Spoken.clipped(line)
+      return start == line ? [line] : [start, Spoken.restOnDisplay]
     }
     let out = more(all)
-    return done && said == 0 && !text.isEmpty ? [Spoken.onDisplay] : out
+    guard done, !finished, !text.isEmpty else { return out }
+    if said == 0 { return [Spoken.onDisplay] }
+    // It ends with something that's only for reading, so silence isn't the end of it.
+    return Spoken.endsUnsaid(text) ? out + [said == before ? Spoken.onDisplay : Spoken.restOnDisplay] : out
   }
 
   /// The sentences that weren't said yet, until it's enough.
@@ -58,7 +71,7 @@ public struct SpokenAnswer: Sendable {
     guard !finished, mode != .off else { return [] }
     var out: [String] = []
     for s in all.dropFirst(said) {
-      if letters > 0, letters + s.count > Self.most {
+      if letters > 0, letters + s.count > most {
         finished = true
         return out + [Spoken.restOnDisplay]
       }
@@ -86,8 +99,7 @@ public enum Spoken {
       switch b {
       case .code: continue
       case .heading(let t): if headings { text = t } else { continue }
-      // A table is for reading.
-      case .paragraph(let t): if t.hasPrefix("|") { continue } else { text = t }
+      case .paragraph(let t): text = withoutTable(t)
       case .bullet(let t): text = t
       case .numbered(let n, let t): text = "\(n). \(t)"
       }
@@ -99,6 +111,22 @@ public enum Spoken {
     return out
   }
 
+  /// A table is for reading. It can come right after a line of text.
+  private static func withoutTable(_ paragraph: String) -> String {
+    if paragraph.hasPrefix("|") { return "" }
+    guard paragraph.contains(/\|\s*:?-{2,}/), let from = paragraph.firstIndex(of: "|") else { return paragraph }
+    return String(paragraph[..<from])
+  }
+
+  /// Whether the last thing in it is code or a table.
+  static func endsUnsaid(_ markdown: String) -> Bool {
+    switch parseMarkdown(markdown).last {
+    case .code: true
+    case .paragraph(let t): withoutTable(t) != t
+    default: false
+    }
+  }
+
   /// The one line that says it: the first sentence, and the next one too when the first is only "Yes."
   static func short(_ sentences: [String], done: Bool) -> String? {
     guard var line = sentences.first else { return nil }
@@ -106,11 +134,7 @@ public enum Spoken {
       guard sentences.count > 1 || done else { return nil }
       if sentences.count > 1 { line += " " + sentences[1] }
     }
-    // What it leads into is a list, and that's on the display.
-    if line.hasSuffix(":") { return String(line.dropLast()) + ". " + onDisplay }
-    // Without a word about it, it sounds like the voice broke off.
-    let start = clipped(line)
-    return start == line ? line : start + " " + restOnDisplay
+    return line
   }
 
   /// A long sentence ends early, at a pause.
@@ -179,10 +203,11 @@ public enum Spoken {
 
   // MARK: News
 
-  /// A job that's done, and the first thing it says about it.
+  /// A job that's done, and the first thing it says about it. Nobody asked just now, so whole answers are a few sentences here too.
+  /// With the job on the display, "Claude, read it to me" says all of it. It isn't there by itself, so that's never said.
   public static func done(_ name: String, _ answer: String, _ mode: SpeechMode) -> [String] {
-    var a = SpokenAnswer(mode)
-    return ["\(called(name)) is done."] + a.next(answer, done: true).filter { $0 != onDisplay }
+    var a = SpokenAnswer(mode, most: 400)
+    return ["\(called(name)) is done."] + a.next(answer, done: true).filter { ![onDisplay, restOnDisplay].contains($0) }
   }
 
   /// Only what kind of step it is. The command itself has to be read before it's allowed.
