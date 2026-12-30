@@ -426,7 +426,7 @@ extension AppModel {
         // They only wanted to look at it, and that was a while ago.
         if sent == nil, screen != on { hint = why; return }
         let paid = settings.code.targets.contains { $0.id == target && $0.backend == .agent }
-        couldnt(task, why, askedFrom: mark == nil || inView ? on : nil, mode: .code, paid: paid) { [weak self] in self?.open(task, on: target, sending: sent.map { Sending(title: $0.title, project: $0.project, handed: handed) }, start) }
+        couldnt(task, why, askedFrom: mark == nil || inView ? on : nil, mode: .code, paid: paid) { [weak self] in self?.open(task, on: target, sending: sent.map { Sending(title: $0.title, project: $0.project, handed: handed) }, quietly: $0, start) }
       }
     }
   }
@@ -619,7 +619,8 @@ extension AppModel {
       guard !runs.contains(where: { $0.id == x.sessionId }), !alerts.contains(where: { $0.id == x.id }) else { return }
       let item = AlertItem(targetId: target, attention: x)
       // Its computer tells it again whenever the app connects.
-      if x.kind == .finished, notices[self.notice(of: item).id] != nil { return }
+      let known = self.notice(of: item).id
+      if x.kind == .finished && notices[known] != nil || notices.isDismissed(known) { return }
       // Things that block come before one that only waits. One that's finished is news, and only on the bell.
       let urgent = x.kind == .approval || x.kind == .question, news = x.kind == .finished
       // One that's being read keeps its place, so an answer never lands on a newer one.
@@ -683,6 +684,7 @@ extension AppModel {
       m.feed.contact = Date()
       m.ours = text != nil
       m.asked = text.map(Self.brief)
+      m.words = text
       m.feed.phaseLabel = "Opening it"
       if !runs.contains(where: { $0.id == m.id }) {
         runs.insert(m, at: 0)

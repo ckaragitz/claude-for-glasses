@@ -22,7 +22,8 @@ struct Unstarted {
   /// It only runs with the key.
   var paid = false
   var at = Date()
-  var again: (() -> Void)?
+  /// Starts it once more. `quietly` leaves the display alone.
+  var again: ((_ quietly: Bool) -> Void)?
 }
 
 extension AppModel {
@@ -113,15 +114,18 @@ extension AppModel {
     }
   }
 
+  /// The card from the bell that's up belongs to this job.
+  func isUp(inRound run: String) -> Bool { round.map { belongs(.run(run), to: $0.source) } == true }
+
   /// They opened what this screen is about, or did something there.
   func opened(on s: GlassesScreen) { onBell { $0.open { isUp($0, on: s) } } }
 
   /// They've dealt with what was there. It stays on the list, with what they did about it.
-  func settled(_ from: Notice.Source, _ words: String) {
+  func settled(_ from: Notice.Source, _ words: String, dismissed: Bool = false) {
     let these = notices.needs.filter { $0.source == from }.map(\.id)
     guard !these.isEmpty else { return }
     for id in these { stuck[id] = nil }
-    onBell { b in for id in these { b.settle(id, words) } }
+    onBell { b in for id in these { b.settle(id, words, dismissed: dismissed) } }
   }
 
   /// It didn't get there, so it needs them again. `why` is for the list on the iPhone.
@@ -332,7 +336,10 @@ extension AppModel {
   /// "Later", on something from the bell.
   func laterFromBell(byItself: Bool) {
     guard let r = round else { return }
-    if byItself { goOnFromBell("That one was settled.") } else if r.all { goOnFromBell() } else { show(.notices) }
+    if byItself { return goOnFromBell("That one was settled.") }
+    guard r.all else { return show(.notices) }
+    round?.had = notices.passed(r.had, r.source)
+    goOnFromBell()
   }
 
   /// Does it again: the job's own words when they never got there, or else it picks up where it stopped.
@@ -340,6 +347,8 @@ extension AppModel {
   @discardableResult
   func retry(notice id: String, quietly: Bool = false) -> String? {
     guard let n = notices[id], n.kind == .failed else { return nil }
+    // From the bell they go on to the next one. From the list on the iPhone the glasses stay where they are, unless this is what's up there.
+    let up = screen == .failed(id), goesOn = up && round != nil
     switch n.source {
     case .run(let r):
       guard let job = runs.first(where: { $0.id == r }) else { return nil }
@@ -349,7 +358,7 @@ extension AppModel {
       }
       settled(n.source, "Trying again")
       send(job.feed.stopReason == "not_sent" ? job.words ?? Self.pickUpAgain : Self.pickUpAgain, to: job, titled: job.asked ?? job.title)
-      if quietly { if screen == .failed(id) { screen = .run(r) } } else if round != nil { goOnFromBell("Trying again.") } else { show(.run(r)) }
+      if goesOn { goOnFromBell("Trying again.") } else if up || !quietly { show(.run(r)) }
     case .unstarted(let u):
       guard let job = unstarted[u], let again = job.again else { return nil }
       if job.paid, let over = overToday {
@@ -358,13 +367,8 @@ extension AppModel {
       }
       unstarted[u] = nil
       settled(n.source, "Trying again")
-      let was = screen, r = round
-      again()
-      // It's on the list of what's starting. They go on to the next one, or the glasses stay where they were.
-      if let r {
-        round = r
-        goOnFromBell("Trying again.")
-      } else if quietly, screen == .starting, was != .failed(id) { screen = was }
+      again(goesOn || quietly && !up)
+      if goesOn { goOnFromBell("Trying again.") }
     case .thread(let spot): tellProject(spot, "Try again, please.", quietly: quietly)
     default: break
     }
@@ -377,7 +381,7 @@ extension AppModel {
   func dismiss(notice id: String) {
     guard let n = notices[id], n.kind == .failed else { return }
     let shown = screen == .failed(id)
-    settled(n.source, "You dismissed it")
+    settled(n.source, "You dismissed it", dismissed: true)
     if case .unstarted(let u) = n.source { unstarted[u] = nil }
     guard shown else { return }
     if round != nil { goOnFromBell() } else { later(byItself: true) }
@@ -385,7 +389,7 @@ extension AppModel {
 
   /// A session that waits at the computer, or asks something there, and that they'd rather see to there.
   func dismiss(alert item: AlertItem) {
-    settled(notice(of: item).source, "You dismissed it")
+    settled(notice(of: item).source, "You dismissed it", dismissed: true)
     let shown = screen == .alert && alerts.first?.id == item.id
     alerts.removeAll { $0.id == item.id }
     notifier.clear(kind: "alert", id: item.id)
@@ -398,8 +402,8 @@ extension AppModel {
     switch n.source {
     case .run(let r):
       guard let job = runs.first(where: { $0.id == r }) else { return nil }
-      // One that its computer has lost can't go on.
-      let lost = job.feed.error == CodeServerRun.gone
+      // One that its computer has lost can't go on, and words that aren't here any more can't go out again.
+      let lost = job.feed.error == CodeServerRun.gone || job.feed.stopReason == "not_sent" && job.words == nil
       return FailedJob(id: id, title: n.title, from: splitTitle(job.title).project ?? name(of: job.mode), mode: job.mode, why: whyItFailed(job.feed), at: n.at, canRetry: !lost)
     case .unstarted(let u):
       return unstarted[u].map { FailedJob(id: id, title: n.title, from: name(of: $0.mode), mode: $0.mode, why: $0.why, at: n.at, canRetry: $0.again != nil, hasJob: false) }

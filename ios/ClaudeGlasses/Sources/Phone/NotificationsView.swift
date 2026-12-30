@@ -183,8 +183,8 @@ private struct NoticeCard: View {
   @ViewBuilder private func plan(_ t: PlannedTask) -> some View {
     if let q = t.question {
       asked(q.asked.text)
-      ForEach(q.asked.options, id: \.self) { o in Choice(text: o) { model.press(t.id, .answer(o, to: q.asked.text)) } }
-      AnswerField(key: t.id) { model.press(t.id, .answer($0, to: q.asked.text)) }
+      ForEach(q.asked.options, id: \.self) { o in Choice(text: o) { model.typed(o, about: t) } }
+      AnswerField(key: t.id) { model.typed($0, about: t) }
     } else {
       asked(t.problem ?? t.plan?.result.map { "You get: \($0)" } ?? "Nothing starts until you say so.")
       // They read all of it before they say yes.

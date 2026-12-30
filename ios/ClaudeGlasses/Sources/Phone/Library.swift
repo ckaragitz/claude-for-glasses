@@ -45,6 +45,8 @@ struct RunRecord: Codable, Equatable, Identifiable {
   var handed: Bool?
   /// Finished, and not looked at yet.
   var fresh: Bool?
+  /// What they said to it last, for as long as that hasn't got there.
+  var unsent: String?
 }
 
 /// Notes and memory: one encrypted file on this iPhone, left out of backups and iCloud.

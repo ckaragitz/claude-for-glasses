@@ -155,6 +155,8 @@ final class RunModel: Identifiable {
   @ObservationIgnored var asking: String?
   /// What they said to it last, word for word, in case it never got there.
   @ObservationIgnored var words: String?
+  /// Their last answer, and to which question, until it's known that it got there.
+  @ObservationIgnored var said: (to: String, text: String)?
   /// The approval or question that was said out loud last, so it's said once.
   @ObservationIgnored var announced: String?
   /// The answer as it was written down, in case its computer has lost it.
@@ -1256,8 +1258,8 @@ final class AppModel {
 
   /// A job that didn't start. If they've moved on since, it doesn't take the display back: it's on the bell, and comes up once they're free.
   /// `askedFrom` is nil when they've sent something else since.
-  func couldnt(_ said: String, _ message: String, askedFrom: GlassesScreen?, mode: Mode = .agents, paid: Bool = false, again retry: (() -> Void)?) {
-    guard screen != askedFrom else { return failed(said, message, again: retry) }
+  func couldnt(_ said: String, _ message: String, askedFrom: GlassesScreen?, mode: Mode = .agents, paid: Bool = false, again retry: ((_ quietly: Bool) -> Void)?) {
+    guard screen != askedFrom else { return failed(said, message, again: retry.map { r in { r(false) } }) }
     unstarted[UUID().uuidString] = Unstarted(said: said, why: message, mode: mode, paid: paid, again: retry)
     Self.haptic(.warning)
     updateNotices()
@@ -1503,7 +1505,7 @@ final class AppModel {
   }
 
   /// A job for an agent. Their own agents get exactly what was said, and anything else is planned first.
-  func startAgent(_ task: String, with agent: ConnectedAgent? = nil) {
+  func startAgent(_ task: String, with agent: ConnectedAgent? = nil, quietly: Bool = false) {
     if agent == nil, codeReady, settings.code.active?.backend == .server, VoiceRouter.belongsToCode(task, projects: codeProjects.map(\.name)) {
       handing = true
       return say(task, cloud: false)
@@ -1512,9 +1514,11 @@ final class AppModel {
     if let over = overToday { return tell(task, over) }
     let engine = agentEngine, mine = epoch
     let title = titleFor(task), mark = Sending(title: agent.map { "\($0.name): \(title)" } ?? title, mode: .agents, remote: true)
-    sending = mark
-    screen = .starting
-    hint = nil
+    if quietly { behind.append(mark) } else {
+      sending = mark
+      screen = .starting
+      hint = nil
+    }
     finishing { [self] in
       do {
         let run = try await engine.start(task, with: agent)
@@ -1529,7 +1533,7 @@ final class AppModel {
       } catch {
         guard epoch == mine else { return }
         couldnt(task, Self.why(error, "Couldn't start the agent"), askedFrom: settle(mark).inView ? .starting : nil, paid: true) { [weak self] in
-          self?.startAgent(task, with: agent)
+          self?.startAgent(task, with: agent, quietly: $0)
         }
       }
     }
@@ -1693,8 +1697,12 @@ final class AppModel {
       let free = self.free || screen == .run(model.id), banner = unseen || deaf && !free
       if free { beforeCard = screen }
       // They answered, and it asks the same again: that never got there.
-      let again = model.asking == asked && !notices.needs.contains { $0.source == .run(model.id) }
-      if again { unsettled(.run(model.id), model.feed.note ?? "That didn't get through.") }
+      let again = asked.map { notices.isAnswered("run/\(model.id)/\($0)") } == true
+      if again {
+        unsettled(.run(model.id), model.feed.note ?? "That didn't get through.")
+        // Their own words are back where they can send them again.
+        if model.feed.approval == nil, let q = model.feed.question, let said = model.said, said.to == q.id, !q.options.contains(said.text), (drafts[model.id] ?? "").isEmpty { drafts[model.id] = said.text }
+      }
       model.asking = asked
       defer {
         updateNotices()
@@ -1741,7 +1749,6 @@ final class AppModel {
     r.feed.approval = nil
     notifier.clear(kind: "run", id: runId)
     if !quietly || screen == .approval(runId) {
-      hint = nil
       afterCard(runId, allow ? "Allowed." : "Denied.")
     }
     finishing { await r.run.decide(approvalId, allow: allow) }
@@ -1751,6 +1758,7 @@ final class AppModel {
     guard let r = runs.first(where: { $0.id == runId }) else { return }
     guard r.feed.question?.id == questionId else { return quietly ? updateNotices() : show(.run(runId)) }
     settled(.run(runId), Self.youSaid(text))
+    r.said = (questionId, text)
     r.feed.question = nil
     notifier.clear(kind: "run", id: runId)
     if !quietly || screen == .question(runId) { afterCard(runId, "Answered.") }
@@ -1759,6 +1767,9 @@ final class AppModel {
 
   /// Back to the job, or on to the next one when they came from the bell. Anything else that's waiting comes up by itself, unless they've put it off.
   private func afterCard(_ runId: String, _ did: String) {
+    // They answered it somewhere else, like in its notification. The one that's up is still theirs to answer.
+    guard round == nil || isUp(inRound: runId) else { return }
+    hint = nil
     if assisting != nil { return show(.assistant) }
     if round != nil { return goOnFromBell(did) }
     if let r = runs.first(where: { $0.id == runId }), r.feed.needsYou { return show(r.feed.approval != nil ? .approval(runId) : .question(runId)) }

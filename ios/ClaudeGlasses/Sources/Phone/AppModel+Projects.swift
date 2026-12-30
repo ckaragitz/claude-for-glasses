@@ -166,6 +166,7 @@ extension AppModel {
     default: "done"
     }
     if n.waits { projectRung.insert(key) }
+    if notices.isDismissed(n.id) { return }
     // Still waiting after ten minutes, so an answer never got there.
     if n.again { onBell { $0.reopen { $0.id == n.id } } }
     // What can't come up now needs its banner in the open app too, or only a number on the bell changes. Without glasses that's everything:

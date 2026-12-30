@@ -361,4 +361,34 @@ final class NoticesTests: XCTestCase {
     b.take([ask, wrote], at: now + 7)
     XCTAssertEqual(b.count, 0)
   }
+
+  /// A yes can get lost on the way, so it's asked again. That they don't want to hear about it can't.
+  func testOnlyAnAnswerCanComeBack() {
+    let ask = Notice("a", .approval, from: .run("a"), title: "Database"), stop = Notice("shop/keys/1", .failed, from: .thread(ProjectSpot("shop", "keys")), title: "Move sign-in", at: now)
+    var b = NoticeBook()
+    b.take([ask, stop], at: now)
+    b.settle(ask.id, "You allowed it", at: now + 1)
+    b.settle(stop.id, "You dismissed it", dismissed: true, at: now + 1)
+    XCTAssertTrue(b.isAnswered(ask.id))
+    XCTAssertFalse(b.isDismissed(ask.id))
+    XCTAssertTrue(b.isDismissed(stop.id))
+    XCTAssertFalse(b.isAnswered(stop.id))
+    b.reopen { _ in true }
+    b.take([ask, stop], at: now + 700)
+    XCTAssertEqual(b.needs.map(\.id), ["a"])
+  }
+
+  /// They answered the first question of a plan, and leave the second one for later. That isn't the next thing to look at.
+  func testLaterDoesntBringTheSameCardBack() {
+    let plan = Notice.Source.plan("t")
+    var b = NoticeBook()
+    b.take([Notice("plan/t/1", .question, from: plan, title: "Trip", at: now), Notice("b", .approval, from: .run("b"), title: "Database", at: now - 60)], at: now)
+    b.settle("plan/t/1", "You said: May", at: now + 1)
+    b.take([Notice("plan/t/2", .question, from: plan, title: "Trip", at: now + 5), Notice("b", .approval, from: .run("b"), title: "Database", at: now - 60)], at: now + 6)
+    let had = b.passed(["plan/t/1"], plan)
+    XCTAssertEqual(had, ["plan/t/2"])
+    XCTAssertEqual(b.next(after: had)?.id, "b")
+    XCTAssertEqual(b.place(had), "1 of 2")
+    XCTAssertEqual(b.passed(["b"], .run("b")), ["b"])
+  }
 }

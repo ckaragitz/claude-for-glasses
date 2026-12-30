@@ -397,7 +397,7 @@ extension AppModel {
     m.recorded = true
     let r = RunRecord(id: m.id, sessionId: sid, title: m.title, mode: m.mode.rawValue, place: place, started: m.started, finished: m.feed.done,
                       text: m.detailed ? m.feed.answer : m.feed.text, ours: m.ours, files: m.files.map { .init(name: $0.name, saved: $0.url.lastPathComponent, driveId: $0.driveId, driveLink: $0.driveLink) }, spent: m.spent,
-                      fileIds: m.fileIds, ended: m.ended, reason: m.feed.stopReason, handed: m.handed, fresh: m.fresh)
+                      fileIds: m.fileIds, ended: m.ended, reason: m.feed.stopReason, handed: m.handed, fresh: m.fresh, unsent: m.feed.stopReason == "not_sent" ? m.words : nil)
     if let i = library.runs.firstIndex(where: { $0.sessionId == sid }) { library.runs[i] = r } else { library.runs.insert(r, at: 0) }
     library.save()
   }
@@ -429,6 +429,7 @@ extension AppModel {
       m.reopened = !r.finished || r.ended != nil
       m.handed = r.handed ?? false
       m.fresh = r.fresh ?? false
+      m.words = r.unsent
       m.files = r.files.compactMap { f in
         guard let url = try? Self.folder().appendingPathComponent(f.saved), FileManager.default.fileExists(atPath: url.path) else { return nil }
         return RunFile(name: f.name, url: url, driveId: f.driveId, driveLink: f.driveLink)

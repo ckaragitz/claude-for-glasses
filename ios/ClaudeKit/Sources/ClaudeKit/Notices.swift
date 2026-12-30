@@ -38,6 +38,8 @@ public struct Notice: Codable, Sendable, Equatable, Identifiable {
   public internal(set) var listed = false
   /// It has been on the display, or was put off. It doesn't come up by itself a second time.
   public internal(set) var came = false
+  /// They said it doesn't need them. An answer can get lost on the way, and this can't, so it never comes back.
+  public internal(set) var dismissed: Bool?
   /// Since when it isn't so any more. A computer that's asleep takes what it asked with it, and may bring it back.
   var gone: Date?
   /// It was read back from the file, which has none of a thread's words. It isn't on the list until its computer tells it again.
@@ -169,6 +171,12 @@ public struct NoticeBook: Codable, Sendable, Equatable {
   /// The next one that needs them, after the ones they've had.
   public func next(after had: [String]) -> Notice? { needs.first { !had.contains($0.id) } }
 
+  /// What they've had, once they leave this one for later. A plan has a new question by now, or a report its text, and that's the same card to them.
+  public func passed(_ had: [String], _ source: Notice.Source) -> [String] {
+    let here = needs.filter { $0.source == source && !had.contains($0.id) }.map(\.id)
+    return here.isEmpty ? had : had.dropLast() + here
+  }
+
   /// "2 of 3", with the one they're on as the last of what they've had. Nil when there's only one.
   public func place(_ had: [String]) -> String? {
     let all = had.count + needs.filter { !had.contains($0.id) }.count
@@ -239,11 +247,12 @@ public struct NoticeBook: Codable, Sendable, Equatable {
   }
 
   /// They dealt with it, and this is what they did: "You allowed it". It stays as news, so they can look back.
-  public mutating func settle(_ id: String, _ words: String, at time: Date = Date()) {
+  public mutating func settle(_ id: String, _ words: String, dismissed: Bool = false, at time: Date = Date()) {
     guard let i = all.firstIndex(where: { $0.id == id }), all[i].needsYou else { return }
     let source = all[i].source
     all[i].kind = .settled
     all[i].line = words
+    all[i].dismissed = dismissed ? true : nil
     all[i].at = time
     all[i].fresh = false
     all[i].listed = true
@@ -253,7 +262,12 @@ public struct NoticeBook: Codable, Sendable, Equatable {
   }
 
   /// Their answer didn't get through after all, so it needs them again.
-  public mutating func reopen(where mine: (Notice) -> Bool) { all.removeAll { $0.kind == .settled && mine($0) } }
+  public mutating func reopen(where mine: (Notice) -> Bool) { all.removeAll { $0.kind == .settled && $0.dismissed != true && mine($0) } }
+
+  /// They've said it doesn't need them, and whoever asks may not know.
+  public func isDismissed(_ id: String) -> Bool { all.contains { $0.id == id && $0.dismissed == true } }
+  /// They've answered it.
+  public func isAnswered(_ id: String) -> Bool { all.contains { $0.id == id && $0.kind == .settled && $0.dismissed != true } }
 
   /// They opened it, here or anywhere else.
   public mutating func open(where mine: (Notice) -> Bool) {

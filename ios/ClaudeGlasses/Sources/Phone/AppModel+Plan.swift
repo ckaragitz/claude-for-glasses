@@ -347,6 +347,7 @@ extension AppModel {
   func typed(_ text: String, about t: PlannedTask) {
     change(t.id) { if let q = $0.question?.asked { $0.answer(text, to: q.text) } else { $0.change(text) } }
     goOn(t.id)
+    answered(t.id)
   }
 
   /// Their yes. Nothing runs before this.
