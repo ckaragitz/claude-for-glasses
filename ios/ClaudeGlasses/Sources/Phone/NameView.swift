@@ -21,7 +21,7 @@ struct NameView: View {
       } header: {
         SwiftUI.Text("What the glasses hear")
       } footer: {
-        SwiftUI.Text("Say “Claude” a few times, with a pause after each. The glasses write down what they hear, and for some voices that's another word. If one shows up, tap it, and it counts as “Claude” from then on. What you say here stays on this iPhone, and it's gone when you leave this screen.")
+        SwiftUI.Text("Say “Claude” a few times, with a pause after each. The glasses write down what they hear, and for some voices that's another word. If one shows up, tap it, and it counts as “Claude” from then on. Then try it with a question: “Claude, what time is it?” Only that goes to Claude, as always. The rest stays on this iPhone, and it's gone when you leave this screen.")
       }
 
       if !names.isEmpty {

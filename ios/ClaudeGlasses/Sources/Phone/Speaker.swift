@@ -77,6 +77,10 @@ final class Speaker {
     return recent.isEmpty ? nil : recent.map(\.text).joined(separator: " ")
   }
 
+  /// Claude stopped talking a few seconds ago, so a new sentence isn't its own.
+  var silentAgain: Bool { !speaking && ContinuousClock.now - stoppedAt > .seconds(3) }
+  @ObservationIgnored private var stoppedAt = ContinuousClock.now
+
   /// They may have cut in halfway through what the microphone was hearing, and gone on for a while.
   private static let lingers = Duration.seconds(20)
 
@@ -136,6 +140,7 @@ final class Speaker {
     work = nil
     queue = []
     speaking = false
+    stoppedAt = .now
     for i in spoken.indices { spoken[i].until = min(spoken[i].until, ContinuousClock.now) }
   }
 

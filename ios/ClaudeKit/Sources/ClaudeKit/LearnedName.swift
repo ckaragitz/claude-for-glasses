@@ -39,6 +39,17 @@ extension VoiceRouter {
     return text.replacingCharacters(in: lead.upperBound..<r.upperBound, with: "cloud")
   }
 
+  /// More than the name, while they're trying it out: "Claude, what time is it?" The name a few times in a row isn't,
+  /// also when one of those comes out as a word that isn't known yet: "Claude. Clyde."
+  public static func asksSomething(_ heard: String, learned: [String] = [], projects: [String] = []) -> Bool {
+    var rest = heard, called = false
+    while !rest.isEmpty, let more = addressed(withName(rest, learned), projects: projects) {
+      rest = more
+      called = true
+    }
+    return called && Set(plain(rest).split(separator: " ")).count > 2 && rest.range(of: "^\\s*\(request)", options: [.regularExpression, .caseInsensitive]) != nil
+  }
+
   /// Something the app does, and not a question for Claude.
   public static func isCommand(_ text: String) -> Bool {
     if case .ask = route(text) { false } else { true }

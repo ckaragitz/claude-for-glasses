@@ -374,8 +374,11 @@ final class AppModel {
   /// The words since the last finished phrase, so a stop halfway doesn't lose them.
   var unfinished = ""
   var micRetry: Task<Void, Never>?
-  /// False when the glasses keep refusing to listen.
+  /// False when the glasses should be listening, and don't.
   var micWorks = true
+  @ObservationIgnored var hearingClock: Task<Void, Never>?
+  /// Why the microphone was off the last time it was decided.
+  @ObservationIgnored var whyOff: String? = "just opened"
   var disconnectClock: Task<Void, Never>?
   /// What's being typed in each place, so nothing that happens on the glasses loses it.
   var drafts: [String: String] = [:]
@@ -708,12 +711,14 @@ final class AppModel {
         return
       }
       if was != .connected { self.glassesBack() }
+      self.watchHearing()
       Task { @MainActor in
         self.microphoneAllowed = self.settings.simulatedGlasses ? true : await self.glasses.microphoneAllowed()
         self.updateMicrophone()
       }
     }
     glasses.onSpeechStopped = { [weak self] in self?.microphoneStopped() }
+    glasses.onPhotoOver = { [weak self] in self?.updateMicrophone() }
     glasses.onDisplayReady = { [weak self] in
       guard let self else { return }
       self.renderNow()
