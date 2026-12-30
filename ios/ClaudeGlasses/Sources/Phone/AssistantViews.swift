@@ -212,7 +212,7 @@ struct MemoryView: View {
     .confirmationDialog("Delete every note and memory from this iPhone?", isPresented: $confirming, titleVisibility: .visible) {
       Button("Delete all", role: .destructive) { model.forgetEverything() }
     } message: {
-      if model.settings.saveMemory { SwiftUI.Text("It also stops saving what Claude sends, so that doesn't bring it all back.") }
+      if model.settings.saveMemory { SwiftUI.Text("It also turns off Keep in step every day, so Claude doesn't bring it all back.") }
     }
     .sheet(isPresented: Binding(get: { picked != nil }, set: { if !$0 { picked = nil } })) {
       if let node = graph.nodes.first(where: { $0.id == picked }) { MemoryDetail(node: node).presentationDetents([.medium, .large]) }

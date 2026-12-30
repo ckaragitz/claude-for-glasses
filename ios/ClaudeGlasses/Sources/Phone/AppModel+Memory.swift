@@ -11,8 +11,8 @@ struct MemoryOffer: Identifiable, Equatable {
 }
 
 // Memory beyond this iPhone: bringing in what Claude knows elsewhere, and letting Claude on the wearer's own
-// computer look things up. The iPhone's is the real one. Nothing is added to it without a yes, except what the Claude
-// app sends once they've turned that on. That's listed, and can be taken back.
+// computer look things up. The iPhone's is the real one. Nothing is added to it without a yes, except what's plainly new
+// from the daily task, once they've turned that on. That's listed, and can be taken back.
 extension AppModel {
   private var memoryComputers: [(target: CodeTarget, client: CodeServerClient)] {
     settings.code.targets.compactMap { t in client(for: t).map { (t, $0) } }
@@ -28,17 +28,13 @@ extension AppModel {
     library.memory.add(entries)
     guard library.save() else { library.memory = before; return nil }
     let after = library.memory
-    undo = nil // what it would bring back is older than this
     return { [weak self] in
-      // Not when something else has changed since.
-      guard let self, self.library.memory == after else { return }
-      self.library.memory = before
-      self.library.save()
+      self?.library.memory.undo(from: after, to: before)
+      self?.library.save()
     }
   }
 
   func edit(_ id: String, name: String, note: String) {
-    undo = nil
     library.memory.edit(id, name: name, note: note)
     library.save()
   }
@@ -78,19 +74,16 @@ extension AppModel {
 
   private func take(_ waiting: [OfferedFact], from t: CodeTarget, _ c: CodeServerClient) {
     guard settings.memory else { return }
-    func key(_ e: MemoryDelta.Entry) -> String { "\(e.kind.rawValue) \(e.name)" }
-    let news = Dictionary(library.memory.fresh(in: waiting.map(\.entry)).map { (key($0.entry), $0) }, uniquingKeysWith: { a, _ in a })
     let had = Set(memoryOffers.map(\.id))
-    var offers = waiting.compactMap { f in news[key(f.entry)].map { MemoryOffer(target: t.id, fact: f, was: $0.was) } }
-    // What's known here already, or was taken back before, needn't be asked about.
-    var done = waiting.filter { news[key($0.entry)] == nil }.map(\.id)
-    if settings.saveMemory {
-      let own = offers.filter { !$0.fact.fromCode }
-      if save(own, from: t) {
-        done += own.map(\.fact.id)
-        offers.removeAll { !$0.fact.fromCode }
+    var offers: [MemoryOffer] = [], new: [MemoryOffer] = [], done: [String] = []
+    for (f, v) in zip(waiting, library.memory.verdicts(on: waiting)) {
+      switch v {
+      case .skip: done.append(f.id)
+      case .save(let was) where settings.saveMemory: new.append(MemoryOffer(target: t.id, fact: f, was: was))
+      case .save(let was), .ask(let was): offers.append(MemoryOffer(target: t.id, fact: f, was: was))
       }
     }
+    if save(new, from: t) { done += new.map(\.fact.id) } else { offers += new }
     memoryOffers = memoryOffers.filter { $0.target != t.id } + offers
     if !done.isEmpty { Task { try? await c.settleMemory(done) } }
     if offers.contains(where: { !had.contains($0.id) }) {
@@ -101,26 +94,18 @@ extension AppModel {
   }
 
   /// Saves these without asking. False when that didn't work, so they still wait for a yes.
-  private func save(_ own: [MemoryOffer], from t: CodeTarget) -> Bool {
-    guard !own.isEmpty else { return true }
+  private func save(_ new: [MemoryOffer], from t: CodeTarget) -> Bool {
+    guard !new.isEmpty else { return true }
     let before = library.memory
-    library.memory.arrive(own.map(\.fact.entry))
+    library.memory.arrive(new.map(\.fact.entry))
     guard library.save() else { library.memory = before; return false }
-    undo = nil // what it would bring back is older than this
-    notifier.post(kind: "memory", id: "saved", category: "done", title: own.count == 1 ? "Claude added one thing to your memory" : "Claude added \(own.count) things to your memory",
-                  body: "From the Claude app on \(t.name). Tap to see what, or to take it back.")
+    notifier.post(kind: "memory", id: "saved", category: "done", title: new.count == 1 ? "Claude added one thing to your memory" : "Claude added \(new.count) things to your memory",
+                  body: "From what it remembers in the Claude app. Tap to see it, or to take it back.")
     return true
-  }
-
-  /// Saving what the Claude app sends without asking, from now on and for what's waiting already.
-  func saveMemory(_ on: Bool) {
-    settings.saveMemory = on
-    if on { for (t, _) in memoryComputers { syncMemory(with: t.id) } }
   }
 
   /// Takes back something that was saved without asking.
   func takeBack(_ ids: [String]) {
-    undo = nil
     for id in ids { library.memory.takeBack(id) }
     library.save()
     if library.memory.arrived.isEmpty { notifier.clear(kind: "memory", id: "saved") }
@@ -133,20 +118,32 @@ extension AppModel {
     notifier.clear(kind: "memory", id: "saved")
   }
 
-  /// Has the Claude app on their Mac send what it remembers. Returns what to tell them.
-  func askMacForMemory() async -> String {
+  /// Has the Claude app on their Mac send what it remembers, once, or set up the task that does it every day. Returns what to tell them.
+  func askMacForMemory(daily: Bool = false) async -> String {
     var why = "Your Mac isn't answering. Wake it and try again."
     for (t, c) in memoryComputers {
       guard await c.awake(within: 4) else { continue }
       do {
-        return switch try await c.askForMemory() {
-        case .sent: "The Claude app on \(t.name) is going through what it remembers. It shows up here when it's done."
+        let allow = "If it asks about the glasses, choose Always allow."
+        return switch try await c.askForMemory(daily: daily) {
+        case .sent: daily ? "The Claude app on \(t.name) is making a task for every morning. Click Schedule there. \(allow)"
+          : "The Claude app on \(t.name) is going through what it remembers. It shows up here when it's done."
         case .locked: "\(t.name) is locked. Unlock it and try again."
-        case .notInFront, .notAllowed: "The question is ready in the Claude app on \(t.name). Press Return there to send it."
+        case .notInFront, .notAllowed: daily ? "Almost done. In the Claude app on \(t.name), press Return, then click Schedule. \(allow)"
+          : "The question is ready in the Claude app on \(t.name). Press Return there to send it."
         }
       } catch { why = Self.old(error) ?? (error as? CodeModeError)?.description ?? "That didn't work. Try again." }
     }
     return why
+  }
+
+  /// Keeping in step with what Claude itself remembers, every day. Returns what to tell them.
+  func keepInStep(_ on: Bool) async -> String? {
+    settings.saveMemory = on
+    guard on else { return "What Claude sends waits for your yes again. To stop the task too, delete “Glasses memory” under Scheduled in the Claude app." }
+    // The task has to see what's here.
+    if let said = await shareMemory(true) { return said + " Then tap Set it up again." }
+    return await askMacForMemory(daily: true)
   }
 
   private static func old(_ error: Error) -> String? {
@@ -157,6 +154,7 @@ extension AppModel {
 
   /// Turns it on or off. Returns what to tell them, if there's anything.
   func shareMemory(_ on: Bool) async -> String? {
+    if !on { settings.saveMemory = false } // the two can't be compared without it
     memorySync?.cancel()
     settings.shareMemory = on
     var said: String?

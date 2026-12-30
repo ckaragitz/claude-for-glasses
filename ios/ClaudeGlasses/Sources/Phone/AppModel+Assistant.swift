@@ -197,11 +197,11 @@ extension AppModel {
         library.notes.insert(note, at: 0)
         let earlier = library.memory
         if settings.memory, !demo { library.memory.merge(r.memory) }
-        let saved = library.save()
+        let saved = library.save(), after = library.memory
         if settings.memory, !demo, !r.memory.entries.isEmpty {
           assistant?.remembered = r.memory.entries.count
           undo = { [weak self] in
-            self?.library.memory = earlier
+            self?.library.memory.undo(from: after, to: earlier)
             self?.library.save()
             return "Forgotten. The notes are still there."
           }

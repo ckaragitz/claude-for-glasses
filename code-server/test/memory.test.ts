@@ -11,20 +11,21 @@ process.env.CODE_SERVER_MOCK = "1";
 process.env.CODE_SERVER_TOKEN = "test-token-1234567890";
 const { makeServer, makeSessions } = await import("../src/server.ts");
 const { Memory } = await import("../src/memory.ts");
-const { ASK, askClaudeApp, linkCode } = await import("../src/memory-link.ts");
+const { ASK, askClaudeApp, daily, linkCode } = await import("../src/memory-link.ts");
 const { ClaudeDesktop, chatLink } = await import("../src/cowork.ts");
-const { bridgeKey } = await import("../src/secrets.ts");
+const { bridgeKey, syncCode } = await import("../src/secrets.ts");
 
 const dir = mkdtempSync(join(tmpdir(), "glasses-memory-"));
 const file = join(dir, "memory.json");
 const phone = { authorization: "Bearer test-token-1234567890", "content-type": "application/json" };
 const local = { authorization: `Bearer ${bridgeKey("test-token-1234567890")}`, "content-type": "application/json" };
 let linked = 0;
+const asked: string[] = [];
 let server: Server;
 let base = "";
 
 before(async () => {
-  server = makeServer(makeSessions(), undefined, new Memory(file), { linkMemory: async () => { linked++; return { code: true, restart: true }; }, askClaudeApp: async () => "sent" });
+  server = makeServer(makeSessions(), undefined, new Memory(file), { linkMemory: async () => { linked++; return { code: true, restart: true }; }, askClaudeApp: async (message) => { asked.push(message ?? ""); return "sent"; } });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -89,25 +90,42 @@ test("Claude here knows only what the phone shares, and the phone keeps only wha
   } finally { await claude.close(); }
 });
 
-test("Claude says what really happens to a fact: saved by the phone, or waiting for a yes", async () => {
-  const app = await connect(), code = await connect("memory");
-  const fact = { facts: [{ kind: "person", name: "Bo", note: "A neighbor" }] };
+test("only the daily task's facts can be saved without a yes, and Claude says which happens", async () => {
+  const { claude, tool } = await connect();
+  const facts = [{ kind: "person", name: "Bo", note: "A neighbor" }], sync = syncCode("test-token-1234567890");
+  const waiting = async () => (await call("GET", "/v1/memory")).json.waiting;
   try {
     await call("PUT", "/v1/memory", { about: "", facts: [] });
-    assert.match(await app.tool("remember", fact), /nothing is saved until/, "an older app on the phone still asks");
+    assert.match(await tool("remember", { facts, sync }), /nothing is saved until/, "the phone still asks about everything");
     await call("PUT", "/v1/memory", { about: "", facts: [], saves: true });
-    assert.match(await app.tool("remember", fact), /Sent one fact.*saves what's new as soon as it's connected/);
     assert.equal(new Memory(file).saves, true, "a restart doesn't change that");
-    assert.equal((await call("GET", "/v1/memory")).json.waiting[0].from, undefined);
-    // Claude Code reads files others wrote, so what it sends always waits.
-    assert.match(await code.tool("remember", fact), /nothing is saved until/);
-    assert.equal((await call("GET", "/v1/memory")).json.waiting[0].from, "code");
+    assert.match(await tool("remember", { facts, sync }), /Sent one fact.*saves what's new, and asks/);
+    const [first] = await waiting();
+    assert.equal(first.sync, true);
+    // Any other chat may have read a web page.
+    for (const other of [{}, { sync: "" }, { sync: "0000000000000000" }]) {
+      assert.match(await tool("remember", { facts, ...other }), /nothing is saved until/);
+      assert.deepEqual([(await waiting())[0].sync, (await waiting())[0].id], [undefined, first.id], "the same words aren't news");
+    }
+    await tool("remember", { facts, asked: true });
+    assert.equal((await waiting())[0].asked, true);
   } finally {
-    await app.claude.close();
-    await code.claude.close();
+    await claude.close();
     await call("DELETE", "/v1/memory");
     await call("POST", "/v1/memory/settled", {});
   }
+});
+
+test("the phone can have the daily task set up, with the code only that task gets", async () => {
+  asked.length = 0;
+  assert.equal((await call("POST", "/v1/memory/ask", { daily: true })).json.outcome, "sent");
+  assert.equal((await call("POST", "/v1/memory/ask", {})).json.outcome, "sent");
+  const code = syncCode("test-token-1234567890");
+  assert.deepEqual(asked, [daily(code), ASK]);
+  assert.ok(daily(code).includes(`"sync" set to "${code}"`));
+  assert.ok(!ASK.includes(code));
+  assert.notEqual(code, bridgeKey("test-token-1234567890").slice(0, 16));
+  assert.ok(chatLink(daily(code)).endsWith("each%20way."), "none of it is cut off");
 });
 
 test("the Claude app has the same two tools beside the ones for Cowork", async () => {
@@ -159,15 +177,14 @@ test("the Claude app is asked in a chat, which knows its user", async () => {
     ran.push(args.at(-1)!);
     return cmd.endsWith("ioreg") ? (lock ? '"CGSSessionScreenIsLocked" = Yes' : "") : cmd.endsWith("osascript") ? front : "pid=1";
   }, async () => {});
-  assert.equal(await askClaudeApp(app, true), "sent");
+  assert.equal(await askClaudeApp(ASK, app, true), "sent");
   assert.ok(ran.includes(chatLink(ASK)));
   assert.match(chatLink("a b&c"), /^claude:\/\/claude\.ai\/new\?q=a%20b%26c$/);
   front = "not-in-front\n";
-  assert.equal(await askClaudeApp(app, true), "not-in-front");
+  assert.equal(await askClaudeApp(ASK, app, true), "not-in-front");
   lock = true;
   ran.length = 0;
-  assert.equal(await askClaudeApp(app, true), "locked");
+  assert.equal(await askClaudeApp(ASK, app, true), "locked");
   assert.ok(!ran.includes(chatLink(ASK)), "a locked Mac isn't left with a message nobody sent");
-  await assert.rejects(askClaudeApp(app, false), /needs the Claude app on a Mac/);
-  assert.equal((await call("POST", "/v1/memory/ask", {})).json.outcome, "sent");
+  await assert.rejects(askClaudeApp(ASK, app, false), /needs the Claude app on a Mac/);
 });

@@ -15,7 +15,7 @@ import { ClaudeCloud } from "./cloud.ts";
 import { ClaudeDesktop } from "./cowork.ts";
 import { GitHubIssues, MockIssues, report, type Reporting } from "./feedback.ts";
 import { isMain } from "./main.ts";
-import { askClaudeApp, linkMemory } from "./memory-link.ts";
+import { ASK, askClaudeApp, daily, linkMemory } from "./memory-link.ts";
 import { Memory } from "./memory.ts";
 import { Boards, LEAD } from "./boards.ts";
 import { answerFor, makeReports } from "./reports.ts";
@@ -23,7 +23,7 @@ import { demoBoards } from "./demo-boards.ts";
 import { lookUp } from "./pulls.ts";
 import { ClaudeRoster } from "./roster.ts";
 import { idleSeconds } from "./presence.ts";
-import { bridgeKey, reportsKey } from "./secrets.ts";
+import { bridgeKey, reportsKey, syncCode } from "./secrets.ts";
 import { PRIVATE_PORT, REPORTS_PORT, shares, TUNNEL_PORT, type Shares } from "./share.ts";
 import { homeOf, makeTunnel, type Home } from "./tunnel.ts";
 import { HttpError, Sessions, type Config, type SessionSummary } from "./sessions.ts";
@@ -164,7 +164,10 @@ async function bridge(sessions: Sessions, memory: Memory, boards: Boards, phone:
   if (id === "memory" && req.method === "POST") {
     const b = await body(req, 2_000_000);
     if (action === "recall") return send(res, 200, { known: memory.recall(str(b.about)) ?? null });
-    if (action === "remember") return send(res, 200, { sent: memory.offer(b.facts, b.from), saves: memory.saves && b.from !== "code" });
+    if (action === "remember") {
+      const sync = b.sync === syncCode(token);
+      return send(res, 200, { sent: memory.offer(b.facts, { sync, asked: b.asked === true }), saves: sync && memory.saves });
+    }
     throw new HttpError(404, "Not found");
   }
   if (!id) throw new HttpError(404, "Not found");
@@ -330,8 +333,10 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
           memory.settle(Array.isArray(b.ids) ? b.ids.map(String) : undefined);
           return send(res, 200, { ok: true });
         }
-        // Has the Claude app here send what it remembers about them.
-        if (parts[2] === "ask" && req.method === "POST") return send(res, 200, { outcome: await claude.askClaudeApp() });
+        // Has the Claude app here send what it remembers about them, once or every day.
+        if (parts[2] === "ask" && req.method === "POST") {
+          return send(res, 200, { outcome: await claude.askClaudeApp((await body(req)).daily === true ? daily(syncCode(token)) : ASK) });
+        }
         throw new HttpError(404, "Not found");
       }
       // Claude Projects: the orchestrator and threads of each.

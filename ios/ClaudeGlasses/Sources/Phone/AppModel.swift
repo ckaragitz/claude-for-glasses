@@ -55,7 +55,7 @@ struct AppSettings: Codable, Equatable {
   var memory = true
   /// Claude on their own computer may look up what's remembered here. A copy is kept there while this is on.
   var shareMemory = false
-  /// What the Claude app on their computer sends is saved without a yes, and listed so it can be taken back.
+  /// What the daily task in the Claude app sends is saved without a yes, and listed so it can be taken back.
   var saveMemory = false
   /// The wearer's own Managed Agents, connected from their Anthropic account.
   var agents: [ConnectedAgent] = []

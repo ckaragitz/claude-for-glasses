@@ -1,9 +1,9 @@
 // What the Claude app and Claude Code on this computer may know about the wearer.
 //
 // Their memory lives on the iPhone. When they turn on "Use on my computer" there, the phone sends a copy here, and
-// `recall` reads it. What Claude wants to add goes the other way: it waits here for the phone. There, what Claude Code
-// sends always waits for a yes, so nothing a web page or a file says can slip into their memory. What the Claude app
-// sends can be saved right away, if they want that, and be taken back.
+// `recall` reads it. What Claude wants to add goes the other way: it waits here until they keep it on the phone, so
+// nothing a web page or a file says can slip into their memory. Only what the daily task sends, which reads nothing but
+// the two memories, can be saved there right away, if they've turned that on.
 import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { HttpError } from "./sessions.ts";
@@ -11,7 +11,7 @@ import { HttpError } from "./sessions.ts";
 export const KINDS = ["person", "project", "decision", "todo", "fact"] as const;
 export type Kind = (typeof KINDS)[number];
 /** Something Claude wants to add, or a correction when the phone knows one of that kind and name. */
-export interface Offered { id: string; kind: Kind; name: string; note: string; at: number; from?: "code" }
+export interface Offered { id: string; kind: Kind; name: string; note: string; at: number; sync?: true; asked?: true }
 interface Kept { about?: string; facts?: string[]; saves?: boolean; waiting: Offered[] }
 
 /** Small enough to give Claude all of it: about 5,000 tokens. */
@@ -37,7 +37,7 @@ export class Memory {
 
   get shared() { return this.kept.facts !== undefined; }
   get waiting(): Offered[] { return this.kept.waiting; }
-  /** The phone saves what the Claude app sends without asking. */
+  /** The phone saves what the daily task sends without asking. */
   get saves() { return this.kept.saves === true; }
 
   // For the phone -------------------------------------------------------------
@@ -83,17 +83,22 @@ export class Memory {
   }
 
   /** Offers facts to the phone. Saying something about the same thing again replaces what was waiting. */
-  offer(facts: unknown, from?: unknown): number {
+  offer(facts: unknown, { sync = false, asked = false } = {}): number {
     if (!Array.isArray(facts)) throw new HttpError(400, "Missing facts");
     const fresh = facts.flatMap((f: Record<string, unknown> | null): Offered[] => {
       const note = line(f?.note, 2000), kind = KINDS.find((k) => k === f?.kind) ?? "fact";
       const first = note.split(" ");
       const name = line(f?.name, 120) || first.slice(0, 6).join(" ") + (first.length > 6 ? "…" : "");
-      return name ? [{ id: randomUUID(), kind, name, note, at: Date.now(), ...(from === "code" ? { from } : {}) }] : [];
+      return name ? [{ id: randomUUID(), kind, name, note, at: Date.now(), ...(sync ? { sync } : {}), ...(asked ? { asked } : {}) }] : [];
     });
     if (!fresh.length) throw new HttpError(400, "Nothing to remember in that");
     const same = (a: Offered) => `${a.kind} ${key(a.name)}`;
-    const next = new Map([...this.kept.waiting, ...fresh].map((w) => [same(w), w]));
+    const next = new Map(this.kept.waiting.map((w) => [same(w), w]));
+    for (const w of fresh) {
+      const had = next.get(same(w));
+      // Word for word the same is nothing new to tell them about.
+      next.set(same(w), had?.note === w.note ? { ...w, id: had.id } : w);
+    }
     if (next.size > MOST_WAITING) throw new HttpError(409, "Too much is waiting on their iPhone already. They can keep or drop it there first");
     this.save({ ...this.kept, waiting: [...next.values()] });
     for (const w of this.watchers) w({ type: "memory", waiting: next.size });

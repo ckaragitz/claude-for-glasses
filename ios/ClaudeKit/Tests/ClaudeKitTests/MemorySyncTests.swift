@@ -1,23 +1,29 @@
 import XCTest
 @testable import ClaudeKit
 
-/// Memory that's kept in step with Claude's own, without a yes for each thing. Everyone in here is made up.
+/// Memory that's kept in step with Claude's own every day. Everyone in here is made up.
 final class MemorySyncTests: XCTestCase {
   private typealias Entry = MemoryDelta.Entry
   private func said(_ g: MemoryGraph) -> [String] { g.nodes.map(\.said) }
+  private func fact(_ note: String, _ name: String = "", _ kind: MemoryNode.Kind = .fact) -> Entry { Entry(kind: kind, name: name.isEmpty ? note : name, note: note) }
 
-  /// What the phone does with what the Claude app sends.
+  private func verdict(_ g: MemoryGraph, _ e: MemoryDelta.Entry, sync: Bool = true, asked: Bool = false) -> MemoryGraph.Verdict {
+    g.verdicts(on: [OfferedFact(id: "1", entry: e, sync: sync, asked: asked)])[0]
+  }
+
+  /// What the phone does with what the daily task sends. Returns what it asks about.
   @discardableResult
-  private func sync(_ g: inout MemoryGraph, _ entries: [MemoryDelta.Entry]) -> Int {
-    let news = g.fresh(in: entries)
-    g.arrive(news.map(\.entry))
-    return news.count
+  private func sync(_ g: inout MemoryGraph, _ entries: [MemoryDelta.Entry]) -> [String] {
+    let all = g.verdicts(on: entries.enumerated().map { OfferedFact(id: "\($0.offset)", entry: $0.element, sync: true) })
+    g.arrive(zip(entries, all).compactMap { if case .save = $1 { $0 } else { nil } })
+    return zip(entries, all).compactMap { if case .ask = $1 { $0.note } else { nil } }
   }
 
   func testWhatCameInIsListedAndCanBeTakenBack() throws {
     var g = MemoryGraph()
-    g.add([Entry(kind: .person, name: "Ana", note: "My sister, a vet")])
-    XCTAssertEqual(sync(&g, [Entry(kind: .person, name: "Bo", note: "A neighbor"), Entry(kind: .person, name: "ana", note: "My sister, now a teacher")]), 2)
+    XCTAssertEqual(sync(&g, [Entry(kind: .person, name: "Ana", note: "My sister, a vet")]), [])
+    g.looked()
+    XCTAssertEqual(sync(&g, [Entry(kind: .person, name: "Bo", note: "A neighbor"), Entry(kind: .person, name: "ana", note: "My sister, now a teacher")]), [])
     XCTAssertEqual(g.arrived.map(\.node.note), ["My sister, now a teacher", "A neighbor"], "changes first")
     XCTAssertEqual(g.arrived.map(\.was), ["My sister, a vet", nil])
     // Something of their own in between stays as it is.
@@ -32,58 +38,100 @@ final class MemorySyncTests: XCTestCase {
     var g = MemoryGraph()
     let every = [Entry(kind: .person, name: "Bo", note: "A neighbor who waters the plants"), Entry(kind: .fact, name: "Tea", note: "Likes green tea in the morning"),
                  Entry(kind: .fact, name: "Boat", note: "Has a small boat on the lake")]
-    XCTAssertEqual(sync(&g, every), 3)
+    sync(&g, every)
+    XCTAssertEqual(g.nodes.count, 3)
     g.takeBack(try XCTUnwrap(g.nodes.first { $0.name == "Bo" }).id)
     g.looked()
     g.forget(try XCTUnwrap(g.nodes.first { $0.name == "Tea" }).id)
-    XCTAssertEqual(sync(&g, every), 0)
-    // Claude never writes it the same way twice.
-    XCTAssertEqual(sync(&g, [Entry(kind: .fact, name: "Bo the neighbor", note: "Waters the plants"), Entry(kind: .fact, name: "Morning tea", note: "The user likes green tea in the morning")]), 0)
-    // Something else about the same person is new.
-    XCTAssertEqual(sync(&g, [Entry(kind: .person, name: "Bo", note: "Moved to Oslo in June")]), 1)
-    let cat = Entry(kind: .fact, name: "Cat", note: "Is afraid of cats")
+    XCTAssertEqual(sync(&g, every), [])
+    XCTAssertEqual(g.nodes.count, 1)
+    XCTAssertEqual(verdict(g, fact("The user likes green tea in the morning", "Tea")), .skip)
+    // Close to it isn't the same, so it's asked about, and never saved by itself.
+    XCTAssertEqual(verdict(g, fact("Waters the plants", "Bo")), .ask(was: nil))
+    XCTAssertEqual(verdict(g, fact("Moved to Oslo in June", "Bo", .person)), .save(was: nil))
+    // Told Claude to remember it after all.
+    XCTAssertEqual(verdict(g, every[1], sync: false, asked: true), .ask(was: nil))
+    let cat = fact("Is afraid of cats", "Cat")
     g.decline([cat])
-    XCTAssertEqual(sync(&g, [cat]), 0, "asked once, and the answer was no")
-    // They want it after all.
-    g.remember("I like green tea in the morning")
+    XCTAssertEqual(verdict(g, cat), .skip, "asked once, and the answer was no")
+    g.add([cat])
     g.forget(g.nodes.last!.id)
-    XCTAssertEqual(sync(&g, [every[1]]), 0)
-    g.add([Entry(kind: .fact, name: "Tea", note: "Likes green tea in the morning")])
-    XCTAssertTrue(g.nodes.contains { $0.name == "Tea" })
-    g.forget(g.nodes.last!.id)
-    g.restore(MemoryNode(kind: .fact, name: "Tea", note: "Likes green tea in the morning"), [])
-    XCTAssertEqual(g.fresh(in: [Entry(kind: .fact, name: "Tea", note: "Green tea in the morning, always, with honey")]).count, 1)
+    XCTAssertEqual(verdict(g, cat), .skip)
+    let tea = MemoryNode(kind: .fact, name: "Tea", note: "Likes green tea in the morning")
+    g.restore(tea, [])
+    XCTAssertEqual(g.dropped.count, 2, "they want that one again")
   }
 
-  func testATakenBackCorrectionStaysAway() throws {
+  func testWhatCouldContradictSomethingIsAskedAbout() {
     var g = MemoryGraph()
-    g.add([Entry(kind: .project, name: "Treehouse", note: "The roof is next")])
-    let wrong = Entry(kind: .project, name: "Treehouse", note: "Finished last week")
-    XCTAssertEqual(sync(&g, [wrong]), 1)
-    g.takeBack(g.nodes[0].id)
-    XCTAssertEqual(g.nodes[0].note, "The roof is next")
-    XCTAssertEqual(sync(&g, [wrong]), 0)
-    XCTAssertEqual(sync(&g, [Entry(kind: .project, name: "Treehouse", note: "The roof is done, the ladder is next")]), 1)
-    // Changed twice before they looked: back to how it was at first.
-    XCTAssertEqual(sync(&g, [Entry(kind: .project, name: "Treehouse", note: "Sold to a neighbor")]), 1)
-    XCTAssertEqual(g.arrived.map(\.was), ["The roof is next"])
-    // Once they've changed it themselves, it's theirs.
-    g.edit(g.nodes[0].id, name: "Treehouse", note: "The ladder is next")
-    XCTAssertEqual(g.arrived, [])
-    g.takeBack(g.nodes[0].id)
-    XCTAssertEqual(g.nodes[0].note, "The ladder is next")
-  }
-
-  func testTheSameInOtherWordsIsNotNewButAChangeIs() {
-    var g = MemoryGraph()
-    g.remember("my youngest son's name is Alex")
+    g.remember("I do not eat nuts")
+    g.remember("takes vitamin C")
     g.remember("the design meeting is every Tuesday at 10")
-    XCTAssertEqual(sync(&g, [Entry(kind: .person, name: "Alex", note: "My youngest son")]), 0)
-    XCTAssertEqual(sync(&g, [Entry(kind: .person, name: "Sam", note: "My oldest son")]), 1)
-    XCTAssertEqual(sync(&g, [Entry(kind: .fact, name: "Design meeting", note: "The design meeting is every Thursday at 10")]), 1)
-    XCTAssertEqual(sync(&g, [Entry(kind: .fact, name: "Meeting time", note: "The design meeting is every Tuesday at 11")]), 1, "a number is a difference")
-    g.remember("I eat nuts")
-    XCTAssertEqual(sync(&g, [Entry(kind: .fact, name: "Nuts", note: "I do not eat nuts")]), 1, "so is a not")
+    g.remember("Ana was a vet")
+    g.remember("my youngest son's name is Alex")
+    for e in [fact("I eat nuts", "Nuts"), fact("Takes vitamin D", "Vitamins"), fact("The design meeting is every Thursday at 10", "Design meeting"),
+              fact("The design meeting is every Tuesday at 11", "Meeting time"), fact("Ana is a vet", "Ana", .person)] {
+      XCTAssertEqual(verdict(g, e), .ask(was: nil), e.note)
+    }
+    XCTAssertEqual(verdict(g, fact("My youngest son", "Alex", .person)), .ask(was: nil), "the same in other words")
+    XCTAssertEqual(verdict(g, fact("My oldest son", "Sam", .person)), .save(was: nil))
+    g.add([fact("Doesn't eat meat, but does eat fish", "Food")])
+    XCTAssertEqual(verdict(g, fact("Eat fish", "Food")), .ask(was: "Doesn't eat meat, but does eat fish"))
+    // The wrong one was taken back. The right one isn't mistaken for it, nor the other way around.
+    g = MemoryGraph()
+    let wrong = fact("Isn't allergic to peanuts", "Ana", .person), right = fact("Is allergic to peanuts", "Ana", .person)
+    sync(&g, [wrong])
+    g.takeBack(g.nodes[0].id)
+    XCTAssertEqual(verdict(g, right), .ask(was: nil))
+    g.remember("Ana is allergic to peanuts")
+    XCTAssertEqual(verdict(g, wrong), .skip)
+  }
+
+  func testWhatTheySaidOrChangedIsNeverReplacedWithoutAYes() throws {
+    var g = MemoryGraph()
+    let done = Entry(kind: .project, name: "Treehouse", note: "Finished last week")
+    sync(&g, [Entry(kind: .project, name: "Treehouse", note: "The roof is next")])
+    // Claude's own words can be brought up to date, and changed twice they still go back to how it was at first.
+    g.looked()
+    XCTAssertEqual(sync(&g, [Entry(kind: .project, name: "Treehouse", note: "The ladder is next")]), [])
+    XCTAssertEqual(sync(&g, [done]), [])
+    XCTAssertEqual(g.arrived.map(\.was), ["The roof is next"])
+    g.edit(g.nodes[0].id, name: "Treehouse", note: "Only the paint is missing")
+    XCTAssertEqual(g.arrived, [])
+    XCTAssertEqual(verdict(g, done), .skip, "what they corrected doesn't come back")
+    XCTAssertEqual(verdict(g, Entry(kind: .project, name: "Treehouse", note: "Sold")), .ask(was: "Only the paint is missing"))
+    g.takeBack(g.nodes[0].id)
+    XCTAssertEqual(g.nodes[0].note, "Only the paint is missing")
+    // The same for what they kept, and what came up in a meeting.
+    g.add([Entry(kind: .person, name: "Ana", note: "My sister")])
+    XCTAssertEqual(verdict(g, Entry(kind: .person, name: "Ana", note: "My cousin")), .ask(was: "My sister"))
+    sync(&g, [Entry(kind: .person, name: "Bo", note: "A neighbor")])
+    g.merge(MemoryDelta(entries: [Entry(kind: .person, name: "Bo", note: "Moves out in May")]))
+    XCTAssertEqual(verdict(g, Entry(kind: .person, name: "Bo", note: "A colleague")), .ask(was: "Moves out in May"))
+  }
+
+  func testAnythingButTheDailyTaskWaitsForAYes() {
+    let g = MemoryGraph()
+    XCTAssertEqual(verdict(g, fact("Has a boat"), sync: false), .ask(was: nil))
+    XCTAssertEqual(verdict(g, fact("Has a boat"), sync: false, asked: true), .ask(was: nil))
+    XCTAssertEqual(verdict(g, fact("Has a boat")), .save(was: nil))
+  }
+
+  func testUndoingOneChangeLeavesTheRest() {
+    var g = MemoryGraph()
+    g.add([Entry(kind: .person, name: "Ana", note: "My sister"), Entry(kind: .project, name: "Treehouse", note: "The roof is next")])
+    let before = g
+    g.add([Entry(kind: .person, name: "Ana", note: "My sister, a vet"), Entry(kind: .person, name: "Bo", note: "Helps with the Treehouse"), Entry(kind: .fact, name: "Tea", note: "Green")])
+    let after = g
+    XCTAssertEqual(g.links.count, 1)
+    // Something else happens in between: one comes in, one is changed, and one is about what will be gone.
+    g.arrive([Entry(kind: .fact, name: "Boat", note: "Has a small boat")])
+    g.edit(g.nodes.first { $0.name == "Tea" }!.id, name: "Tea", note: "Black")
+    g.remember("Bo likes cake")
+    g.undo(from: after, to: before)
+    XCTAssertEqual(said(g), ["Ana: My sister", "Treehouse: The roof is next", "Tea: Black", "Boat: Has a small boat", "Bo likes cake"])
+    XCTAssertEqual(g.links, [])
+    XCTAssertEqual(g.arrived.map(\.node.name), ["Boat"])
   }
 
   func testAnOlderFileOpensAndWhatWasForgottenLeavesNoWords() throws {
@@ -94,22 +142,24 @@ final class MemorySyncTests: XCTestCase {
     g.forget("1")
     let file = try JSONEncoder().encode(g)
     XCTAssertFalse(String(decoding: file, as: UTF8.self).lowercased().contains("sister"))
-    var back = try JSONDecoder().decode(MemoryGraph.self, from: file)
+    let back = try JSONDecoder().decode(MemoryGraph.self, from: file)
     XCTAssertEqual(back, g)
     XCTAssertEqual(back.arrived.map(\.node.name), ["Bo"])
-    XCTAssertEqual(sync(&back, [Entry(kind: .person, name: "Ana", note: "My sister")]), 0, "it still knows it after a restart")
+    XCTAssertEqual(verdict(back, Entry(kind: .person, name: "Ana", note: "My sister")), .skip, "it still knows it after a restart")
     // A damaged list of what came in doesn't cost the memory itself.
-    let odd = #"{"nodes":[],"links":[],"arrivals":7,"dropped":"x","salt":-1}"#
+    let odd = #"{"nodes":[],"links":[],"arrivals":7,"dropped":"x","fromClaude":{},"salt":-1}"#
     XCTAssertEqual(try JSONDecoder().decode(MemoryGraph.self, from: Data(odd.utf8)), MemoryGraph())
   }
 
-  func testALotAtOnceIsQuick() {
+  func testAThousandAtOnceAreAllListedAndItsQuick() {
     var g = MemoryGraph()
-    let many = (0..<500).map { Entry(kind: $0 % 5 == 0 ? .person : .fact, name: "Thing number \($0)", note: "Something about it that takes a few more words, \($0 * 7)") }
+    let many = (0..<1000).map { Entry(kind: $0 % 5 == 0 ? .person : .fact, name: "Thing\($0)", note: "word\($0 * 7) about\($0) something\($0 * 3)") }
     let start = Date()
-    XCTAssertEqual(sync(&g, many), 500)
-    XCTAssertEqual(sync(&g, many), 0)
-    XCTAssertEqual(g.arrived.count, 500)
-    XCTAssertLessThan(Date().timeIntervalSince(start), 10)
+    XCTAssertEqual(sync(&g, many), [])
+    XCTAssertEqual(g.arrived.count, 1000)
+    XCTAssertEqual(sync(&g, many), [])
+    XCTAssertEqual(g.nodes.count, 1000)
+    XCTAssertLessThan(Date().timeIntervalSince(start), 30)
+    print("1,000 facts, twice: \(Date().timeIntervalSince(start)) s")
   }
 }

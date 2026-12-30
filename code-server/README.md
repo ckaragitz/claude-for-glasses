@@ -184,10 +184,14 @@ What the glasses remember lives on the iPhone. The same connector gives any chat
 - **`recall`** looks things up in a copy of that memory. There's a copy only while **Settings → Memory → Use on my computer** is on, in
   `~/.claude-glasses-memory.json`. Only your user can read that file, and it isn't encrypted beyond your disk's own encryption.
 - **`remember`** offers new facts or corrections. They wait here until you keep them on the iPhone, so a web page or a file can't slip something in.
-  With **Settings → Memory → Save what Claude sends** on, the iPhone saves what the Claude app sends right away, lists it, and lets you undo each
-  one. What Claude Code sends still waits. A chat in the Claude app can read web pages too, so do look at that list.
 
-What you undo, drop or forget on the iPhone doesn't come in again by itself, also when Claude words it a little differently.
+**Keep in step every day** (Settings → Memory) has the Claude app make a scheduled task that compares what Claude remembers with what's on the
+iPhone, and adds what's missing on either side. Its instructions hold a code, made from your pairing token, and `remember` takes it as `sync`.
+Only facts with that code can be saved without a tap, because the task reads nothing but the two memories. The iPhone lists them with an undo.
+It still asks when something could contradict what's there, or would change what you said yourself. What you undo, drop or forget doesn't come
+back in the same words.
+
+The task runs in Anthropic's cloud and reaches this Mac through the Claude app, so your Mac has to be awake with the Claude app open.
 
 Turning the switch on adds both to Claude Code. You can also do it here:
 
@@ -313,7 +317,7 @@ All calls need `Authorization: Bearer <CODE_SERVER_TOKEN>`.
 | `GET /v1/events` | Everything that needs you, across all sessions (SSE) |
 | `GET /v1/memory`, `PUT /v1/memory` `{about, facts, saves?}`, `DELETE /v1/memory` | What Claude here wants to add, the copy `recall` reads, and deleting that copy |
 | `POST /v1/memory/settled` `{ids?}` | Those were kept or dropped on the phone |
-| `POST /v1/memory/ask` | Have the Claude app send what it remembers |
+| `POST /v1/memory/ask` `{daily?}` | Have the Claude app send what it remembers, or make the task that does it every day |
 | `GET /v1/boards`, `GET /v1/boards/:id` | Your Projects with their threads, and whether the cloud can report here |
 | `POST /v1/boards/:id/messages` `{to, text}` | Say something to a Project (`lead`) or one of its threads. `when` is `later` when it's in the middle of something. |
 | `POST /v1/boards/:id/decisions` `{to, ask, allow}` | Answer a thread's Allow / Deny. 409 when it asks for something else by now. |

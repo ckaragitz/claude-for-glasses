@@ -231,12 +231,14 @@ struct BringInMemory: View {
 struct ShareMemoryRow: View {
   @Environment(AppModel.self) private var model
   @State private var said: String?
+  @State private var next: String?
   @State private var working = false
 
   var body: some View {
     Section {
       Toggle(isOn: Binding(get: { model.settings.shareMemory }, set: { on in
         working = true
+        next = nil
         Task { said = await model.shareMemory(on); working = false }
       })) { Label("Use on my computer", systemImage: "laptopcomputer") }
         .disabled(working)
@@ -247,12 +249,22 @@ struct ShareMemoryRow: View {
         : "Then the Claude app and Claude Code there know what's here too. Your computer keeps a copy while this is on.")
     }
     Section {
-      Toggle(isOn: Binding(get: { model.settings.saveMemory }, set: { model.saveMemory($0) })) { Label("Save what Claude sends", systemImage: "tray.and.arrow.down") }
+      Toggle(isOn: Binding(get: { model.settings.saveMemory }, set: { step($0) })) { Label("Keep in step every day", systemImage: "arrow.triangle.2.circlepath") }
+        .disabled(working)
+      if model.settings.saveMemory { Button("Set it up again on my Mac") { step(true) }.disabled(working) }
+      if let next { SwiftUI.Text(next).font(.footnote).foregroundStyle(.orange) }
     } footer: {
       SwiftUI.Text(model.settings.saveMemory
-        ? "What the Claude app on your computer sends is saved right away. You see what was added here, and can undo it. What Claude Code sends still waits for your yes, because it reads files that others wrote."
-        : "What Claude on your computer wants to add waits here for your yes.")
+        ? "Every morning, a task in the Claude app compares what Claude remembers with what's here, both ways. What's new is saved right away. You see it here, and can undo it. Everything else Claude sends waits for your yes."
+        : "A task in the Claude app can compare what Claude remembers with what's here every morning, and add what's missing on either side.")
     }
+  }
+
+  private func step(_ on: Bool) {
+    working = true
+    said = nil
+    next = nil
+    Task { next = await model.keepInStep(on); working = false }
   }
 }
 
