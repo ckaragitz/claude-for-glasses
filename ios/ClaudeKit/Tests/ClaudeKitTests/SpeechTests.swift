@@ -32,21 +32,44 @@ final class SpokenWordsOutLoudTests: XCTestCase {
     XCTAssertEqual(a.next("It's going to rain until about 3. Then it clears up. ", done: true), [])
   }
 
+  func testWholeAnswersAreTheUsual() {
+    // A name that was made up, with the first line big on the display and more under it.
+    let answer = "**Robin is your neighbor.** You two share the garden shed, which you painted last spring."
+    XCTAssertEqual(say(answer, .usual), ["Robin is your neighbor.", "You two share the garden shed, which you painted last spring."])
+    XCTAssertEqual(say(answer.replacingOccurrences(of: ".** ", with: "**\n\n"), .usual), ["Robin is your neighbor.", "You two share the garden shed, which you painted last spring."])
+    // One short line was saved when nobody had picked it. Off never was.
+    XCTAssertEqual(SpeechMode.saved(.short, pick: false), .everything)
+    XCTAssertEqual(SpeechMode.saved(nil, pick: false), .everything)
+    XCTAssertEqual(SpeechMode.saved(.off, pick: false), .off)
+    for m in SpeechMode.allCases { XCTAssertEqual(SpeechMode.saved(m, pick: true), m) }
+  }
+
+  func testALineThatEndsEarlySaysSo() {
+    let long = "The trail starts behind the old mill, " + String(repeating: "goes on past another field, ", count: 12) + "and ends at the lake."
+    let line = say(long, .short)[0]
+    XCTAssertTrue(line.hasSuffix(". The rest is on your display."), line)
+    XCTAssertEqual(say(long, .everything), [long], "it's one sentence, so it's said to its end")
+  }
+
   func testTheLineIsWhatItSaysAfterLookingItUp() {
     var a = SpokenAnswer(.short)
     XCTAssertEqual(a.next("I'll check your calendar. One", done: false), ["I'll check your calendar."])
-    a.goesOn()
+    XCTAssertEqual(a.goesOn("I'll check your calendar. One"), [])
     XCTAssertEqual(a.next("You're free at 3 today.", done: true), ["You're free at 3 today."])
     // Nothing came after the last step, so what it said before is the answer, and they've heard that.
     var b = SpokenAnswer(.short)
     XCTAssertEqual(b.next("You're free at 3 today. I'll double-check.", done: false), ["You're free at 3 today."])
-    b.goesOn()
+    XCTAssertEqual(b.goesOn("You're free at 3 today. I'll double-check."), [])
     XCTAssertEqual(b.next("You're free at 3 today. I'll double-check.", done: true), [])
-    // All of it is read straight through, whatever it does in between.
+    // All of it is said, once, and what comes before a search doesn't wait for what the search finds.
     var c = SpokenAnswer(.everything)
-    XCTAssertEqual(c.next("The museum is open today. It closes at 5.", done: false), ["The museum is open today."])
-    c.goesOn()
-    XCTAssertEqual(c.next("The museum is open today. It closes at 5. Tickets are $12.", done: true).count, 2)
+    XCTAssertEqual(c.next("The museum is open today. I'll look up the tickets.", done: false), ["The museum is open today."])
+    XCTAssertEqual(c.goesOn("The museum is open today. I'll look up the tickets."), ["I'll look up the tickets."])
+    XCTAssertEqual(c.goesOn("The museum is open today. I'll look up the tickets."), [], "the search is over")
+    XCTAssertEqual(c.next("The museum is open today. I'll look up the tickets.\n\nThey're $12. Kids", done: false), ["They're $12."])
+    XCTAssertEqual(c.next("The museum is open today. I'll look up the tickets.\n\nThey're $12. Kids get in free.", done: true), ["Kids get in free."])
+    var off = SpokenAnswer(.off)
+    XCTAssertEqual(off.goesOn("I'll look that up."), [])
   }
 
   func testEverythingSaysEachSentenceOnce() {

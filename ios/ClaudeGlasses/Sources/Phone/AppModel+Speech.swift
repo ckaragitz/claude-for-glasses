@@ -39,6 +39,12 @@ extension AppModel {
     speak(lines, asked: true)
   }
 
+  /// It goes and looks something up before it says more.
+  func sayBeforeStep() {
+    guard let lines = answerVoice?.goesOn(chat.text) else { return }
+    speak(lines, asked: true)
+  }
+
   /// All of something that's there already, or only its first line.
   func sayAll(_ text: String, _ mode: SpeechMode? = nil) {
     var a = SpokenAnswer(mode ?? settings.speech)
@@ -81,7 +87,7 @@ extension AppModel {
 
   func switchVoice(_ said: String, _ on: Bool) {
     guard voice != nil else { return tell(said, Self.noVoice) }
-    if !on { settings.speech = .off } else if settings.speech == .off { settings.speech = .short }
+    if !on { settings.speech = .off } else if settings.speech == .off { settings.speech = .usual }
     tell(said, on ? "My voice is on. Say “voice off” when you want quiet." : "My voice is off. Say “voice on” to hear me again.")
   }
 
@@ -97,7 +103,7 @@ extension AppModel {
     if let problem, problem.badKey { return problem.description }
     guard KeyStore.save(k, .elevenLabs) else { return "Couldn't save the key on this iPhone." }
     voice = client
-    if settings.speech == .off { settings.speech = .short }
+    if settings.speech == .off { settings.speech = .usual }
     return problem.map { "Saved. \($0)" }
   }
 
@@ -113,7 +119,8 @@ extension AppModel {
     hush()
     finishing { [self] in
       try? await Task.sleep(for: .seconds(wait))
-      speaker.say(["Hello. This is how I sound.", "I'll keep it short, and the rest will be on your display."], as: settings.voiceId, with: voice, anywhere: true)
+      let how = settings.speech == .everything ? "I'll read you whole answers, and code stays on your display." : "I'll keep it short, and the rest will be on your display."
+      speaker.say(["Hello. This is how I sound.", how], as: settings.voiceId, with: voice, anywhere: true)
     }
   }
 }

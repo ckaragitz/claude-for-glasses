@@ -7,6 +7,14 @@ public enum SpeechMode: String, Codable, Sendable, CaseIterable {
   case short
   /// Whole answers.
   case everything
+
+  /// What it is until they pick one.
+  public static let usual = everything
+  /// What was saved. One short line used to be the usual, and was saved without anyone picking it, so it only counts when it's their `pick`.
+  public static func saved(_ mode: SpeechMode?, pick: Bool) -> SpeechMode {
+    guard let mode, pick || mode != .short else { return usual }
+    return mode
+  }
 }
 
 /// An answer as it's said out loud, while it's still being written.
@@ -20,16 +28,19 @@ public struct SpokenAnswer: Sendable {
 
   public init(_ mode: SpeechMode) { self.mode = mode }
 
-  /// It goes and does something first, so what it said until now wasn't the answer, and the one line is still to come.
-  public mutating func goesOn() {
-    if mode == .short { finished = false }
+  /// It goes and does something first, like a search. What it said until now wasn't the answer, so the one line is still to come.
+  /// When all of it is said, "I'll look that up" is said right away, and not together with what it found.
+  public mutating func goesOn(_ text: String) -> [String] {
+    guard mode == .short else { return more(Spoken.sentences(text, done: true, headings: true)) }
+    finished = false
+    return []
   }
 
   /// What to say next, now that this much is there. `done` when nothing more is coming.
   public mutating func next(_ text: String, done: Bool) -> [String] {
     guard !finished, mode != .off else { return [] }
     let all = Spoken.sentences(text, done: done, headings: mode == .everything)
-    if done { finished = true }
+    defer { if done { finished = true } }
     if mode == .short {
       guard let line = Spoken.short(all, done: done) else { return done && !text.isEmpty ? [Spoken.onDisplay] : [] }
       finished = true
@@ -38,23 +49,31 @@ public struct SpokenAnswer: Sendable {
       lines.append(line)
       return [line]
     }
+    let out = more(all)
+    return done && said == 0 && !text.isEmpty ? [Spoken.onDisplay] : out
+  }
+
+  /// The sentences that weren't said yet, until it's enough.
+  private mutating func more(_ all: [String]) -> [String] {
+    guard !finished, mode != .off else { return [] }
     var out: [String] = []
     for s in all.dropFirst(said) {
       if letters > 0, letters + s.count > Self.most {
         finished = true
-        return out + ["The rest is on your display."]
+        return out + [Spoken.restOnDisplay]
       }
       said += 1
       letters += s.count
       out.append(s)
     }
-    return done && said == 0 && !text.isEmpty ? [Spoken.onDisplay] : out
+    return out
   }
 }
 
 /// What Claude says out loud. Never code, commands, links or file paths: those are for reading.
 public enum Spoken {
   static let onDisplay = "It's on your display."
+  static let restOnDisplay = "The rest is on your display."
 
   // MARK: Answers
 
@@ -89,7 +108,9 @@ public enum Spoken {
     }
     // What it leads into is a list, and that's on the display.
     if line.hasSuffix(":") { return String(line.dropLast()) + ". " + onDisplay }
-    return clipped(line)
+    // Without a word about it, it sounds like the voice broke off.
+    let start = clipped(line)
+    return start == line ? line : start + " " + restOnDisplay
   }
 
   /// A long sentence ends early, at a pause.

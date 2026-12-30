@@ -83,7 +83,7 @@ answers fit you. The calendar is off until you turn it on, and the app only read
 Add an [ElevenLabs](https://elevenlabs.io) key in **Settings → Claude's voice** and Claude
 answers out loud, in a British voice you pick. You need one of their paid plans.
 
-- Ask out loud and you hear one short line. The rest is in your view. Or have it read whole answers.
+- Ask out loud and you hear the whole answer. Or have it say one short line, with the rest in your view.
 - It tells you when a job is done or needs you, and about reminders and heads-ups.
 - *"Claude, stop"* or the action button ends it. *"Claude, voice off"* turns it off.
 - It never reads code or commands out loud, and never uses the iPhone's own speaker.
