@@ -380,6 +380,8 @@ final class AppModel {
   /// "Claude…" and nothing after it yet.
   @ObservationIgnored var namePause = NamePause()
   @ObservationIgnored var nameClock: Task<Void, Never>?
+  /// Brings back what listening took off the screen, for when it was only a word like the name.
+  @ObservationIgnored var putBack: (() -> Void)?
   /// When this sentence began, and when a word was last added to it. Only for the times in the log.
   @ObservationIgnored var sentence: (text: String, began: ContinuousClock.Instant, changed: ContinuousClock.Instant)?
   /// The words since the last finished phrase, so a stop halfway doesn't lose them.

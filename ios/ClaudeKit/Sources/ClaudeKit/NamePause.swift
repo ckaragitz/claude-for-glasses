@@ -9,14 +9,18 @@ public struct NamePause: Sendable {
   static let seen: TimeInterval = 1
 
   private var name: String?
+  private var learned: [String] = []
   private var since: TimeInterval = 0
   /// How long they waited after the name. Nil until another word comes.
   private var waited: TimeInterval?
+  /// The listening screen came up for it. Once per sentence is enough, also when they've closed it again.
+  public private(set) var counted = false
 
   public init() {}
 
   /// What they've said so far in this sentence.
   public mutating func hear(_ text: String, learned: [String] = [], at now: TimeInterval) {
+    self.learned = learned
     if VoiceRouter.soundsLikeName(VoiceRouter.withName(text, learned)) {
       if name == nil || waited != nil { since = now }
       name = VoiceRouter.plain(text)
@@ -25,9 +29,12 @@ public struct NamePause: Sendable {
       if waited == nil { waited = now - since }
     } else {
       // Now it's written as something else.
-      self = NamePause()
+      name = nil
+      waited = nil
     }
   }
+
+  public mutating func count() { counted = true }
 
   /// Only the name until now.
   public var alone: Bool { name != nil && waited == nil }
@@ -38,14 +45,14 @@ public struct NamePause: Sendable {
   /// What they said to Claude after the pause. Nil when there wasn't one, or when it's about Claude.
   public func request(_ text: String, projects: [String] = []) -> String? {
     guard let waited, waited >= Self.seen, let rest = following(text) else { return nil }
-    return VoiceRouter.addressed("Claude, " + rest, projects: projects)
+    return VoiceRouter.addressed("Claude " + rest, projects: projects)
   }
 
+  /// What comes after the name, which the glasses may write another way by now: "cloud" becomes "cloth pizza places nearby".
   private func following(_ text: String) -> String? {
     guard let name else { return nil }
-    // The name as it was written, whatever it was.
-    let marked = VoiceRouter.withName(text, [name])
-    guard let r = marked.range(of: #"^\s*(?:(?:um|uh|er|hmm|so|oh|well|ok|okay|yo|hey|hi|hello)[,.!]?\s+)*cloud[\s,.!?:]+(?=\S)"#, options: [.regularExpression, .caseInsensitive]) else { return nil }
-    return String(marked[r.upperBound...])
+    let marked = VoiceRouter.withName(text, learned + [name])
+    guard let m = marked.firstMatch(of: /(?i)^\s*(?:(?:um|uh|er|hmm|so|oh|well|ok|okay|yo|hey|hi|hello)[,.!]?\s+)*([a-z'’]+)[\s,.!?:]+(?=\S)/), VoiceRouter.soundsLikeName(String(m.1)) else { return nil }
+    return String(marked[m.range.upperBound...])
   }
 }
