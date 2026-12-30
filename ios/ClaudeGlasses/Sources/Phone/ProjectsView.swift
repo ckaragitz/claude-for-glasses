@@ -22,6 +22,7 @@ struct ProjectsTab<Status: View>: View {
   /// The tab is the one they're on.
   var inView: Bool
   @Binding var settings: Bool
+  @Binding var bell: Bool
   @State private var path: [ProjectPlace] = []
 
   var body: some View {
@@ -31,6 +32,7 @@ struct ProjectsTab<Status: View>: View {
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)
         .toolbar {
           ToolbarItem(placement: .topBarLeading) { status }
+          ToolbarItem(placement: .topBarTrailing) { BellButton(open: $bell) }
           ToolbarItem(placement: .topBarTrailing) {
             Button { settings = true } label: { SwiftUI.Image(systemName: "gearshape") }.accessibilityLabel("Settings")
           }

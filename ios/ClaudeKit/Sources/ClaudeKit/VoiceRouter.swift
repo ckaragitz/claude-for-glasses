@@ -334,7 +334,8 @@ public enum VoiceRouter {
     if ["save that", "save this", "save it", "save this answer", "save that answer", "save the answer", "keep that", "keep this", "send that to my phone", "put that in my notes", "add that to my notes"].contains(t)
         || ctx.answerUp && ["remember that", "remember this"].contains(t) && !(ctx.lookOn && t == "remember this") { return .saveAnswer }
     if ["start over", "new conversation", "new chat", "start a new conversation", "start a new chat", "new topic", "clear the chat"].contains(t) { return .newChat }
-    if !ctx.assistantOn, ["what did i miss", "what'd i miss", "did i miss anything", "what have i missed", "anything new", "catch me up"].contains(t) { return .missed }
+    if !ctx.assistantOn, ["what did i miss", "what'd i miss", "did i miss anything", "what have i missed", "anything new", "catch me up",
+        "notifications", "my notifications", "show notifications", "show my notifications", "show me my notifications", "open notifications", "open my notifications", "check my notifications", "any notifications"].contains(t) { return .missed }
     if ["i'm home", "i'm back home", "i'm home again", "i'm back"].contains(t), !ctx.runUp { return .away(nil) }
     if let place = visiting(text) { return .away(place) }
     if ["home", "go home", "go back home", "close"].contains(t) { return .home }

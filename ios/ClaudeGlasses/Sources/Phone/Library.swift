@@ -45,6 +45,8 @@ struct RunRecord: Codable, Equatable, Identifiable {
   var handed: Bool?
   /// Finished, and not looked at yet.
   var fresh: Bool?
+  /// What they said to it last, for as long as that hasn't got there.
+  var unsent: String?
 }
 
 /// Notes and memory: one encrypted file on this iPhone, left out of backups and iCloud.
@@ -60,6 +62,8 @@ struct Library: Codable, Equatable {
   /// Bugs and ideas about this app, with what they said about them until they're logged.
   var reports: [FeedbackReport] = []
   var spend = Spend()
+  /// What's on the bell, and what they've seen of it.
+  var notices = NoticeBook()
   /// Things still to be deleted from the wearer's Anthropic account.
   var cleanup: [RemoteItem] = []
   /// Sessions the wearer chose to keep in their account. Only "Erase everything" deletes them.
@@ -73,7 +77,7 @@ struct Library: Codable, Equatable {
   /// Nothing is saved over it until it can be.
   var locked = false
 
-  private enum CodingKeys: CodingKey { case notes, memory, draft, reminders, runs, planned, reports, spend, cleanup, kept, toldAbout, greeted, awaySince }
+  private enum CodingKeys: CodingKey { case notes, memory, draft, reminders, runs, planned, reports, notices, spend, cleanup, kept, toldAbout, greeted, awaySince }
 
   init() {}
 
@@ -88,6 +92,7 @@ struct Library: Codable, Equatable {
     planned = (try? c.decodeIfPresent([PlannedTask].self, forKey: .planned)) ?? []
     reports = (try? c.decodeIfPresent([FeedbackReport].self, forKey: .reports)) ?? []
     spend = (try? c.decodeIfPresent(Spend.self, forKey: .spend)) ?? Spend()
+    notices = (try? c.decodeIfPresent(NoticeBook.self, forKey: .notices)) ?? NoticeBook()
     cleanup = (try? c.decodeIfPresent([RemoteItem].self, forKey: .cleanup)) ?? []
     kept = (try? c.decodeIfPresent([RemoteItem].self, forKey: .kept)) ?? []
     toldAbout = (try? c.decodeIfPresent([String].self, forKey: .toldAbout)) ?? []

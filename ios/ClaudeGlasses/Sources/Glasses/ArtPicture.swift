@@ -45,19 +45,15 @@ enum ArtPicture {
           c.drawRadialGradient(g, startCenter: CGPoint(x: x, y: y), startRadius: 0, endCenter: CGPoint(x: x, y: y), endRadius: r, options: [])
         }
       case .line(let d, let x, let y, let scale, let width, let ink, let dash):
-        func p(_ a: Double, _ b: Double) -> CGPoint { CGPoint(x: x + a * scale, y: y + b * scale) }
         c.setStrokeColor(color(ink))
         c.setLineWidth(width)
         if !dash.isEmpty { c.setLineDash(phase: 0, lengths: dash.map { CGFloat($0) }) }
-        for step in Art.steps(d) {
-          switch step {
-          case .move(let a, let b): c.move(to: p(a, b))
-          case .line(let a, let b): c.addLine(to: p(a, b))
-          case .curve(let a, let b, let e, let f, let g, let h): c.addCurve(to: p(g, h), control1: p(a, b), control2: p(e, f))
-          case .close: c.closePath()
-          }
-        }
+        path(d, x, y, scale, in: c)
         c.strokePath()
+      case .fill(let d, let x, let y, let scale, let ink):
+        c.setFillColor(color(ink))
+        path(d, x, y, scale, in: c)
+        c.fillPath()
       case .box(let x, let y, let w, let h, let r, let ink):
         c.setFillColor(color(ink))
         c.addPath(CGPath(roundedRect: CGRect(x: x, y: y, width: w, height: h), cornerWidth: r, cornerHeight: r, transform: nil))
@@ -79,6 +75,18 @@ enum ArtPicture {
         UIGraphicsPopContext()
       }
       c.restoreGState()
+    }
+  }
+
+  private static func path(_ d: String, _ x: Double, _ y: Double, _ scale: Double, in c: CGContext) {
+    func p(_ a: Double, _ b: Double) -> CGPoint { CGPoint(x: x + a * scale, y: y + b * scale) }
+    for step in Art.steps(d) {
+      switch step {
+      case .move(let a, let b): c.move(to: p(a, b))
+      case .line(let a, let b): c.addLine(to: p(a, b))
+      case .curve(let a, let b, let e, let f, let g, let h): c.addCurve(to: p(g, h), control1: p(a, b), control2: p(e, f))
+      case .close: c.closePath()
+      }
     }
   }
 

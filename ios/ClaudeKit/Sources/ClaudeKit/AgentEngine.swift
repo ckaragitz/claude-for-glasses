@@ -791,6 +791,7 @@ public final class AgentRun: AgentRunning, @unchecked Sendable {
   public func send(_ text: String) async {
     do { try await tell(text) } catch {
       emit(.error((error as? ClaudeAPIError)?.description ?? error.localizedDescription, retryable: true))
+      emit(.done(stopReason: "not_sent", elapsedMs: 0))
     }
   }
 

@@ -36,7 +36,7 @@ That's the whole interface. While the glasses are connected to the app, say
 | *"Claude, remind me at five to call Sam"* | It taps you at five, even with the app closed |
 | *"Claude, how are my jobs doing?"* | One list of what's running, what's done and what's new |
 | *"Claude, any new emails from Sam?"* | It looks in your Gmail, if you've [turned that on](code-server/README.md#your-email) |
-| *"Claude, what did I miss?"* | Whatever came in while you were busy |
+| *"Claude, what did I miss?"* | [One list](#-it-finds-you) of what needs you and what's new |
 | *"Claude, save that"* | The answer goes in your notes, on your iPhone |
 | *"Claude, read it to me"* | You hear the whole answer, once Claude has [its own voice](#-it-talks-if-you-like) |
 | *"Claude, I found a bug"* | What you were doing waits while you [tell it what's wrong](#-found-a-bug-tell-it) |
@@ -414,10 +414,11 @@ a **Projects** tab with the same picture, moving, and the whole conversation. Ne
 <td width="50%"><img src="docs/media/away.gif" alt="An approval from a terminal reaches the glasses, and a sleeping laptop offers a switch"></td>
 <td>
 
-When Claude needs an OK, has a question or finishes, it comes to you: a card on the
+When Claude needs an OK, has a question or can't finish a job, it comes to you: a card on the
 glasses, and an iPhone notification with **Allow**, **Deny** or **Reply** built in.
 
-- In the middle of a meeting or an answer, it waits as one quiet line.
+- In the middle of a meeting or an answer, it waits on the bell, and comes up once you're done.
+- A finished job never takes over your view. It's a green dot on the bell.
 - Laptop asleep? You see that right away. A new job can wait for it in the queue, or run in the cloud.
 - With Assistant on, saying "allow" isn't enough. It takes a tap, because someone
   else could have said it.
@@ -427,6 +428,19 @@ glasses, and an iPhone notification with **Allow**, **Deny** or **Reply** built 
 </td>
 </tr>
 </table>
+
+<table>
+<tr>
+<td width="50%"><img src="docs/simulation/native/131-notices.glass.png" alt="The list behind the bell: three things that need you, then the news"></td>
+<td width="50%"><img src="docs/simulation/native/133-failed.glass.png" alt="A job that didn't finish: why, and Try again, Say it or Later"></td>
+</tr>
+<tr>
+<td align="center"><b>🔔 One bell for all of it.</b> The number is what needs you: jobs, sessions, threads, plans. Pinch it for the list, and <b>Catch up</b> goes through them one after the other</td>
+<td align="center"><b>🔁 It says when it didn't work out.</b> Why, in its own words, and another try is one pinch away</td>
+</tr>
+</table>
+
+The iPhone has the same bell next to the gear, and there you answer right on the list.
 
 ## 🐞 Found a bug? Tell it
 
@@ -689,7 +703,7 @@ wants Claude rather than Meta's AI.
 | 🔊 **Its voice, if you say so** | Off until you add an ElevenLabs key. Then what Claude says out loud goes to ElevenLabs to become sound: answers or their first line, also about your email, what it asks and plans for a job, its question about a bug report, the report itself if you have it read out, heads-ups, what your Projects ask and answer, and the names of jobs, threads, reminders and meetings. Never code or commands. ElevenLabs keeps it under your account's settings there. |
 | 🐞 **Feedback, if you log it** | A report goes on GitHub, where everyone can read it, with your account's name on it. You read the exact text first, and nothing is posted before you say so. What you said in your own words only goes to Claude, and is deleted from your iPhone once the report is logged. |
 | 🚫 **Toolkit analytics off** | The app opts out of the Meta developer toolkit's analytics and crash reports. |
-| 🧹 **Nothing piles up** | Chats are never saved: they're gone when the app closes, and Claude starts fresh after 15 quiet minutes. Agent jobs stay on your iPhone until you dismiss them, which also deletes them from your Anthropic account. If that can't be done right then, it tries again later. |
+| 🧹 **Nothing piles up** | Chats are never saved: they're gone when the app closes, and Claude starts fresh after 15 quiet minutes. Agent jobs stay on your iPhone until you dismiss them, which also deletes them from your Anthropic account. If that can't be done right then, it tries again later. News behind the bell goes after three days. |
 | 🗑️ **Erase everything** | One button clears the iPhone (notes, memory, keys, sign-ins) and deletes what this app made in your Anthropic account. If anything couldn't be deleted, it says exactly what. Files you saved and Anthropic's own short-term records aren't covered. |
 | 🎓 **Not used for training** | Under Anthropic's commercial API terms, your API traffic isn't used to train models by default. What goes through your own Mac uses your Claude account, so that account's privacy settings decide. |
 | 🧑‍💻 **Code mode stays scoped** | Off unless you set it up. The GitHub token sits in the Keychain and is handed only to Anthropic's vault and git proxy, never to the agent's sandbox. Removing that destination deletes the vault too. With your own computer, your Claude sign-in never leaves that machine, and the phone reaches it over your private Tailscale network with a pairing token. |
@@ -725,7 +739,7 @@ on a Mac. The newest parts haven't been on the glasses yet, so here's what has b
 
 | | Works | Not tried yet |
 | --- | --- | --- |
-| **On real glasses** | Connecting and leaving, moving between buttons and pinching them, spoken questions, Look, switching between Local and Remote, finding the right project by name, asking about new email | Assistant, plans, the job list and progress screens, long requests, Claude's voice, reporting a bug by voice, your Projects, staying closed when the iPhone app restarts, the action and capture buttons, "Hey Meta" |
+| **On real glasses** | Connecting and leaving, moving between buttons and pinching them, spoken questions, Look, switching between Local and Remote, finding the right project by name, asking about new email | Assistant, plans, the job list and progress screens, long requests, Claude's voice, reporting a bug by voice, your Projects, the bell and its list, staying closed when the iPhone app restarts, the action and capture buttons, "Hey Meta" |
 | **In the iPhone simulator, with Meta's simulated glasses** | The job list. A job from the first question to the plan, the yes and the result, and one that waited in the queue. Claude's side was scripted. | |
 | **With real Claude** | Chat and Look, on a Mac and with an API key. An open terminal, approvals, questions, alerts and the list of sessions. Questions and plans for a task | An agent's job in the cloud, such as a deck from start to finish. Cowork in the Claude app, messages to background sessions, Claude Code cloud sessions, sharing memory with the Claude app, writing a bug report, a real Project with its threads |
 | **With other services** | Reading Gmail, from the Mac | Google Drive, ElevenLabs, logging a report on GitHub, and the agent's files in Microsoft Office itself |

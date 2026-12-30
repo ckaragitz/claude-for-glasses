@@ -240,18 +240,23 @@ extension AppModel {
     if t.needsYou { bringUp(t) }
   }
 
+  /// That was its last question. From the bell, Claude writes the plan while they go on to the next one.
+  private func answered(_ id: String) {
+    if round != nil, screen == .plan(id), task(id)?.isThinking == true { goOnFromBell("Answered.") }
+  }
+
   /// A question or a plan that's waiting for them.
   private func bringUp(_ t: PlannedTask) {
     raised = t.id
     approvalsRaised += 1
     Self.haptic(.warning)
-    let shown = (screen == .listening ? before : screen) == .plan(t.id), free = shown || canInterrupt && screen != .quiet
+    let shown = (screen == .listening ? before : screen) == .plan(t.id), free = shown || self.free
     if free, !shown { beforeCard = screen; screen = .plan(t.id) }
     if free { cardSince = .now }
     let q = t.question?.asked, name = t.project ?? t.title
     if !free || glassesStatus != .connected {
       let steps = t.plan.map { $0.steps.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n") }
-      notifier.post(kind: "plan", id: t.id, request: String(t.turn), category: "question", banner: unseen, title: q != nil ? "Claude has a question" : t.plan == nil || t.problem != nil ? "This needs a look" : "The plan is ready",
+      notifier.post(kind: "plan", id: t.id, request: String(t.turn), category: "question", banner: unseen || deaf && !free, title: q != nil ? "Claude has a question" : t.plan == nil || t.problem != nil ? "This needs a look" : "The plan is ready",
                     subtitle: t.title, body: q?.text ?? t.problem ?? steps ?? t.words)
     }
     announce(q.map { Spoken.question(name, $0.text, choices: !$0.options.isEmpty) } ?? Spoken.plan(name, t.plan, settings.speech)) { [weak self] in self?.task(t.id)?.turn == t.turn }
@@ -268,9 +273,11 @@ extension AppModel {
       guard !early else { return }
       change(id) { $0.answer(text, to: question) }
       goOn(id)
+      answered(id)
     case .skip:
       change(id) { $0.skip() }
       goOn(id)
+      answered(id)
     case .go(let spot, let turn):
       guard !early else { return }
       approve(t, spot, turn: turn)
@@ -296,10 +303,12 @@ extension AppModel {
       guard same, let q = t.question?.asked else { hint = "That changed while you were talking. Have a look."; return }
       change(id) { $0.answer(text, to: q.text) }
       goOn(id)
+      answered(id)
     case .skip(let all):
       guard same || all else { hint = "That changed while you were talking. Have a look."; return }
       change(id) { if !all, let q = $0.question?.asked { $0.answer("", to: q.text) } else { $0.skip() } }
       goOn(id)
+      answered(id)
     case .change where t.stage == .thinking: hint = "One moment. You can tell me with the first question."
     case .change(let text):
       change(id) { $0.change(text) }
@@ -335,9 +344,14 @@ extension AppModel {
   }
 
   /// The same, typed under its card on the iPhone. The glasses stay where they are, and only the buttons there start anything.
-  func typed(_ text: String, about t: PlannedTask) {
+  /// An answer is only for the question it was given to. False when that's not the one it asks now.
+  @discardableResult
+  func typed(_ text: String, about t: PlannedTask, to question: String? = nil) -> Bool {
+    guard question == nil || task(t.id)?.question?.asked.text == question else { return false }
     change(t.id) { if let q = $0.question?.asked { $0.answer(text, to: q.text) } else { $0.change(text) } }
     goOn(t.id)
+    answered(t.id)
+    return true
   }
 
   /// Their yes. Nothing runs before this.
@@ -353,10 +367,14 @@ extension AppModel {
     guard yes else { hint = "The plan changed. Have a look first."; return }
     glasses.log.notice("They said yes to a plan. Where: \(spot.kind.rawValue, privacy: .public)")
     notifier.clear(kind: "plan", id: t.id)
-    guard spot.kind == .queue, let target = spot.target else { return start(t.id, spot) }
-    Self.haptic(.success)
-    updateAwake()
-    followAlerts(restart: target)
+    // From the bell, the job starts by itself while they go on to the next one.
+    let goesOn = round != nil && screen == .plan(t.id)
+    if spot.kind == .queue, let target = spot.target {
+      Self.haptic(.success)
+      updateAwake()
+      followAlerts(restart: target)
+    } else { start(t.id, spot, quietly: goesOn) }
+    if goesOn { goOnFromBell(spot.kind == .queue ? "It's in the queue." : "It's starting.") }
   }
 
   /// Taken off the list. They can still change their mind.
@@ -377,6 +395,7 @@ extension AppModel {
       return "It's back: \(t.title)"
     }
     guard inView else { return }
+    if round != nil { return goOnFromBell("Dropped.") }
     show(assisting == nil ? .home : .assistant)
     hint = "Dropped. Say “undo that” to get it back."
   }
@@ -472,6 +491,7 @@ extension AppModel {
       // It may have said something already.
       if !r.feed.isBusy { r.feed = Feed(phase: .thinking, phaseLabel: "Sending") }
       given(r, t.title)
+      r.words = t.told
       r.handed = r.handed || t.handed
       let was = settle(mark)
       if was.stop { await r.run.interrupt() }

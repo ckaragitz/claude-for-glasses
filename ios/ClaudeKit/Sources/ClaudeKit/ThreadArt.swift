@@ -17,6 +17,8 @@ public struct Art: Sendable, Hashable {
     case glow(x: Double, y: Double, r: Double, Ink)
     /// Only M, L, C and Z, with the numbers of where they go.
     case line(String, x: Double, y: Double, scale: Double, width: Double, Ink, dash: [Double] = [])
+    /// The same, filled in.
+    case fill(String, x: Double, y: Double, scale: Double, Ink)
     case box(x: Double, y: Double, w: Double, h: Double, r: Double, Ink)
     /// `x` is its middle when it's centered. `y` is the line it stands on, and it's never wider than `max`.
     case text(String, x: Double, y: Double, size: Double, Weight, Ink, centered: Bool = false, max: Double)
@@ -174,6 +176,18 @@ extension Art {
     return Art(width: 64, height: 64, s)
   }
 
+  /// The bell, in color while something needs them, and with a dot when there's only news.
+  public enum Ring: Sendable, Hashable { case needs, news, quiet }
+  public static func bell(_ r: Ring) -> Art {
+    let body = "M12 3C8.4 3 5.8 5.7 5.8 9.2L5.8 13.6C5.8 14.4 5.4 15.1 4.8 15.8L4.2 16.5C3.5 17.3 4 18.5 5.1 18.5L18.9 18.5C20 18.5 20.5 17.3 19.8 16.5L19.2 15.8C18.6 15.1 18.2 14.4 18.2 13.6L18.2 9.2C18.2 5.7 15.6 3 12 3Z", clapper = "M9.4 20L14.6 20C14.4 21.3 13.3 22.2 12 22.2C10.7 22.2 9.6 21.3 9.4 20Z"
+    let ink = Ink(r == .needs ? 0xEE8A66 : 0xFFFFFF)
+    var s: [Shape] = r == .needs ? [.glow(x: 32, y: 32, r: 32, Ink(ink.hex, 0.5))] : []
+    s += [body, clapper].map { .fill($0, x: 6, y: 5, scale: 52.0 / 24, ink) }
+    // A dark edge keeps the dot apart from the bell.
+    if r == .news { s += [.disc(x: 49, y: 14, r: 14, Ink(0x34373D)), .disc(x: 49, y: 14, r: 10, Ink(0xA6D383))] }
+    return Art(width: 64, height: 64, s)
+  }
+
   /// A project's own little square: what it's about, or its first letter.
   public static func tile(_ b: ProjectBoard) -> Art {
     let colors: [(UInt32, UInt32)] = [(0xEDBFA8, 0x5A3D33), (0xC9DCEE, 0x35485B), (0xB4D294, 0x3C4D31), (0xE3CF8E, 0x50472B), (0xD9C2EC, 0x4A3B5C)]
@@ -318,6 +332,7 @@ extension Art {
         body += "<circle cx='\(num(x))' cy='\(num(y))' r='\(num(r))' fill='url(#g\(i))'/>"
       case .line(let d, let x, let y, let scale, let w, let c, let dash):
         body += "<path d='\(d)' transform='translate(\(num(x)) \(num(y))) scale(\(num(scale)))' fill='none' stroke-width='\(num(w / scale))' stroke-linecap='round' stroke-linejoin='round' \(ink(c, "stroke"))\(dashes(dash.map { $0 / scale }))/>"
+      case .fill(let d, let x, let y, let scale, let c): body += "<path d='\(d)' transform='translate(\(num(x)) \(num(y))) scale(\(num(scale)))' \(ink(c, "fill"))/>"
       case .box(let x, let y, let w, let h, let r, let c): body += "<rect x='\(num(x))' y='\(num(y))' width='\(num(w))' height='\(num(h))' rx='\(num(r))' \(ink(c, "fill"))/>"
       case .text(let t, let x, let y, let size, let w, let c, let centered, _):
         let safe = t.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")

@@ -296,9 +296,9 @@ extension GlassesScreens {
       ButtonGroup(alignment: .start) {
         if let t = asks { press(verb(t), .open(ProjectSpot(b.id, t.id)), act, style: .primary, icon: .arrowRight).actionRole(.primary); press("Talk", .say(lead), act) }
         else { press("Talk", .say(lead), act, style: .primary, icon: .speechBubble).actionRole(.primary) }
-        show("Projects", .all, act, icon: .arrowLeft)
+        if s.fromBell { fromBell(b.lead, act) } else { show("Projects", .all, act, icon: .arrowLeft) }
         // "2 more" leads there too, and there's room for three.
-        if !b.threads.isEmpty, asks == nil { show("Threads", .threads(b.id), act) }
+        if !b.threads.isEmpty, asks == nil, !s.fromBell { show("Threads", .threads(b.id), act) }
       }
     }
   }
@@ -384,13 +384,19 @@ extension GlassesScreens {
         case .working:
           press("Need me?", .needMe(spot), act, style: .primary).actionRole(.primary)
           press("Talk", .say(spot), act)
-          press("Stop", .stop(spot), act)
+          if !s.fromBell { press("Stop", .stop(spot), act) }
         case .landing, .resting, .idle, .done:
           press("Talk", .say(spot), act, style: .primary, icon: .speechBubble).actionRole(.primary)
         }
-        show("Threads", .threads(b.id), act)
+        if s.fromBell { fromBell(t, act) } else { show("Threads", .threads(b.id), act) }
       }
     }
+  }
+
+  /// The way on from something they opened from the bell. While it still needs them, that's "Later", which goes on to the next one when they're catching up.
+  @MainActor
+  static func fromBell(_ t: ProjectThread, _ act: GlassesActions) -> Button {
+    t.state == .needs ? Button(label: "Later", style: .secondary) { Task { @MainActor in act.later() } } : back("Notifications", .notices, act)
   }
 
   @MainActor
@@ -419,7 +425,7 @@ extension GlassesScreens {
       FlexBox(direction: .row, spacing: 10, crossAlignment: .center) {
         small(Art.icon(ThreadLook(t)))
         Text(who, style: .meta, color: .secondary).flexGrow(1).flexShrink(1)
-        Text(pages.count > 1 ? "\(at + 1) of \(pages.count)" : self.at(a.at, s), style: .meta, color: .secondary)
+        Text(pages.count > 1 ? "\(at + 1) of \(pages.count)" : s.nth ?? self.at(a.at, s), style: .meta, color: .secondary)
       }.alignSelf(.stretch)
       if let q = page.question { Text(q, style: a.text.count > 80 || pages.count > 1 && page.options.isEmpty ? .body : .heading) }
       if a.late, last {
@@ -460,7 +466,7 @@ extension GlassesScreens {
     // The big circle makes room for something longer to read.
     let long = (pages.first?.count ?? 0) > 4
     return FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
-      header(head(b.name, 24), trailing: self.at(a.at, s), image: mark(for: .code))
+      header(head(b.name, 24), trailing: s.nth ?? self.at(a.at, s), image: mark(for: .code))
       if long {
         FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
           small(Art.icon(look))

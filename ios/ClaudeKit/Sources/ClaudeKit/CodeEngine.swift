@@ -912,7 +912,24 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
   func emit(_ e: HudEvent) { continuation.yield(e) }
   public func sessionId() async -> String? { id }
 
-  private func pass(_ e: HudEvent) {
+  /// What it's waiting for an answer to, in case the answer doesn't get there.
+  private var asks: [String: HudEvent] = [:]
+
+  /// Their answer never got there, so it's still waiting. When it did after all, the computer says so as soon as it's back.
+  private func askAgain(_ id: String) {
+    guard let e = lock.withLock({ asks[id] }) else { return }
+    emit(e)
+    if case .approval = e { emit(.phase(.waiting, "Needs your OK")) } else { emit(.phase(.waiting, "Has a question")) }
+  }
+
+  func pass(_ e: HudEvent) {
+    switch e {
+    case .approval(let a): lock.withLock { asks[a.id] = e }
+    case .question(let q): lock.withLock { asks[q.id] = e }
+    case .resolved(let id, _): lock.withLock { asks[id] = nil }
+    case .done: lock.withLock { asks = [:] }
+    default: break
+    }
     guard case .files(let made) = e else { return emit(e) }
     let new = lock.withLock { made.filter { have.insert($0.id).inserted } }
     if !new.isEmpty { emit(.files(new)) }
@@ -990,6 +1007,7 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
     } catch let error as CodeModeError where error.status == 409 {
       emit(.note(error.description))
     } catch {
+      if (error as? CodeModeError)?.status == nil { askAgain(approvalId) }
       // It may have arrived all the same, so don't say what happened. Say where to look.
       emit(.note((error as? CodeModeError)?.status == 404 ? "That one was already settled on your computer." : "Couldn't confirm your answer. Check it on your computer."))
     }
@@ -999,6 +1017,7 @@ public final class CodeServerRun: AgentRunning, @unchecked Sendable {
     do {
       _ = try await client.send("POST", "/v1/sessions/\(id)/answers", body: ["questionId": .string(questionId), "answer": .string(text)])
     } catch {
+      if (error as? CodeModeError)?.status == nil { askAgain(questionId) }
       emit(.note("Couldn't send your answer: \(error)"))
     }
   }

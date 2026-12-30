@@ -137,6 +137,8 @@ final class RunModel: Identifiable {
   /// What they said to it last, in a few words, and when. Nil for one that was only opened.
   var asked: String?
   var sent: Date?
+  /// Anything its computer tells from after this says that how it ended before doesn't count any more. Words with no answer may have got there all the same.
+  var over: Date? { reason == "not_sent" ? sent ?? ended : ended }
   /// They asked for something here, so its result comes up on the glasses. One that's only watched never takes the display.
   var ours = true
   /// They've seen that nothing's new, and chose to wait. Until the next step.
@@ -151,6 +153,12 @@ final class RunModel: Identifiable {
   var reopened = false
   /// What it shows is what was written down when it ended. Its computer hasn't said anything yet.
   var fromNotes = false
+  /// The approval or question that has been raised. One from long ago goes by when an older session is opened, and never is.
+  @ObservationIgnored var asking: String?
+  /// What they said to it last, word for word, in case it never got there.
+  @ObservationIgnored var words: String?
+  /// Their last answer, and to which question, until it's known that it got there.
+  @ObservationIgnored var said: (to: String, text: String)?
   /// The approval or question that was said out loud last, so it's said once.
   @ObservationIgnored var announced: String?
   /// The answer as it was written down, in case its computer has lost it.
@@ -243,7 +251,10 @@ final class AppModel {
       if screen != .reminder, screen != .listening { ringing = nil }
       // A longer message that was put aside for something else is gone.
       if ![.check, .listening].contains(screen) { draft = nil }
-      if screen != oldValue { screenSince = .now }
+      if screen != oldValue {
+        screenSince = .now
+        leftTheBell()
+      }
       if screen != .listening, screen.feedbackId == nil {
         didStep(screen.seen)
         // Nothing to come back to any more. A reminder over a report is only a visit.
@@ -268,6 +279,8 @@ final class AppModel {
   var listenIntent: ListenIntent = .ask
   /// When what's on the display came up.
   var screenSince = ContinuousClock.now
+  /// When they last did something there, or got something new to read.
+  @ObservationIgnored var touched = ContinuousClock.now
   /// What's being sent was given to an agent, and turned out to be about a project.
   @ObservationIgnored var handing = false
   /// The longer message for Claude Code they're saying, or checking before it goes.
@@ -420,6 +433,17 @@ final class AppModel {
   /// They tapped a notification about a report.
   var feedbackOpen = false
 
+  /// Everything that needs them and what's new, for the bell. Changed with `onBell`.
+  var notices = NoticeBook()
+  /// What they opened from the bell, while that's up.
+  var round: Round? { didSet { if round != oldValue { scheduleRender() } } }
+  /// Jobs that never began. Only as long as the app is open, because what they said is gone after that.
+  @ObservationIgnored var unstarted: [String: Unstarted] = [:]
+  /// Why their answer to something didn't get there, by its notice, until they try again.
+  var stuck: [String: String] = [:]
+  /// Waits until they're free for what had to wait.
+  @ObservationIgnored var heldClock: Task<Void, Never>?
+
   // Assistant
   var assistant: AssistantPanel? { didSet { scheduleRender() } }
   var assisting: (any Assisting)?
@@ -518,6 +542,7 @@ final class AppModel {
   init() {
     KeyStore.wipeIfNewInstall()
     settings = Self.savedSettings() ?? AppSettings()
+    notices = library.notices
     rebuildEngines()
     wireGlasses()
     wireNotifications()
@@ -560,7 +585,10 @@ final class AppModel {
   /// Nothing made up carries over into the real thing.
   private func leaveDemo() {
     if assisting is DemoAssistant { discardAssistant() }
+    let made = Set(runs.filter { !$0.recorded }.map(\.id))
     runs.removeAll { !$0.recorded }
+    unstarted = [:]
+    onBell { $0.forget { if case .run(let id) = $0.source { made.contains(id) } else if case .unstarted = $0.source { true } else { false } } }
     newConversation()
     turns = []
     reopenRuns()
@@ -755,6 +783,7 @@ final class AppModel {
 
   /// On-display buttons handle select. The action button talks to Claude; the capture button takes a photo.
   func handle(_ input: GlassesInput) {
+    touched = .now
     switch input {
     case .action where screen == .check: draftCommand(.more)
     case .action where screen == .listening && draft != nil: draftCommand(.send)
@@ -781,7 +810,10 @@ final class AppModel {
     case .full(nil): show(.chat)
     case .quiet: wake()
     case .headsUp: endHeadsUp()
-    case .approval, .question, .plan, .alert: later()
+    case .approval, .question, .plan, .alert, .failed: later()
+    case .notices: show(assisting == nil ? .home : .assistant)
+    // They came from the bell, and that's where it leads back to.
+    case .run where round != nil, .projects(.one(_)) where round != nil, .projects(.thread(_)) where round != nil && askInView == nil: show(.notices)
     case .feedback(let id): putReportAway(id)
     case .assistant where assistant?.confirmingWrap == true: assistant?.confirmingWrap = false
     case .wrapUp where assisting != nil: if assistant?.writing != true { assistant?.problem = nil; screen = .assistant }
@@ -793,8 +825,11 @@ final class AppModel {
     }
   }
 
-  /// Puts a card away for now, back to whatever it interrupted.
+  /// Puts a card away for now, back to whatever it interrupted. It stays on the bell.
   func later(byItself: Bool = false) {
+    if round != nil { return laterFromBell(byItself: byItself) }
+    // "Later" is about everything that's waiting, or one card would only make room for the next.
+    if !byItself, screen != .headsUp { onBell { $0.putOff() } }
     let back = beforeCard
     beforeCard = .home
     // A project they were looking at, but not one more card.
@@ -822,7 +857,11 @@ final class AppModel {
         guard let self, !(allow && self.tooSoon) else { return }
         self.decide(runId: run, approvalId: approval, allow: allow)
       },
-      answer: { [weak self] run, question, answer in self?.answer(runId: run, questionId: question, with: answer) },
+      answer: { [weak self] run, question, answer in
+        // One question may come right after another.
+        guard let self, !self.tooSoon else { return }
+        self.answer(runId: run, questionId: question, with: answer)
+      },
       stopRun: { [weak self] in
         self?.glasses.log.notice("Pressed Stop")
         self?.stop(runId: $0)
@@ -864,6 +903,10 @@ final class AppModel {
         self?.glasses.log.notice("Pressed a button on a report")
         self?.press(report: id, press)
       },
+      notice: { [weak self] in
+        self?.glasses.log.notice("Pressed a button on a notification")
+        self?.press(notice: $0)
+      },
       project: { [weak self] in
         self?.glasses.log.notice("Pressed a button on a project")
         self?.press($0)
@@ -895,6 +938,10 @@ final class AppModel {
     s.feedback = (screen == .listening ? before : screen).feedbackId.flatMap(report).map { panel(for: $0) }
     s.canRetry = chat.retryable && again != nil
     s.projects = projectsPanel
+    s.bell = notices
+    s.fromBell = round != nil
+    s.nth = round.flatMap { notices.place($0.had) }
+    if case .failed(let id) = screen { s.failed = failedJob(id) }
     return s
   }
 
@@ -916,6 +963,12 @@ final class AppModel {
   }
 
   func renderNow() {
+    // First, so what changes on the bell is in this picture, and doesn't need one of its own.
+    let queued = renderQueued
+    renderQueued = true
+    updateNotices()
+    leaveSettled()
+    renderQueued = queued
     // Another one starts on its first page, also when it's a question: its choices alone don't say what it asks.
     let asks = requestInView ?? askInView?.ask.id
     if asks != pagedRequest {
@@ -984,6 +1037,11 @@ final class AppModel {
     if let id = s.feedbackId, report(id) == nil { return goOn() }
     // Going to a result, or on from it, takes a press. So they've seen it.
     for id in [screen.runId, s.runId] { if let id { saw(id) } }
+    if !byItself {
+      touched = .now
+      opened(on: screen)
+      opened(on: s)
+    }
     if screen == .listening { cancelListening() }
     // Moving on ends what's being said, but not going from an answer to the rest of it.
     if !byItself, Self.answer(on: s) == nil || Self.answer(on: s) != Self.answer(on: screen) { hush() }
@@ -1013,7 +1071,7 @@ final class AppModel {
     case .plan(let id): return task(id)?.stage == .ready
     case .feedback(let id): return report(id)?.stage == .ready
     case .projects(let v): return requestInView != nil || askInView != nil && pageCount(of: screen) > 1 || [.all, .catchUp].contains(v) || { if case .threads = v { true } else { false } }()
-    default: return [.chat, .wrapUp, .alert, .code, .agents].contains(screen) || requestInView != nil
+    default: return [.chat, .wrapUp, .alert, .code, .agents, .notices].contains(screen) || requestInView != nil
     }
   }
 
@@ -1036,6 +1094,7 @@ final class AppModel {
     switch s {
     case .code: GlassesScreens.boardPages(snapshot).count
     case .agents: GlassesScreens.jobPages(snapshot).count
+    case .notices: notices.pages.count
     case .wrapUp: GlassesScreens.notePages(assistant ?? AssistantPanel(), large: settings.largeText).count
     // Once it's done, a long answer shows its short version, and the pages are behind that.
     case .chat: chat.done && chat.error == nil ? 1 : GlassesScreens.report(chat.text, large: settings.largeText).count
@@ -1062,6 +1121,7 @@ final class AppModel {
     let to = min(max(page + delta, 0), max(pageCount(of: screen), 1) - 1)
     guard to != page else { return }
     page = to
+    touched = .now
     // Allow and Go ahead only appear on the last page. Give them a moment to see it.
     if choosingNow { cardSince = .now }
   }
@@ -1133,6 +1193,9 @@ final class AppModel {
 
   /// More to do for a job that's here.
   func send(_ text: String, to r: RunModel, titled: String? = nil) {
+    // If it hadn't finished, that's what they did about it.
+    settled(.run(r.id), Self.youSaid(text))
+    r.words = text
     r.feed = Feed(phase: .thinking, phaseLabel: "Sending")
     given(r, titled ?? Self.brief(text))
     finishing {
@@ -1146,6 +1209,7 @@ final class AppModel {
   func given(_ r: RunModel, _ asked: String) {
     r.asked = asked
     r.sent = Date()
+    onBell { $0.begin(.run(r.id)) }
     r.ours = true
     r.patient = false
     r.fresh = false
@@ -1194,12 +1258,14 @@ final class AppModel {
     if bySpeech, talks { sayAll(message) }
   }
 
-  /// A job that didn't start. If they've moved on since, it doesn't take the display back.
+  /// A job that didn't start. If they've moved on since, it doesn't take the display back: it's on the bell, and comes up once they're free.
   /// `askedFrom` is nil when they've sent something else since.
-  func couldnt(_ said: String, _ message: String, askedFrom: GlassesScreen?, again retry: (() -> Void)?) {
-    guard screen != askedFrom else { return failed(said, message, again: retry) }
-    hint = "“\(titleFor(said))” didn't start. \(message)"
-    notifier.post(kind: "app", id: "failed", category: "done", title: "That didn't start", subtitle: titleFor(said), body: message)
+  func couldnt(_ said: String, _ message: String, askedFrom: GlassesScreen?, mode: Mode = .agents, paid: Bool = false, again retry: ((_ quietly: Bool) -> Void)?) {
+    guard screen != askedFrom else { return failed(said, message, again: retry.map { r in { r(false) } }) }
+    unstarted[UUID().uuidString] = Unstarted(said: said, why: message, mode: mode, paid: paid, again: retry)
+    Self.haptic(.warning)
+    updateNotices()
+    notifier.post(kind: "app", id: "failed", category: "done", banner: deaf, title: "That didn't start", subtitle: titleFor(said), body: message)
   }
 
   func retry() {
@@ -1307,6 +1373,7 @@ final class AppModel {
           self.sayAnswer(done: true)
           self.glasses.log.notice("Answered after \(GlassesController.seconds(since: asked), format: .fixed(precision: 1)) s")
           self.answerLanded += 1
+          self.touched = .now
           // They'd already gone on to a later page.
           if self.screen == .chat, self.page > 0 { let at = self.page; self.screen = .full(nil); self.page = at }
           Self.haptic(.success)
@@ -1440,7 +1507,7 @@ final class AppModel {
   }
 
   /// A job for an agent. Their own agents get exactly what was said, and anything else is planned first.
-  func startAgent(_ task: String, with agent: ConnectedAgent? = nil) {
+  func startAgent(_ task: String, with agent: ConnectedAgent? = nil, quietly: Bool = false) {
     if agent == nil, codeReady, settings.code.active?.backend == .server, VoiceRouter.belongsToCode(task, projects: codeProjects.map(\.name)) {
       handing = true
       return say(task, cloud: false)
@@ -1449,14 +1516,17 @@ final class AppModel {
     if let over = overToday { return tell(task, over) }
     let engine = agentEngine, mine = epoch
     let title = titleFor(task), mark = Sending(title: agent.map { "\($0.name): \(title)" } ?? title, mode: .agents, remote: true)
-    sending = mark
-    screen = .starting
-    hint = nil
+    if quietly { behind.append(mark) } else {
+      sending = mark
+      screen = .starting
+      hint = nil
+    }
     finishing { [self] in
       do {
         let run = try await engine.start(task, with: agent)
         guard epoch == mine else { _ = await run.dismiss(); return }
         let model = RunModel(run: run, title: agent.map { "\($0.name): \(titleFor(task))" }, place: .agent)
+        model.words = task
         runs.insert(model, at: 0)
         let was = settle(mark)
         if was.stop { await run.interrupt() }
@@ -1465,8 +1535,8 @@ final class AppModel {
         follow(model)
       } catch {
         guard epoch == mine else { return }
-        couldnt(task, Self.why(error, "Couldn't start the agent"), askedFrom: settle(mark).inView ? .starting : nil) { [weak self] in
-          self?.startAgent(task, with: agent)
+        couldnt(task, Self.why(error, "Couldn't start the agent"), askedFrom: settle(mark).inView ? .starting : nil, paid: true) { [weak self] in
+          self?.startAgent(task, with: agent, quietly: $0)
         }
       }
     }
@@ -1479,6 +1549,8 @@ final class AppModel {
     if requestInView != nil || [.alert, .reminder, .headsUp, .check, .starting].contains(screen) { return false }
     if case .question(let id) = screen, runs.contains(where: { $0.id == id && $0.feed.question != nil }) { return false }
     if askInView != nil || screen.projectView?.isCard == true { return false }
+    // The list, or why something didn't finish. Nobody looks at either for long, and what's there stays on the bell.
+    if screen == .notices || screen.failedId != nil, ContinuousClock.now - max(screenSince, touched) < .seconds(120) { return false }
     if case .plan(let id) = screen, task(id)?.needsYou == true { return false }
     // They're telling Claude about something else. After that, "Continue?" may stay up for as long as it likes.
     if let r = screen.feedbackId.flatMap(report), !(r.isSettled || r.isParked) || ContinuousClock.now - screenSince < .seconds(120) { return false }
@@ -1534,7 +1606,7 @@ final class AppModel {
         case .phase(let p, _) where p != .done:
           model.working = model.working ?? Date()
           // It got more to do, here or at the computer. How it ended before doesn't matter any more.
-          if p == .thinking || p == .working, let at = model.feed.heard, let ended = model.ended, at > ended { model.reason = nil }
+          if p == .thinking || p == .working, let at = model.feed.heard, let over = model.over, at > over { model.reason = nil }
         default: break
         }
         model.feed.apply(e)
@@ -1549,7 +1621,9 @@ final class AppModel {
         case .approval, .question: self.raise(model)
         case .files(let made): self.save(made, from: model)
         case .resolved:
-          if self.screen == .approval(model.id) || self.screen == .question(model.id) { self.screen = .run(model.id) }
+          if self.screen == .approval(model.id) || self.screen == .question(model.id) {
+            if self.round != nil, !model.feed.needsYou { self.goOnFromBell("That one was settled.") } else { self.screen = .run(model.id) }
+          }
           // It may have more than one thing to ask.
           if model.feed.needsYou { self.raise(model) }
         case .done(let reason, _):
@@ -1559,20 +1633,22 @@ final class AppModel {
           let at = model.feed.heard ?? Date()
           let later = at > (model.ended.map { $0 + 30 } ?? model.started - 5), missed = model.reopened && later
           let latest = at >= model.ended ?? at
+          let before = model.over.map { at <= $0 } == true
           model.ended = max(model.ended ?? at, at)
           // Its computer only knows that it was cut off, or not even that. That they stopped it is known here.
-          if reason == "closed" || reason == "end_turn" && !later, let known = model.reason { model.feed.stopReason = known }
+          if reason == "closed" || reason == "end_turn" && !later, let known = model.reason, known != "not_sent" || reason == "closed" || before { model.feed.stopReason = known }
           let ending = model.feed.stopReason
           // When all of it is told again, how an earlier turn ended says nothing about the last one.
-          if latest { model.reason = GlassesScreens.stopped(model.feed) ? ending : nil }
+          if latest { model.reason = GlassesScreens.stopped(model.feed) || ending == "not_sent" ? ending : nil }
           if model.feed.error == nil { model.feed.phaseLabel = GlassesScreens.outcome(model.feed) }
           if [.approval(model.id), .question(model.id), .desktop(model.id)].contains(self.screen) { self.screen = .run(model.id) }
           self.suggest(model)
           // Opening an older session, or the computer starting again, replays the past all at once. That isn't news.
           let took = model.working.map { Date().timeIntervalSince($0) } ?? 0
           model.working = nil
-          let news = model.resumed || missed || took > 1
+          let news = model.resumed || missed || took > 1 || reason == "not_sent"
           let watched = self.screen == .run(model.id) && self.glassesStatus == .connected
+          if watched { self.touched = .now }
           if news, !watched, model.ours || model.handed, !GlassesScreens.stopped(model.feed) { model.fresh = true }
           await self.record(model)
           if ending == "end_turn", news {
@@ -1581,20 +1657,26 @@ final class AppModel {
             self.notifier.post(kind: "run", id: model.id, category: "done", title: "Done", subtitle: model.title, body: model.detailed ? model.feed.answer : model.feed.text)
             // One that ended a while ago, like while the app was closed, is in the list. Hearing about it out of the blue would only confuse.
             if model.ours, took > 1, Date().timeIntervalSince(at) < 120 { self.announce(Spoken.done(self.spokenName(model), model.feed.answer, self.settings.speech)) { model.feed.done } }
-            // Celebrate on the glasses unless the wearer is in the middle of something or reading something.
-            // One they only watched, or that was started on the computer, stays where it is.
-            if self.screen == .run(model.id) { self.playMoment(.done) } else if model.ours, self.canInterrupt, !self.reading {
-              self.playMoment(.done)
-              self.screen = .run(model.id)
-            } else if model.ours, self.screen.runId != nil {
+            // It never takes the display: a dot on the bell says that it's there. Only on its own screen there's something to celebrate.
+            if self.screen == .run(model.id) { self.playMoment(.done) } else if model.ours, self.screen.runId != nil {
               self.hint = "“\(splitTitle(model.title).project ?? titleFor(model.title))” is done."
             }
+          } else if news, model.ours || model.handed, GlassesScreens.failed(model.feed) {
+            model.resumed = false
+            // One that ended while the app was closed is on the list, and that's enough.
+            if Date().timeIntervalSince(at) < 600 { self.didntFinish(model) }
           }
         case .error(CodeServerRun.gone, _) where !model.feed.done:
           // Its computer doesn't have it any more, so no end will come. Without one it'd be back as running the next time.
           model.feed.apply(.done(stopReason: "closed", elapsedMs: 0))
           model.ended = model.ended ?? Date()
           await self.record(model)
+          if model.ours || model.handed { self.didntFinish(model) }
+        default: break
+        }
+        switch e {
+        // Also when nothing about the job is on the display.
+        case .approval, .question, .resolved, .done, .error: self.updateNotices()
         default: break
         }
         self.draw(e, of: model)
@@ -1616,17 +1698,29 @@ final class AppModel {
       raised = model.id
       approvalsRaised += 1
       Self.haptic(.warning)
-      let free = canInterrupt && screen != .quiet || screen == .run(model.id)
+      let free = self.free || screen == .run(model.id), banner = unseen || deaf && !free
       if free { beforeCard = screen }
+      // They answered, and it asks the same again: that never got there.
+      let again = asked.map { notices.isAnswered("run/\(model.id)/\($0)") } == true
+      if again {
+        unsettled(.run(model.id), model.feed.note ?? "That didn't get through.")
+        // Their own words are back where they can send them again.
+        if model.feed.approval == nil, let q = model.feed.question, let said = model.said, said.to == q.id, !q.options.contains(said.text), (drafts[model.id] ?? "").isEmpty { drafts[model.id] = said.text }
+      }
+      model.asking = asked
+      defer {
+        updateNotices()
+        if again, free { hint = model.feed.note }
+      }
       if let a = model.feed.approval {
         if free { screen = .approval(model.id) }
         let notice = approvalNotice(a.code)
-        notifier.post(kind: "run", id: model.id, request: a.id, category: "approval", banner: unseen, title: fullAction(a.action, tool: a.tool), subtitle: model.title, body: notice)
+        notifier.post(kind: "run", id: model.id, request: a.id, category: "approval", banner: banner, title: fullAction(a.action, tool: a.tool), subtitle: model.title, body: notice)
         if model.announced != a.id { announce(Spoken.needsOK(spokenName(model), a.action)) { model.feed.approval?.id == a.id } }
         model.announced = a.id
       } else if let q = model.feed.question {
         if free { screen = .question(model.id) }
-        notifier.post(kind: "run", id: model.id, request: q.id, category: "question", banner: unseen, title: "Claude has a question", subtitle: model.title, body: q.text)
+        notifier.post(kind: "run", id: model.id, request: q.id, category: "question", banner: banner, title: "Claude has a question", subtitle: model.title, body: q.text)
         if model.announced != q.id { announce(Spoken.question(spokenName(model), q.text, choices: !q.options.isEmpty)) { model.feed.question?.id == q.id } }
         model.announced = q.id
       }
@@ -1644,36 +1738,51 @@ final class AppModel {
     }
   }
 
-  func decide(runId: String, approvalId: String, allow: Bool) {
+  /// `quietly` from the list on the iPhone: the glasses stay where they are, unless it's what's up there.
+  func decide(runId: String, approvalId: String, allow: Bool, quietly: Bool = false) {
     guard let r = runs.first(where: { $0.id == runId }) else { return }
     guard r.feed.approval?.id == approvalId else {
       // It was settled, or another one took its place. Either way this yes wasn't for what's there now.
+      if quietly { return updateNotices() }
       if screen == .listening { cancelListening() }
       screen = r.feed.approval == nil ? .run(runId) : .approval(runId)
       hint = r.feed.approval == nil ? nil : "That request changed. Check it and tap Allow."
       return
     }
+    settled(.run(runId), allow ? "You allowed it" : "You said no")
     r.feed.approval = nil
-    hint = nil
     notifier.clear(kind: "run", id: runId)
-    afterCard(runId)
+    if !quietly || screen == .approval(runId) {
+      afterCard(runId, allow ? "Allowed." : "Denied.")
+    }
     finishing { await r.run.decide(approvalId, allow: allow) }
   }
 
-  func answer(runId: String, questionId: String, with text: String) {
-    guard let r = runs.first(where: { $0.id == runId }) else { return }
-    guard r.feed.question?.id == questionId else { return show(.run(runId)) }
+  /// False when that's not what it asks any more, so nothing was sent.
+  @discardableResult
+  func answer(runId: String, questionId: String, with text: String, quietly: Bool = false) -> Bool {
+    guard let r = runs.first(where: { $0.id == runId }) else { return false }
+    guard r.feed.question?.id == questionId else {
+      if quietly { updateNotices() } else { show(.run(runId)) }
+      return false
+    }
+    settled(.run(runId), Self.youSaid(text))
+    r.said = (questionId, text)
     r.feed.question = nil
     notifier.clear(kind: "run", id: runId)
-    afterCard(runId)
+    if !quietly || screen == .question(runId) { afterCard(runId, "Answered.") }
     finishing { await r.run.answer(questionId, with: text) }
+    return true
   }
 
-  /// Back to the job, or on to the next one that's waiting.
-  private func afterCard(_ runId: String) {
+  /// Back to the job, or on to the next one when they came from the bell. Anything else that's waiting comes up by itself, unless they've put it off.
+  private func afterCard(_ runId: String, _ did: String) {
+    // They answered it somewhere else, like in its notification. The one that's up is still theirs to answer.
+    guard round == nil || isUp(inRound: runId) else { return }
+    hint = nil
     if assisting != nil { return show(.assistant) }
-    let waiting = runs.first { $0.id == runId && $0.feed.needsYou } ?? runs.first { $0.feed.needsYou }
-    if let next = waiting { return show(next.feed.approval != nil ? .approval(next.id) : .question(next.id)) }
+    if round != nil { return goOnFromBell(did) }
+    if let r = runs.first(where: { $0.id == runId }), r.feed.needsYou { return show(r.feed.approval != nil ? .approval(runId) : .question(runId)) }
     let back = beforeCard
     beforeCard = .home
     // It came up over an answer they were reading.
@@ -1689,8 +1798,9 @@ final class AppModel {
     guard let i = runs.firstIndex(where: { $0.id == runId }) else { return }
     let r = runs.remove(at: i)
     notifier.clear(kind: "run", id: runId)
+    onBell { $0.forget { $0.source == .run(runId) } }
     putAway(r)
     if draftId == runId { draftId = nil }
-    if screen.runId == runId { screen = r.isCode ? .code : .agents }
+    if screen.runId == runId || screen.failedId.map({ notices[$0] == nil }) == true { screen = r.isCode ? .code : .agents }
   }
 }

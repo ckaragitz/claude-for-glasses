@@ -159,6 +159,8 @@ extension AppModel {
     case .headsUp: return headsUp.map { quoted($0.title) }
     case .starting: return sending.map { quoted($0.title) }
     case .help: return "what you can say"
+    case .notices: return "your notifications"
+    case .failed(let id): return notices[id].map { quoted($0.title) }
     default: return to.runId.flatMap { id in runs.first { $0.id == id } }.map { quoted($0.title) }
     }
   }
@@ -177,6 +179,7 @@ extension AppModel {
     case .alert: return alerts.isEmpty ? nil : .alert
     case .reminder: return h.ringing == nil ? nil : .reminder
     case .headsUp: return headsUp == nil ? nil : .headsUp
+    case .failed(let id): return notices[id]?.kind == .failed ? h.screen : nil
     case .starting: return sending != nil ? .starting : runs.first { $0.ours }.map { .run($0.id) }
     case .approval(let id): return run(id).map { $0.feed.approval == nil ? .run(id) : h.screen }
     case .question(let id): return run(id).map { $0.feed.question == nil ? .run(id) : h.screen }
@@ -195,6 +198,8 @@ extension AppModel {
     if h.paused { keepGoing(quietly: true) }
     hint = nil
     guard let to else { return show(assisting == nil ? .home : .assistant) }
+    // They were going through what needs them, and this was one of those.
+    if to == .notices, round?.all == true { return goOnFromBell() }
     beforeCard = h.beforeCard
     ringing = to == .reminder ? h.ringing : ringing
     if to == .check, let d = h.draft {

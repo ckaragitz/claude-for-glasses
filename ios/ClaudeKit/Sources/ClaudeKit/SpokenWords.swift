@@ -190,6 +190,9 @@ public enum Spoken {
 
   public static func waiting(_ name: String) -> [String] { ["\(called(name)) is waiting for you."] }
 
+  /// Why is on the display.
+  public static func failed(_ name: String) -> [String] { ["\(called(name)) didn't finish."] }
+
   public static func reminder(_ r: Reminder) -> [String] { [aloud(r.isTimer ? r.title : "Reminder: \(r.title)")] }
 
   public static func headsUp(_ h: DayPlan.HeadsUp, at now: Date = Date()) -> [String] {

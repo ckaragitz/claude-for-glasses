@@ -67,19 +67,7 @@ struct NeedCard: View {
     } else {
       ForEach(Array(a.options.enumerated()), id: \.offset) { i, o in
         // The answer goes to the question it was drawn with, and never to a newer one.
-        Button { model.answerThread(spot, ask: a.id, with: o, quietly: true) } label: {
-          HStack {
-            VStack(alignment: .leading, spacing: 2) {
-              SwiftUI.Text(o).font(.body.weight(.medium))
-              if a.notes.indices.contains(i), !a.notes[i].isEmpty { SwiftUI.Text(a.notes[i]).font(.footnote).foregroundStyle(.primary.opacity(0.7)) }
-            }
-            .multilineTextAlignment(.leading)
-            Spacer(minLength: 8)
-            if a.best == i { SwiftUI.Text("Suggested").font(.footnote).foregroundStyle(Theme.secondary) }
-          }
-          .padding(.horizontal, 16).padding(.vertical, 13).background(Theme.accent.opacity(0.2), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }
-        .buttonStyle(.plain).disabled(sending)
+        Choice(text: o, note: a.notes.indices.contains(i) ? a.notes[i] : "", best: a.best == i) { model.answerThread(spot, ask: a.id, with: o, quietly: true) }.disabled(sending)
       }
       .opacity(sending ? 0.5 : 1)
     }
@@ -98,6 +86,31 @@ struct NeedCard: View {
   @ViewBuilder private var inClaude: some View {
     SwiftUI.Text("It takes the answer in the Claude app now.").font(.footnote).foregroundStyle(Theme.secondary)
     OpenInClaude(url: thread.url ?? board.url, label: "Open in Claude").buttonStyle(.bordered)
+  }
+}
+
+/// One of the answers to pick from.
+struct Choice: View {
+  var text: String
+  var note = ""
+  /// The one Claude would take.
+  var best = false
+  var pick: () -> Void
+
+  var body: some View {
+    Button(action: pick) {
+      HStack {
+        VStack(alignment: .leading, spacing: 2) {
+          SwiftUI.Text(text).font(.body.weight(.medium))
+          if !note.isEmpty { SwiftUI.Text(note).font(.footnote).foregroundStyle(.primary.opacity(0.7)) }
+        }
+        .multilineTextAlignment(.leading)
+        Spacer(minLength: 8)
+        if best { SwiftUI.Text("Suggested").font(.footnote).foregroundStyle(Theme.secondary) }
+      }
+      .padding(.horizontal, 16).padding(.vertical, 13).background(Theme.accent.opacity(0.2), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+    .buttonStyle(.plain)
   }
 }
 
