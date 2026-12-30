@@ -48,8 +48,8 @@ extension MemoryGraph {
     let no = dropped.map { Set($0.marks) }
     return zip(sent, newsEach(sent.map(\.entry))).map { f, new in
       guard let new else { return .skip }
-      let e = new.entry, each = Self.each(e.name, e.note).map(marks)
-      if each.allSatisfy(no.contains) { return f.asked ? .ask(was: new.was) : .skip }
+      let e = new.entry, each = Self.each(e.name, e.note, but: node(like: e)?.note).map(marks)
+      if no.contains(marks(e.name + " " + e.note)) || !each.isEmpty && each.allSatisfy(no.contains) { return f.asked ? .ask(was: new.was) : .skip }
       guard f.sync else { return .ask(was: new.was) }
       if let there = node(like: e), !fromClaude.contains(there.id) || loses(e) { return .ask(was: new.was) }
       if clash(e, with: all) != nil || each.contains(where: { m in no.contains { Self.close(m, $0) } }) { return .ask(was: new.was) }
@@ -148,7 +148,7 @@ extension MemoryGraph {
   public mutating func takeBack(_ id: String) {
     guard let a = arrived.first(where: { $0.id == id }) else { return }
     guard let was = a.was else { return forget(id) }
-    drop(a.node.name, a.node.note, but: was)
+    drop(a.node.name, a.node.note, but: was, whole: a.changed)
     arrivals.removeAll { $0.id == id }
     revert(id, to: was, theirs: a.changed)
   }
@@ -159,12 +159,12 @@ extension MemoryGraph {
   // MARK: What they don't want
 
   /// They were asked about these and said no.
-  public mutating func decline(_ entries: [MemoryDelta.Entry]) { for e in entries { drop(e.name, e.note, but: node(like: e)?.note) } }
+  public mutating func decline(_ entries: [MemoryDelta.Entry]) { for e in entries { drop(e.name, e.note, but: node(like: e)?.note, whole: !e.adds) } }
 
-  /// Each fact by itself, because it can come in again with others. What's in `kept` stays.
-  mutating func drop(_ name: String, _ note: String, but kept: String? = nil) {
-    let kept = Set(kept.map(Self.lines) ?? [])
-    for text in Self.each(name, note, but: kept) {
+  /// Each fact by itself, because it can come in again with others. What's in `kept` stays. A correction is known by all
+  /// of it too, because it can be what it leaves out that they didn't want.
+  mutating func drop(_ name: String, _ note: String, but kept: String? = nil, whole: Bool = false) {
+    for text in Self.each(name, note, but: kept) + (whole ? [name + " " + note] : []) {
       let m = marks(text)
       if m.isEmpty || dropped.contains(where: { Set($0.marks) == m }) { continue }
       dropped = (dropped + [Dropped(marks: m.sorted())]).suffix(500)
@@ -174,13 +174,13 @@ extension MemoryGraph {
   /// They want exactly this after all: they said it themselves, or kept it.
   mutating func welcome(_ name: String, _ note: String) {
     guard !dropped.isEmpty else { return }
-    let all = Self.each(name, note).map(marks)
+    let all = (Self.each(name, note) + [name + " " + note]).map(marks)
     dropped.removeAll { all.contains(Set($0.marks)) }
   }
 
   /// The facts in a note, each with what it's about.
-  private static func each(_ name: String, _ note: String, but kept: Set<String> = []) -> [String] {
-    let all = lines(note)
+  private static func each(_ name: String, _ note: String, but kept: String? = nil) -> [String] {
+    let all = lines(note), kept = Set(kept.map(lines) ?? [])
     return all.isEmpty ? [name] : all.filter { !kept.contains($0) }.map { name + " " + $0 }
   }
 

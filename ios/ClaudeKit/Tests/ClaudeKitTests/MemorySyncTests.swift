@@ -207,6 +207,19 @@ final class MemorySyncTests: XCTestCase {
     XCTAssertEqual(verdict(g, boat("It has a blue hull")), .ask(was: was))
     XCTAssertEqual(verdict(g, boat(was)), .skip)
     XCTAssertEqual(verdict(g, boat("It has a blue hull. The engine is from 1994.")), .skip)
+    // Asked once. After a no, or an undo, the same one doesn't ask again.
+    let less = boat("It has a blue hull"), other = boat("It has a blue hull\nThe engine is electric")
+    var no = g
+    no.looked()
+    no.decline([less])
+    XCTAssertEqual(verdict(no, less), .skip)
+    XCTAssertEqual(verdict(no, engine), .ask(was: was))
+    no.arrive([other])
+    no.takeBack(no.nodes[0].id)
+    XCTAssertEqual(no.nodes[0].note, was)
+    XCTAssertEqual(verdict(no, other), .skip)
+    no.add([less])
+    XCTAssertEqual(verdict(no, boat("The engine is from 1994")), .ask(was: "It has a blue hull"), "they said yes after all")
     // In a meeting, or in an answer they paste, that's just something they have already.
     XCTAssertEqual(g.news(in: [boat("It has a blue hull")]), [])
     var met = g

@@ -196,7 +196,7 @@ The task runs in Anthropic's cloud and reaches this Mac through the Claude app, 
 check it. The time it picks can be some minutes off from 8 AM.
 
 Several facts with the same kind and name are one entry on the iPhone, with a line for each. What `remember` sends is added to that entry. With
-`corrects` it replaces it, and a correction that would take away more than one line waits for a yes.
+`corrects` it replaces it, and a correction that would take away more than what it corrects waits for a yes.
 
 Turning the switch on adds both to Claude Code. You can also do it here:
 
