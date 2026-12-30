@@ -178,7 +178,7 @@ extension AppModel {
       text = mine
     }
     // The recognizer may write just the name as a word like it. That only counts once it's sure nothing follows.
-    let called = VoiceRouter.addressed(text, projects: codeProjects.map(\.name) + boards.map(\.name)) ?? (isFinal && VoiceRouter.soundsLikeName(text) ? "" : nil)
+    let called = VoiceRouter.addressed(text, projects: codeProjects.map(\.name) + boards.map(\.name), isFinal: isFinal) ?? (isFinal && VoiceRouter.soundsLikeName(text) ? "" : nil)
     if isFinal { glasses.log.notice("Heard speech. Words: \(text.split(separator: " ").count), listening: \(self.screen == .listening), for Claude: \(called != nil), name: \(VoiceRouter.name(in: text).rawValue, privacy: .public)") }
     if let at = settledAt {
       if isFinal || Date().timeIntervalSince(at) > 4 { settledAt = nil }
@@ -254,7 +254,7 @@ extension AppModel {
 
   /// What went wrong takes more than one breath, so it ends once they've been quiet for a moment.
   private func telling(_ text: String, isFinal: Bool) {
-    let said = told.isEmpty ? VoiceRouter.addressed(text) ?? text : text
+    let said = told.isEmpty ? VoiceRouter.addressed(text, dictating: true) ?? text : text
     // The end of what they'd said before Claude asked.
     if told.isEmpty {
       if case .feedback(_, nil, _) = VoiceRouter.route(said, voiceContext) { return }
@@ -322,7 +322,7 @@ extension AppModel {
   /// More of a longer message. Only "send it", the button, or a very long silence ends it.
   private func dictated(_ text: String, isFinal: Bool) {
     // "Claude, …" out of habit, at the very start.
-    let said = draft?.words.isEmpty == true ? VoiceRouter.addressed(text) ?? text : text
+    let said = draft?.words.isEmpty == true ? VoiceRouter.addressed(text, dictating: true) ?? text : text
     if let c = VoiceRouter.draft(said) {
       partial = said
       if isFinal { return settle(c) }

@@ -14,7 +14,7 @@ extension VoiceRouter {
   }
 
   /// "Glass" for "glasses": the recognizer drops endings.
-  private static func alike(_ a: String, _ b: String) -> Bool {
+  static func alike(_ a: String, _ b: String) -> Bool {
     a == b || min(a.count, b.count) >= 4 && abs(a.count - b.count) <= 2 && (a.hasPrefix(b) || b.hasPrefix(a))
   }
 

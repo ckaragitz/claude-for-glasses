@@ -192,11 +192,13 @@ public struct VoiceContext: Sendable {
 public enum VoiceRouter {
   /// The words after "Claude", or nil when they weren't talking to Claude.
   /// Speech recognition writes the name a few ways. With the names of their `projects` it's surer that one of those was meant.
-  public static func addressed(_ text: String, projects: [String] = []) -> String? {
+  /// `dictating` when it isn't needed any more: then "cloud" is a word of their message, unless they paused after it.
+  public static func addressed(_ text: String, projects: [String] = [], isFinal: Bool = true, dictating: Bool = false) -> String? {
     let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
     // "Cloud" is a real word, so it only counts after a greeting, before a pause, or with a request after it.
     let start = #"^(?:(?:(?:um|uh|so|oh|well|now|and|yes|yeah|no|alright|all right|please|excuse me)[,.]?\s+){1,3}(?=(?:(?:hey|hi|hello|ok|okay)[,.!]?\s+)?claud))?(?:(?:um|uh|so|oh|well|excuse me)[,.]?\s+)?"#
-    let name = "(?:(?:hey|hi|hello)[,.!]?\\s+(?:claude|claud|\(alikes))|(?:(?:ok|okay|yo)[,.!]?\\s+)?(?:claude|claud|(?:\(alikes))(?=[,.!?]|\\s+\(requests)))|(?:ok|okay|yo)[,.!]?\\s+(?:clod|clawed|(?:\(alikes))$)|(?:clod|clawed)$)"
+    let after = dictating ? "[,.!?]" : "[,.!?]|\\s+\(isFinal ? request : requestSoFar)"
+    let name = "(?:(?:hey|hi|hello)[,.!]?\\s+(?:claude|claud|\(alikes))|(?:(?:ok|okay|yo)[,.!]?\\s+)?(?:claude|claud|(?:\(alikes))(?=\(after)))|(?:ok|okay|yo)[,.!]?\\s+(?:clod|clawed))"
     let pattern = start + name + #"(?=$|[\s,.!?:])[\s,.!?:]*"#
     guard let r = t.range(of: pattern, options: [.regularExpression, .caseInsensitive]) ?? beforeProject(t, projects) else { return nil }
     let rest = String(t[r.upperBound...])
@@ -242,7 +244,7 @@ public enum VoiceRouter {
 
   /// "…and then run the tests. Send it": the message, and what to do with it. Nil while it's only the message.
   public static func draft(_ said: String) -> (message: String, does: DraftCommand)? {
-    let whole = plain(said).replacingOccurrences(of: #"^(ok|okay|alright|all right|yes|yeah|yep|so|um|uh|no|actually|please|hey|claude)( claude)? "#, with: "", options: .regularExpression)
+    let whole = plain(said).replacingOccurrences(of: #"^(ok|okay|alright|all right|yes|yeah|yep|so|um|uh|no|actually|please|hey|claude|\#(alikes))( (claude|\#(alikes)))? "#, with: "", options: .regularExpression)
     let send = "(send it|send that|send this|send|send it now|send it off|send it please|that's it send it|that's all send it|go ahead and send it|you can send it|please send it)"
     if whole.range(of: "^\(send)$", options: .regularExpression) != nil { return ("", .send) }
     if whole.range(of: #"^(start over|start again|start from the beginning|scratch that|scratch all that|delete that|let me start over|let me start again)$"#, options: .regularExpression) != nil { return ("", .startOver) }

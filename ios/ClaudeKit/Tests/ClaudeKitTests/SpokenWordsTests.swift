@@ -67,19 +67,35 @@ final class SpokenWordsTests: XCTestCase {
     }
     XCTAssertEqual(VoiceRouter.addressed("okay cloth stop"), "stop")
     for talk in ["Cloud is cheaper", "Cloud computing changed everything", "Cloud build failed again", "Cloud build this morning failed", "Cloud review the other day", "Cloud does the heavy lifting", "Cloud or on-prem", "Cloud add-ons are pricey",
-                 "Cloud next quarter", "Cloud can be slow", "Cloud where possible", "Cloud projects are late", "Cloud go-live is Friday", "Cloth napkins are nicer", "Cloth is softer", "Clawed my arm", "Clouds make the sky gray"] {
+                 "Cloud next quarter", "Cloud can be slow", "Cloud where possible", "Cloud projects are late", "Cloud go-live is Friday", "Cloth napkins are nicer", "Cloth is softer", "Clawed my arm", "Clouds make the sky gray",
+                 "Cloud does my backups", "Cloud was there from the start", "Cloud how-tos are useful", "Cloud set the standard", "Cloud did it for us", "Cloud please"] {
       XCTAssertNil(VoiceRouter.addressed(talk), talk)
+      // Nor while they're still in the middle of it.
+      let words = talk.split(separator: " ")
+      for n in words.indices { XCTAssertNil(VoiceRouter.addressed(words[...n].joined(separator: " "), isFinal: false), talk) }
+    }
+    XCTAssertEqual(VoiceRouter.addressed("cloth what's the", isFinal: false), "what's the")
+    XCTAssertNil(VoiceRouter.addressed("cloud next", isFinal: false), "it could still be \"cloud next quarter\"")
+    // In a longer message it's a word like any other, unless they paused after it.
+    XCTAssertNil(VoiceRouter.addressed("Cloud run the migration service is failing on startup", dictating: true))
+    XCTAssertEqual(VoiceRouter.addressed("Cloth, the menu is cut off", dictating: true), "the menu is cut off")
+    XCTAssertEqual(VoiceRouter.addressed("Claude the menu is cut off", dictating: true), "the menu is cut off")
+    for name in ["Claude", "cloud", "cloth"] {
+      XCTAssertEqual(VoiceRouter.draft("\(name) send it")?.message, "")
+      XCTAssertEqual(VoiceRouter.draft("\(name) start over")?.does, .startOver)
     }
     // Claude talked over, with its name written as another word.
     XCTAssertEqual(Spoken.wearer("sunny with a high of cloth stop", over: "It's sunny with a high of 75."), "cloth stop")
+    XCTAssertEqual(Spoken.wearer("the cloud can be cheap Claude, explain the cloud please", over: "The cloud can be cheap if you keep it in one region."), "Claude, explain the cloud please")
   }
 
   func testNameBeforeAProject() {
-    let mine = ["PhotoBook", "Meta Glasses Claude"]
+    let mine = ["PhotoBook", "Meta Glasses Claude", "Recipes"]
     XCTAssertEqual(VoiceRouter.addressed("cloud in photo book add a page", projects: mine), "in photo book add a page")
     XCTAssertEqual(VoiceRouter.addressed("cloth in Meta Glasses cloth, add a line to the README", projects: mine), "in Meta Glasses cloth, add a line to the README")
+    XCTAssertEqual(VoiceRouter.addressed("cloud in the recipes project fix the date bug", projects: mine), "in the recipes project fix the date bug")
     XCTAssertNil(VoiceRouter.addressed("cloud in photo book add a page"))
-    for talk in ["Cloud in my opinion is overrated", "Cloud in the enterprise is growing", "Cloud storage in the photo book project is full"] { XCTAssertNil(VoiceRouter.addressed(talk, projects: mine), talk) }
+    for talk in ["Cloud in my opinion is overrated", "Cloud in the enterprise is growing", "Cloud storage in the photo book project is full", "Cloud for storage in the photo book project is full", "Cloud in recipes is odd"] { XCTAssertNil(VoiceRouter.addressed(talk, projects: mine), talk) }
   }
 
   func testWhereTheNameWas() {
