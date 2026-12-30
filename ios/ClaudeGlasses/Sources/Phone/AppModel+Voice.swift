@@ -50,7 +50,7 @@ extension AppModel {
         case .nothing: break
         case .start: self.microphoneStopped()
         case .replace:
-          self.flushUnfinished()
+          self.sentenceBroke()
           self.glasses.replaceSpeech()
         }
       }
@@ -60,13 +60,7 @@ extension AppModel {
   /// The recognizer stops now and then, sometimes for good reason. Back at once the first time, then
   /// less and less often, so it never fights for the microphone.
   func microphoneStopped() {
-    flushUnfinished()
-    // No more of this sentence is coming. When it was only the name, the next one is the request, and doesn't need the name.
-    if screen == .listening, calledByName, partial.isEmpty { if namePause.alone { calledByName = false } else { cancelListening() } }
-    sentence = nil
-    namePause = NamePause()
-    nameClock?.cancel()
-    nameClock = nil
+    sentenceBroke()
     guard micRetry == nil else { return }
     micRetry = Task { @MainActor [weak self] in
       for wait in [0.1, 1, 2, 5, 10] + Array(repeating: 30.0, count: 100) {
@@ -78,6 +72,17 @@ extension AppModel {
       }
       self?.micRetry = nil
     }
+  }
+
+  /// The recognizer stopped, so no more of this sentence is coming.
+  private func sentenceBroke() {
+    flushUnfinished()
+    // When it was only the name, the next sentence is the request, and doesn't need the name.
+    if screen == .listening, calledByName, partial.isEmpty { if namePause.alone { calledByName = false } else { cancelListening() } }
+    sentence = nil
+    namePause = NamePause()
+    nameClock?.cancel()
+    nameClock = nil
   }
 
   /// What was being said when the recognizer stopped still counts.
@@ -267,7 +272,7 @@ extension AppModel {
     if screen == .listening {
       // Whatever was put aside is gone once there's a request.
       if !calledByName || called?.isEmpty == false { putBack = nil }
-      if calledByName, called == nil, !isFinal, namePause.undecided(text) { return }
+      if calledByName, called == nil, !isFinal, partial.isEmpty, namePause.undecided(text) { return }
       // They may say "Claude" out of habit after pressing the button.
       let before = partial
       // "Close" is a command here, also when it's how the glasses write their "Claude". After pressing the button nobody needs the name.
@@ -276,8 +281,9 @@ extension AppModel {
         if isFinal { calledByName = false }
         // "Claude said he'd send it" starts like a request. It was about Claude, not to Claude.
         if called == nil {
-          calledByName = false
           cancelListening()
+          // They didn't close it themselves, so the name still counts if that's what it turns out to be.
+          namePause.count(false)
           if let assisting, isFinal, assistant?.checkingIn != true { Task { await assisting.hear(text, toClaude: false) } }
           return
         }
@@ -364,8 +370,8 @@ extension AppModel {
   private var projectNames: [String] { codeProjects.map(\.name) + boards.map(\.name) }
 
   /// Longer when they've stopped in the middle: "remind me to…"
-  /// The glasses themselves take about 2.1 seconds to call a sentence over, so waiting for that would be slower.
-  private static func patience(_ said: String) -> Double { said.isEmpty || VoiceRouter.unfinished(said) ? 8 : said.split(separator: " ").count < 3 ? 2 : 1.5 }
+  /// The glasses themselves call a sentence over after about 2.1 seconds. Much less than that would send the first half of one with a pause in it.
+  private static func patience(_ said: String) -> Double { said.isEmpty || VoiceRouter.unfinished(said) ? 8 : 2 }
 
   func cancelListening() {
     listenDeadline?.cancel()

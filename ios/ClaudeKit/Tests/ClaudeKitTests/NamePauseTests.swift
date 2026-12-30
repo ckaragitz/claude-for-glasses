@@ -57,6 +57,8 @@ final class NamePauseTests: XCTestCase {
     p.hear("cloud", at: 11.2)
     XCTAssertTrue(p.alone)
     XCTAssertTrue(p.counted)
+    p.count(false)
+    XCTAssertFalse(p.counted)
   }
 
   /// The next word can be a little late in any sentence. Then it only counts if it sounds like a request, which `addressed` tells.

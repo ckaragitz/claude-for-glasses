@@ -13,7 +13,7 @@ public struct NamePause: Sendable {
   private var since: TimeInterval = 0
   /// How long they waited after the name. Nil until another word comes.
   private var waited: TimeInterval?
-  /// The listening screen came up for it. Once per sentence is enough, also when they've closed it again.
+  /// The listening screen came up for it. When they close it, the same word coming in again doesn't bring it back.
   public private(set) var counted = false
 
   public init() {}
@@ -34,7 +34,7 @@ public struct NamePause: Sendable {
     }
   }
 
-  public mutating func count() { counted = true }
+  public mutating func count(_ yes: Bool = true) { counted = yes }
 
   /// Only the name until now.
   public var alone: Bool { name != nil && waited == nil }
