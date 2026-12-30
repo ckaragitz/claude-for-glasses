@@ -41,6 +41,8 @@ public actor MacChat: ChatAnswering {
   /// Switching places keeps the conversation.
   public func setRoutes(_ to: [Work: [Place]]) { routes = to }
 
+  public func takeOwed() async -> Double { await key?.takeOwed() ?? 0 }
+
   public func reset() async {
     forget()
     await key?.reset()

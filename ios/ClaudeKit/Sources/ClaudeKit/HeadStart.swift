@@ -39,9 +39,14 @@ public final class HeadStart: Sendable {
   /// The same words. Capitals and the marks at the end of a word can still change once the glasses call the sentence over.
   public func fits(_ said: String) -> Bool { Self.words(said) == Self.words(question) }
 
-  private static func words(_ s: String) -> [String] {
-    s.lowercased().replacingOccurrences(of: "\u{2019}", with: "'").split(whereSeparator: \.isWhitespace)
-      .map { $0.replacing(/[.,?!;:…]+$/, with: "") }.filter { !$0.isEmpty }
+  private static func words(_ s: String) -> [Substring] {
+    s.lowercased().replacingOccurrences(of: "\u{2019}", with: "'").split(whereSeparator: \.isWhitespace).map { said in
+      var word = said
+      // "5!" is another number than 5.
+      let marks = said.contains(where: \.isNumber) ? ".,?;:…" : ".,?!;:…"
+      while let last = word.last, marks.contains(last) { word.removeLast() }
+      return word
+    }.filter { !$0.isEmpty }
   }
 
   /// They were done, so this is the question.

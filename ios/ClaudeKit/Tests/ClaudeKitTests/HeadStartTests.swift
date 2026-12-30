@@ -87,11 +87,14 @@ final class HeadStartTests: XCTestCase {
     let engine = ChatEngine(config: ClaudeConfig(apiKey: "sk-test", baseURL: try FakeAPI.url()))
     for counts in [false, true] {
       var done = false
-      for await e in engine.ask("weather today", photo: nil, context: nil, sure: { counts }) { if case .done = e { done = true } }
+      for await e in engine.ask("Will it rain?", photo: nil, context: nil, sure: { counts }) { if case .done = e { done = true } }
       XCTAssertTrue(done)
       let kept = await engine.messages
       XCTAssertEqual(kept.count, counts ? 2 : 0)
     }
+    // Nothing is owed for whole answers: they've said what they cost.
+    let owed = await engine.takeOwed()
+    XCTAssertEqual(owed, 0)
   }
 
   func testOnlyForTheSameWords() {
@@ -99,7 +102,7 @@ final class HeadStartTests: XCTestCase {
     for same in ["what's the weather in rome", "What’s the weather in Rome?", " What's the weather, in Rome. "] { XCTAssertTrue(head.fits(same), same) }
     for other in ["what's the weather in rome tomorrow", "what's the weather in", "what's the weather in Rouen", ""] { XCTAssertFalse(head.fits(other), other) }
     // What's left out here would change the question.
-    for (a, b) in [("what is C", "What is C++?"), ("what's 5 + 3", "What's 5 - 3?"), ("is $20 a lot", "Is €20 a lot?"), ("what's 5 times 3", "What's .5 times 3?"), ("what's 15 times 3", "What's 1.5 times 3?")] {
+    for (a, b) in [("what is C", "What is C++?"), ("what's 5 + 3", "What's 5 - 3?"), ("is $20 a lot", "Is €20 a lot?"), ("what's 5 times 3", "What's .5 times 3?"), ("what's 15 times 3", "What's 1.5 times 3?"), ("what is 5", "What is 5!")] {
       XCTAssertFalse(HeadStart(a) { _ in AsyncStream { $0.finish() } }.fits(b), b)
     }
   }

@@ -34,9 +34,12 @@ public protocol ChatAnswering: Sendable {
   /// One sentence about a photo, to remember it by. Stays out of the conversation.
   func describe(_ photo: Data, about: String) async throws -> (text: String, cost: Double)
   func reset() async
+  /// What questions that were stopped halfway have cost, once.
+  func takeOwed() async -> Double
 }
 
 extension ChatAnswering {
+  public func takeOwed() async -> Double { 0 }
   public func ask(_ text: String) -> AsyncStream<HudEvent> { ask(text, photo: nil, context: nil) }
   public func ask(_ text: String, photo: Data?) -> AsyncStream<HudEvent> { ask(text, photo: photo, context: nil) }
   /// For one that doesn't remember anything.
@@ -64,6 +67,11 @@ public actor ChatEngine: ChatAnswering {
   public func reset() {
     history = []
     chapter += 1
+  }
+
+  public func takeOwed() -> Double {
+    defer { owed = 0 }
+    return owed
   }
 
   public func describe(_ photo: Data, about: String) async throws -> (text: String, cost: Double) {

@@ -454,11 +454,12 @@ extension AppModel {
     ahead = nil
     a.start.drop()
     glasses.log.notice("A head start was dropped after \(GlassesController.seconds(since: a.at), format: .fixed(precision: 1)) s. Still listening: \(self.screen == .listening)")
-    // Claude Code on their computer ends together with its question, so another one gets ready while they finish theirs.
-    guard screen == .listening, let macChat else { return }
+    let engine = chatEngine, more = screen == .listening
     Task {
+      // Once it has really stopped. What it used until then counts for the day, and Claude Code on their computer gets ready for the rest.
       try? await Task.sleep(for: .milliseconds(300))
-      await macChat.prepare()
+      spent(await engine.takeOwed())
+      if more { await (engine as? MacChat)?.prepare() }
     }
   }
 

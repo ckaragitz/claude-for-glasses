@@ -104,6 +104,13 @@ class Live {
   heard: string[] = [];
   idle?: NodeJS.Timeout;
   busy = false;
+  /** It was told to stop what it's answering. */
+  stopping = false;
+  /** Resolves once it's done with the question it has now. */
+  free: Promise<void> = Promise.resolve();
+  private done = () => {};
+  /** The last question ended the way Claude Code ends one, so it can take another. */
+  whole = true;
   /** It has been asked something, so it knows what was said before that. */
   asked = false;
   closed = false;
@@ -124,12 +131,34 @@ class Live {
     }
   }
 
+  begin() {
+    clearTimeout(this.idle);
+    this.busy = true;
+    this.whole = false;
+    this.free = new Promise((r) => { this.done = r; });
+  }
+
+  end() {
+    this.busy = this.stopping = false;
+    this.done();
+  }
+
+  /** Stops what it's answering but stays, so the next question doesn't have to wait for a new one. */
+  stop() {
+    if (this.stopping || this.closed) return;
+    this.stopping = true;
+    const late = setTimeout(() => this.close(), STOPS_WITHIN);
+    void this.free.then(() => clearTimeout(late));
+    try { this.q.interrupt().catch(() => this.close()); } catch { this.close(); }
+  }
+
   async *say(parts: unknown): AsyncGenerator<SDKMessage> {
     this.waiting.push({ type: "user", parent_tool_use_id: null, message: { role: "user", content: parts } } as SDKUserMessage);
     this.wake?.();
     for (;;) {
       const { value, done } = await this.q.next();
       if (done) return;
+      if (value.type === "result") this.whole = true;
       yield value;
       if (value.type === "result") return;
     }
@@ -146,11 +175,15 @@ class Live {
     clearTimeout(this.idle);
     this.wake?.();
     try { this.q.close(); } catch { /* already gone */ }
+    // Nobody has to wait for it any more.
+    this.done();
   }
 }
 
 /** How many conversations stay warm at once: one a phone, and a spare. */
 const WARM = 3;
+/** How long Claude Code gets to stop, in milliseconds. After that a new one is quicker. */
+const STOPS_WITHIN = 1500;
 /** Where Claude Code says it got a key that's billed by use. A plan sign-in isn't a key. */
 export const KEYED = ["/login managed key", "ANTHROPIC_API_KEY", "apiKeyHelper"];
 
@@ -281,28 +314,41 @@ export class Chats implements Chatting {
 
   /** One question to one Claude Code. Resolves to why it stopped, or to nothing when there's no answer and that has been said. */
   private async turn(a: Ask, emit: (e: ChatWire) => void, signal: AbortSignal, how: How): Promise<string | undefined> {
+    // They went on after a pause. This can get here before the phone has hung up on the question it takes the place of.
+    for (;;) {
+      const held = a.once ? undefined : this.kept.get(a.chat);
+      if (!held?.busy || held.closed) break;
+      held.stop();
+      await held.free;
+    }
     const old = a.once ? undefined : this.waiting(a);
 
     // One that was left waiting may have died since. If it hasn't said anything yet, a new one can answer.
     for (const reused of old ? [old, undefined] : [undefined]) {
+      if (signal.aborted) return undefined;
       const live = reused ?? this.start(a, keyOf(a), how.box);
       if (!a.once) this.keep(a.chat, live);
       const fresh = !live.asked;
       live.asked = true;
-      clearTimeout(live.idle);
-      live.busy = true;
-      const stop = () => live.close();
-      if (signal.aborted) stop();
+      live.begin();
+      const stop = () => { if (a.once || how.box) live.close(); else live.stop(); };
+      const tell = (e: ChatWire) => { if (!signal.aborted && !live.stopping) emit(e); };
       signal.addEventListener("abort", stop, { once: true });
       const said = { text: false };
       try {
-        const stopReason = await this.answer(live, a, fresh, said, emit, how);
+        const stopReason = await this.answer(live, a, fresh, said, tell, how);
         if (stopReason === "refusal") this.drop(a.chat, live);
         else live.heard.push(a.question.trim());
         return stopReason;
       } catch (err) {
+        const stopped = signal.aborted || live.stopping;
+        if (stopped && live.whole && !live.closed) {
+          // It may have stopped before it read what was said earlier, so it's told that again.
+          if (fresh) live.asked = false;
+          return undefined;
+        }
         this.drop(a.chat, live);
-        if (signal.aborted) return undefined;
+        if (stopped) return undefined;
         if (reused && !said.text && !(err instanceof Reason)) continue;
         if (err instanceof NoMail) throw err;
         if (!(err instanceof Reason)) console.error("chat:", err);
@@ -310,7 +356,7 @@ export class Chats implements Chatting {
         return undefined;
       } finally {
         signal.removeEventListener("abort", stop);
-        live.busy = false;
+        live.end();
         if (a.once) live.close();
         else if (!live.closed) this.rest(a.chat, live);
       }
