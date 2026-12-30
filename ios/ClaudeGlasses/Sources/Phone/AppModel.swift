@@ -379,6 +379,8 @@ final class AppModel {
   var calledByName = false
   /// "Claude…" and nothing after it yet.
   @ObservationIgnored var namePause = NamePause()
+  /// The same, with everything that can come before it: "Oh well, Claude".
+  @ObservationIgnored var onlyCalled = false
   @ObservationIgnored var nameClock: Task<Void, Never>?
   /// Brings back what listening took off the screen, for when it was only a word like the name.
   @ObservationIgnored var putBack: (() -> Void)?
@@ -806,6 +808,8 @@ final class AppModel {
     switch input {
     case .action where screen == .check: draftCommand(.more)
     case .action where screen == .listening && draft != nil: draftCommand(.send)
+    // The listening screen came up by itself, just as they pressed the button for it.
+    case .action where screen == .listening && putBack != nil && partial.isEmpty: listen(.command)
     case .action: screen == .listening ? finishListening(partial) : listen(.command)
     case .capture where assistant?.result == nil && assistant != nil: capture()
     case .capture where !settings.lookEnabled: tell(nil, Self.lookIsOff)

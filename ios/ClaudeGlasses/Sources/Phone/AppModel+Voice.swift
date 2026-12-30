@@ -78,8 +78,9 @@ extension AppModel {
   private func sentenceBroke() {
     flushUnfinished()
     // When it was only the name, the next sentence is the request, and doesn't need the name.
-    if screen == .listening, calledByName, partial.isEmpty { if namePause.alone { calledByName = false } else { cancelListening() } }
+    if screen == .listening, calledByName, partial.isEmpty { if namePause.alone || onlyCalled { calledByName = false } else { cancelListening() } }
     sentence = nil
+    onlyCalled = false
     namePause = NamePause()
     nameClock?.cancel()
     nameClock = nil
@@ -251,6 +252,7 @@ extension AppModel {
     namePause.hear(text, learned: settings.learnedNames, at: ProcessInfo.processInfo.systemUptime)
     // They said the name, saw that it was heard, and went on.
     if called == nil, calledByName, screen == .listening { called = namePause.alone ? "" : namePause.request(text, projects: projectNames) }
+    onlyCalled = called == ""
     if isFinal {
       glasses.log.notice("Heard speech. Words: \(text.split(separator: " ").count), listening: \(self.screen == .listening), for Claude: \(called != nil), name: \(VoiceRouter.name(in: named).rawValue, privacy: .public)")
       if let s = sentence { glasses.log.notice("It took \(GlassesController.seconds(since: s.began), format: .fixed(precision: 2)) s, and the last new word came \(GlassesController.seconds(since: s.changed), format: .fixed(precision: 2)) s ago") }
@@ -320,10 +322,14 @@ extension AppModel {
         let was = (photo: self.photo, greeting: self.greeting, hint: self.hint)
         self.nameCounts("after a pause")
         self.calledByName = true
+        // The rest of this sentence isn't Claude's own voice, also when it's about what Claude just said.
+        self.speaker.forgetEcho()
+        // Unless something newer came up meanwhile.
         self.putBack = { [weak self] in
-          self?.photo = was.photo
-          self?.greeting = was.greeting
-          self?.hint = was.hint
+          guard let self else { return }
+          if self.photo == nil { self.photo = was.photo }
+          if self.greeting == nil { self.greeting = was.greeting }
+          if self.hint == nil { self.hint = was.hint }
         }
         self.armListenDeadline(seconds: Self.patience(""))
       }
@@ -385,7 +391,7 @@ extension AppModel {
 
   func finishListening(_ text: String) {
     let intent = listenIntent, over = cutOff
-    putBack = nil
+    if !text.isEmpty { putBack = nil }
     cancelListening()
     cutOff = over
     asSpoken(true) { submit(text, intent: intent) }
