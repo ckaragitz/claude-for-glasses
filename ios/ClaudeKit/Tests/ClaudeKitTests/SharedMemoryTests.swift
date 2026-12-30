@@ -129,7 +129,7 @@ final class SharedMemoryTests: XCTestCase {
     let again = try await mac.shareMemory(about: "", g)
     XCTAssertNil(again, "only the first time")
     let state = try await mac.memory()
-    XCTAssertEqual(state, .init(shared: true, waiting: []))
+    XCTAssertEqual(state, .init(shared: true, waiting: [], daily: true))
     let asked = try await mac.askForMemory()
     XCTAssertEqual(asked, .sent)
     try await mac.settleMemory(nil)

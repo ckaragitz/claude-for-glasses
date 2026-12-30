@@ -69,6 +69,8 @@ struct HudMirror: View {
     case .wrapUp: wrapUp
     case .destinations: destinations
     case .alert: alertCard
+    case .notices: noticeList
+    case .failed: if let f = snap.failed { didntFinish(f) } else { noticeList }
     case .help: help
     case .reminder: reminder
     case .headsUp: headsUp
@@ -122,7 +124,17 @@ struct HudMirror: View {
             .font(.footnote).foregroundStyle(Theme.secondary)
         }
       }
-      if snap.waiting != nil || snap.alert != nil { nudge() }
+      if let news = snap.bell.headline {
+        Button { act.show(.notices) } label: {
+          HStack(spacing: 10) {
+            ArtView(art: Art.bell(snap.bell.count > 0 ? .needs : .news), width: 24)
+            SwiftUI.Text(news).font(.subheadline.weight(.semibold)).lineLimit(1)
+            Spacer(minLength: 0)
+          }
+          .padding(10).background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
+      }
       Spacer(minLength: 0)
       HStack(spacing: 10) {
         tile(.assistant, "Assistant") { if snap.assistant == nil { act.startAssistant() } else { act.show(.assistant) } }
@@ -153,10 +165,9 @@ struct HudMirror: View {
   }
 
   /// Something is waiting, without covering what's on screen.
-  /// `opened` brings up its tab. When the glasses show it already, nothing changes there that would.
-  func nudge(_ opened: @escaping () -> Void = {}) -> some View {
+  private func nudge() -> some View {
     let run = snap.waiting
-    return Button { act.show(run.map(GlassesScreens.screen(for:)) ?? .alert); opened() } label: {
+    return Button { act.show(run.map(GlassesScreens.screen(for:)) ?? .alert) } label: {
       HStack(spacing: 10) {
         SwiftUI.Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Theme.accent)
         VStack(alignment: .leading, spacing: 1) {
@@ -760,8 +771,10 @@ struct HudMirror: View {
             if let step = toolStep(a.tool) { SwiftUI.Text(step).font(.subheadline).foregroundStyle(Theme.secondary) }
           }
         }
+        SwiftUI.Text(r.title).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
         if let code = a.code { exact(code, a.tool) } else { Spacer(minLength: 0) }
-        if let hint = snap.hint ?? missing(a.code) { SwiftUI.Text(hint).font(.footnote).foregroundStyle(Theme.secondary) }
+        if let gap = missing(a.code) { SwiftUI.Text(gap).font(.footnote).foregroundStyle(.orange) }
+        if let hint = snap.hint { SwiftUI.Text(hint).font(.footnote).foregroundStyle(Theme.secondary) }
         HStack(spacing: 10) {
           hudButton("Allow", "checkmark", primary: true) { act.decide(r.id, a.id, true) }
           hudButton("Deny", "xmark") { act.decide(r.id, a.id, false) }

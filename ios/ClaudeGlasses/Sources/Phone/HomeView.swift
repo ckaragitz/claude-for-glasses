@@ -14,6 +14,7 @@ struct HomeView: View {
   /// The glasses have gone on to another tab since, and the phone hasn't yet.
   @State private var behind = false
   @State private var showSettings = false
+  @State private var showBell = false
   @State private var pickedPhoto: PhotosPickerItem?
   /// Waiting in the composer for a question about it.
   @State private var attached: UIImage?
@@ -35,12 +36,13 @@ struct HomeView: View {
   var body: some View {
     TabView(selection: tab) {
       ForEach([Mode.chat, .assistant, .agents], id: \.self) { tabPage($0) }
-      ProjectsTab(status: status, inView: onProjects && !showSettings, settings: $showSettings)
+      ProjectsTab(status: status, inView: onProjects && !showSettings && !showBell, settings: $showSettings, bell: $showBell)
         .tabItem { Label("Projects", systemImage: "square.stack.3d.up.fill") }.tag(Page.projects).badge(model.boards.reduce(0) { $0 + $1.waiting.count })
       tabPage(.code)
     }
     .onChange(of: model.projectGo, openProjects)
     .sheet(isPresented: $showSettings) { SettingsView() }
+    .sheet(isPresented: $showBell) { NotificationsView(go: openNotice) }
     .sheet(isPresented: Binding(get: { model.memoryOpen }, set: { model.memoryOpen = $0 })) {
       NavigationStack { MemoryView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.memoryOpen = false } } } }.tint(Theme.accent)
     }
@@ -53,9 +55,9 @@ struct HomeView: View {
     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
     // A scanned code matters more than the settings it was scanned from.
-    .onChange(of: model.pairing, initial: true) { _, link in if link != nil { showSettings = false } }
-    .onChange(of: model.memoryOpen) { _, open in if open { showSettings = false } }
-    .onChange(of: model.feedbackOpen) { _, open in if open { showSettings = false } }
+    .onChange(of: model.pairing, initial: true) { _, link in makeRoom(link != nil) }
+    .onChange(of: model.memoryOpen) { _, open in makeRoom(open) }
+    .onChange(of: model.feedbackOpen) { _, open in makeRoom(open) }
     .onChange(of: pickedPhoto) { _, item in
       guard let item else { return }
       photoProblem = false
@@ -71,14 +73,7 @@ struct HomeView: View {
     }
     .onChange(of: model.chat.error) { _, e in if let e { announce(e) } }
     .onChange(of: typing || keyboardUp) { _, now in model.typing = now }
-    .onChange(of: model.approvalsRaised) {
-      // The one that came up just now. Others may have been waiting for longer.
-      guard let id = model.raised else { return }
-      if let t = model.task(id), t.needsYou { return announce(t.question.map { "Claude has a question. \($0.asked.text)" } ?? "\(t.plan == nil || t.problem != nil ? "This needs a look" : "The plan is ready"). \(t.title)") }
-      if let r = model.report(id), r.needsYou { return announce(r.stage == .asking ? "A question about your report. \(r.question?.text ?? "")" : "Your report is ready to read. \(r.title)") }
-      guard let r = model.runs.first(where: { $0.id == id && $0.feed.needsYou }) else { return }
-      announce(r.feed.approval.map { "Needs your OK. \($0.action). \(r.title)" } ?? "Claude has a question. \(r.feed.question?.text ?? "")")
-    }
+    .onChange(of: model.approvalsRaised) { sayRaised() }
     .onChange(of: model.alerts.map(\.id)) { old, _ in
       if let a = model.alerts.first(where: { !old.contains($0.id) }) { announce("\(a.attention.headline). \(a.attention.title)") }
     }
@@ -125,11 +120,38 @@ struct HomeView: View {
     }
   }
 
+  /// Two sheets can't be up at the same time, and this one wouldn't open.
+  private func makeRoom(_ now: Bool) {
+    guard now else { return }
+    showSettings = false
+    showBell = false
+  }
+
   /// A notification leads to its thread. Written inside `body`, it takes Swift so long to check that GitHub's Mac has given up on it.
   private func openProjects(_ old: ProjectSpot?, _ to: ProjectSpot?) {
     guard to != nil else { return }
     onProjects = true
-    showSettings = false
+    makeRoom(true)
+  }
+
+  /// From the bell's list to where it's from. The glasses may be there already, and then nothing changes that would bring up its tab.
+  private func openNotice(_ id: String) {
+    showBell = false
+    model.openOnPhone(id)
+    guard model.projectGo == nil, !model.feedbackOpen else { return }
+    mode = shown.mode
+    onProjects = shown.projects
+  }
+
+  /// The one that came up just now, for VoiceOver. Others may have been waiting for longer.
+  private func sayRaised() {
+    guard let id = model.raised else { return }
+    if let t = model.task(id), t.needsYou { return announce(t.question.map { "Claude has a question. \($0.asked.text)" } ?? "\(t.plan == nil || t.problem != nil ? "This needs a look" : "The plan is ready"). \(t.title)") }
+    if let r = model.report(id), r.needsYou { return announce(r.stage == .asking ? "A question about your report. \(r.question?.text ?? "")" : "Your report is ready to read. \(r.title)") }
+    guard let r = model.runs.first(where: { $0.id == id }) else { return }
+    if let a = r.feed.approval { return announce("Needs your OK. \(a.action). \(r.title)") }
+    if let q = r.feed.question { return announce("Claude has a question. \(q.text)") }
+    if r.feed.done, GlassesScreens.failed(r.feed) { announce("It didn't finish. \(r.title)") }
   }
 
   private func follow(_ old: Shown, _ now: Shown) {
@@ -176,10 +198,12 @@ struct HomeView: View {
           } else if m == .chat { greeting }
           if m == .chat {
             if !model.memoryOffers.isEmpty { MemoryOffersCard() }
+            if !model.library.memory.arrived.isEmpty { MemoryArrivedCard() }
             if model.screen == .home, let nextUp { upNext(nextUp.item, nextUp.line) }
             ForEach(model.library.reminders.sorted { $0.at < $1.at }) { ReminderRow(reminder: $0) }
           }
-          if m == .chat || m == .code { ForEach(model.alerts) { AlertCard(item: $0) } }
+          // On every other tab, the bell has them.
+          if m == .code { ForEach(model.alerts) { AlertCard(item: $0) } }
           switch m {
           case .chat: chatSection
           case .assistant: AssistantSection()
@@ -197,6 +221,7 @@ struct HomeView: View {
       .navigationBarTitleDisplayMode(m == .chat ? .inline : .large)
       .toolbar {
         ToolbarItem(placement: .topBarLeading) { status }
+        ToolbarItem(placement: .topBarTrailing) { BellButton(open: $showBell) }
         ToolbarItem(placement: .topBarTrailing) {
           Button { showSettings = true } label: { SwiftUI.Image(systemName: "gearshape") }.accessibilityLabel("Settings")
         }
@@ -248,11 +273,14 @@ struct HomeView: View {
     Button { if model.glassesStatus == .needsRegistration { Task { await model.glasses.register() } } else { model.glasses.reopen() } } label: {
       HStack(spacing: 6) {
         PulsingDot(color: statusColor, pulsing: false)
-        SwiftUI.Text(model.glassesStatus.label).font(.subheadline).foregroundStyle(Theme.secondary)
+        SwiftUI.Text(model.glassesStatus.short).font(.subheadline).foregroundStyle(Theme.secondary)
       }
       .fixedSize()
+      // The bell and the gear always need their room.
+      .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
     .buttonStyle(.plain)
+    .accessibilityLabel(model.glassesStatus.label).accessibilityInputLabels([model.glassesStatus.short, model.glassesStatus.label])
     .accessibilityHint(model.glassesStatus == .connected ? "" : model.glassesStatus == .closed ? "Opens Claude on your glasses" : "Tries to connect again")
   }
 
@@ -278,7 +306,6 @@ struct HomeView: View {
       SwiftUI.Text(snap.greeting ?? hello).font(small ? .title2.bold() : .largeTitle.bold())
       SwiftUI.Text(snap.hint ?? snap.greetingLine ?? (snap.handsFree ? "Just say “Claude,” and ask." : "Press the action button, or type below."))
         .font(.body).foregroundStyle(Theme.secondary)
-      if snap.waiting != nil || snap.alert != nil { HudMirror(snap: snap, act: model.actions).nudge { mode = model.snapshot.mode }.padding(.top, 8) }
     }
     .multilineTextAlignment(.center).frame(maxWidth: .infinity)
     .padding(.top, small ? 8 : 90).padding(.bottom, small ? 4 : 70)
@@ -954,7 +981,7 @@ struct AlertCard: View {
       if a.kind != .approval {
         HStack {
           Button("Open") { model.settle(item, allow: nil) }.buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(.black)
-          Button("Dismiss") { model.alerts.removeAll { $0.id == item.id } }.buttonStyle(.bordered)
+          Button("Dismiss") { model.dismiss(alert: item) }.buttonStyle(.bordered)
         }
       }
     }

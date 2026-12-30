@@ -197,11 +197,11 @@ extension AppModel {
         library.notes.insert(note, at: 0)
         let earlier = library.memory
         if settings.memory, !demo { library.memory.merge(r.memory) }
-        let saved = library.save()
+        let saved = library.save(), after = library.memory
         if settings.memory, !demo, !r.memory.entries.isEmpty {
           assistant?.remembered = r.memory.entries.count
           undo = { [weak self] in
-            self?.library.memory = earlier
+            self?.library.memory.undo(from: after, to: earlier)
             self?.library.save()
             return "Forgotten. The notes are still there."
           }
@@ -288,7 +288,7 @@ extension AppModel {
 
   /// Slides, documents, flyers and anything "in Cowork". On the wearer's Mac they open a Cowork session in the Claude app,
   /// and stay open for changes. Claude Code or an agent makes them when that can't be.
-  func make(_ kind: Handoff, _ request: String, from note: SavedNote? = nil) {
+  func make(_ kind: Handoff, _ request: String, from note: SavedNote? = nil, quietly: Bool = false) {
     let live = assisting
     // The last meeting's notes only go along when that's what they mean.
     let meant = request.range(of: #"\b(this|these|that|those|it|notes?|meeting|we (said|talked|discussed))\b"#, options: [.regularExpression, .caseInsensitive]) != nil
@@ -301,11 +301,16 @@ extension AppModel {
     }
     let title = titleFor(request)
     let agents = agentEngine, mine = epoch
-    if assistant?.result != nil { assistant = nil }
-    offer = nil
-    offered = nil
+    if !quietly {
+      if assistant?.result != nil { assistant = nil }
+      offer = nil
+      offered = nil
+    }
     let mark = Sending(title: title, mode: kind == .agent ? .agents : .assistant, remote: kind != .cowork && workers(for: .files).isEmpty)
-    if live == nil { sending = mark; screen = .starting; hint = nil } else { behind.append(mark); screen = .assistant }
+    if live == nil, !quietly { sending = mark; screen = .starting; hint = nil } else {
+      behind.append(mark)
+      if !quietly { screen = .assistant }
+    }
     finishing { [self] in
       let notes: String?
       // Only the notes leave a session, never what people said.
@@ -329,8 +334,8 @@ extension AppModel {
       } catch {
         guard epoch == mine else { return }
         let inView = settle(mark).inView
-        couldnt(request, Self.why(error, "Couldn't start on that"), askedFrom: live != nil ? .home : inView ? .starting : nil) { [weak self] in
-          self?.make(kind, request, from: source)
+        couldnt(request, Self.why(error, "Couldn't start on that"), askedFrom: live != nil ? .home : inView ? .starting : nil, mode: .assistant) { [weak self] in
+          self?.make(kind, request, from: source, quietly: $0)
         }
       }
     }
@@ -369,11 +374,13 @@ extension AppModel {
   }
 
   func forgetEverything() {
+    settings.saveMemory = false // or Claude would bring it all back by itself
     library.notes = []
     library.memory = MemoryGraph()
     library.draft = nil
     lastNote = nil
     undo = nil
     library.save()
+    dropMemoryOffers()
   }
 }

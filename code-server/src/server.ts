@@ -15,7 +15,7 @@ import { ClaudeCloud } from "./cloud.ts";
 import { ClaudeDesktop } from "./cowork.ts";
 import { GitHubIssues, MockIssues, report, type Reporting } from "./feedback.ts";
 import { isMain } from "./main.ts";
-import { askClaudeApp, linkMemory } from "./memory-link.ts";
+import { ASK, askClaudeApp, daily, linkMemory } from "./memory-link.ts";
 import { Memory } from "./memory.ts";
 import { Boards, LEAD } from "./boards.ts";
 import { answerFor, makeReports } from "./reports.ts";
@@ -164,7 +164,10 @@ async function bridge(sessions: Sessions, memory: Memory, boards: Boards, phone:
   if (id === "memory" && req.method === "POST") {
     const b = await body(req, 2_000_000);
     if (action === "recall") return send(res, 200, { known: memory.recall(str(b.about)) ?? null });
-    if (action === "remember") return send(res, 200, { sent: memory.offer(b.facts) });
+    if (action === "remember") {
+      const sync = memory.isTask(b.sync);
+      return send(res, 200, { sent: memory.offer(b.facts, { sync, asked: b.asked === true }), saves: sync && memory.saves });
+    }
     throw new HttpError(404, "Not found");
   }
   if (!id) throw new HttpError(404, "Not found");
@@ -318,10 +321,10 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
       }
       if (parts[1] === "memory") {
         // What's waiting for a yes on the phone, and whether this computer has a copy.
-        if (!parts[2] && req.method === "GET") return send(res, 200, { shared: memory.shared, waiting: memory.waiting });
+        if (!parts[2] && req.method === "GET") return send(res, 200, { shared: memory.shared, waiting: memory.waiting, daily: true });
         if (!parts[2] && req.method === "PUT") {
           const b = await body(req, 2_000_000), first = !memory.shared;
-          memory.share(b.about, b.facts);
+          memory.share(b.about, b.facts, b.saves);
           return send(res, 200, { ok: true, ...(first ? await claude.linkMemory() : {}) });
         }
         if (!parts[2] && req.method === "DELETE") { memory.unshare(); return send(res, 200, { ok: true }); }
@@ -330,8 +333,10 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
           memory.settle(Array.isArray(b.ids) ? b.ids.map(String) : undefined);
           return send(res, 200, { ok: true });
         }
-        // Has the Claude app here send what it remembers about them.
-        if (parts[2] === "ask" && req.method === "POST") return send(res, 200, { outcome: await claude.askClaudeApp() });
+        // Has the Claude app here send what it remembers about them, once or every day.
+        if (parts[2] === "ask" && req.method === "POST") {
+          return send(res, 200, { outcome: await claude.askClaudeApp((await body(req)).daily === true ? daily(memory.taskCode()) : ASK) });
+        }
         throw new HttpError(404, "Not found");
       }
       // Claude Projects: the orchestrator and threads of each.

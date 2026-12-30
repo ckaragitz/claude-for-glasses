@@ -4,35 +4,114 @@ import SwiftUI
 import UIKit
 
 // Memory's screens for getting things in: from Claude's own memory, from their computer, or typed. Everything that comes
-// from elsewhere is shown first, and one tap keeps all of it.
+// from elsewhere is shown first, and one tap keeps all of it. What's saved without asking is shown after, with an undo.
 
 /// What Claude on their computer sent, on the home screen and at the top of Memory.
 struct MemoryOffersCard: View {
   @Environment(AppModel.self) private var model
-  @State private var looking = false
+  /// What they're looking through. It stays as it is while more comes in.
+  @State private var looking: [MemoryOffer]?
 
   var body: some View {
-    let offers = model.memoryOffers, changes = offers.filter { $0.was != nil }.count
+    let offers = model.memoryOffers, changes = offers.filter { $0.was != nil }.count, near = offers.filter { $0.was == nil && $0.near != nil }.count
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 10) {
         ModeMark(mode: .assistant, active: true, size: 30)
         VStack(alignment: .leading, spacing: 2) {
           SwiftUI.Text(offers.count == 1 ? "One thing to remember" : "\(offers.count) things to remember").font(.headline)
-          SwiftUI.Text("From Claude on your computer" + (changes == 0 ? "" : changes == 1 ? " · 1 changes something" : " · \(changes) change something")).font(.caption).foregroundStyle(Theme.accent)
+          SwiftUI.Text("From Claude on your computer" + (changes == 0 ? "" : changes == 1 ? " · 1 changes something" : " · \(changes) change something")
+            + (near == 0 ? "" : " · \(near) may not fit")).font(.caption).foregroundStyle(Theme.accent)
         }
       }
       SwiftUI.Text(offers.prefix(3).map(\.fact.entry.name).joined(separator: ", ") + (offers.count > 3 ? "…" : "")).font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(2)
       HStack {
-        Button(offers.count == 1 ? "Keep" : "Keep all") { model.settleOffers() }.buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(.black)
-        Button("Look first") { looking = true }.buttonStyle(.bordered)
+        Button(offers.count == 1 ? "Keep" : "Keep all") { model.settleOffers(offers) }.buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(.black)
+        Button("Look first") { looking = offers }.buttonStyle(.bordered)
       }
     }
     .padding(14)
     .card()
-    .sheet(isPresented: $looking) {
-      MemoryReview(news: offers.map { .init(entry: $0.fact.entry, was: $0.was) }) { kept in
-        model.settleOffers(keeping: Set(kept.map { offers[$0].id }))
+    .sheet(isPresented: Binding(get: { looking != nil }, set: { if !$0 { looking = nil } })) {
+      if let shown = looking {
+        MemoryReview(news: shown.map { .init(entry: $0.fact.entry, was: $0.was, near: $0.near) }) { kept in
+          model.settleOffers(shown, keeping: Set(kept.map { shown[$0].id }))
+        }
       }
+    }
+  }
+}
+
+/// What was saved without asking, on the home screen and at the top of Memory, until they've seen it.
+struct MemoryArrivedCard: View {
+  @Environment(AppModel.self) private var model
+  @State private var looking = false
+
+  var body: some View {
+    let new = model.library.memory.arrived, changes = new.filter { $0.was != nil }.count
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 10) {
+        ModeMark(mode: .assistant, active: true, size: 30)
+        VStack(alignment: .leading, spacing: 2) {
+          SwiftUI.Text(new.count == 1 ? "Claude added one thing" : "Claude added \(new.count) things").font(.headline)
+          SwiftUI.Text("Saved to your memory" + (changes == 0 ? "" : changes == 1 ? " · 1 changed something" : " · \(changes) changed something")).font(.caption).foregroundStyle(Theme.accent)
+        }
+      }
+      SwiftUI.Text(new.prefix(3).map(\.node.name).joined(separator: ", ") + (new.count > 3 ? "…" : "")).font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(2)
+      HStack {
+        Button("OK") { model.lookedAtMemory() }.buttonStyle(.borderedProminent).tint(Theme.accent).foregroundStyle(.black)
+        Button("Look") { looking = true }.buttonStyle(.bordered)
+      }
+    }
+    .padding(14)
+    .card()
+    .sheet(isPresented: $looking) { MemoryArrivedList() }
+  }
+}
+
+/// Everything that was saved without asking, each with an undo.
+struct MemoryArrivedList: View {
+  @Environment(AppModel.self) private var model
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    let new = model.library.memory.arrived
+    NavigationStack {
+      List {
+        Section {
+          ForEach(new) { a in
+            HStack(alignment: .top, spacing: 12) {
+              MemoryWords(name: a.node.isSentence ? "" : a.node.name, note: a.node.note, was: a.was)
+              Spacer(minLength: 0)
+              Button("Undo") { model.takeBack([a.id]) }.buttonStyle(.bordered).controlSize(.small)
+            }
+          }
+        } footer: {
+          SwiftUI.Text("What you undo doesn't come back by itself.")
+        }
+        if new.count > 1 { Section { Button("Undo all", role: .destructive) { model.takeBack(new.map(\.id)) } } }
+      }
+      .scrollContentBackground(.hidden).background(Theme.background)
+      .navigationTitle("Added by Claude").navigationBarTitleDisplayMode(.inline)
+      .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { model.lookedAtMemory(); dismiss() } } }
+      // With the last one taken back there's nothing left to look at.
+      .onChange(of: new.isEmpty) { _, none in if none { dismiss() } }
+    }
+  }
+}
+
+/// One thing to remember, and what it stands in for.
+struct MemoryWords: View {
+  var name: String
+  var note: String
+  var was: String?
+  var near: String?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      if !name.isEmpty { SwiftUI.Text(name).font(.subheadline.weight(.semibold)) }
+      if !note.isEmpty { SwiftUI.Text(note).font(.footnote).foregroundStyle(name.isEmpty ? Color.primary : Theme.secondary) }
+      if let was, !was.isEmpty { SwiftUI.Text("Instead of: \(was)").font(.footnote).foregroundStyle(.orange) }
+      if let near, !near.isEmpty { SwiftUI.Text("Does it fit with this? \(near)").font(.footnote).foregroundStyle(.orange) }
     }
   }
 }
@@ -45,8 +124,11 @@ struct MemoryReview: View {
   var keep: ([Int]) -> Void
   @State private var off: Set<Int> = []
 
-  /// What changes something they already have comes first.
-  private var order: [Int] { news.indices.filter { news[$0].was != nil } + news.indices.filter { news[$0].was == nil } }
+  /// What changes something they already have comes first, then what may not fit with it.
+  private var order: [Int] {
+    let rank = news.map { $0.was != nil ? 0 : $0.near != nil ? 1 : 2 }
+    return (0...2).flatMap { r in news.indices.filter { rank[$0] == r } }
+  }
 
   var body: some View {
     NavigationStack {
@@ -76,12 +158,7 @@ struct MemoryReview: View {
     return Button { if on { off.insert(i) } else { off.remove(i) } } label: {
       HStack(alignment: .top, spacing: 12) {
         SwiftUI.Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundStyle(on ? MemoryMap.color(n.entry.kind) : Theme.secondary)
-        VStack(alignment: .leading, spacing: 2) {
-          if !n.entry.name.isEmpty { SwiftUI.Text(n.entry.name).font(.subheadline.weight(.semibold)) }
-          if !n.entry.note.isEmpty { SwiftUI.Text(n.entry.note).font(.footnote).foregroundStyle(n.entry.name.isEmpty ? Color.primary : Theme.secondary) }
-          if let was = n.was { SwiftUI.Text("Instead of: \(was)").font(.footnote).foregroundStyle(.orange) }
-        }
-        .opacity(on ? 1 : 0.5)
+        MemoryWords(name: n.entry.name, note: n.entry.note, was: n.was, near: n.near).opacity(on ? 1 : 0.5)
         Spacer(minLength: 0)
       }
       .contentShape(Rectangle())
@@ -163,21 +240,42 @@ struct BringInMemory: View {
 struct ShareMemoryRow: View {
   @Environment(AppModel.self) private var model
   @State private var said: String?
+  @State private var next: String?
   @State private var working = false
 
   var body: some View {
     Section {
       Toggle(isOn: Binding(get: { model.settings.shareMemory }, set: { on in
         working = true
+        next = nil
         Task { said = await model.shareMemory(on); working = false }
       })) { Label("Use on my computer", systemImage: "laptopcomputer") }
         .disabled(working)
       if let said { SwiftUI.Text(said).font(.footnote).foregroundStyle(.orange) }
     } footer: {
       SwiftUI.Text(model.settings.shareMemory
-        ? "The Claude app and Claude Code there can look things up in a copy of this. It's on your computer only while this is on. What they want to add waits here for your yes."
+        ? "The Claude app and Claude Code there can look things up in a copy of this. It's on your computer only while this is on."
         : "Then the Claude app and Claude Code there know what's here too. Your computer keeps a copy while this is on.")
     }
+    // After Forget everything, what was said here before doesn't hold any more.
+    .onChange(of: model.settings.memoryCleared) { said = nil; next = nil }
+    Section {
+      Toggle(isOn: Binding(get: { model.settings.saveMemory }, set: { step($0) })) { Label("Keep in step every day", systemImage: "arrow.triangle.2.circlepath") }
+        .disabled(working)
+      if model.settings.saveMemory { Button("Set it up again on my Mac") { step(true) }.disabled(working) }
+      if let next { SwiftUI.Text(next).font(.footnote).foregroundStyle(.orange) }
+    } footer: {
+      SwiftUI.Text(model.settings.saveMemory
+        ? "Every morning, a task in the Claude app compares what Claude remembers with what's here, both ways. What's new is saved right away. You see it here, and can undo it. Everything else Claude sends waits for your yes. Your Mac has to be awake then, with the Claude app open."
+        : "A task in the Claude app can compare what Claude remembers with what's here every morning, and add what's missing on either side.")
+    }
+  }
+
+  private func step(_ on: Bool) {
+    working = true
+    said = nil
+    next = nil
+    Task { next = await model.keepInStep(on); working = false }
   }
 }
 

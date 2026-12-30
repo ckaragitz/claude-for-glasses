@@ -4,7 +4,7 @@ import Foundation
 // Only names that are really there count. Everything else goes on to the rest of VoiceRouter.
 
 /// A project, or one of its threads.
-public struct ProjectSpot: Sendable, Equatable, Hashable {
+public struct ProjectSpot: Codable, Sendable, Equatable, Hashable {
   public var project: String
   /// `ProjectBoard.lead` is the orchestrator, and so the project itself.
   public var thread: String

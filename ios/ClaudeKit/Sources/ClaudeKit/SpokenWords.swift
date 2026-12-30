@@ -190,6 +190,9 @@ public enum Spoken {
 
   public static func waiting(_ name: String) -> [String] { ["\(called(name)) is waiting for you."] }
 
+  /// Why is on the display.
+  public static func failed(_ name: String) -> [String] { ["\(called(name)) didn't finish."] }
+
   public static func reminder(_ r: Reminder) -> [String] { [aloud(r.isTimer ? r.title : "Reminder: \(r.title)")] }
 
   public static func headsUp(_ h: DayPlan.HeadsUp, at now: Date = Date()) -> [String] {
@@ -207,8 +210,13 @@ public enum Spoken {
   // MARK: Hearing itself
 
   /// The glasses' microphone hears their own speakers. This is what the wearer said, out of what was heard while `said`
-  /// was being spoken. Nil when it was only Claude.
-  public static func wearer(_ heard: String, over said: String, projects: [String] = []) -> String? {
+  /// was being spoken. Nil when it was only Claude. `afterwards` when it had been silent for a while by then.
+  public static func wearer(_ heard: String, over said: String, projects: [String] = [], learned: [String] = [], afterwards: Bool = false) -> String? {
+    // Just the name is them calling, also when Claude's answer was about Claude.
+    if afterwards, VoiceRouter.soundsLikeName(VoiceRouter.withName(heard, learned)) { return heard }
+    // Their own word for the name counts wherever they came in.
+    let named = VoiceRouter.withName(heard, learned, over: said)
+    if named != heard, let mine = wearer(named, over: said, projects: projects), VoiceRouter.addressed(mine, projects: projects) != nil || VoiceRouter.soundsLikeName(mine) { return mine }
     let own = words(said)
     /// How much of it is in what Claude's saying.
     func echo(_ s: String) -> Bool {
@@ -224,7 +232,7 @@ public enum Spoken {
     }
     if meant(heard) { return heard }
     // They talked over it, so its words come first: "…sunny with a high of Claude, stop".
-    let marks = heard.ranges(of: /(?i)\b(?:(?:hey|ok|okay)[,.]? )?(?:claude|claud|cloud|cloth|clod|clot|clawed|clawd)\b/)
+    let marks = heard.ranges(of: /(?i)\b(?:(?:hey|ok|okay)[,.]? )?(?:claude|claud|cloud|cloth|clod|clot|clawed|clawd|claw|clause|laud|quad)\b/)
     // The first one is where they came in: "Claude, run it in the cloud". Unless Claude says its own name, then it's the last.
     for r in own.contains(name) ? marks.reversed() : marks where r.lowerBound > heard.startIndex {
       let mine = String(heard[r.lowerBound...])

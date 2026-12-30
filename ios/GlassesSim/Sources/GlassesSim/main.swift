@@ -564,6 +564,89 @@ saying.draft = Draft(intent: .project(ProjectSpot("book"), name: "Photo Book"), 
 write("127-tell-project", "To the orchestrator", saying)
 saying.draft = Draft(intent: .project(ProjectSpot("book", "preview"), name: "Print preview"), words: "Show two pages side by side, like an open book.")
 write("127b-tell-thread", "To one thread", saying)
+// The bell: a number for what needs them, a dot for other news, and one list of it all.
+let noon = Date(timeIntervalSince1970: Double(Int(Date().timeIntervalSince1970) / 86400) * 86400 + 72840)
+@MainActor func notice(_ id: String, _ kind: Notice.Kind, _ title: String, _ minutes: Double, line: String? = nil) -> Notice { Notice(id, kind, from: .run(id), title: title, line: line, at: noon - minutes * 60) }
+let keysNotice = notice("keys", .approval, "Move sign-in to passkeys", 0), coverNotice = notice("cover", .question, "Cover shows the wrong day", 3), packing = notice("packing", .failed, "Packing list for Lisbon", 22)
+let slidesNotice = notice("slides", .done, "Slides for the trip", 42, line: "Done, 1 file"), trailsNotice = notice("trails", .review, "Shorter trail names", 94), callSam = notice("sam", .reminder, "Call Sam", 194)
+@MainActor func bell(_ all: [Notice], seen: [String] = [], on s: GlassesSnapshot, page: Int = 0) -> GlassesSnapshot {
+  var s = s, b = NoticeBook()
+  b.take(all, at: noon)
+  b.open { seen.contains($0.id) }
+  s.bell = b
+  s.page = page
+  s.now = noon + 120
+  return s
+}
+let bellful = [keysNotice, coverNotice, packing, slidesNotice, trailsNotice, callSam]
+write("130-bell-home", "The bell counts what needs you", bell(bellful, on: home))
+write("130b-bell-home-news", "Only news is a dot, and no number", bell([slidesNotice], on: home))
+write("130c-bell-home-seen", "Nothing new, and the way to the list stays", bell([slidesNotice], seen: ["slides"], on: home))
+var busyHome = home
+busyHome.runs = [RunSummary(id: "r2", title: "Research the best carry-on bag", feed: research)]
+write("130d-bell-home-busy", "With a job going on, there's just room for it", bell(bellful, on: busyHome))
+busyHome.hint = "“Research the best carry-on bag” didn't start. Your Mac isn't answering, so try it again later."
+write("130e-bell-home-hint", "And with something to say on top", bell(bellful, on: busyHome))
+write("131-notices", "Everything on one list, what needs you first", bell(bellful, seen: ["packing"], on: snap(.notices)))
+write("131b-notices-2", "The rest of the news", bell(bellful, seen: ["packing", "sam"], on: snap(.notices), page: 1))
+write("131c-notices-none", "Nothing needs you", bell([slidesNotice, trailsNotice, callSam], seen: ["trails", "sam"], on: snap(.notices)))
+write("131d-notices-empty", "Before there was anything", snap(.notices))
+var fromBell = projects(.ask(ProjectSpot("shop", "keys")))
+fromBell.fromBell = true
+fromBell.nth = "1 of 3"
+write("132-catch-up-yes", "One after the other: a yes or no", bell(bellful, on: fromBell))
+fromBell.screen = .projects(.ask(ProjectSpot("book", "cover")))
+fromBell.nth = "2 of 3"
+write("132b-catch-up-question", "then a question", bell(bellful, on: fromBell))
+var nextUp = snap(.approval("c1"), runs: [RunSummary(id: "c1", title: "Shop Checkout: Move sign-in to passkeys", feed: codeAsking, mode: .code)], code: panel)
+nextUp.fromBell = true
+nextUp.nth = "2 of 3"
+nextUp.hint = "Allowed. This is the next one."
+write("132d-catch-up-next", "The next one still says whose it is", bell(bellful, on: nextUp))
+// As much as there can be under it, with a page that's full.
+let cut = String(repeating: exact + "\n", count: 3) + "… 40 more lines not shown"
+var tooLong = codeWorking; tooLong.apply(.approval(Approval(id: "cut", tool: "Bash", summary: exact, action: "Run a command", code: cut)))
+nextUp.runs = [RunSummary(id: "c1", title: "Shop Checkout: Move sign-in to passkeys and keep the old one", feed: tooLong, mode: .code)]
+write("132e-catch-up-warning", "And that it doesn't show all of it", bell(bellful, on: nextUp))
+nextUp.screen = .alert
+nextUp.hint = "There's more to read. Say “Claude, next”, then allow it."
+nextUp.alert = Attention(id: "a3", kind: .approval, sessionId: "demo-3", title: "Ship the auth fix, and look at the logs after", project: "shop-api", text: cut, requestId: "r3")
+write("132f-catch-up-terminal", "The same for a session at the desk", bell(bellful, on: nextUp))
+nextUp.hint = "I can't talk right now. The network connection was lost, and it's not known when it comes back."
+write("132g-catch-up-long-hint", "Whatever else there is to say, the top stays", bell(bellful, on: nextUp))
+nextUp.alert = Attention(id: "a4", kind: .approval, sessionId: "demo-3", title: "Ship the auth fix, and look at the logs after", project: "shop-api", text: String(repeating: exact + "\n", count: 3), requestId: "r4")
+write("132h-catch-up-long-hint", "And without the warning", bell(bellful, on: nextUp))
+var halfway = projects(.thread(ProjectSpot("book", "share")), [photoBook([stopped, upload])])
+halfway.fromBell = true
+write("132c-catch-up-stopped", "and a thread that stopped", bell(bellful, on: halfway))
+var broke = snap(.failed("packing"))
+broke.failed = FailedJob(id: "packing", title: "Packing list for Lisbon", from: "Agents", why: "The weather site didn't answer, so the list has no clothes for rain yet.", at: noon + 100)
+write("133-failed", "A job didn't finish, and you're free", bell(bellful, on: broke))
+broke.fromBell = true
+broke.nth = "3 of 3"
+write("133b-failed-bell", "The same, from the list", bell(bellful, on: broke))
+broke.failed?.title = "Compare the prices of all the trains from Lisbon to Porto and back"
+broke.failed?.why = "The agent hit repeated errors. It had looked at four of the seven train companies, and the prices of the others didn't load, so the table has only half of what you asked for. The part that's there is right."
+broke.failed?.canRetry = false
+broke.fromBell = false
+broke.nth = nil
+write("133c-failed-long", "A lot to say about it", bell(bellful, on: broke))
+broke.failed?.hears = false
+write("133e-failed-gone", "Its session is gone, so there's nothing to say to it", bell(bellful, on: broke))
+broke.failed?.hears = true
+broke.largeText = true
+write("133d-failed-large", "With bigger words", bell(bellful, on: broke))
+var reading = snap(.chat, prompt: "Will it rain in Lisbon next week?", chat: feed([.phase(.done, "Done"), .text("**Rain on Tuesday, then dry.** Around 64° most days, and cooler by the water in the evening."), .done(stopReason: "end_turn", elapsedMs: 4000)]))
+reading.handsFree = true
+write("134-bell-reading", "You're reading, so only the bell changes", bell(bellful, on: reading))
+write("134b-bell-reading-long", "Beside the short version", bell(bellful, on: snap(.chat, prompt: "Explain how a heat pump works", chat: long)))
+write("134c-bell-reading-page", "And beside every page", bell([slidesNotice], on: snap(.full(nil), prompt: "Explain how a heat pump works", chat: long, page: 1)))
+var slidesDone = Feed(phase: .done, phaseLabel: "Done")
+slidesDone.apply(.text("**Nine slides, ready to show.** One for each day, with the trains and the hotel at the end. The ferry times are from last summer, so check those."))
+slidesDone.apply(.done(stopReason: "end_turn", elapsedMs: 480_000))
+var opened = snap(.run("slides"), runs: [RunSummary(id: "slides", title: "Slides for the trip", feed: slidesDone, files: ["Lisbon trip.pptx"])])
+opened.fromBell = true
+write("135-opened", "Opened from the list, and back to it", bell(bellful, on: opened))
 movie("ask", show("01-home", for: 1.25) + saying("what's the weather this afternoon", snap(.listening)) + arriving(weather, snap(.chat, prompt: "What's the weather this afternoon?"))
   + saying("a shell command to find big files", snap(.listening)) + arriving(code, snap(.chat, prompt: "A shell command to find big files")))
 movie("look", saying("what grass is this", snap(.listening, intent: .look, photo: lookPhoto)) + show("10-look-answer", for: 3))

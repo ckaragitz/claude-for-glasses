@@ -5,7 +5,7 @@ import Foundation
 
 extension VoiceRouter {
   /// What the recognizer writes for "Claude".
-  static let alikes = "cloud|cloth|clod|clot|clawed|clawd"
+  static let alikes = "cloud|cloth|clod|clot|clawed|clawd|claw|clause|laud|quad"
 
   /// How a request starts, and hardly ever what comes after a real "cloud" or "cloth": not "cloud storage", "cloud is cheaper", "cloud does it all".
   private static let starts: String = {

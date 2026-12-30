@@ -26,6 +26,8 @@ final class GlassesController {
     case closed
     case failed(String)
 
+    static let outdated = Status.failed("Update your glasses. Tap to open the Meta AI app")
+
     /// Not connected, but it may be any moment.
     var looking: Bool {
       switch self {
@@ -46,6 +48,22 @@ final class GlassesController {
       case .failed(let m): m
       }
     }
+
+    /// The same for the line at the top of the iPhone. The bell and the gear are next to it, and iOS puts them away when it gets too long.
+    /// Settings has all of it.
+    var short: String {
+      switch self {
+      case .needsRegistration: return "Connect glasses"
+      case .registering: return "Approve in Meta AI"
+      case .closed: return "Closed. Tap to open"
+      case .outdated: return "Update in Meta AI"
+      // "Could not connect: …", without what the toolkit adds to it.
+      case .failed(let m):
+        let first = m.components(separatedBy: ": ")[0].components(separatedBy: ". ")[0]
+        return first.count > 24 ? "Couldn't connect" : first
+      case .starting, .waitingForGlasses, .connecting, .connected: return label
+      }
+    }
   }
 
   private(set) var status: Status = .starting { didSet { if status != oldValue { onStatus?(status) } } }
@@ -54,6 +72,8 @@ final class GlassesController {
   var onTranscript: ((_ text: String, _ isFinal: Bool) -> Void)?
   /// The microphone stopped on its own (a call came in, the glasses came off).
   var onSpeechStopped: (() -> Void)?
+  /// The microphone was off for the photo, and nothing else turns it on again.
+  var onPhotoOver: (() -> Void)?
   var onVoiceLaunch: (() -> Void)?
   /// Called when the display is ready, so the app can draw the current screen.
   var onDisplayReady: (() -> Void)?
@@ -352,7 +372,7 @@ final class GlassesController {
           self.log.notice("Session error: \(String(describing: error), privacy: .public)")
           if case .datAppOnTheGlassesUpdateRequired = error {
             self.needsUpdate = true
-            self.status = .failed("Update your glasses. Tap to open the Meta AI app")
+            self.status = .outdated
           } else if !self.closed, self.session == nil || self.session === s {
             self.status = .failed(error.localizedDescription)
           }
@@ -471,9 +491,11 @@ final class GlassesController {
     do {
       guard let sp = try s.addSpeech() else { return log.notice("No speech. Session: \(String(describing: s.state), privacy: .public)") }
       speech = sp
+      speeches += 1
+      let mine = speeches
       sp.transcriptionPublisher.listen { [weak self] r in
         Task { @MainActor in
-          guard let self else { return }
+          guard let self, self.speeches == mine else { return }
           self.results += 1
           self.resultAt = .now
           // One or two can come just before it goes silent again.
@@ -487,7 +509,8 @@ final class GlassesController {
       }.store(in: bag)
       sp.statePublisher.listen { [weak self] state in
         Task { @MainActor in
-          guard let self else { return }
+          // One that was replaced may still say that it has stopped.
+          guard let self, self.speeches == mine else { return }
           self.log.notice("Speech: \(String(describing: state), privacy: .public)")
           if state == .started {
             self.log.notice("Listening for: \(self.speech?.locale ?? "unknown", privacy: .public)")
@@ -668,6 +691,9 @@ final class GlassesController {
   /// How many times in a row it went silent and was started again.
   private var silences = 0
 
+  /// Which one this is, counting from the first.
+  private var speeches = 0
+
   func startListening() {
     guard !takingPhoto else { return }
     if speech == nil, displayReady, let session { attachSpeech(session) }
@@ -731,6 +757,30 @@ final class GlassesController {
   /// The microphone is really on, not just asked for.
   var isListening: Bool { speech?.state == .started }
 
+  /// Whether it hears, and if not, what it's doing.
+  var speechNow: HearingWatch.Speech {
+    guard let speech, speech.state != .stopped else { return .off }
+    guard speech.state == .started else { return .stuck }
+    // Simulated glasses send nothing at all while nobody talks.
+    if mock != nil { return .hears }
+    // By then it would have been started again, if that still went on.
+    if ContinuousClock.now - resultAt > .seconds(40) { return .stuck }
+    return silences < 2 ? .hears : .silent
+  }
+
+  /// For when it hangs. Stopping and starting that one does nothing then.
+  func replaceSpeech() {
+    guard let session, session.state == .started, displayReady, !takingPhoto else { return }
+    log.notice("New speech. Was: \(String(describing: self.speech?.state), privacy: .public)")
+    renewal?.cancel()
+    do { try session.removeSpeech() } catch {
+      log.notice("Couldn't take speech off: \(String(describing: error), privacy: .public)")
+      guard case DeviceSessionError.capabilityNotFound = error else { return }
+    }
+    speech = nil
+    startListening()
+  }
+
   // MARK: Camera (Look)
 
   enum LookError: LocalizedError {
@@ -752,22 +802,28 @@ final class GlassesController {
   }
 
   /// The camera and the microphone can't be on together, so listening waits.
-  private(set) var takingPhoto = false
+  var takingPhoto: Bool { photos > 0 }
+  /// A second press can begin one before the first is over.
+  private var photos = 0
 
   /// Takes one photo with the glasses camera and closes the camera again.
   /// The photo stays on the phone until it's sent to Claude with the question.
   func capturePhoto() async throws -> Data {
     guard let s = session else { throw LookError.notConnected }
     let began = ContinuousClock.now
-    takingPhoto = true
+    photos += 1
     defer {
-      takingPhoto = false
-      // Whatever was held back meanwhile.
-      if let lastView { render(lastView, now: true) }
+      photos -= 1
+      if !takingPhoto {
+        // Whatever was held back meanwhile.
+        if let lastView { render(lastView, now: true) }
+        onPhotoOver?()
+      }
     }
-    if speech?.state == .started {
-      speech?.stop()
-      for _ in 0..<20 where speech?.state != .stopped { try? await Task.sleep(for: .milliseconds(50)) }
+    // Also when it's only just starting, like right after the photo before.
+    if let speech, speech.state != .stopped {
+      speech.stop()
+      for _ in 0..<20 where speech.state != .stopped { try? await Task.sleep(for: .milliseconds(50)) }
     }
     let data = mock == nil ? try await still(from: s) : try await simulatedPhoto(from: s)
     log.notice("Photo after \(Self.seconds(since: began), format: .fixed(precision: 1)) s, \(data.count / 1024) KB")

@@ -41,6 +41,10 @@ enum GlassesScreen: Equatable, Sendable {
   case ideas(String)
   /// Something from a session that isn't open here yet, like a terminal you walked away from.
   case alert
+  /// The bell's list: everything that needs them, and what's new.
+  case notices
+  /// A job that didn't finish, by its notice.
+  case failed(String)
   /// What you can say.
   case help
   /// A reminder or a timer that just went off.
@@ -65,6 +69,9 @@ extension GlassesScreen {
   var planId: String? { if case .plan(let id) = self { id } else { nil } }
 
   var feedbackId: String? { if case .feedback(let id) = self { id } else { nil } }
+
+  /// The job that didn't finish, by its notice.
+  var failedId: String? { if case .failed(let id) = self { id } else { nil } }
 
   var projectView: ProjectView? { if case .projects(let v) = self { v } else { nil } }
 
@@ -91,6 +98,8 @@ extension GlassesScreen {
     case .full: "A whole answer"
     case .ideas: "What to do next in a job"
     case .alert: "A session that needs them"
+    case .notices: "Notifications"
+    case .failed: "A job that didn't finish"
     case .help: "What you can say"
     case .reminder: "A reminder"
     case .headsUp: "A word before a meeting"
@@ -132,6 +141,34 @@ struct Sending: Equatable, Sendable, Identifiable {
   var stop = false
   /// Given to an agent, though Claude Code will do it.
   var handed = false
+}
+
+/// What they do about something on the bell, by its notice's id.
+enum NoticePress: Equatable, Sendable {
+  /// Everything that needs them, one after the other.
+  case catchUp
+  case open(String)
+  case retry(String), say(String)
+  /// The job itself, with all it said.
+  case job(String)
+  /// They know, and nothing has to happen.
+  case dismiss(String)
+}
+
+/// A job that didn't finish, as it's shown on the glasses.
+struct FailedJob: Equatable, Sendable {
+  var id: String
+  var title: String
+  /// Where it's from: "Agents", or its project.
+  var from: String
+  var mode = Mode.agents
+  var why: String
+  var at: Date
+  var canRetry = true
+  /// The job is here, so they can tell it something and read what it did say.
+  var hasJob = true
+  /// It can still be told something.
+  var hears = true
 }
 
 /// Something the app can do for them, one tap or a "yes" away.
@@ -349,6 +386,13 @@ struct GlassesSnapshot: Sendable {
   var feedback: FeedbackPanel? = nil
   /// Claude Projects and their threads. Nil until there are any, or they've been set up.
   var projects: ProjectsPanel? = nil
+  /// Everything that needs them, and what's new.
+  var bell = NoticeBook()
+  /// They came from its list, so that's where the way back goes.
+  var fromBell = false
+  /// "2 of 3", while they go through what needs them.
+  var nth: String? = nil
+  var failed: FailedJob? = nil
   /// The first look of the day: "Good morning, Sam", and what's first.
   var greeting: String? = nil
   var greetingLine: String? = nil
@@ -369,7 +413,8 @@ struct GlassesSnapshot: Sendable {
 
   var mode: Mode {
     switch screen {
-    case .home, .chat, .help, .reminder, .quiet, .feedback: .chat
+    case .home, .chat, .help, .reminder, .quiet, .feedback, .notices: .chat
+    case .failed: failed?.mode ?? .agents
     case .listening: draft != nil ? .code : listenIntent.planned.flatMap(run)?.mode ?? (listenIntent == .command && assistant != nil ? .assistant : listenIntent.mode)
     case .assistant, .wrapUp, .headsUp: .assistant
     case .agents: .agents
@@ -417,7 +462,7 @@ struct GlassesActions: Sendable {
   /// Back to wherever they were.
   var back: @Sendable @MainActor () -> Void = {}
   var stopChat: @Sendable @MainActor () -> Void = {}
-  /// Puts a card away for now. It stays on Home until it's settled.
+  /// Puts a card away for now. It stays on the bell until it's settled.
   var later: @Sendable @MainActor () -> Void = {}
   var offer: @Sendable @MainActor (Bool) -> Void = { _ in }
   /// Send, start over, add more or cancel, for a longer message.
@@ -434,6 +479,8 @@ struct GlassesActions: Sendable {
   var plan: @Sendable @MainActor (_ id: String, PlanPress) -> Void = { _, _ in }
   /// Answers, changes, logs or drops a report about this app, or goes on with what they were doing.
   var feedback: @Sendable @MainActor (_ id: String, FeedbackPress) -> Void = { _, _ in }
+  /// Opens something from the bell, or does something about it.
+  var notice: @Sendable @MainActor (NoticePress) -> Void = { _ in }
   /// Tells, answers, stops or starts something in a project.
   var project: @Sendable @MainActor (ProjectPress) -> Void = { _ in }
 }
