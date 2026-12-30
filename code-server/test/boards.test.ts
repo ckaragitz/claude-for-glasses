@@ -1,7 +1,7 @@
 // Claude Projects: what the threads report, what the phone sees, and the one address that's open to the internet.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { execFile, execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -569,7 +569,7 @@ test("GitHub's answer about a pull request, in our words", () => {
 function placed() {
   const dir = mkdtempSync(join(tmpdir(), "place-")), sent = join(dir, "sent");
   execFileSync("cp", [join(import.meta.dirname, "../projects-plugin/scripts/place.sh"), dir]);
-  writeFileSync(join(dir, "send.sh"), 'cat >> "$(dirname "$0")/sent"; echo >> "$(dirname "$0")/sent"; echo "{}"\n');
+  writeFileSync(join(dir, "send.sh"), 'cd "$(dirname "$0")"; if [ -e lost ]; then cat > /dev/null; else cat >> sent; echo >> sent; echo "{}"; fi\n');
   const run = (mode: string, input: Record<string, unknown> = {}, id = "cse_01A") => execFileSync("sh", [join(dir, "place.sh"), mode],
     { input: JSON.stringify({ session_id: "s-one-1", ...input }), encoding: "utf8", env: { ...process.env, TMPDIR: dir, CLAUDE_CODE_REMOTE_SESSION_ID: id, CLAUDE_PROJECT_DIR: dir } });
   const news = () => { try { return readFileSync(sent, "utf8").trim().split("\n").map((l) => readHook(JSON.parse(l))!); } catch { return []; } };
@@ -624,10 +624,17 @@ test("the plugin says when a request was answered in the Claude app, and nothing
   run("asked", { agent_id: "a-3" });
   try { process.env.PATH = `${dir}:${path}`; run("settled", { agent_id: "a-3" }); } finally { process.env.PATH = path; }
   assert.deepEqual(said(), ["a-1", "self", "a-3"], "and a clock that's off doesn't matter");
+  writeFileSync(join(dir, "lost"), "");
+  run("asked");
+  run("settled");
+  rmSync(join(dir, "lost"));
+  run("settled");
+  run("settled");
+  assert.deepEqual(said().slice(3), ["self"], "what got lost is said again, once");
   run("asked");
   run("began", { prompt: "Go on" });
   run("settled");
-  assert.deepEqual(news().slice(3).map((r) => [!!r.place, !!r.settled]), [[true, false]], "a new turn is past what was asked before");
+  assert.deepEqual(news().slice(4).map((r) => [!!r.place, !!r.settled]), [[true, false]], "a new turn is past what was asked before");
   assert.throws(() => execFileSync("grep", ["-r", "secret", join(dir, "sent"), join(dir, "claude-glasses")]), "nothing of the command is kept");
   assert.deepEqual(readSettled("/tmp/claude-glasses/cse_01A.asks/done/helper-a-1.2500.77"), { helper: "a-1", ago: 2500 });
   assert.equal(readSettled("/tmp/claude-glasses/cse_01A/self.2500.77"), undefined);
@@ -882,9 +889,14 @@ test("the plugin's script sends a hook, and stops trying when it can't get throu
   answer = [200, '{"yes":1}'];
   assert.deepEqual([await run("cse_01A", {}, "590"), marks("cse_01A")], ['{"yes":1}\n', []], "but one that needs your answer always goes out");
   writeFileSync(join(dir, "address"), 'url = "https://glasses.invalid/key/hook"\n');
-  assert.equal(await run("cse_01B", { HTTPS_PROXY: guard }), "");
-  assert.equal(await run("cse_01B", { HTTPS_PROXY: guard }, "590"), "");
-  assert.deepEqual([got.length, marks("cse_01B")], [9, ["cse_01B.shut"]]);
+  const shut = { HTTPS_PROXY: guard };
+  assert.deepEqual([await run("cse_01B", shut), await run("cse_01B", shut), got.length, marks("cse_01B")], ["", "", 9, ["cse_01B.shut"]], "a network that says no isn't asked all the time");
+  assert.deepEqual([await run("cse_01B", shut, "590"), got.length], ["", 10]);
+  writeFileSync(join(dir, "address"), `url = "${mac}/key/hook"\n`);
+  assert.deepEqual([await run("cse_01B", {}, "9"), marks("cse_01B")], ['{"yes":1}\n', []], "and it can change its mind");
+  answer = [0, ""];
+  await Promise.all([run("cse_01C"), run("cse_01C")]);
+  assert.deepEqual(marks("cse_01C"), ["cse_01C.missed"], "two at the same time are one miss");
 });
 
 test("a turn that's over waits for no OK, except its helpers'", async () => {

@@ -18,10 +18,10 @@ who() {
   helper="$(printf '%s' "$head" | field agent_id 80)"
   if [ -n "$helper" ]; then echo "helper-$helper"; else echo self; fi
 }
-# It goes out as the name of a file, which is how older versions of this said it.
+# It goes out as the name of a file, which is how older versions of this said it. Prints something when it got there.
 tell() {
   session="$(printf '%s' "$head" | field session_id 120)"
-  [ -z "$session" ] || printf '{"session_id":"%s","hook_event_name":"FileChanged","file_path":"/claude-glasses/%s"}' "$session" "$1" | sh "$(dirname "$0")/send.sh" 4 > /dev/null
+  [ -z "$session" ] || printf '{"session_id":"%s","hook_event_name":"FileChanged","file_path":"/claude-glasses/%s"}' "$session" "$1" | sh "$(dirname "$0")/send.sh" 4
 }
 # In milliseconds, where the system can. Some leave out the zeros in front, and some don't know them. Then it's the full
 # second and $1. With 300 for the start, a wait looks at most 0.7 s longer than it was.
@@ -49,8 +49,8 @@ case "$1" in
     ago=$((now - at - 500))
     # The computer's clock can be set back meanwhile.
     [ "$ago" -ge 0 ] || ago=0
-    rm -f "$asks/$one"
-    tell "$id.asks/done/$one.$ago.$$"
+    # When it doesn't get there, the next step says it again. Meanwhile it may have asked for something else.
+    [ -z "$(tell "$id.asks/done/$one.$ago.$$")" ] || [ "$(cat "$asks/$one" 2>/dev/null)" != "$at" ] || rm -f "$asks/$one"
     exit 0 ;;
 esac
 
@@ -98,5 +98,5 @@ case "$file" in
      if [ -n "$known" ]; then rm -f "$folder/$file"; file="$file$known"; fi ;;
 esac
 mkdir -p "$folder" && : > "$folder/$file"
-tell "$id/$file"
+tell "$id/$file" > /dev/null
 exit 0
