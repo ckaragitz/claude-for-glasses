@@ -22,7 +22,7 @@ struct ClaudeGlassesApp: App {
       .onOpenURL { model.handleURL($0) }
       .onChange(of: phase, initial: true) { _, now in
         Retry.looking = now == .active
-        if now == .active { model.becameActive() }
+        if now == .active { model.becameActive() } else if now == .background { model.leftFront() }
       }
     }
   }

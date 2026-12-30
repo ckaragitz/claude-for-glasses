@@ -186,6 +186,6 @@ whether it was for Claude and where the name was (`first`, `alike`, `later` or `
 
 iOS pauses the app when the phone is locked or another app is open, even with the Bluetooth background modes Meta asks for. The glasses keep
 showing the last screen, but a press on it goes nowhere. So while the glasses are connected the app plays silence (`StayAwake`), mixed with
-other sound. It can only start while the app is open in front, so it also plays for ten minutes after the app was opened, for glasses that
-are put on later. Once iOS has paused the app, nothing hears "Claude" until it's opened on the phone again. It costs battery, it can be
-turned off in Settings, and Apple's review wouldn't accept it in the App Store.
+other sound. It can only start while the app is open in front, so it also starts there without glasses, and goes on for ten minutes after
+the app left the screen, for glasses that are put on later. Once iOS has paused the app, nothing hears "Claude" until it's opened on the
+phone again. It costs battery, it can be turned off in Settings, and Apple's review wouldn't accept it in the App Store.

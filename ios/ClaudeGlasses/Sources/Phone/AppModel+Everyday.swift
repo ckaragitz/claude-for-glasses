@@ -585,7 +585,15 @@ extension AppModel {
 
   // MARK: Coming back to the app
 
+  /// Off the screen, or locked. From now on it only stays awake for a while without glasses.
+  func leftFront() {
+    guard inFront else { return }
+    inFront = false
+    updateAwake()
+  }
+
   func becameActive() {
+    inFront = true
     if library.locked {
       library = Library.load()
       // Nothing could be read before the first unlock, the key and settings included.
@@ -601,7 +609,7 @@ extension AppModel {
     }
     if glassesStatus != .connected { glasses.reconnect() }
     // It can only start from here, if it couldn't while the phone was locked.
-    updateAwake(opened: true)
+    updateAwake()
     // It may be another day, with its own limit for the key.
     thinkWithKey()
     reportsGoOn()
