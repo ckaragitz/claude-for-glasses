@@ -13,13 +13,14 @@ struct MemoryOffersCard: View {
   @State private var looking: [MemoryOffer]?
 
   var body: some View {
-    let offers = model.memoryOffers, changes = offers.filter { $0.was != nil }.count
+    let offers = model.memoryOffers, changes = offers.filter { $0.was != nil }.count, near = offers.filter { $0.was == nil && $0.near != nil }.count
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 10) {
         ModeMark(mode: .assistant, active: true, size: 30)
         VStack(alignment: .leading, spacing: 2) {
           SwiftUI.Text(offers.count == 1 ? "One thing to remember" : "\(offers.count) things to remember").font(.headline)
-          SwiftUI.Text("From Claude on your computer" + (changes == 0 ? "" : changes == 1 ? " · 1 changes something" : " · \(changes) change something")).font(.caption).foregroundStyle(Theme.accent)
+          SwiftUI.Text("From Claude on your computer" + (changes == 0 ? "" : changes == 1 ? " · 1 changes something" : " · \(changes) change something")
+            + (near == 0 ? "" : " · \(near) may not fit")).font(.caption).foregroundStyle(Theme.accent)
         }
       }
       SwiftUI.Text(offers.prefix(3).map(\.fact.entry.name).joined(separator: ", ") + (offers.count > 3 ? "…" : "")).font(.subheadline).foregroundStyle(Theme.secondary).lineLimit(2)
@@ -32,7 +33,7 @@ struct MemoryOffersCard: View {
     .card()
     .sheet(isPresented: Binding(get: { looking != nil }, set: { if !$0 { looking = nil } })) {
       if let shown = looking {
-        MemoryReview(news: shown.map { .init(entry: $0.fact.entry, was: $0.was) }) { kept in
+        MemoryReview(news: shown.map { .init(entry: $0.fact.entry, was: $0.was, near: $0.near) }) { kept in
           model.settleOffers(shown, keeping: Set(kept.map { shown[$0].id }))
         }
       }
@@ -103,12 +104,14 @@ struct MemoryWords: View {
   var name: String
   var note: String
   var was: String?
+  var near: String?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 2) {
       if !name.isEmpty { SwiftUI.Text(name).font(.subheadline.weight(.semibold)) }
       if !note.isEmpty { SwiftUI.Text(note).font(.footnote).foregroundStyle(name.isEmpty ? Color.primary : Theme.secondary) }
       if let was, !was.isEmpty { SwiftUI.Text("Instead of: \(was)").font(.footnote).foregroundStyle(.orange) }
+      if let near, !near.isEmpty { SwiftUI.Text("Does it fit with this? \(near)").font(.footnote).foregroundStyle(.orange) }
     }
   }
 }
@@ -121,8 +124,11 @@ struct MemoryReview: View {
   var keep: ([Int]) -> Void
   @State private var off: Set<Int> = []
 
-  /// What changes something they already have comes first.
-  private var order: [Int] { news.indices.filter { news[$0].was != nil } + news.indices.filter { news[$0].was == nil } }
+  /// What changes something they already have comes first, then what may not fit with it.
+  private var order: [Int] {
+    let rank = news.map { $0.was != nil ? 0 : $0.near != nil ? 1 : 2 }
+    return (0...2).flatMap { r in news.indices.filter { rank[$0] == r } }
+  }
 
   var body: some View {
     NavigationStack {
@@ -152,7 +158,7 @@ struct MemoryReview: View {
     return Button { if on { off.insert(i) } else { off.remove(i) } } label: {
       HStack(alignment: .top, spacing: 12) {
         SwiftUI.Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundStyle(on ? MemoryMap.color(n.entry.kind) : Theme.secondary)
-        MemoryWords(name: n.entry.name, note: n.entry.note, was: n.was).opacity(on ? 1 : 0.5)
+        MemoryWords(name: n.entry.name, note: n.entry.note, was: n.was, near: n.near).opacity(on ? 1 : 0.5)
         Spacer(minLength: 0)
       }
       .contentShape(Rectangle())

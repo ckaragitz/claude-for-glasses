@@ -12,7 +12,11 @@ public struct OfferedFact: Sendable, Equatable, Identifiable {
   public let sync: Bool
   /// They'd just asked Claude to remember it, so it's worth asking about even if they forgot it here once.
   public let asked: Bool
-  public init(id: String, entry: MemoryDelta.Entry, sync: Bool = false, asked: Bool = false) { self.id = id; self.entry = entry; self.sync = sync; self.asked = asked }
+  /// When it came in there.
+  public let at: Date
+  public init(id: String, entry: MemoryDelta.Entry, sync: Bool = false, asked: Bool = false, at: Date = Date()) {
+    self.id = id; self.entry = entry; self.sync = sync; self.asked = asked; self.at = at
+  }
 }
 
 extension CodeServerClient {
@@ -37,7 +41,8 @@ extension CodeServerClient {
     let r = try await send("GET", "/v1/memory", timeout: 10)
     let waiting = (r["waiting"]?.array ?? []).compactMap { w -> OfferedFact? in
       guard let id = w["id"]?.string, let name = w["name"]?.string, !name.isEmpty else { return nil }
-      return OfferedFact(id: id, entry: .init(kind: MemoryNode.Kind(rawValue: w["kind"]?.string ?? "") ?? .fact, name: name, note: w["note"]?.string ?? ""), sync: w["sync"]?.bool == true, asked: w["asked"]?.bool == true)
+      return OfferedFact(id: id, entry: .init(kind: MemoryNode.Kind(rawValue: w["kind"]?.string ?? "") ?? .fact, name: name, note: w["note"]?.string ?? ""), sync: w["sync"]?.bool == true, asked: w["asked"]?.bool == true,
+                         at: Date(timeIntervalSince1970: (w["at"]?.double ?? 0) / 1000))
     }
     return MemoryState(shared: r["shared"]?.bool == true, waiting: waiting, daily: r["daily"]?.bool == true)
   }

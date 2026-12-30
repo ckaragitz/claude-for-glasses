@@ -57,6 +57,8 @@ struct AppSettings: Codable, Equatable {
   var shareMemory = false
   /// What the daily task in the Claude app sends is saved without a yes, and listed so it can be taken back.
   var saveMemory = false
+  /// When they last deleted everything. What a computer had sent by then isn't offered any more.
+  var memoryCleared = Date.distantPast
   /// The wearer's own Managed Agents, connected from their Anthropic account.
   var agents: [ConnectedAgent] = []
   /// Code mode (optional): everywhere code can run, and which one is active.
@@ -101,6 +103,7 @@ struct AppSettings: Codable, Equatable {
     memory = (try? c.decodeIfPresent(Bool.self, forKey: .memory)) ?? d.memory
     shareMemory = (try? c.decodeIfPresent(Bool.self, forKey: .shareMemory)) ?? d.shareMemory
     saveMemory = (try? c.decodeIfPresent(Bool.self, forKey: .saveMemory)) ?? d.saveMemory
+    memoryCleared = (try? c.decodeIfPresent(Date.self, forKey: .memoryCleared)) ?? d.memoryCleared
     agents = (try? c.decodeIfPresent([ConnectedAgent].self, forKey: .agents)) ?? d.agents
     code = (try? c.decodeIfPresent(CodeSettings.self, forKey: .code)) ?? d.code
     googleClientId = (try? c.decodeIfPresent(String.self, forKey: .googleClientId)) ?? d.googleClientId
@@ -463,6 +466,7 @@ final class AppModel {
   /// They tapped the notification about those.
   var memoryOpen = false
   @ObservationIgnored var memorySync: Task<Void, Never>?
+  @ObservationIgnored var offersCheck: Task<Void, Never>?
   /// What a new document or deck should be based on, once Assistant is done.
   var lastNote: SavedNote?
   /// The document or deck Claude is working on with the wearer.

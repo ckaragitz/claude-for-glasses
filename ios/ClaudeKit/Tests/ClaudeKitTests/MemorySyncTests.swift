@@ -130,6 +130,17 @@ final class MemorySyncTests: XCTestCase {
     XCTAssertEqual(verdict(g, fact("Needs to renew the passport", "Passport", .todo)), .ask(was: nil))
   }
 
+  func testWhatsShownBeforeItsKept() {
+    var g = MemoryGraph()
+    g.add([fact("Has a red bicycle", "Bicycle"), fact("I like mint tea", "Favorite tea")])
+    let sent = [fact("I do not like mint tea", "Evening tea"), fact("Has a blue bicycle", "Bicycle"), fact("Plays chess"), fact("Doesn't play chess", "Games")]
+    let shown = g.compared(sent)
+    XCTAssertEqual(shown.map(\.entry), sent)
+    XCTAssertEqual(shown.map(\.was), [nil, "Has a red bicycle", nil, nil])
+    XCTAssertEqual(shown.map(\.near), ["Favorite tea: I like mint tea", nil, nil, "Plays chess"], "what it stands in for isn't named twice")
+    XCTAssertEqual(MemoryGraph().compared(Array(sent.prefix(3))).map { [$0.was, $0.near] }, [[nil, nil], [nil, nil], [nil, nil]], "nothing left to compare with")
+  }
+
   func testUndoingAChangeKeepsTheName() {
     var g = MemoryGraph()
     sync(&g, [Entry(kind: .person, name: "Ana", note: "My sister, a vet")])

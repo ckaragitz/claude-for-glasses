@@ -7,6 +7,8 @@ struct MemoryOffer: Identifiable, Equatable {
   var fact: OfferedFact
   /// What it would replace.
   var was: String?
+  /// Something else that's close to it: a repeat, or the opposite.
+  var near: String?
   var id: String { "\(target) \(fact.id)" }
 }
 
@@ -73,25 +75,42 @@ extension AppModel {
     try await c.shareMemory(about: settings.situation.known, library.memory, saves: settings.memory && settings.saveMemory)
   }
 
-  private func take(_ waiting: [OfferedFact], from t: CodeTarget, _ c: CodeServerClient) {
+  private func take(_ sent: [OfferedFact], from t: CodeTarget, _ c: CodeServerClient) {
+    // From before they deleted everything.
+    let old = sent.filter { $0.at <= settings.memoryCleared }, waiting = sent.filter { $0.at > settings.memoryCleared }
+    if !old.isEmpty { Task { try? await c.settleMemory(old.map(\.id)) } }
     guard settings.memory else { return }
     let had = Set(memoryOffers.map(\.id))
     var offers: [MemoryOffer] = [], new: [MemoryOffer] = [], done: [String] = []
     for (f, v) in zip(waiting, library.memory.verdicts(on: waiting)) {
       switch v {
       case .skip: done.append(f.id)
-      case .save(let was) where settings.saveMemory: new.append(MemoryOffer(target: t.id, fact: f, was: was))
-      case .save(let was), .ask(let was): offers.append(MemoryOffer(target: t.id, fact: f, was: was))
+      case .save where settings.saveMemory: new.append(MemoryOffer(target: t.id, fact: f))
+      case .save, .ask: offers.append(MemoryOffer(target: t.id, fact: f))
       }
     }
     if save(new, from: t) { done += new.map(\.fact.id) } else { offers += new }
-    memoryOffers = memoryOffers.filter { $0.target != t.id } + offers
+    memoryOffers = compared(memoryOffers.filter { $0.target != t.id } + offers)
     if !done.isEmpty { Task { try? await c.settleMemory(done) } }
     if offers.contains(where: { !had.contains($0.id) }) {
       // Not what they are: others can see a lock screen.
       notifier.post(kind: "memory", id: t.id, category: "done", title: offers.count == 1 ? "One thing to remember" : "\(offers.count) things to remember",
                     body: "Claude on \(t.name) sent them. Tap to keep them.")
     }
+  }
+
+  /// The same ones, with what each would replace or is close to now.
+  private func compared(_ offers: [MemoryOffer]) -> [MemoryOffer] {
+    zip(offers, library.memory.compared(offers.map(\.fact.entry))).map { MemoryOffer(target: $0.target, fact: $0.fact, was: $1.was, near: $1.near) }
+  }
+
+  /// After everything was deleted: what was still waiting goes too, also on a computer that's off now.
+  func dropMemoryOffers() {
+    settings.memoryCleared = Date()
+    notifier.clear(kind: "memory", id: "saved")
+    for id in Set(memoryOffers.map(\.target)) { notifier.clear(kind: "memory", id: id) }
+    memoryOffers = []
+    for t in settings.code.targets { syncMemory(with: t.id) }
   }
 
   /// Saves these without asking. False when that didn't work, so they still wait for a yes.
@@ -187,8 +206,16 @@ extension AppModel {
     return (restart, problem)
   }
 
-  /// Sends the newest copy, a moment after the last change.
+  /// A moment after the last change: looks again at what's waiting, and sends the newest copy.
   func memoryChanged() {
+    offersCheck?.cancel()
+    if !memoryOffers.isEmpty {
+      offersCheck = Task { @MainActor [weak self] in
+        try? await Task.sleep(for: .milliseconds(300))
+        guard let self, !Task.isCancelled else { return }
+        self.memoryOffers = self.compared(self.memoryOffers)
+      }
+    }
     guard settings.shareMemory, !library.locked else { return }
     memorySync?.cancel()
     memorySync = Task { @MainActor [weak self] in
