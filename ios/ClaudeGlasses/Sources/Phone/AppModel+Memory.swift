@@ -144,13 +144,14 @@ extension AppModel {
     for (t, c) in memoryComputers {
       guard await c.awake(within: 4) else { continue }
       do {
-        let allow = "If it asks about the glasses, choose Always allow."
+        // Claude can't tie a task to a computer itself, and only then does it reach the glasses' connector there.
+        let tie = "Then open the task there and turn on Require this computer, so it can reach your glasses. If it asks about them, choose Always allow."
         if daily, try await !c.memory().daily { why = Self.tooOld; continue }
         return switch try await c.askForMemory(daily: daily) {
-        case .sent: daily ? "The Claude app on \(t.name) is making a task for every morning. Click Schedule there. \(allow)"
+        case .sent: daily ? "The Claude app on \(t.name) is making a task for every morning. Click Schedule there. \(tie)"
           : "The Claude app on \(t.name) is going through what it remembers. It shows up here when it's done."
         case .locked: "\(t.name) is locked. Unlock it and try again."
-        case .notInFront, .notAllowed: daily ? "Almost done. In the Claude app on \(t.name), press Return, then click Schedule. \(allow)"
+        case .notInFront, .notAllowed: daily ? "Almost done. In the Claude app on \(t.name), press Return, and click Schedule. \(tie)"
           : "The question is ready in the Claude app on \(t.name). Press Return there to send it."
         }
       } catch { why = Self.old(error) ?? (error as? CodeModeError)?.description ?? "That didn't work. Try again." }

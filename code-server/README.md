@@ -191,7 +191,8 @@ the task reads nothing but the two memories. The chat that made the task has see
 off ends the code. The iPhone lists what was saved, with an undo. It still asks when something looks like it could contradict what's there, or
 would change what you said yourself. That goes by the words, so do look at the list. What you undo, drop or forget doesn't come back in the same words.
 
-The task runs in Anthropic's cloud and reaches this Mac through the Claude app, so your Mac has to be awake with the Claude app open.
+The task runs in Anthropic's cloud and reaches this Mac through the Claude app, so your Mac has to be awake with the Claude app open. For that,
+**Require this computer** has to be on in the task's settings in the Claude app. Claude can't turn that on itself when it makes the task.
 
 Turning the switch on adds both to Claude Code. You can also do it here:
 

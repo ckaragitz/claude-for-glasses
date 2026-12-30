@@ -257,6 +257,8 @@ struct ShareMemoryRow: View {
         ? "The Claude app and Claude Code there can look things up in a copy of this. It's on your computer only while this is on."
         : "Then the Claude app and Claude Code there know what's here too. Your computer keeps a copy while this is on.")
     }
+    // After Forget everything, what was said here before doesn't hold any more.
+    .onChange(of: model.settings.memoryCleared) { said = nil; next = nil }
     Section {
       Toggle(isOn: Binding(get: { model.settings.saveMemory }, set: { step($0) })) { Label("Keep in step every day", systemImage: "arrow.triangle.2.circlepath") }
         .disabled(working)
@@ -264,7 +266,7 @@ struct ShareMemoryRow: View {
       if let next { SwiftUI.Text(next).font(.footnote).foregroundStyle(.orange) }
     } footer: {
       SwiftUI.Text(model.settings.saveMemory
-        ? "Every morning, a task in the Claude app compares what Claude remembers with what's here, both ways. What's new is saved right away. You see it here, and can undo it. Everything else Claude sends waits for your yes."
+        ? "Every morning, a task in the Claude app compares what Claude remembers with what's here, both ways. What's new is saved right away. You see it here, and can undo it. Everything else Claude sends waits for your yes. Your Mac has to be awake then, with the Claude app open."
         : "A task in the Claude app can compare what Claude remembers with what's here every morning, and add what's missing on either side.")
     }
   }

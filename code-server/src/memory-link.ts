@@ -43,7 +43,7 @@ export async function linkMemory(): Promise<Linked> {
 export const ASK = `Send what you know about me to my glasses. Go through everything you remember about me: my family and the people I know, my work and projects, decisions, what I still have to do, where I live and what I like. Then call the glasses connector's "remember" tool with all of it, one fact each. Leave out passwords, card and account numbers, and anything you're not sure of. I'll look through it on my iPhone.`;
 
 /** What the Claude app is asked for a task that keeps the two memories in step. The code is only for that task. */
-export const daily = (code: string) => `Create a scheduled task called "Glasses memory" that runs every day at 8 AM. Give it the instructions below, word for word. The code in them is only for that task: never use it in this chat.
+export const daily = (code: string) => `Create a scheduled task called "Glasses memory" that runs every day at 8 AM. Give it the instructions below, word for word. The code in them is only for that task: never use it in this chat. When it's made, tell me to open it and turn on "Require this computer", because it can't reach my glasses without that.
 
 Keep what my glasses remember about me and what you remember about me in step. Use the "glasses" connector, which runs on my computer.
 1. Call its "recall" tool without "about" to see what my glasses know. If it says there's more, ask about each subject before you decide that something is missing.
