@@ -167,7 +167,7 @@ extension AppModel {
     hush()
     if talks { voice?.getReady() }
     calledByName = false
-    putBack = nil
+    bringBack = nil
     greeting = nil
     listenIntent = intent
     // To Claude Code, people say longer things. So it waits until they send it.
@@ -273,7 +273,7 @@ extension AppModel {
     if screen == .listening, let r = listenIntent.feedback.flatMap(report), r.stage == .telling { return telling(text, isFinal: isFinal) }
     if screen == .listening {
       // Whatever was put aside is gone once there's a request.
-      if !calledByName || called?.isEmpty == false { putBack = nil }
+      if !calledByName || called?.isEmpty == false { bringBack = nil }
       if calledByName, called == nil, !isFinal, partial.isEmpty, namePause.undecided(text) { return }
       // They may say "Claude" out of habit after pressing the button.
       let before = partial
@@ -325,7 +325,7 @@ extension AppModel {
         // The rest of this sentence isn't Claude's own voice, also when it's about what Claude just said.
         self.speaker.forgetEcho()
         // Unless something newer came up meanwhile.
-        self.putBack = { [weak self] in
+        self.bringBack = { [weak self] in
           guard let self else { return }
           if self.photo == nil { self.photo = was.photo }
           if self.greeting == nil { self.greeting = was.greeting }
@@ -383,15 +383,15 @@ extension AppModel {
     listenDeadline?.cancel()
     cutOff = false
     calledByName = false
-    putBack?()
-    putBack = nil
+    bringBack?()
+    bringBack = nil
     if screen == .listening { screen = before }
     updateMicrophone()
   }
 
   func finishListening(_ text: String) {
     let intent = listenIntent, over = cutOff
-    if !text.isEmpty { putBack = nil }
+    if !text.isEmpty { bringBack = nil }
     cancelListening()
     cutOff = over
     asSpoken(true) { submit(text, intent: intent) }
