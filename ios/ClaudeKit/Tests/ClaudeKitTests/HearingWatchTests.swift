@@ -37,6 +37,8 @@ final class HearingWatchTests: XCTestCase {
     var w = HearingWatch()
     XCTAssertEqual(looks(Array(repeating: .silent, count: 30), &w), Array(repeating: .nothing, count: 30))
     XCTAssertFalse(w.works)
+    // It's still started again now and then, which goes through starting and stopping. That's no reason to replace it.
+    XCTAssertFalse(looks([.silent, .stuck, .silent, .off, .stuck, .stuck, .silent], &w, from: 160).contains(.replace))
   }
 
   func testOffForAReason() {

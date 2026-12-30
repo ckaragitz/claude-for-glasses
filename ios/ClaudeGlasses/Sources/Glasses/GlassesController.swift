@@ -784,19 +784,23 @@ final class GlassesController {
   }
 
   /// The camera and the microphone can't be on together, so listening waits.
-  private(set) var takingPhoto = false
+  var takingPhoto: Bool { photos > 0 }
+  /// A second press can begin one before the first is over.
+  private var photos = 0
 
   /// Takes one photo with the glasses camera and closes the camera again.
   /// The photo stays on the phone until it's sent to Claude with the question.
   func capturePhoto() async throws -> Data {
     guard let s = session else { throw LookError.notConnected }
     let began = ContinuousClock.now
-    takingPhoto = true
+    photos += 1
     defer {
-      takingPhoto = false
-      // Whatever was held back meanwhile.
-      if let lastView { render(lastView, now: true) }
-      onPhotoOver?()
+      photos -= 1
+      if !takingPhoto {
+        // Whatever was held back meanwhile.
+        if let lastView { render(lastView, now: true) }
+        onPhotoOver?()
+      }
     }
     if speech?.state == .started {
       speech?.stop()

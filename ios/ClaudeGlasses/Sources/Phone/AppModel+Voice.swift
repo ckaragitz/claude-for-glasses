@@ -49,7 +49,9 @@ extension AppModel {
         switch step {
         case .nothing: break
         case .start: self.microphoneStopped()
-        case .replace: self.glasses.replaceSpeech()
+        case .replace:
+          self.flushUnfinished()
+          self.glasses.replaceSpeech()
         }
       }
     }

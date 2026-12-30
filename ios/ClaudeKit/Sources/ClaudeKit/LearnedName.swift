@@ -39,14 +39,15 @@ extension VoiceRouter {
     return text.replacingCharacters(in: lead.upperBound..<r.upperBound, with: "cloud")
   }
 
-  /// More than the name, while they're trying it out: "Claude, what time is it?" The name a few times in a row isn't.
+  /// More than the name, while they're trying it out: "Claude, what time is it?" The name a few times in a row isn't,
+  /// also when one of those comes out as a word that isn't known yet: "Claude. Clyde."
   public static func asksSomething(_ heard: String, learned: [String] = [], projects: [String] = []) -> Bool {
     var rest = heard, called = false
     while !rest.isEmpty, let more = addressed(withName(rest, learned), projects: projects) {
       rest = more
       called = true
     }
-    return called && !rest.isEmpty
+    return called && Set(plain(rest).split(separator: " ")).count > 2
   }
 
   /// Something the app does, and not a question for Claude.

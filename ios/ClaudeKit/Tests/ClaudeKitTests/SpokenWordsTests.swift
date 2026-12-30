@@ -138,7 +138,7 @@ final class SpokenWordsTests: XCTestCase {
     XCTAssertEqual(VoiceRouter.tried("C-Lo", learned: ["c lo"]), .works)
     XCTAssertNil(VoiceRouter.tried(" "))
     for said in ["Claude, what time is it?", "Claude Claude, what time is it?", "cloth what time is it", "Clock what time is it"] { XCTAssertTrue(VoiceRouter.asksSomething(said, learned: ["clock"]), said) }
-    for said in ["", "Claude", "Claude. Claude. Claude.", "Hey Claude, hey Claude", "clock clock", "Clyde what time is it", "cloud storage is full", "what time is it"] { XCTAssertFalse(VoiceRouter.asksSomething(said, learned: ["clock"]), said) }
+    for said in ["", "Claude", "Claude. Claude. Claude.", "Hey Claude, hey Claude", "clock clock", "Claude. Clyde.", "Claude. Close. Close.", "Clyde what time is it", "cloud storage is full", "what time is it"] { XCTAssertFalse(VoiceRouter.asksSomething(said, learned: ["clock"]), said) }
     XCTAssertTrue(VoiceRouter.isCommand("Close."))
     XCTAssertFalse(VoiceRouter.isCommand("Clock"))
   }

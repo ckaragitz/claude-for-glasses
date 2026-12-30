@@ -22,7 +22,10 @@ public struct HearingWatch: Sendable {
   /// False once nothing has been heard for a while, so nobody is asked to say "Claude" then.
   public private(set) var works = true
   private var since: TimeInterval?
-  private var replaceAfter = Self.patience
+  /// Only this counts as hanging. Being off or silent for a while first doesn't.
+  private var stuckSince: TimeInterval?
+  /// Replacing it again and again wouldn't help either.
+  private var notBefore: TimeInterval = 0
   /// Starting takes three seconds when it goes wrong the first time. So this is past that.
   static let patience: TimeInterval = 8
 
@@ -37,14 +40,15 @@ public struct HearingWatch: Sendable {
     let began = since ?? now, deaf = now - began
     since = began
     if deaf >= 5 { works = false }
-    switch speech {
-    // It's off for a moment each time it's started again, so only when it still is at the next look.
-    case .off: return deaf > 0 ? .start : .nothing
-    case .stuck where deaf >= replaceAfter:
-      // Not again and again, in case that doesn't help.
-      replaceAfter = deaf + 30
-      return .replace
-    default: return .nothing
+    guard speech == .stuck else {
+      stuckSince = nil
+      // It's off for a moment each time it's started again, so only when it still is at the next look.
+      return speech == .off && deaf > 0 ? .start : .nothing
     }
+    let from = stuckSince ?? now
+    stuckSince = from
+    guard now - from >= Self.patience, now >= notBefore else { return .nothing }
+    notBefore = now + 30
+    return .replace
   }
 }
