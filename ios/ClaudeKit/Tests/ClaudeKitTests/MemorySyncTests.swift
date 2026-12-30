@@ -193,6 +193,30 @@ final class MemorySyncTests: XCTestCase {
     XCTAssertEqual(g.nodes[0].note, "Sold in May")
   }
 
+  func testACorrectionTakesAwayOnlyWhatItCorrects() {
+    func boat(_ note: String) -> Entry { Entry(kind: .project, name: "Boat", note: note) }
+    let was = "It has a blue hull\nThe engine is from 1994"
+    var g = MemoryGraph()
+    sync(&g, [boat(was)])
+    // It corrects the engine, and says nothing about the hull.
+    let engine = boat("The engine is from 1995")
+    XCTAssertEqual(verdict(g, engine), .ask(was: was))
+    XCTAssertEqual(verdict(g, boat("It has a blue hull\nThe engine is from 1995")), .save(was: was))
+    XCTAssertEqual(verdict(g, boat("It has a blue hull. The engine was replaced by an electric one")), .save(was: was))
+    // One that only leaves something out is asked about too.
+    XCTAssertEqual(verdict(g, boat("It has a blue hull")), .ask(was: was))
+    XCTAssertEqual(verdict(g, boat(was)), .skip)
+    XCTAssertEqual(verdict(g, boat("It has a blue hull. The engine is from 1994.")), .skip)
+    // In a meeting, or in an answer they paste, that's just something they have already.
+    XCTAssertEqual(g.news(in: [boat("It has a blue hull")]), [])
+    var met = g
+    met.merge(MemoryDelta(entries: [boat("It has a blue hull"), engine]))
+    XCTAssertEqual(met.nodes[0].note, was + "\nThe engine is from 1995")
+    // They said yes to it.
+    g.add([boat("It has a blue hull")])
+    XCTAssertEqual(g.nodes[0].note, "It has a blue hull")
+  }
+
   func testWhatGoesWithTheirOwnWordsAsks() throws {
     var g = MemoryGraph()
     g.add([Entry(kind: .person, name: "Bo", note: "A neighbor")])

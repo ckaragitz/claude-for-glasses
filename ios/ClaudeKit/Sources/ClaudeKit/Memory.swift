@@ -123,7 +123,10 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
   static func lines(_ note: String) -> [String] { note.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
 
   /// One of the facts in this note already says so, and not the opposite.
-  private static func has(_ note: String, _ line: String) -> Bool { lines(note).contains { key($0).contains(key(line)) && denies($0) == denies(line) } }
+  static func has(_ note: String, _ line: String) -> Bool {
+    let all = lines(note), parts = lines(note.replacingOccurrences(of: #"[.!?;]\s"#, with: "\n", options: .regularExpression))
+    return (all + parts).contains { key($0).contains(key(line)) && denies($0) == denies(line) }
+  }
 
   /// Adds what's new and updates what changed. Entries with the same kind and name are the same thing.
   public mutating func merge(_ d: MemoryDelta, at date: Date = Date()) {
@@ -208,15 +211,21 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
     return entries.map { e in
       let same = node(like: e)
       if e.note.isEmpty { return e.name.isEmpty || same != nil ? nil : News(entry: e) }
-      if has(e, e.note) { return nil }
       // Said within what's here already, unless a "not" makes it the opposite.
-      let new = Self.lines(e.note).filter { line in !has(e, line) && !(same.map { Self.has($0.note, line) } ?? false) }
-      if new.isEmpty { return nil }
+      let new = has(e, e.note) ? [] : Self.lines(e.note).filter { line in !has(e, line) && !(same.map { Self.has($0.note, line) } ?? false) }
+      if new.isEmpty, !leavesOut(e, of: same) { return nil }
       guard e.adds else { return News(entry: e, was: same.flatMap { $0.note.isEmpty ? nil : $0.note }) }
       var more = e
       more.note = new.joined(separator: "\n")
       return News(entry: more)
     }
+  }
+
+  /// A correction that says again only some of the facts that are here, so the others don't hold any more.
+  private func leavesOut(_ e: MemoryDelta.Entry, of same: MemoryNode?) -> Bool {
+    guard !e.adds, let same, Self.key(same.note) != Self.key(e.note) else { return false }
+    let all = Self.lines(same.note)
+    return all.count > 1 && all.contains { !Self.has(e.note, $0) }
   }
 
   private static func denies(_ s: String) -> Bool {

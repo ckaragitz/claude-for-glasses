@@ -121,11 +121,14 @@ extension MemoryGraph {
     return a.isDisjoint(with: not) != b.isDisjoint(with: not) && Self.close(a.subtracting(more), b.subtracting(more))
   }
 
-  /// A correction that would take away more than the one fact it corrects.
+  /// A correction that would take away more than the one fact it corrects. That's the one in much the same words, or
+  /// when there's none, the only one that's missing in it.
   func loses(_ e: MemoryDelta.Entry) -> Bool {
     guard !e.adds, !e.note.isEmpty, let there = node(like: e) else { return false }
-    let new = marks(e.note)
-    return Self.lines(there.note).filter { let m = marks($0); return Double(m.intersection(new).count) < 0.5 * Double(m.count) }.count > 1
+    let new = marks(e.note), gone = Self.lines(there.note).filter { !Self.has(e.note, $0) }
+    let lost = gone.filter { let m = marks($0); return Double(m.intersection(new).count) < 0.5 * Double(m.count) }
+    let instead = Self.lines(e.note).contains { !Self.has(there.note, $0) }
+    return lost.count > (instead && lost.count == gone.count ? 1 : 0)
   }
 
   /// Saves these, and lists them to look over.

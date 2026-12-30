@@ -101,7 +101,8 @@ export class Memory {
   }
 
   /**
-   * Offers facts to the phone. Facts about the same thing go together. A correction replaces what was waiting about it.
+   * Offers facts to the phone. Facts about the same thing go together. A correction replaces the one fact that was
+   * waiting about it. When several were, it goes with them, because the phone would never hear of what it left out.
    * What the task sent and what a chat sent stay apart, because only the first can be saved without a yes.
    */
   offer(facts: unknown, { sync = false, asked = false } = {}): number {
@@ -128,7 +129,7 @@ export class Memory {
     for (const w of fresh) {
       const had = next.find((x) => same(x, w) && x.note === w.note && x.adds === w.adds) ?? next.find((x) => same(x, w) && x.sync === w.sync);
       if (!had) { next.push(w); continue; }
-      const note = w.adds ? both(had.note, w.note) : w.note;
+      const note = w.adds || lines(had.note).length > 1 ? both(had.note, w.note) : w.note;
       // Word for word the same is nothing new to tell them about. Anything else needs a new number: the phone may be
       // keeping the old one right now.
       const now: Offered = { ...w, note, ...(note === had.note ? { id: had.id } : {}), ...(had.asked ? { asked: true } : {}) };
