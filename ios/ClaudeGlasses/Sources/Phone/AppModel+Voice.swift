@@ -434,7 +434,7 @@ extension AppModel {
 
   /// Only a question, because dropping one does no harm. Everything the app does by itself waits until they're done.
   private func isForChat(_ said: String) -> Bool {
-    guard isSetUp, !said.isEmpty, !VoiceRouter.unfinished(said), assisting == nil, !chat.isBusy, overToday == nil,
+    guard isSetUp, !said.isEmpty, !VoiceRouter.unfinished(said), assisting == nil, !chat.isBusy, waitingQuestion == nil, overToday == nil,
       choosing == nil, before.planId == nil, before.feedbackId == nil, before.failedId == nil else { return false }
     if listenIntent == .ask { return true }
     guard listenIntent == .command, case .ask = VoiceRouter.route(said, voiceContext) else { return false }

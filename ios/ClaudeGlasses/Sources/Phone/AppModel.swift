@@ -1365,6 +1365,8 @@ final class AppModel {
     let live = assistant?.result == nil ? assisting : nil
     // It may be on its way already, with the same things to go by.
     let head = image == nil && !forCode && seeing == nil && over == nil && live == nil ? takeAhead(text) : nil
+    // Another question that goes out now would end it: one conversation answers one at a time.
+    if head == nil { dropAhead() }
     if let head { glasses.log.notice("It had a head start of \(GlassesController.seconds(since: head.at), format: .fixed(precision: 1)) s") }
     // What Claude remembers about this goes along with the question.
     let known = head == nil ? context(for: text) : ""

@@ -206,10 +206,11 @@ test("a question that's dropped leaves Claude Code ready for the whole one", asy
   assert.equal(f.started[0]!.stops, 2);
   assert.ok(!f.started[0]!.closed);
   // It may not have got to what was said earlier, so it hears that again. After an answer it knows.
-  assert.match(JSON.stringify(f.started[0]!.said[2]), /Wearer: first/);
+  assert.match(JSON.stringify(f.started[0]!.said[2]), /took back[\s\S]*Wearer: first/);
+  assert.doesNotMatch(JSON.stringify(f.started[0]!.said[0]), /took back/);
   await post(url, ask({ history: [...history, { q: "the weather in Rome", a: "Answer 3" }], question: "and tomorrow" }));
   assert.equal(f.started.length, 1);
-  assert.doesNotMatch(JSON.stringify(f.started[0]!.said[3]), /Wearer: first/);
+  assert.doesNotMatch(JSON.stringify(f.started[0]!.said[3]), /Wearer: first|took back/);
   chats.close();
 });
 

@@ -81,9 +81,10 @@ function folder() {
   return cwd;
 }
 
-/** What Claude reads for one question. `replay` tells a fresh start what was said before. */
-export function content(a: Ask, replay: boolean) {
+/** What Claude reads for one question. `replay` tells a fresh start what was said before. `dropped` when the last thing it heard doesn't count. */
+export function content(a: Ask, replay: boolean, dropped = false) {
   const parts: Array<Record<string, unknown>> = [];
+  if (dropped) parts.push({ type: "text", text: "(The wearer took back what came right before this, and saw no answer to it. Go on as if it was never asked, and don't mention it.)" });
   if (replay && a.history.length) {
     parts.push({ type: "text", text: `<earlier>\nThis conversation so far:\n\n${a.history.map((t) => `Wearer: ${t.q}\nYou: ${t.a}`).join("\n\n")}\n</earlier>` });
   }
@@ -111,6 +112,8 @@ class Live {
   private done = () => {};
   /** The last question ended the way Claude Code ends one, so it can take another. */
   whole = true;
+  /** It was stopped halfway through its last question, which isn't part of the conversation. */
+  dropped = false;
   /** It has been asked something, so it knows what was said before that. */
   asked = false;
   closed = false;
@@ -338,13 +341,17 @@ export class Chats implements Chatting {
       try {
         const stopReason = await this.answer(live, a, fresh, said, tell, how);
         if (stopReason === "refusal") this.drop(a.chat, live);
-        else live.heard.push(a.question.trim());
+        else {
+          live.heard.push(a.question.trim());
+          live.dropped = false;
+        }
         return stopReason;
       } catch (err) {
         const stopped = signal.aborted || live.stopping;
         if (stopped && live.whole && !live.closed) {
           // It may have stopped before it read what was said earlier, so it's told that again.
           if (fresh) live.asked = false;
+          live.dropped = true;
           return undefined;
         }
         this.drop(a.chat, live);
@@ -400,7 +407,7 @@ export class Chats implements Chatting {
       return "refusal";
     };
     let connecting = false;
-    for await (const m of live.say(content(a, fresh))) {
+    for await (const m of live.say(content(a, fresh, live.dropped))) {
       if (m.type === "system") {
         // The wearer is told this is on their plan and costs nothing more, so it has to be.
         if (m.subtype === "init" && KEYED.includes(m.apiKeySource)) {
