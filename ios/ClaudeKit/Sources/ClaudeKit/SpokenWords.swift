@@ -224,13 +224,7 @@ public enum Spoken {
     // They talked over it, so its words come first: "…sunny with a high of Claude, stop".
     let marks = heard.ranges(of: /(?i)\b(?:(?:hey|ok|okay)[,.]? )?(?:claude|claud|cloud|cloth|clod|clot|clawed|clawd)\b/)
     // The first one is where they came in: "Claude, run it in the cloud". Unless Claude says its own name, then it's the last.
-    let order: [Range<String.Index>]
-    if own.contains(name) {
-      // And the name itself before a word like it: "Claude, explain the cloud please".
-      let real = marks.filter { heard[$0].lowercased().contains("claud") }
-      order = Array(real.reversed()) + marks.filter { !real.contains($0) }.reversed()
-    } else { order = marks }
-    for r in order where r.lowerBound > heard.startIndex {
+    for r in own.contains(name) ? marks.reversed() : marks where r.lowerBound > heard.startIndex {
       let mine = String(heard[r.lowerBound...])
       if echo(String(heard[..<r.lowerBound])), meant(mine) { return mine }
     }

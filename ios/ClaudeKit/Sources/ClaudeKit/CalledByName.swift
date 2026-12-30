@@ -28,7 +28,7 @@ extension VoiceRouter {
     // "Cloud build failed" is about a build. "Cloud build the app" isn't, and neither is "cloud log it".
     let doing = "add|allow|approve|book|build|call|cancel|capture|change|check|clean|clear|close|commit|compare|continue|convert|copy|count|create|delete|deny|deploy|describe|design|do|draft|draw|drop|email|end|finish|fix|generate|get|hide"
       + "|keep|list|log|make|mark|merge|message|move|note|order|pause|pick|plan|play|prepare|push|record|refactor|remove|rename|repeat|research|resume|review|run|save|say|schedule|search|send|show|start|test|text|translate|try|update|write"
-    let what = "(?:me|my|a|an|it|them|these|those|your|our|some|another|(?:the|this|that|all)(?! (?:week|month|year|morning|afternoon|evening|quarter|time|day|night|other|next|last|first)))"
+    let what = "(?:me|my|a|an|it|them|these|those|your|our|some|another|(?:the|this)(?! (?:week|month|year|morning|afternoon|evening|quarter|time|day|night|other|next|last|first))|all (?:my|the|of)|(?:that|all)(?=[\\s.!?]*$))"
     return "(?:\((questions + commands).joined(separator: "|"))|(?:\(doing)) \(what))\\b(?!-)"
   }()
 
@@ -36,23 +36,25 @@ extension VoiceRouter {
   private static let whole = "(?:next(?: one| page)?|back|previous|stop|cancel|pause|mute|hide|allow|approve|deny|thanks|thank you|done|continue|snooze|repeat|start over|voice (?:on|off)|(?:bigger|larger|smaller) text|desktop view"
     + "|full answer|new (?:task|chat|topic|conversation))[\\s.!?]*$"
 
-  /// What has to come after a word like "Claude". While they're still talking, the next word can change what it means, so it waits for that one.
+  /// What has to come after a word like "Claude". While they're still talking it waits for one word more, except to stop.
   static let request = "(?:\(starts)|\(whole))"
-  static let requestSoFar = "\(starts)(?=\\s+\\w)"
+  static let requestSoFar = "(?:\(starts)(?=\\s+\\w)|(?:stop|undo|never ?mind|be quiet)[\\s.!?]*$)"
 
   /// "Cloud in Photo Book, add a page". One of their projects comes right after it, so it was the name.
   static func beforeProject(_ text: String, _ projects: [String]) -> Range<String.Index>? {
-    guard !projects.isEmpty, let r = text.range(of: "^(?:\(alikes))\\s+(?=(?:in|for|on)\\s)", options: [.regularExpression, .caseInsensitive]) else { return nil }
-    var said = spoken(String(text[r.upperBound...])).dropFirst()
-    if let first = said.first, ["the", "my"].contains(first) { said = said.dropFirst() }
+    guard !projects.isEmpty, let r = text.range(of: "^(?:(?:um|uh|so|oh|well|ok|okay|yo)[,.]?\\s+)?(?:\(alikes))\\s+(?=(?:in|for|on)\\s)", options: [.regularExpression, .caseInsensitive]) else { return nil }
+    let said = Array(spoken(String(text[r.upperBound...])).dropFirst())
+    // "Cloud for Photo Book is getting expensive" is about its cloud.
+    let about: Set<String> = ["is", "isn't", "was", "are", "has", "had", "costs", "cost", "will", "would", "can", "went", "runs", "failed", "got", "gets", "keeps", "looks", "needs", "seems", "and", "or"]
     let kinds: Set<String> = ["project", "folder", "repo", "repository", "directory", "codebase", "app"]
-    let named = projects.contains { p in
-      let name = spoken(p), rest = said.dropFirst(name.count)
+    func starts(_ said: [String], with name: [String]) -> Bool {
+      guard !name.isEmpty, said.count > name.count, zip(name, said).allSatisfy({ alike($0, $1) }) else { return false }
+      let kind = kinds.contains(said[name.count]), next = said.dropFirst(name.count + (kind ? 1 : 0)).first
       // A project of one word can be any word: "cloud in recipes".
-      guard !name.isEmpty, let next = rest.first, name.count > 1 || kinds.contains(next) else { return false }
-      return zip(name, said).allSatisfy { alike($0, $1) }
+      return (name.count > 1 || kind) && next.map { !about.contains($0) } == true
     }
-    return named ? r : nil
+    let bare = ["the", "my"].contains(said.first ?? "") ? Array(said.dropFirst()) : said
+    return projects.map(spoken).contains { starts(said, with: $0) || starts(bare, with: $0) } ? r : nil
   }
 
   /// Where the name was in what they said. For the log, which never has their words, so that a name nobody heard can be looked into.
