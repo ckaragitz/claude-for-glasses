@@ -130,6 +130,194 @@ final class MemorySyncTests: XCTestCase {
     XCTAssertEqual(verdict(g, fact("Needs to renew the passport", "Passport", .todo)), .ask(was: nil))
   }
 
+  func testMuchAboutTheSameThingComesInWithoutQuestions() {
+    // As Claude writes them: several facts on each subject, some of them short.
+    let boat = [fact("I own a small sailing boat with a blue hull", "My boat"), fact("My boat's engine stalls at full speed since I changed the fuel pump", "Boat trouble"),
+                fact("I keep my boat at the harbor in Molde", "Boat harbor"), fact("I'm looking for a buyer for my boat", "Boat sale", .todo), fact("My boat", "Blue Gull", .project)]
+    let cafe = [fact("I'm opening a cafe near the station", "Cafe", .project), fact("I decided the cafe opens at seven", "Cafe hours", .decision), fact("I decided the cafe serves no alcohol", "Cafe menu", .decision),
+                fact("Ola runs the cafe with me", "Ola", .person), fact("The cafe needs a new oven", "Cafe oven", .todo), fact("I'm sorting out the cafe's lease", "Cafe lease", .todo)]
+    let work = [fact("I'm a nurse at the city hospital", "My job"), fact("I work nights at the hospital every other week", "Night shifts"), fact("Kari is my manager at the hospital", "Kari", .person),
+                fact("I worked at a school before the hospital", "Earlier job"), fact("I run a reading group for nurses", "Reading group", .project)]
+    var g = MemoryGraph()
+    XCTAssertEqual(sync(&g, boat + cafe), [])
+    // The next day, about things that are here already.
+    XCTAssertEqual(sync(&g, work + [fact("My boat needs a new sail", "Boat sail", .todo), fact("The cafe has twelve seats", "Cafe seats")]), [])
+    // Two people can have a lot in common.
+    XCTAssertEqual(sync(&g, [fact("My cousin, a baker in Molde", "Per", .person), fact("My cousin, a baker in Molde too", "Liv", .person)]), [])
+    // What may not be true next to it still asks.
+    for e in [fact("The cafe serves alcohol", "Cafe drinks"), fact("I keep my boat at the harbor in Bergen", "Boat place"), fact("I don't own a boat", "No boat")] {
+      XCTAssertEqual(verdict(g, e), .ask(was: nil), e.note)
+      XCTAssertNotNil(g.compared([e])[0].near)
+    }
+    // So does anything like what they said themselves.
+    g.remember("the cafe closes on Mondays")
+    XCTAssertEqual(verdict(g, fact("The cafe closes early on Mondays in winter", "Cafe winter")), .ask(was: nil))
+  }
+
+  func testFactsWithTheSameNameGoTogether() throws {
+    func more(_ note: String, _ name: String = "Boat", _ kind: MemoryNode.Kind = .project) -> Entry { Entry(kind: kind, name: name, note: note, adds: true) }
+    var g = MemoryGraph()
+    // The helper puts what comes in one call on a line each. Two calls are two entries.
+    XCTAssertEqual(sync(&g, [more("It has a blue hull\nThe engine is from 1994"), more("I bought it from Per"), more("A vet", "Ana", .person)]), [])
+    XCTAssertEqual(g.nodes.map(\.note), ["It has a blue hull\nThe engine is from 1994\nI bought it from Per", "A vet"])
+    XCTAssertEqual(g.shared.filter { $0.contains("Boat") }.count, 1)
+    XCTAssertTrue(g.shared.contains { $0.contains("Boat: It has a blue hull. The engine is from 1994. I bought it from Per (noted") }, "\(g.shared)")
+    // The next day: what's known is left out, and what's new goes with it.
+    g.looked()
+    let next = more("The engine is from 1994\nThe mast is made of ash")
+    XCTAssertEqual(verdict(g, more("I bought it from Per")), .skip)
+    XCTAssertEqual(verdict(g, next), .save(was: nil))
+    sync(&g, [next])
+    XCTAssertEqual(g.nodes[0].note, "It has a blue hull\nThe engine is from 1994\nI bought it from Per\nThe mast is made of ash")
+    XCTAssertEqual(g.arrived.map(\.added), ["The mast is made of ash"])
+    XCTAssertEqual(g.arrived.map(\.changed), [false], "nothing was replaced")
+    // Undo takes away only that, and it doesn't come back, alone or with others.
+    g.takeBack(g.nodes[0].id)
+    XCTAssertEqual(g.nodes[0].note, "It has a blue hull\nThe engine is from 1994\nI bought it from Per")
+    XCTAssertEqual(verdict(g, next), .skip)
+    XCTAssertEqual(verdict(g, more("The mast is made of ash\nIt sleeps four")), .ask(was: nil))
+    XCTAssertEqual(sync(&g, [more("It sleeps four")]), [], "still Claude's, so it can go on")
+    // What doesn't go with a fact by the same name asks, and says which.
+    let other = more("The engine is not from 1994")
+    XCTAssertEqual(verdict(g, other), .ask(was: nil))
+    XCTAssertEqual(g.compared([other])[0].near, "Boat: The engine is from 1994")
+    // A correction that knows only one thing doesn't take the rest away by itself, in a meeting neither.
+    let sold = Entry(kind: .project, name: "Boat", note: "Sold in May")
+    XCTAssertEqual(verdict(g, sold), .ask(was: g.nodes[0].note))
+    XCTAssertEqual(verdict(g, Entry(kind: .project, name: "Boat", note: "It has a red hull now, the engine is from 1994, I bought it from Per, and it sleeps four")), .save(was: g.nodes[0].note))
+    g.merge(MemoryDelta(entries: [sold]))
+    XCTAssertEqual(MemoryGraph.lines(g.nodes[0].note).count, 5)
+    XCTAssertEqual(g.news(in: [Entry(kind: .project, name: "Boat", note: "Needs paint")]).map(\.was), [nil])
+    // They said yes to replacing it all.
+    g.add([sold])
+    XCTAssertEqual(g.nodes[0].note, "Sold in May")
+  }
+
+  func testTwoProjectsCanHaveTheSameSaidOfThem() {
+    var g = MemoryGraph()
+    let words = ["Boat", "Shed", "Cafe"].map { Entry(kind: .project, name: $0, note: "Made of oak\nPaid for", adds: true) }
+    XCTAssertEqual(sync(&g, words), [])
+    XCTAssertEqual(g.nodes.map(\.name), ["Boat", "Shed", "Cafe"])
+    XCTAssertEqual(verdict(g, Entry(kind: .project, name: "Kayak", note: "Paid for", adds: true)), .save(was: nil))
+    XCTAssertEqual(verdict(g, words[1]), .skip)
+    // The same under a name of Claude's own making is a repeat.
+    XCTAssertEqual(verdict(g, fact("Boat is made of oak", "Boat material")), .ask(was: nil))
+  }
+
+  func testALotAboutOneThingLeavesRoomForTheRest() throws {
+    var g = MemoryGraph()
+    let many = (1...150).map { "Fact \($0) " + String(repeating: "word ", count: 25) + ($0 == 9 ? "mast" : "") }
+    g.add([Entry(kind: .project, name: "Boat", note: many.joined(separator: "\n")), Entry(kind: .person, name: "Per", note: "Sold me the boat")])
+    let said = try XCTUnwrap(g.context(for: "How is the mast of my boat?"))
+    XCTAssertTrue(said.contains("Fact 9 ") && said.contains("Fact 150 ") && said.contains("There's more about this.") && said.contains("Per: Sold me the boat"), said)
+    XCTAssertLessThan(said.count, 12_100)
+    // A copy they saved brings all of it back on another phone.
+    g.add([Entry(kind: .todo, name: "Paint", note: "White for the hull\nBlack for the mast", owner: "me", due: "Friday"),
+           Entry(kind: .person, name: "Ana", note: "Ana is my sister\nLives in Oslo")])
+    var other = MemoryGraph()
+    other.add(MemoryText.read(MemoryText.write(g)))
+    XCTAssertEqual(Set(other.nodes.map(\.note)), Set(g.nodes.map { $0.note.replacingOccurrences(of: " \n", with: "\n").trimmingCharacters(in: .whitespaces) }))
+    XCTAssertEqual(other.nodes.filter { $0.kind == .todo }.map(\.owner), ["me"])
+    XCTAssertEqual(Set(other.nodes.map(\.name)), ["Boat", "Per", "Paint", "Ana"])
+    XCTAssertEqual(g.news(in: MemoryText.read(MemoryText.write(g))), [])
+  }
+
+  func testForgettingOrFinishingOneOfSeveral() throws {
+    var g = MemoryGraph()
+    let boat = "It has a blue hull\nThe engine is from 1994\nI bought it from Per"
+    g.add([Entry(kind: .project, name: "Boat", note: boat), Entry(kind: .todo, name: "Garden", note: "Prune the roses\nOrder new soil", owner: "me")])
+    let before = g
+    // "Forget that the engine is from 1994"
+    var hit = try XCTUnwrap(g.pick("the engine is from 1994"))
+    XCTAssertEqual([hit.node.name, hit.fact], ["Boat", "The engine is from 1994"])
+    let at = try XCTUnwrap(g.forget("The engine is from 1994", in: hit.node.id))
+    XCTAssertEqual(g.nodes[0].note, "It has a blue hull\nI bought it from Per")
+    XCTAssertEqual(verdict(g, Entry(kind: .project, name: "Boat", note: "The engine is from 1994", adds: true)), .skip, "it doesn't come back")
+    g.restore("The engine is from 1994", in: hit.node.id, at: at)
+    XCTAssertEqual(g, before, "undone")
+    // "Forget the boat" is all of it, and "forget that" is what came in last.
+    XCTAssertNil(try XCTUnwrap(g.pick("boat")).fact)
+    g.arrive([Entry(kind: .project, name: "Boat", note: "It sleeps four", adds: true)], at: Date(timeIntervalSinceNow: 9))
+    XCTAssertEqual(g.pick("")?.fact, "It sleeps four")
+    XCTAssertNil(MemoryGraph().pick(""))
+    // One to-do is done, and the other one isn't.
+    hit = try XCTUnwrap(g.pick("order the new soil", kind: .todo))
+    let done = try XCTUnwrap(g.finish("Order new soil", in: hit.node.id))
+    XCTAssertEqual(g.openTodos.map(\.note), ["Prune the roses"])
+    XCTAssertEqual(verdict(g, Entry(kind: .todo, name: "Garden", note: "Order new soil", adds: true)), .skip)
+    g.reopen(done.id, "Order new soil", in: hit.node.id, at: done.at)
+    XCTAssertEqual(g.openTodos.map(\.note), ["Prune the roses\nOrder new soil"])
+    XCTAssertNil(g.forget("Something else", in: hit.node.id))
+    // A second line under something they said themselves.
+    g = MemoryGraph()
+    g.remember("buy milk", kind: .todo)
+    g.edit(g.nodes[0].id, name: g.nodes[0].name, note: "Buy milk\nGet eggs")
+    XCTAssertEqual(g.nodes[0].name, "Buy milk")
+  }
+
+  func testACorrectionTakesAwayOnlyWhatItCorrects() {
+    func boat(_ note: String) -> Entry { Entry(kind: .project, name: "Boat", note: note) }
+    let was = "It has a blue hull\nThe engine is from 1994"
+    var g = MemoryGraph()
+    sync(&g, [boat(was)])
+    // It corrects the engine, and says nothing about the hull.
+    let engine = boat("The engine is from 1995")
+    XCTAssertEqual(verdict(g, engine), .ask(was: was))
+    XCTAssertEqual(verdict(g, boat("It has a blue hull\nThe engine is from 1995")), .save(was: was))
+    XCTAssertEqual(verdict(g, boat("It has a blue hull. The engine was replaced by an electric one")), .save(was: was))
+    // One that only leaves something out is asked about too.
+    XCTAssertEqual(verdict(g, boat("It has a blue hull")), .ask(was: was))
+    XCTAssertEqual(verdict(g, boat(was)), .skip)
+    XCTAssertEqual(verdict(g, boat("It has a blue hull. The engine is from 1994.")), .skip)
+    // Asked once. After a no, or an undo, the same one doesn't ask again.
+    let less = boat("It has a blue hull"), other = boat("It has a blue hull\nThe engine is electric")
+    var no = g
+    no.looked()
+    no.decline([less])
+    XCTAssertEqual(verdict(no, less), .skip)
+    XCTAssertEqual(verdict(no, engine), .ask(was: was))
+    no.arrive([other])
+    no.takeBack(no.nodes[0].id)
+    XCTAssertEqual(no.nodes[0].note, was)
+    XCTAssertEqual(verdict(no, other), .skip)
+    no.add([less])
+    XCTAssertEqual(verdict(no, boat("The engine is from 1994")), .ask(was: "It has a blue hull"), "they said yes after all")
+    // In a meeting, or in an answer they paste, that's just something they have already.
+    XCTAssertEqual(g.news(in: [boat("It has a blue hull")]), [])
+    var met = g
+    met.merge(MemoryDelta(entries: [boat("It has a blue hull"), engine]))
+    XCTAssertEqual(met.nodes[0].note, was + "\nThe engine is from 1995")
+    // They said yes to it, and to something the task sent about it before.
+    g.add([Entry(kind: .project, name: "Boat", note: "It sleeps four", adds: true), boat("It has a blue hull")])
+    XCTAssertEqual(g.nodes[0].note, "It has a blue hull\nIt sleeps four")
+  }
+
+  func testWhatGoesWithTheirOwnWordsAsks() throws {
+    var g = MemoryGraph()
+    g.add([Entry(kind: .person, name: "Bo", note: "A neighbor")])
+    let e = Entry(kind: .person, name: "Bo", note: "Waters the plants", adds: true)
+    XCTAssertEqual(verdict(g, e), .ask(was: nil))
+    XCTAssertEqual(g.compared([e]), [.init(entry: e, near: "Bo: A neighbor")])
+    var kept = g
+    kept.add([e])
+    XCTAssertEqual(kept.nodes.map(\.note), ["A neighbor\nWaters the plants"])
+    XCTAssertEqual(verdict(kept, e), .skip)
+    // Undoing that doesn't drop what was there.
+    let after = kept
+    kept.undo(from: after, to: g)
+    XCTAssertEqual(kept.nodes.map(\.note), ["A neighbor"])
+    XCTAssertEqual(kept.dropped.count, 1)
+    g.decline([e])
+    XCTAssertEqual(verdict(g, e), .skip)
+    // Changing one line leaves the others as they are, and the old one doesn't come back.
+    g.add([e])
+    g.edit(g.nodes[0].id, name: "Bo", note: "A neighbor\nWaters the garden")
+    XCTAssertEqual(verdict(g, e), .skip)
+    XCTAssertEqual(g.dropped.count, 1)
+    // A copy they pasted back in has it all on one line.
+    XCTAssertEqual(g.news(in: MemoryText.read(MemoryText.write(g))), [])
+  }
+
   func testWhatsShownBeforeItsKept() {
     var g = MemoryGraph()
     g.add([fact("Has a red bicycle", "Bicycle"), fact("I like mint tea", "Favorite tea")])

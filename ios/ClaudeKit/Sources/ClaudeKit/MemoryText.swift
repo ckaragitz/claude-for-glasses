@@ -35,7 +35,9 @@ public enum MemoryText {
       out.append("\n## \(heading(kind))")
       for n in nodes {
         let more = [n.owner.map { "owner: \($0)" }, n.due.map { "due: \($0)" }].compactMap { $0 }.joined(separator: "; ")
-        out.append("- " + flat(n.said) + (more.isEmpty ? "" : " (\(flat(more)))"))
+        // Several facts are a line each, under the same name. Reading puts them together again.
+        let facts = MemoryGraph.lines(n.note), all = facts.count < 2 || n.isSentence ? [MemoryGraph.flat(n.said)] : facts.map { "\(flat(n.name)): \(flat($0))" }
+        for (i, said) in all.enumerated() { out.append("- " + said + (i > 0 || more.isEmpty ? "" : " (\(flat(more)))")) }
       }
     }
     return out.joined(separator: "\n") + "\n"
@@ -222,14 +224,14 @@ public enum MemoryText {
     return (name, note)
   }
 
-  /// Two lines about the same thing are one entry.
+  /// Two lines about the same thing are one entry, with a line for each.
   private static func together(_ all: [MemoryDelta.Entry]) -> [MemoryDelta.Entry] {
     var out: [MemoryDelta.Entry] = [], at: [String: Int] = [:]
     for e in all {
       let key = "\(e.kind.rawValue) " + (e.name.isEmpty ? "=" + e.note : e.name).lowercased()
       guard let i = at[key] else { at[key] = out.count; out.append(e); continue }
-      if !e.name.isEmpty, !e.note.isEmpty, !out[i].note.localizedCaseInsensitiveContains(e.note) {
-        out[i].note = String((out[i].note + (out[i].note.isEmpty ? "" : " ") + e.note).prefix(2000))
+      if !e.name.isEmpty, !e.note.isEmpty, !MemoryGraph.has(out[i].note, e.note) {
+        out[i].note += (out[i].note.isEmpty ? "" : "\n") + e.note
       }
     }
     return out

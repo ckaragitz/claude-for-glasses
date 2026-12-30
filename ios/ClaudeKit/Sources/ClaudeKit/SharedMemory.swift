@@ -41,7 +41,7 @@ extension CodeServerClient {
     let r = try await send("GET", "/v1/memory", timeout: 10)
     let waiting = (r["waiting"]?.array ?? []).compactMap { w -> OfferedFact? in
       guard let id = w["id"]?.string, let name = w["name"]?.string, !name.isEmpty else { return nil }
-      return OfferedFact(id: id, entry: .init(kind: MemoryNode.Kind(rawValue: w["kind"]?.string ?? "") ?? .fact, name: name, note: w["note"]?.string ?? ""), sync: w["sync"]?.bool == true, asked: w["asked"]?.bool == true,
+      return OfferedFact(id: id, entry: .init(kind: MemoryNode.Kind(rawValue: w["kind"]?.string ?? "") ?? .fact, name: name, note: w["note"]?.string ?? "", adds: w["adds"]?.bool == true), sync: w["sync"]?.bool == true, asked: w["asked"]?.bool == true,
                          at: Date(timeIntervalSince1970: (w["at"]?.double ?? 0) / 1000))
     }
     return MemoryState(shared: r["shared"]?.bool == true, waiting: waiting, daily: r["daily"]?.bool == true)
@@ -49,9 +49,10 @@ extension CodeServerClient {
 
   /// Sends the copy. The first time, it also connects the Claude app and Claude Code there, and says how that went.
   /// `saves` is whether this phone saves what the daily task sends without asking, so Claude can say what happens to it.
+  /// `adds` tells the helper that this app adds a fact to what it has by that name. Older ones replace that.
   @discardableResult
   public func shareMemory(about: String, _ memory: MemoryGraph, saves: Bool = false) async throws -> MemoryLinked? {
-    let r = try await send("PUT", "/v1/memory", body: .object(["about": .string(about), "facts": .array(memory.shared.map(JSON.string)), "saves": .bool(saves)]), timeout: 60)
+    let r = try await send("PUT", "/v1/memory", body: .object(["about": .string(about), "facts": .array(memory.shared.map(JSON.string)), "saves": .bool(saves), "adds": .bool(true)]), timeout: 60)
     return r["code"]?.bool.map { MemoryLinked(claudeCode: $0, restart: r["restart"]?.bool == true) }
   }
 
