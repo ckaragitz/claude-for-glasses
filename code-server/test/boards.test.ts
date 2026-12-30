@@ -13,7 +13,7 @@ process.env.CODE_SERVER_TOKEN = "test-token-1234567890";
 process.env.MOCK_SPEED = "50";
 process.env.REPORTS_KEY_FILE = join(mkdtempSync(join(tmpdir(), "key-")), "key");
 const { Boards, readPlace, readReset, readSettled, readSteps, readWake } = await import("../src/boards.ts");
-const { makeReports } = await import("../src/reports.ts");
+const { makeReports, readHook } = await import("../src/reports.ts");
 const { demoBoards } = await import("../src/demo-boards.ts");
 const { makeServer, makeSessions } = await import("../src/server.ts");
 const { reportsKey, newReportsKey, bridgeKey } = await import("../src/secrets.ts");
@@ -565,15 +565,23 @@ test("GitHub's answer about a pull request, in our words", () => {
 
 // What comes in from the cloud ----------------------------------------------------
 
+/** The plugin's own news, next to a script that keeps what would go out. */
+function placed() {
+  const dir = mkdtempSync(join(tmpdir(), "place-")), sent = join(dir, "sent");
+  execFileSync("cp", [join(import.meta.dirname, "../projects-plugin/scripts/place.sh"), dir]);
+  writeFileSync(join(dir, "send.sh"), 'cat >> "$(dirname "$0")/sent"; echo >> "$(dirname "$0")/sent"; echo "{}"\n');
+  const run = (mode: string, input: Record<string, unknown> = {}, id = "cse_01A") => execFileSync("sh", [join(dir, "place.sh"), mode],
+    { input: JSON.stringify({ session_id: "s-one-1", ...input }), encoding: "utf8", env: { ...process.env, TMPDIR: dir, CLAUDE_CODE_REMOTE_SESSION_ID: id, CLAUDE_PROJECT_DIR: dir } });
+  const news = () => { try { return readFileSync(sent, "utf8").trim().split("\n").map((l) => readHook(JSON.parse(l))!); } catch { return []; } };
+  return { dir, run, news };
+}
+
 test("the plugin says which project and thread it's in, from the first prompt that does", () => {
   const where = (...prompts: string[]) => {
-    const dir = mkdtempSync(join(tmpdir(), "place-")), run = (mode: string, prompt?: string) => execFileSync("sh", [join(import.meta.dirname, "../projects-plugin/scripts/place.sh"), mode],
-      { input: JSON.stringify({ session_id: "s", prompt }), encoding: "utf8", env: { ...process.env, TMPDIR: dir, CLAUDE_CODE_REMOTE_SESSION_ID: "cse_01A", CLAUDE_PROJECT_DIR: dir } });
-    run("watch");
-    for (const p of prompts) run("touch", p);
-    const files = readdirSync(join(dir, "claude-glasses/cse_01A"));
-    assert.equal(files.length, 1);
-    return readPlace(join("/tmp/claude-glasses/cse_01A", files[0]!));
+    const { run, news } = placed();
+    for (const p of prompts) assert.equal(run("began", { prompt: `"session_id":"no" ${p}` }), "", "Claude isn't told anything");
+    assert.deepEqual([news().length, news()[0]!.session, news()[0]!.event], [prompts.length, "s-one-1", "FileChanged"]);
+    return news().at(-1)!.place;
   };
   const at = (thread?: string) => ({ cloud: "cse_01A", name: "project", ...(thread ? { project: "chan_1", thread } : {}) });
   assert.deepEqual(where("Hi"), at());
@@ -596,11 +604,9 @@ test("the plugin says which project and thread it's in, from the first prompt th
 });
 
 test("the plugin says when a request was answered in the Claude app, and nothing else about it", () => {
-  const dir = mkdtempSync(join(tmpdir(), "place-")), at = join(dir, "claude-glasses/cse_01A");
-  const run = (mode: string, more: Record<string, unknown> = {}, id = "cse_01A") => execFileSync("sh", [join(import.meta.dirname, "../projects-plugin/scripts/place.sh"), mode],
-    { input: JSON.stringify({ session_id: "s", ...more, tool_name: "Bash", tool_input: { command: "echo secret", agent_id: "a-9" }, tool_response: "x".repeat(300_000) }), encoding: "utf8", env: { ...process.env, TMPDIR: dir, CLAUDE_CODE_REMOTE_SESSION_ID: id, CLAUDE_PROJECT_DIR: dir } });
-  const said = () => readdirSync(`${at}.asks/done`).sort().map((f) => readSettled(`${at}.asks/done/${f}`)?.helper ?? "self");
-  assert.deepEqual(JSON.parse(run("watch")).hookSpecificOutput.watchPaths, [at, `${at}.asks/done`]);
+  const { dir, run: hook, news } = placed();
+  const run = (mode: string, more: Record<string, unknown> = {}, id?: string) => hook(mode, { ...more, tool_name: "Bash", tool_input: { command: "echo secret", agent_id: "a-9" }, tool_response: "x".repeat(300_000) }, id);
+  const said = () => news().map((r) => r.settled?.helper ?? "self");
   run("settled");
   assert.deepEqual(said(), [], "a step without a request is no news");
   for (const who of [{}, { agent_id: "a-1" }, { agent_id: "a-2" }]) run("asked", who);
@@ -609,14 +615,20 @@ test("the plugin says when a request was answered in the Claude app, and nothing
   assert.deepEqual(said(), ["a-1"], "once, and only the one that's done");
   run("settled");
   assert.deepEqual(said(), ["a-1", "self"]);
-  assert.equal(run("watch", {}, ""), "", "outside the cloud it does nothing");
+  run("asked", {}, "");
+  run("settled", {}, "");
+  assert.equal(said().length, 2, "outside the cloud it does nothing");
   // On some systems, 5 milliseconds past the second is "5" and not "005".
   writeFileSync(join(dir, "date"), `#!/bin/sh\ncase "$1" in *3N) echo 17985251075 ;; *) echo 1798525107 ;; esac\n`, { mode: 0o755 });
   const path = process.env.PATH;
   run("asked", { agent_id: "a-3" });
   try { process.env.PATH = `${dir}:${path}`; run("settled", { agent_id: "a-3" }); } finally { process.env.PATH = path; }
-  assert.deepEqual(said(), ["a-1", "a-3", "self"], "and a clock that's off doesn't matter");
-  assert.throws(() => execFileSync("grep", ["-r", "secret", dir]), "nothing of the command is kept");
+  assert.deepEqual(said(), ["a-1", "self", "a-3"], "and a clock that's off doesn't matter");
+  run("asked");
+  run("began", { prompt: "Go on" });
+  run("settled");
+  assert.deepEqual(news().slice(3).map((r) => [!!r.place, !!r.settled]), [[true, false]], "a new turn is past what was asked before");
+  assert.throws(() => execFileSync("grep", ["-r", "secret", join(dir, "sent"), join(dir, "claude-glasses")]), "nothing of the command is kept");
   assert.deepEqual(readSettled("/tmp/claude-glasses/cse_01A.asks/done/helper-a-1.2500.77"), { helper: "a-1", ago: 2500 });
   assert.equal(readSettled("/tmp/claude-glasses/cse_01A/self.2500.77"), undefined);
 });
@@ -1186,9 +1198,7 @@ test("the plugin is packed the way claude.ai takes it", async () => {
   const names = execFileSync("unzip", ["-Z1", file], { encoding: "utf8" }).split("\n"), inside = (f: string) => execFileSync("unzip", ["-p", file, f], { encoding: "utf8" });
   for (const f of [".claude-plugin/plugin.json", "hooks/hooks.json", "scripts/place.sh", "scripts/send.sh"]) assert.ok(names.includes(f), f);
   assert.equal(inside("scripts/address"), `url = "${address}"\n`);
-  const hooks = (Object.values(JSON.parse(inside("hooks/hooks.json")).hooks).flat() as { hooks: { type: string; url?: string; command?: string }[] }[]).flatMap((g) => g.hooks);
-  assert.deepEqual([...new Set(hooks.flatMap((h) => h.url ?? []))], [address]);
-  assert.equal(hooks.filter((h) => h.type === "http").length, hooks.filter((h) => h.command?.includes("send.sh")).length, "each goes both ways");
+  assert.ok(!inside("hooks/hooks.json").includes("http"), "only the scripts send, so it's quiet outside the cloud");
   assert.equal(statSync(file).mode & 0o077, 0, "it holds the key");
   assert.equal(names.filter((n) => n.endsWith("plugin.json")).length, 1);
 });

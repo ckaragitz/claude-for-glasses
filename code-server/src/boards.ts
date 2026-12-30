@@ -475,8 +475,8 @@ export class Boards {
       for (const a of t.permits) if (!a.helper) this.waiting.get(a.id)?.();
       t.permits = t.permits.filter((a) => a.helper && !a.late);
     }
-    // It was answered in the Claude app. What it asked for next may be here already, so only what came in before then is meant. This news
-    // takes half a second longer than the request did, because Claude Code waits that long with a file that changed. Some slack is for the way.
+    // It was answered in the Claude app. What it asked for next may be here already, so only what came in before then is meant.
+    // The request can have been slower on its way than this news, so the plugin takes half a second off, and this a bit more.
     if (r.settled) {
       const { helper, ago } = r.settled, over = t.permits.filter((a) => a.helper === helper && a.at <= this.now() - ago + 200);
       for (const a of over) this.waiting.get(a.id)?.();

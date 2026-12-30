@@ -72,8 +72,8 @@ const TOGETHER = 5000;
 interface Once { at: number; ways: Set<Way>; ask?: { answer: Promise<boolean | undefined>; gone: AbortController; waiting: number; over?: boolean } }
 
 /**
- * Takes in hooks. The plugin sends each one in two ways, because it depends on the thread's network which of them gets
- * through. When both do, the second one is the same hook again: it doesn't count twice, and only a yes or no goes to both.
+ * Takes in hooks. The plugin before version 3 sends each one in two ways. The second one is the same hook again: it
+ * doesn't count twice, and only a yes or no goes to both.
  */
 function hooks(boards: Boards, hold: number) {
   const seen = new Map<string, Once[]>(), early = new Map<string, { h: Record<string, unknown>; r: Report; way: Way }>(), noted = new Set<string>();

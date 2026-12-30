@@ -74,8 +74,6 @@ export async function pack(address: string, folder = existsSync(join(homedir(), 
   const file = join(folder, "glasses-projects.zip"), all = mkdtempSync(join(tmpdir(), "glasses-projects-")), copy = join(all, "plugin"), zip = join(all, "plugin.zip");
   try {
     cpSync(fileURLToPath(new URL("../projects-plugin", import.meta.url)), copy, { recursive: true, filter: (f) => !f.endsWith(".DS_Store") });
-    const hooks = join(copy, "hooks/hooks.json");
-    writeFileSync(hooks, readFileSync(hooks, "utf8").replaceAll("https://glasses.invalid/hook", address));
     writeFileSync(join(copy, "scripts/address"), `url = "${address}"\n`);
     await promisify(execFile)("zip", ["-qrX", zip, "."], { cwd: copy });
     rmSync(file, { force: true });
@@ -120,9 +118,7 @@ export async function guide({ address, plugin, now, show, say, wait = (ms) => ne
     say("Nothing yet. Only a thread that started after both steps can report, and only in a project that uses that environment.\n");
     if (!await until(patience - 5 * 60_000)) return say("Nothing yet, so this stops waiting. The address stays open. Run this again to go on from here.");
   }
-  say(`It works: a thread has reported. It's on your iPhone and glasses now.\n
-Claude Code on this computer gets the plugin too, and has no use for it. To turn it off here:
-   claude plugin disable glasses-projects@synced\n`);
+  say("It works: a thread has reported. It's on your iPhone and glasses now.\n");
 }
 
 if (isMain(import.meta.url)) {

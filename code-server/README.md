@@ -108,11 +108,6 @@ no tokens. Set it up once:
    with **Allow package managers** checked, and put your address under **Allowed domains**. Terminal shows it, like
    `your-mac.your-tailnet.ts.net`. One environment does for all your Projects, but each of them has to use it.
 4. Start a new thread there, and Terminal says when it has reported. Threads that already run don't change.
-5. The plugin also comes to Claude Code on this computer, where it has nothing to do and complains about that. Turn it off here:
-
-   ```bash
-   claude plugin disable glasses-projects@synced
-   ```
 
 If you run `npm run projects` again, it says how it stands and goes on with what's missing.
 
