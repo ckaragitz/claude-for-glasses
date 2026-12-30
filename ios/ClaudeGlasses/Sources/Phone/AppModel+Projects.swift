@@ -277,6 +277,7 @@ extension AppModel {
     // One of its choices is still on its card, so it needn't come back as words.
     let picked = thread(spot)?.ask?.options.contains(said) == true
     projectProblem = nil
+    for n in notices.needs where n.source == .thread(spot) { stuck[n.id] = nil }
     gotThrough(spot)
     toldProject = told
     toldFrom = from

@@ -137,6 +137,8 @@ final class RunModel: Identifiable {
   /// What they said to it last, in a few words, and when. Nil for one that was only opened.
   var asked: String?
   var sent: Date?
+  /// Anything its computer tells from after this says that how it ended before doesn't count any more. Words with no answer may have got there all the same.
+  var over: Date? { reason == "not_sent" ? sent ?? ended : ended }
   /// They asked for something here, so its result comes up on the glasses. One that's only watched never takes the display.
   var ours = true
   /// They've seen that nothing's new, and chose to wait. Until the next step.
@@ -1604,7 +1606,7 @@ final class AppModel {
         case .phase(let p, _) where p != .done:
           model.working = model.working ?? Date()
           // It got more to do, here or at the computer. How it ended before doesn't matter any more.
-          if p == .thinking || p == .working, let at = model.feed.heard, let ended = model.ended, at > ended { model.reason = nil }
+          if p == .thinking || p == .working, let at = model.feed.heard, let over = model.over, at > over { model.reason = nil }
         default: break
         }
         model.feed.apply(e)
@@ -1631,9 +1633,10 @@ final class AppModel {
           let at = model.feed.heard ?? Date()
           let later = at > (model.ended.map { $0 + 30 } ?? model.started - 5), missed = model.reopened && later
           let latest = at >= model.ended ?? at
+          let before = model.over.map { at <= $0 } == true
           model.ended = max(model.ended ?? at, at)
           // Its computer only knows that it was cut off, or not even that. That they stopped it is known here.
-          if reason == "closed" || reason == "end_turn" && !later, let known = model.reason { model.feed.stopReason = known }
+          if reason == "closed" || reason == "end_turn" && !later, let known = model.reason, known != "not_sent" || reason == "closed" || before { model.feed.stopReason = known }
           let ending = model.feed.stopReason
           // When all of it is told again, how an earlier turn ended says nothing about the last one.
           if latest { model.reason = GlassesScreens.stopped(model.feed) || ending == "not_sent" ? ending : nil }

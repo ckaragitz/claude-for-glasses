@@ -277,6 +277,11 @@ final class NoticesTests: XCTestCase {
     XCTAssertEqual(whyItFailed(f), "The weather site didn't answer")
     f.apply(.error("The agent hit repeated errors.", retryable: false))
     XCTAssertEqual(whyItFailed(f), "The agent hit repeated errors.")
+    // What it said before that is no reason.
+    var unsent = Feed(phase: .done, phaseLabel: "Not sent")
+    unsent.apply(.text("All tests pass."))
+    unsent.apply(.done(stopReason: "not_sent", elapsedMs: 0))
+    XCTAssertEqual(whyItFailed(unsent), "Your words didn't reach it.")
   }
 
   // MARK: By voice, and the picture

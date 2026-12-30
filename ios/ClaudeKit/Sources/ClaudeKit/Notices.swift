@@ -356,13 +356,15 @@ extension Notice {
 /// Why a job didn't get to its end, in what it said itself if it said anything.
 public func whyItFailed(_ f: Feed) -> String {
   if let e = f.error, !e.isEmpty { return e }
+  // What it said is from before that.
+  if f.stopReason == "not_sent" { return "Your words didn't reach it." }
   let last = parseMarkdown(f.answer).reversed().compactMap { b -> String? in
     switch b {
     case .paragraph(let t), .bullet(let t), .numbered(_, let t): return plainInline(t)
     default: return nil
     }
   }.first { !$0.isEmpty }
-  return last ?? (f.stopReason == "not_sent" ? "Your words didn't reach it." : "It ended before it was done, and didn't say why.")
+  return last ?? "It ended before it was done, and didn't say why."
 }
 
 // MARK: By voice
