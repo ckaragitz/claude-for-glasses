@@ -160,7 +160,7 @@ passes it on, so it works while the Mac is awake. [What's sent and what's open](
   claude plugin disable glasses-projects@synced
   ```
 
-- [ ] Let your Projects reach the Mac. In the Claude app, open a Project's settings, then **Cloud environment**, add one, and put the address that Terminal shows under **Allowed domains**. Pick the same environment in every Project you want on your glasses.
+- [ ] Let your Projects reach the Mac. In the Claude app, open a Project's settings, then **Environment**. Under **Cloud environment**, add one, leave its **Network access** as it is (**Limited**, with package managers allowed), and put the address that Terminal shows under **Allowed domains**. Pick the same environment in every Project you want on your glasses.
 - [ ] Start a new thread in that Project. Terminal says when it has reported, and it shows up on the iPhone under **Projects**. Threads that already run don't. Then try *"Claude, my projects"*.
 
 **Threads that should work on your Mac:** update Claude Code with `claude update` (2.1.321 or newer). In a new Terminal window, start the link in

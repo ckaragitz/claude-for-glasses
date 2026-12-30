@@ -104,8 +104,9 @@ no tokens. Set it up once:
    choose **Add**, then **Upload plugin**, and pick `glasses-projects.zip` in your Downloads folder. It was made for you and holds the key
    to your address, so don't pass it on.
 3. Let your threads reach this computer. The network that a Project's threads run in doesn't allow that by itself. In the Claude app, open
-   the project's settings, then **Cloud environment**, pick or add one, and put your address under **Allowed domains**. Terminal shows it,
-   like `your-mac.your-tailnet.ts.net`. One environment does for all your Projects, but each of them has to use it.
+   the project's settings, then **Environment**. Under **Cloud environment**, pick or add one. Leave its **Network access** at **Limited**,
+   with **Allow package managers** checked, and put your address under **Allowed domains**. Terminal shows it, like
+   `your-mac.your-tailnet.ts.net`. One environment does for all your Projects, but each of them has to use it.
 4. Start a new thread there, and Terminal says when it has reported. Threads that already run don't change.
 5. The plugin also comes to Claude Code on this computer, where it has nothing to do and complains about that. Turn it off here:
 

@@ -109,7 +109,8 @@ export async function guide({ address, plugin, now, show, say, wait = (ms) => ne
    ${plugin}
    If there's a glasses-projects already, remove that one first. Keep the file to yourself: it holds the key to this address.`;
   const network = `A Project's threads can't reach this computer until you allow it. In the Claude app, open the
-   project's settings, then Cloud environment. Pick or add one, and put this under Allowed domains:
+   project's settings, then Environment. Under Cloud environment, pick or add one. Leave its network access at
+   Limited, with package managers allowed, and put this under Allowed domains:
    ${new URL(address).host}
    One environment does for all your Projects, but each of them has to use it.`;
   if (heard) return say(`It works: a thread reported to this computer on ${new Date(heard).toLocaleString()}.\n\nTo add the plugin again: ${upload}\n\nFor a project that doesn't show up: ${network}\n`);

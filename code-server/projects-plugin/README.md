@@ -10,8 +10,8 @@ asked, what it says, its checklist, and what it needs from you. Your glasses and
   all the time.
 - Claude Code runs it in your other cloud sessions too, the ones that aren't in a Project. From those, your messages and what needs your
   OK also reach your computer. It ignores them and writes nothing down.
-- Each report is what Claude Code gives a hook, so it also holds the last message of a turn and the name of the thread's folder. Your
-  computer doesn't use or keep those.
+- Each report is what Claude Code gives a hook, so it also holds the last message of a turn, which your computer doesn't use or keep. The
+  name of the thread's folder comes along too, and the project is called after it until its real name is known.
 - While your computer is off, or can't be reached, it does nothing and Claude carries on.
 
 It doesn't work as it is here, because it doesn't know your address. `npm run projects` makes your own copy with the address and its key

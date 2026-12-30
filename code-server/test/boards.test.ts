@@ -776,7 +776,10 @@ test("a new thread is called after its checklist, and its project after the fold
   await report({ cwd, hook_event_name: "FileChanged", file_path: "/tmp/claude-glasses/cse_01A/photo-book-app" });
   assert.deepEqual(names(), ["Photo book app", "Fix blurry photos"]);
   // With several repositories, a thread works in the folder above them.
-  await report({ session_id: "s-two-two", cwd: "/home/claude", hook_event_name: "UserPromptSubmit", prompt: wake(message("Go"), "cmsg_B", "chan_2") });
+  const two = { session_id: "s-two-two", prompt: wake(message("Go"), "cmsg_B", "chan_2") };
+  await report({ ...two, cwd: "/home/claude", hook_event_name: "UserPromptSubmit" });
+  await report({ ...two, cwd: "/home/claude/old-photos", hook_event_name: "Stop" });
+  await report({ ...two, cwd: "/home/claude/.cache/x", hook_event_name: "UserPromptSubmit" });
   assert.equal(boards.list().find((b) => b.id === "chan_2")!.name, "Project");
 });
 
