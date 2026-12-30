@@ -19,7 +19,7 @@ final class SpokenWordsOutLoudTests: XCTestCase {
     XCTAssertEqual(say("**Paris** is the capital of France. It has 2.1 million people.", .short), ["Paris is the capital of France."])
     XCTAssertEqual(say("Yes. The store on Main Street closes at 9.", .short), ["Yes. The store on Main Street closes at 9."])
     XCTAssertEqual(say("Yes", .short), ["Yes."])
-    XCTAssertEqual(say("You have three meetings this afternoon:\n\n- Priya at 2\n- Sam at 3", .short), ["You have three meetings this afternoon. It's on your display."])
+    XCTAssertEqual(say("You have three meetings this afternoon:\n\n- Priya at 2\n- Sam at 3", .short), ["You have three meetings this afternoon.", "It's on your display."])
     XCTAssertEqual(say("```swift\nlet x = 1\n```", .short), ["It's on your display."])
     XCTAssertEqual(say("Paris.", .off), [])
     XCTAssertEqual(say("", .short), [])
@@ -32,21 +32,59 @@ final class SpokenWordsOutLoudTests: XCTestCase {
     XCTAssertEqual(a.next("It's going to rain until about 3. Then it clears up. ", done: true), [])
   }
 
+  func testWholeAnswersAreTheUsual() {
+    // A name that was made up, with the first line big on the display and more under it.
+    let answer = "**Robin is your neighbor.** You two share the garden shed, which you painted last spring."
+    XCTAssertEqual(say(answer, .usual), ["Robin is your neighbor.", "You two share the garden shed, which you painted last spring."])
+    XCTAssertEqual(say(answer.replacingOccurrences(of: ".** ", with: "**\n\n"), .usual), ["Robin is your neighbor.", "You two share the garden shed, which you painted last spring."])
+    // One short line was saved when nobody had picked it. Off never was.
+    XCTAssertEqual(SpeechMode.saved(.short, pick: false), .everything)
+    XCTAssertEqual(SpeechMode.saved(nil, pick: false), .everything)
+    XCTAssertEqual(SpeechMode.saved(.off, pick: false), .off)
+    for m in SpeechMode.allCases { XCTAssertEqual(SpeechMode.saved(m, pick: true), m) }
+  }
+
+  func testALineThatEndsEarlySaysSo() {
+    let long = "The trail starts behind the old mill, " + String(repeating: "goes on past another field, ", count: 12) + "and ends at the lake."
+    let line = say(long, .short)
+    XCTAssertTrue(long.hasPrefix(line[0].dropLast()), line[0])
+    XCTAssertEqual(line.dropFirst(), ["The rest is on your display."])
+    XCTAssertEqual(say(long, .everything), [long], "it's one sentence, so it's said to its end")
+  }
+
+  func testWhatIsOnlyForReadingIsPointedOut() {
+    let table = "| Phone | Price |\n|---|---|\n| One | $5. New |\n| Two | $7 |"
+    for step in [1, 7, 1000] {
+      XCTAssertEqual(say(table, .everything, step: step), ["It's on your display."])
+      XCTAssertEqual(say("Two is the better one. Here they are:\n\n" + table, .everything, step: step), ["Two is the better one.", "Here they are:", "The rest is on your display."])
+      XCTAssertEqual(say("Run this:\n```\nls\n```", .everything, step: step), ["Run this:", "The rest is on your display."])
+    }
+    XCTAssertEqual(say("Here they are:\n" + table, .everything, step: 1000), ["Here they are:", "The rest is on your display."])
+    // All they've heard is that it's looking.
+    var a = SpokenAnswer(.everything)
+    XCTAssertEqual(a.goesOn("I'll look that up."), ["I'll look that up."])
+    XCTAssertEqual(a.next("I'll look that up.\n\n" + table, done: true), ["It's on your display."])
+  }
+
   func testTheLineIsWhatItSaysAfterLookingItUp() {
     var a = SpokenAnswer(.short)
     XCTAssertEqual(a.next("I'll check your calendar. One", done: false), ["I'll check your calendar."])
-    a.goesOn()
+    XCTAssertEqual(a.goesOn("I'll check your calendar. One"), [])
     XCTAssertEqual(a.next("You're free at 3 today.", done: true), ["You're free at 3 today."])
     // Nothing came after the last step, so what it said before is the answer, and they've heard that.
     var b = SpokenAnswer(.short)
     XCTAssertEqual(b.next("You're free at 3 today. I'll double-check.", done: false), ["You're free at 3 today."])
-    b.goesOn()
+    XCTAssertEqual(b.goesOn("You're free at 3 today. I'll double-check."), [])
     XCTAssertEqual(b.next("You're free at 3 today. I'll double-check.", done: true), [])
-    // All of it is read straight through, whatever it does in between.
+    // All of it is said, once, and what comes before a search doesn't wait for what the search finds.
     var c = SpokenAnswer(.everything)
-    XCTAssertEqual(c.next("The museum is open today. It closes at 5.", done: false), ["The museum is open today."])
-    c.goesOn()
-    XCTAssertEqual(c.next("The museum is open today. It closes at 5. Tickets are $12.", done: true).count, 2)
+    XCTAssertEqual(c.next("The museum is open today. I'll look up the tickets.", done: false), ["The museum is open today."])
+    XCTAssertEqual(c.goesOn("The museum is open today. I'll look up the tickets."), ["I'll look up the tickets."])
+    XCTAssertEqual(c.goesOn("The museum is open today. I'll look up the tickets."), [], "the search is over")
+    XCTAssertEqual(c.next("The museum is open today. I'll look up the tickets.\n\nThey're $12. Kids", done: false), ["They're $12."])
+    XCTAssertEqual(c.next("The museum is open today. I'll look up the tickets.\n\nThey're $12. Kids get in free.", done: true), ["Kids get in free."])
+    var off = SpokenAnswer(.off)
+    XCTAssertEqual(off.goesOn("I'll look that up."), [])
   }
 
   func testEverythingSaysEachSentenceOnce() {
@@ -81,6 +119,15 @@ final class SpokenWordsOutLoudTests: XCTestCase {
   func testNews() {
     XCTAssertEqual(Spoken.done("Photo Book", "The login works again. All 40 tests pass.", .short), ["Photo Book is done.", "The login works again."])
     XCTAssertEqual(Spoken.done("family-photos", "", .short), ["family photos is done."])
+    // Nobody asked for it just now, and the job isn't on the display.
+    let report = String(repeating: "This is one sentence of a very long report. ", count: 60)
+    XCTAssertEqual(Spoken.done("Photo Book", "The login works again. All 40 tests pass.", .everything), ["Photo Book is done.", "The login works again.", "All 40 tests pass."])
+    XCTAssertLessThan(Spoken.done("Photo Book", report, .everything).joined().count, 450)
+    for m in [SpeechMode.short, .everything] {
+      for text in [report, "I changed three things:\n\n- The cover", String(repeating: "and on, ", count: 60), "Run this:\n```\nls\n```"] {
+        XCTAssertFalse(Spoken.done("Photo Book", text, m).contains { $0.contains("on your display") }, text)
+      }
+    }
     XCTAssertEqual(Spoken.done("family-photos", "```\ncode\n```", .short), ["family photos is done."])
     XCTAssertEqual(Spoken.needsOK("Photo Book", "Run a command"), ["Photo Book needs your OK to run a command."])
     XCTAssertEqual(Spoken.needsOK("Fix the login bug on the…"), ["Fix the login bug on the needs your OK."])

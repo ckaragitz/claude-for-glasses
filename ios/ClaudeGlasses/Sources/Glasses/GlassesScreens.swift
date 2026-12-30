@@ -721,14 +721,17 @@ enum GlassesScreens {
   /// A long answer, once it's all there: the start that makes sense alone. The rest is a button away.
   @MainActor
   static func short(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
-    let feed = s.chat, short = shortVersion(feed.text, budget: budget(large: s.largeText), fit: s.largeText ? .large : .regular)
+    let feed = s.chat, room = budget(large: s.largeText), fit: CodeFit = s.largeText ? .large : .regular
+    let all = shortVersion(feed.text, budget: room, fit: fit), pages = all.pages
+    // "I'll look that up" is in the full answer, but it isn't the short one. Neither is "That's right", after one more search.
+    let short = feed.answer.count * 2 > feed.text.count ? shortVersion(feed.answer, budget: room, fit: fit).blocks : all.blocks
     return FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
       header("Short version", trailing: feed.elapsedMs.flatMap { $0 >= 1000 ? briefly(Double($0) / 1000) : nil } ?? (s.demo ? "DEMO" : nil), image: mark(for: .chat), bell: bellBeside(s, act))
       if let prompt = s.prompt { Text("“\(tail(prompt, 70))”", style: .meta, color: .secondary) }
       FlexBox(direction: .column, spacing: 10) {
-        for c in blocks(short.blocks, leadWithKeyFact: true, large: s.largeText) { c }
+        for c in blocks(short, leadWithKeyFact: true, large: s.largeText) { c }
       }
-      for c in note(s.hint ?? "The full answer is \(short.pages) pages. It's on your iPhone too.") { c }
+      for c in note(s.hint ?? "The full answer is \(pages) pages. It's on your iPhone too.") { c }
       ButtonGroup(alignment: .start) {
         Button(label: "Full answer", iconName: .arrowRight) { Task { @MainActor in act.show(.full(nil)) } }.actionRole(.primary)
         Button(label: "Ask more", style: .secondary, iconName: .speechBubble) { Task { @MainActor in act.listen(.command) } }
