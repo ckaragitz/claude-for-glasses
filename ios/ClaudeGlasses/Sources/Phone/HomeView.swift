@@ -279,7 +279,7 @@ struct HomeView: View {
       .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
     .buttonStyle(.plain)
-    .accessibilityLabel(model.glassesStatus.label)
+    .accessibilityLabel(model.glassesStatus.label).accessibilityInputLabels([model.glassesStatus.short, model.glassesStatus.label])
     .accessibilityHint(model.glassesStatus == .connected ? "" : model.glassesStatus == .closed ? "Opens Claude on your glasses" : "Tries to connect again")
   }
 
