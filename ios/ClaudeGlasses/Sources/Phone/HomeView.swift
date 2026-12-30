@@ -198,6 +198,7 @@ struct HomeView: View {
           } else if m == .chat { greeting }
           if m == .chat {
             if !model.memoryOffers.isEmpty { MemoryOffersCard() }
+            if !model.library.memory.arrived.isEmpty { MemoryArrivedCard() }
             if model.screen == .home, let nextUp { upNext(nextUp.item, nextUp.line) }
             ForEach(model.library.reminders.sorted { $0.at < $1.at }) { ReminderRow(reminder: $0) }
           }

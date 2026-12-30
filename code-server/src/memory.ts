@@ -1,8 +1,9 @@
 // What the Claude app and Claude Code on this computer may know about the wearer.
 //
 // Their memory lives on the iPhone. When they turn on "Use on my computer" there, the phone sends a copy here, and
-// `recall` reads it. What Claude wants to add goes the other way: it waits here until they keep it on the phone, so
-// nothing a web page or a file says can slip into their memory.
+// `recall` reads it. What Claude wants to add goes the other way: it waits here for the phone. There, what Claude Code
+// sends always waits for a yes, so nothing a web page or a file says can slip into their memory. What the Claude app
+// sends can be saved right away, if they want that, and be taken back.
 import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { HttpError } from "./sessions.ts";
@@ -10,8 +11,8 @@ import { HttpError } from "./sessions.ts";
 export const KINDS = ["person", "project", "decision", "todo", "fact"] as const;
 export type Kind = (typeof KINDS)[number];
 /** Something Claude wants to add, or a correction when the phone knows one of that kind and name. */
-export interface Offered { id: string; kind: Kind; name: string; note: string; at: number }
-interface Kept { about?: string; facts?: string[]; waiting: Offered[] }
+export interface Offered { id: string; kind: Kind; name: string; note: string; at: number; from?: "code" }
+interface Kept { about?: string; facts?: string[]; saves?: boolean; waiting: Offered[] }
 
 /** Small enough to give Claude all of it: about 5,000 tokens. */
 const ROOM = 20_000;
@@ -30,19 +31,21 @@ export class Memory {
     if (!file) return;
     try {
       const k = JSON.parse(readFileSync(file, "utf8")) as Partial<Kept>;
-      this.kept = { ...(Array.isArray(k.facts) ? { facts: k.facts.map(String), about: String(k.about ?? "") } : {}), waiting: Array.isArray(k.waiting) ? k.waiting : [] };
+      this.kept = { ...(Array.isArray(k.facts) ? { facts: k.facts.map(String), about: String(k.about ?? ""), saves: k.saves === true } : {}), waiting: Array.isArray(k.waiting) ? k.waiting : [] };
     } catch { /* nothing yet, or damaged: the phone sends its copy again */ }
   }
 
   get shared() { return this.kept.facts !== undefined; }
   get waiting(): Offered[] { return this.kept.waiting; }
+  /** The phone saves what the Claude app sends without asking. */
+  get saves() { return this.kept.saves === true; }
 
   // For the phone -------------------------------------------------------------
 
   /** Replaces the copy with what the phone knows now. */
-  share(about: unknown, facts: unknown) {
+  share(about: unknown, facts: unknown, saves: unknown = false) {
     if (!Array.isArray(facts)) throw new HttpError(400, "Missing facts");
-    this.save({ ...this.kept, about: typeof about === "string" ? about.trim().slice(0, 8000) : "", facts: facts.map((f) => line(f, 4000)).filter(Boolean) });
+    this.save({ ...this.kept, about: typeof about === "string" ? about.trim().slice(0, 8000) : "", facts: facts.map((f) => line(f, 4000)).filter(Boolean), saves: saves === true });
   }
 
   /** Forgets the copy. What's still waiting for the phone stays. */
@@ -80,13 +83,13 @@ export class Memory {
   }
 
   /** Offers facts to the phone. Saying something about the same thing again replaces what was waiting. */
-  offer(facts: unknown): number {
+  offer(facts: unknown, from?: unknown): number {
     if (!Array.isArray(facts)) throw new HttpError(400, "Missing facts");
     const fresh = facts.flatMap((f: Record<string, unknown> | null): Offered[] => {
       const note = line(f?.note, 2000), kind = KINDS.find((k) => k === f?.kind) ?? "fact";
       const first = note.split(" ");
       const name = line(f?.name, 120) || first.slice(0, 6).join(" ") + (first.length > 6 ? "…" : "");
-      return name ? [{ id: randomUUID(), kind, name, note, at: Date.now() }] : [];
+      return name ? [{ id: randomUUID(), kind, name, note, at: Date.now(), ...(from === "code" ? { from } : {}) }] : [];
     });
     if (!fresh.length) throw new HttpError(400, "Nothing to remember in that");
     const same = (a: Offered) => `${a.kind} ${key(a.name)}`;

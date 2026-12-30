@@ -164,7 +164,7 @@ async function bridge(sessions: Sessions, memory: Memory, boards: Boards, phone:
   if (id === "memory" && req.method === "POST") {
     const b = await body(req, 2_000_000);
     if (action === "recall") return send(res, 200, { known: memory.recall(str(b.about)) ?? null });
-    if (action === "remember") return send(res, 200, { sent: memory.offer(b.facts) });
+    if (action === "remember") return send(res, 200, { sent: memory.offer(b.facts, b.from), saves: memory.saves && b.from !== "code" });
     throw new HttpError(404, "Not found");
   }
   if (!id) throw new HttpError(404, "Not found");
@@ -321,7 +321,7 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
         if (!parts[2] && req.method === "GET") return send(res, 200, { shared: memory.shared, waiting: memory.waiting });
         if (!parts[2] && req.method === "PUT") {
           const b = await body(req, 2_000_000), first = !memory.shared;
-          memory.share(b.about, b.facts);
+          memory.share(b.about, b.facts, b.saves);
           return send(res, 200, { ok: true, ...(first ? await claude.linkMemory() : {}) });
         }
         if (!parts[2] && req.method === "DELETE") { memory.unshare(); return send(res, 200, { ok: true }); }

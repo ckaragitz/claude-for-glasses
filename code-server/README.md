@@ -184,6 +184,10 @@ What the glasses remember lives on the iPhone. The same connector gives any chat
 - **`recall`** looks things up in a copy of that memory. There's a copy only while **Settings → Memory → Use on my computer** is on, in
   `~/.claude-glasses-memory.json`. Only your user can read that file, and it isn't encrypted beyond your disk's own encryption.
 - **`remember`** offers new facts or corrections. They wait here until you keep them on the iPhone, so a web page or a file can't slip something in.
+  With **Settings → Memory → Save what Claude sends** on, the iPhone saves what the Claude app sends right away, lists it, and lets you undo each
+  one. What Claude Code sends still waits. A chat in the Claude app can read web pages too, so do look at that list.
+
+What you undo, drop or forget on the iPhone doesn't come in again by itself, also when Claude words it a little differently.
 
 Turning the switch on adds both to Claude Code. You can also do it here:
 
@@ -307,7 +311,7 @@ All calls need `Authorization: Bearer <CODE_SERVER_TOKEN>`.
 | `POST /v1/sessions/:id/decisions` `{approvalId, allow}` | Answer an Allow / Deny |
 | `POST /v1/sessions/:id/answers` `{questionId, answer}` | Answer a question |
 | `GET /v1/events` | Everything that needs you, across all sessions (SSE) |
-| `GET /v1/memory`, `PUT /v1/memory` `{about, facts}`, `DELETE /v1/memory` | What Claude here wants to add, the copy `recall` reads, and deleting that copy |
+| `GET /v1/memory`, `PUT /v1/memory` `{about, facts, saves?}`, `DELETE /v1/memory` | What Claude here wants to add, the copy `recall` reads, and deleting that copy |
 | `POST /v1/memory/settled` `{ids?}` | Those were kept or dropped on the phone |
 | `POST /v1/memory/ask` | Have the Claude app send what it remembers |
 | `GET /v1/boards`, `GET /v1/boards/:id` | Your Projects with their threads, and whether the cloud can report here |

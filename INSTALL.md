@@ -119,7 +119,8 @@ Chat can then use your Claude plan instead of the paid key, decks open in the Cl
 - [ ] In the iPhone app, open **Settings → Memory** and tap **Get it from my Mac**. The Claude app opens with a question. Press Return there if it
   wasn't sent. What Claude remembers about you then shows up on the iPhone, and **Keep all** adds it. No luck? Tap **Ask Claude on this iPhone**
   and paste its answer.
-- [ ] To let Claude on your Mac look things up in it, turn on **Use on my computer** there.
+- [ ] To let Claude on your Mac look things up in it, turn on **Use on my computer** there. With **Save what Claude sends**, what the Claude app
+  sends needs no tap any more. You still see it, and can undo it.
 - [ ] In the iPhone app, **Settings → My Mac** should show it connected. **Settings → Local or Remote** shows what your Mac does and what needs an API key.
 
 ## 6. Link your Claude Code sessions

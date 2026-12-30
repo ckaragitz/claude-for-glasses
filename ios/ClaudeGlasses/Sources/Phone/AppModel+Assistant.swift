@@ -374,6 +374,7 @@ extension AppModel {
   }
 
   func forgetEverything() {
+    settings.saveMemory = false // or Claude would bring it all back by itself
     library.notes = []
     library.memory = MemoryGraph()
     library.draft = nil

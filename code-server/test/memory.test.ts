@@ -89,6 +89,27 @@ test("Claude here knows only what the phone shares, and the phone keeps only wha
   } finally { await claude.close(); }
 });
 
+test("Claude says what really happens to a fact: saved by the phone, or waiting for a yes", async () => {
+  const app = await connect(), code = await connect("memory");
+  const fact = { facts: [{ kind: "person", name: "Bo", note: "A neighbor" }] };
+  try {
+    await call("PUT", "/v1/memory", { about: "", facts: [] });
+    assert.match(await app.tool("remember", fact), /nothing is saved until/, "an older app on the phone still asks");
+    await call("PUT", "/v1/memory", { about: "", facts: [], saves: true });
+    assert.match(await app.tool("remember", fact), /Sent one fact.*saves what's new as soon as it's connected/);
+    assert.equal(new Memory(file).saves, true, "a restart doesn't change that");
+    assert.equal((await call("GET", "/v1/memory")).json.waiting[0].from, undefined);
+    // Claude Code reads files others wrote, so what it sends always waits.
+    assert.match(await code.tool("remember", fact), /nothing is saved until/);
+    assert.equal((await call("GET", "/v1/memory")).json.waiting[0].from, "code");
+  } finally {
+    await app.claude.close();
+    await code.claude.close();
+    await call("DELETE", "/v1/memory");
+    await call("POST", "/v1/memory/settled", {});
+  }
+});
+
 test("the Claude app has the same two tools beside the ones for Cowork", async () => {
   const { claude } = await connect();
   try {

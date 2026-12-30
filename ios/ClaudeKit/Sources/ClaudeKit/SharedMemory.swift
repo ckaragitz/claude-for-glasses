@@ -1,13 +1,15 @@
 import Foundation
 
 // Memory between the phone and Claude on the wearer's own computer. The phone sends a copy there when they turn that on.
-// What Claude there wants to add waits on the computer until they've kept or dropped it here.
+// What Claude there wants to add waits on the computer until it's been kept or dropped here.
 
 /// Something Claude on their computer sent, by its number there.
 public struct OfferedFact: Sendable, Equatable, Identifiable {
   public let id: String
   public let entry: MemoryDelta.Entry
-  public init(id: String, entry: MemoryDelta.Entry) { self.id = id; self.entry = entry }
+  /// Claude Code sent it. That reads files and pages others wrote, so what it sends always waits for a yes.
+  public let fromCode: Bool
+  public init(id: String, entry: MemoryDelta.Entry, fromCode: Bool = false) { self.id = id; self.entry = entry; self.fromCode = fromCode }
 }
 
 extension CodeServerClient {
@@ -30,15 +32,16 @@ extension CodeServerClient {
     let r = try await send("GET", "/v1/memory", timeout: 10)
     let waiting = (r["waiting"]?.array ?? []).compactMap { w -> OfferedFact? in
       guard let id = w["id"]?.string, let name = w["name"]?.string, !name.isEmpty else { return nil }
-      return OfferedFact(id: id, entry: .init(kind: MemoryNode.Kind(rawValue: w["kind"]?.string ?? "") ?? .fact, name: name, note: w["note"]?.string ?? ""))
+      return OfferedFact(id: id, entry: .init(kind: MemoryNode.Kind(rawValue: w["kind"]?.string ?? "") ?? .fact, name: name, note: w["note"]?.string ?? ""), fromCode: w["from"]?.string == "code")
     }
     return MemoryState(shared: r["shared"]?.bool == true, waiting: waiting)
   }
 
   /// Sends the copy. The first time, it also connects the Claude app and Claude Code there, and says how that went.
+  /// `saves` is whether this phone saves what the Claude app sends without asking, so Claude can say what happens to it.
   @discardableResult
-  public func shareMemory(about: String, _ memory: MemoryGraph) async throws -> MemoryLinked? {
-    let r = try await send("PUT", "/v1/memory", body: .object(["about": .string(about), "facts": .array(memory.shared.map(JSON.string))]), timeout: 60)
+  public func shareMemory(about: String, _ memory: MemoryGraph, saves: Bool = false) async throws -> MemoryLinked? {
+    let r = try await send("PUT", "/v1/memory", body: .object(["about": .string(about), "facts": .array(memory.shared.map(JSON.string)), "saves": .bool(saves)]), timeout: 60)
     return r["code"]?.bool.map { MemoryLinked(claudeCode: $0, restart: r["restart"]?.bool == true) }
   }
 
