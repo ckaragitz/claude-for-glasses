@@ -122,8 +122,8 @@ export class Memory {
   }
 
   /**
-   * Offers facts to the phone. Facts about the same thing go together. A correction replaces the one fact that was
-   * waiting about it. When several were, it goes with them, because the phone would never hear of what it left out.
+   * Offers facts to the phone. Facts about the same thing in one call go together. A correction replaces the one fact
+   * that was waiting about it. When several were, they stay, because the phone would never hear of what it left out.
    * What the task sent and what a chat sent stay apart, because only the first can be saved without a yes.
    */
   offer(facts: unknown, { sync = false, asked = false } = {}): number {
@@ -148,15 +148,14 @@ export class Memory {
     if (!fresh.length) throw new HttpError(400, "Nothing to remember in that");
     let next = [...this.kept.waiting];
     for (const w of fresh) {
-      const had = next.find((x) => same(x, w) && x.note === w.note && x.adds === w.adds) ?? next.find((x) => same(x, w) && x.sync === w.sync);
-      if (!had) { next.push(w); continue; }
-      const note = w.adds || lines(had.note).length > 1 ? both(had.note, w.note) : w.note;
-      const now: Offered = { ...w, note, ...(had.asked ? { asked: true } : {}) };
-      if (!had.adds) delete now.adds;
-      // Word for word the same is nothing new to tell them about. Anything else needs a new number: the phone may be
-      // keeping the old one right now.
-      if (note === had.note && now.adds === had.adds) now.id = had.id;
-      next = next.map((x) => (x === had ? now : x));
+      // Word for word the same is nothing new to tell them about, so it keeps its number.
+      const twin = next.find((x) => same(x, w) && x.note === w.note && x.adds === w.adds);
+      if (twin) { next = next.map((x) => (x === twin ? { ...w, id: x.id, ...(x.asked ? { asked: true } : {}) } : x)); continue; }
+      const had = next.filter((x) => same(x, w) && x.sync === w.sync), known = had.flatMap((x) => lines(x.note));
+      if (!w.adds && had.length === 1 && known.length < 2) { next = next.map((x) => (x === had[0] ? w : x)); continue; }
+      // What's waiting stays as it is, because the phone goes by when it came. Only what's new goes with it.
+      const more = w.adds && !w.asked && had.length ? lines(w.note).filter((l) => !known.some((k) => key(k) === key(l))) : [w.note];
+      if (more.length) next.push({ ...w, note: more.join("\n") });
     }
     if (next.length > MOST_WAITING) throw new HttpError(409, "Too much is waiting on their iPhone already. They can keep or drop it there first");
     this.save({ ...this.kept, waiting: next });

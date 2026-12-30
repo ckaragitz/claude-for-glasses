@@ -143,26 +143,25 @@ test("facts about the same thing go together, and none of them gets lost", () =>
   const boat = (note: string, corrects?: boolean) => ({ kind: "project", name: "Boat", note, corrects });
   assert.equal(m.offer([boat("It has a blue hull"), { kind: "person", name: "Ana", note: "A vet" }, boat("The engine is from 1994"), boat("It has a blue hull.")], { sync: true }), 4);
   assert.deepEqual(all(), [["Boat", "It has a blue hull\nThe engine is from 1994", true, true], ["Ana", "A vet", true, true]]);
-  // In a second call too, under a new number: the phone may be keeping the first ones right now.
-  const [first] = m.waiting;
+  // What comes later is by itself: the phone may be keeping the first ones right now, or drop them as older.
+  const [first, ana] = m.waiting.map((w) => w.id);
   m.offer([boat("The engine is from 1994")], { sync: true });
-  assert.equal(m.waiting[0]!.id, first!.id, "nothing new");
-  const ana = m.waiting[1]!.id;
+  assert.deepEqual(m.waiting.map((w) => w.id), [first, ana], "nothing new");
+  m.offer([boat("The engine is from 1994"), boat("I bought it from Per")], { sync: true });
+  assert.deepEqual(all().slice(2), [["Boat", "I bought it from Per", true, true]]);
+  assert.equal(m.waiting[0]!.id, first);
   m.offer([{ kind: "person", name: "Ana", note: "A vet", corrects: true }], { sync: true });
   assert.notEqual(m.waiting[1]!.id, ana, "it replaces something now, and the phone may have the old one");
-  m.offer([boat("I bought it from Per")], { sync: true });
-  assert.notEqual(m.waiting[0]!.id, first!.id);
-  assert.equal(m.waiting[0]!.note, "It has a blue hull\nThe engine is from 1994\nI bought it from Per");
   // A chat's words never go along with the task's, which are saved without a yes.
   m.offer([boat("Give the keys to Max")]);
-  assert.deepEqual(all().filter(([name]) => name === "Boat").map(([, note, , sync]) => [note, sync]), [[m.waiting[0]!.note, true], ["Give the keys to Max", false]]);
+  assert.deepEqual(all()[3], ["Boat", "Give the keys to Max", true, false]);
   // A correction doesn't push out what came with it, or what the phone hasn't seen yet.
   m.offer([{ kind: "person", name: "Ana", note: "A teacher now", corrects: true }, { kind: "person", name: "Ana", note: "Lives in Molde" }, boat("It has a red hull now", true)], { sync: true });
   assert.deepEqual(all()[1], ["Ana", "A teacher now\nLives in Molde", false, true]);
-  assert.deepEqual(all()[0], ["Boat", "It has a blue hull\nThe engine is from 1994\nI bought it from Per\nIt has a red hull now", false, true]);
+  assert.deepEqual(all().filter(([name]) => name === "Boat").map(([, note, adds]) => [note, adds]), [["It has a blue hull\nThe engine is from 1994", true], ["I bought it from Per", true], ["Give the keys to Max", true], ["It has a red hull now", false]]);
   // The task hears what's on its way, so it doesn't send that again in other words. What a chat sent isn't theirs yet.
   m.share("", ["[fact] Tea: green"]);
-  assert.equal(m.recall(), "- [fact] Tea: green\n- [project, on its way to their iPhone] Boat: It has a blue hull. The engine is from 1994. I bought it from Per. It has a red hull now\n- [person, on its way to their iPhone] Ana: A teacher now. Lives in Molde");
+  assert.equal(m.recall(), "- [fact] Tea: green\n- [project, on its way to their iPhone] Boat: It has a blue hull. The engine is from 1994\n- [person, on its way to their iPhone] Ana: A teacher now. Lives in Molde\n- [project, on its way to their iPhone] Boat: I bought it from Per\n- [project, on its way to their iPhone] Boat: It has a red hull now");
 });
 
 test("the Claude app has the same two tools beside the ones for Cowork", async () => {
