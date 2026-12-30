@@ -98,6 +98,34 @@ final class SpokenWordsTests: XCTestCase {
     for talk in ["Cloud in my opinion is overrated", "Cloud in the enterprise is growing", "Cloud storage in the photo book project is full", "Cloud for storage in the photo book project is full", "Cloud in recipes is odd", "Cloud for Photo Book is getting expensive", "Cloud for the photo book app was down", "Cloud for Photo Book just went down", "Cloud for Photo Book doesn't scale"] { XCTAssertNil(VoiceRouter.addressed(talk, projects: mine), talk) }
   }
 
+  /// Whatever the glasses make of this wearer's "Claude", once they've said that it was the name.
+  func testLearnedName() {
+    let mine = ["clock", "call it"]
+    func asked(_ s: String) -> String? { VoiceRouter.addressed(VoiceRouter.withName(s, mine)) }
+    XCTAssertNil(VoiceRouter.addressed("clock what time is it"))
+    XCTAssertEqual(asked("Clock what time is it"), "what time is it")
+    XCTAssertEqual(asked("Hey clock, draw me a cat"), "draw me a cat")
+    XCTAssertEqual(asked("call it what's next"), "what's next")
+    XCTAssertTrue(VoiceRouter.soundsLikeName(VoiceRouter.withName("Clock.", mine)))
+    for said in ["Clock radios are cheap", "The clock is slow", "Clocks run out", "Call it a day"] { XCTAssertNil(asked(said), said) }
+    XCTAssertEqual(VoiceRouter.withName("The clock is slow", mine), "The clock is slow")
+    XCTAssertEqual(VoiceRouter.withName("clock what time is it", []), "clock what time is it")
+
+    // Over Claude's voice.
+    XCTAssertEqual(Spoken.wearer("sunny with a high of clock stop", over: "It's sunny with a high of 75.", learned: mine), "cloud stop")
+    XCTAssertNil(Spoken.wearer("the clock is on the wall", over: "The clock is on the wall.", learned: mine))
+    XCTAssertEqual(Spoken.wearer("could you pass me the clock please", over: "It's sunny with a high of 75.", learned: mine), "could you pass me the clock please")
+  }
+
+  func testTryingOutTheName() {
+    for said in ["Claude", "Cloth.", "Hey cloud", "Claude, what time is it?", "cloud cloud"] { XCTAssertEqual(VoiceRouter.tried(said), .works, said) }
+    for (said, name) in [("Clyde.", "clyde"), ("Okay clock", "clock"), ("Clock what time is it", "clock"), ("Call it", "call it")] { XCTAssertEqual(VoiceRouter.tried(said), .new(name), said) }
+    for (said, name) in [("What time is it?", "what"), ("Yes", "yes"), ("what is", "what is"), ("K", "k")] { XCTAssertEqual(VoiceRouter.tried(said), .common(name), said) }
+    XCTAssertEqual(VoiceRouter.tried("Clock", learned: ["clock"]), .works)
+    XCTAssertEqual(VoiceRouter.tried("Clock radios are cheap", learned: ["clock"]), .works)
+    XCTAssertNil(VoiceRouter.tried(" "))
+  }
+
   func testWhereTheNameWas() {
     for (said, want) in [("Claude, stop", VoiceRouter.NameHeard.first), ("Okay so Claude", .first), ("cloth draw me a cat", .alike), ("I think that was Claude", .later), ("nothing at all", .no), ("", .no)] {
       XCTAssertEqual(VoiceRouter.name(in: said), want, said)

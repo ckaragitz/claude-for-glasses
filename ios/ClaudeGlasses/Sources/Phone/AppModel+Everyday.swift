@@ -589,6 +589,7 @@ extension AppModel {
   func leftFront() {
     guard inFront else { return }
     inFront = false
+    stopNaming()
     updateAwake()
   }
 

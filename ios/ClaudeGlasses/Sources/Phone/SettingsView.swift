@@ -39,6 +39,9 @@ struct SettingsView: View {
         Section {
           if model.microphoneAllowed {
             Toggle(isOn: $model.settings.handsFree) { Label("“Claude, …” hands-free", systemImage: "waveform") }
+            NavigationLink { NameView() } label: {
+              iconRow("character.bubble.fill", Theme.accent, "How the glasses hear “Claude”", model.settings.learnedNames.isEmpty ? "Try it here if they don't react" : "Also as " + model.settings.learnedNames.map { "“\($0)”" }.joined(separator: ", "))
+            }
           } else {
             Button { Task { voiceRefused = await !model.allowMicrophone() } } label: { Label("Turn on voice", systemImage: "waveform") }
             if voiceRefused { SwiftUI.Text(AskingToggle.microphone).font(.footnote).foregroundStyle(.orange) }

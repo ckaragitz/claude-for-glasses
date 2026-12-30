@@ -12,7 +12,7 @@ extension AppModel {
 
   private var microphoneWanted: Bool {
     guard microphoneAllowed || settings.simulatedGlasses, !onCall, !glasses.takingPhoto else { return false }
-    return [.listening, .check].contains(screen) || handsFreeOn || assisting != nil && assistant?.checkingIn != true
+    return [.listening, .check].contains(screen) || handsFreeOn || nameTries != nil || assisting != nil && assistant?.checkingIn != true
   }
 
   /// The one place that decides whether the microphone is on.
@@ -170,16 +170,22 @@ extension AppModel {
 
   func heard(_ text: String, isFinal: Bool) {
     var text = text
+    // They're trying out the name on the iPhone, so none of this is a request. Unless they've pressed Talk.
+    if let tries = nameTries, ![.listening, .check].contains(screen) {
+      if isFinal { nameTries = Array(([NameAttempt(heard: text)] + tries).prefix(8)) }
+      return
+    }
     // The microphone hears Claude too. Only what they said over it counts.
     if let own = speaker.echo {
-      let mine = Spoken.wearer(text, over: own, projects: projectNames)
+      let mine = Spoken.wearer(text, over: own, projects: projectNames, learned: settings.learnedNames)
       if isFinal { speaker.forgetEcho() }
       guard let mine else { return }
       text = mine
     }
     // The recognizer may write just the name as a word like it. That only counts once it's sure nothing follows.
-    let called = VoiceRouter.addressed(text, projects: projectNames, isFinal: isFinal) ?? (isFinal && VoiceRouter.soundsLikeName(text) ? "" : nil)
-    if isFinal { glasses.log.notice("Heard speech. Words: \(text.split(separator: " ").count), listening: \(self.screen == .listening), for Claude: \(called != nil), name: \(VoiceRouter.name(in: text).rawValue, privacy: .public)") }
+    let named = VoiceRouter.withName(text, settings.learnedNames)
+    let called = addressed(text, isFinal: isFinal) ?? (isFinal && VoiceRouter.soundsLikeName(named) ? "" : nil)
+    if isFinal { glasses.log.notice("Heard speech. Words: \(text.split(separator: " ").count), listening: \(self.screen == .listening), for Claude: \(called != nil), name: \(VoiceRouter.name(in: named).rawValue, privacy: .public)") }
     if let at = settledAt {
       if isFinal || Date().timeIntervalSince(at) > 4 { settledAt = nil }
       if Date().timeIntervalSince(at) <= 4 { return }
@@ -197,7 +203,7 @@ extension AppModel {
     if screen == .listening {
       // They may say "Claude" out of habit after pressing the button.
       let before = partial
-      partial = called ?? VoiceRouter.addressed(text, projects: projectNames) ?? text
+      partial = called ?? addressed(text) ?? text
       if calledByName {
         if isFinal { calledByName = false }
         // "Claude said he'd send it" starts like a request. It was about Claude, not to Claude.
@@ -234,6 +240,34 @@ extension AppModel {
     // Everything else wasn't for Claude, so it's dropped right here.
   }
 
+  /// The words after "Claude", also when the glasses write this wearer's name for it their own way.
+  private func addressed(_ text: String, isFinal: Bool = true) -> String? {
+    VoiceRouter.addressed(VoiceRouter.withName(text, settings.learnedNames), projects: projectNames, isFinal: isFinal)
+  }
+
+  // MARK: Trying out the name
+
+  func startNaming() {
+    guard nameTries == nil else { return }
+    hush()
+    if quiet { quiet = false }
+    nameTries = []
+    updateMicrophone()
+  }
+
+  func stopNaming() {
+    guard nameTries != nil else { return }
+    nameTries = nil
+    updateMicrophone()
+  }
+
+  func learnName(_ name: String) {
+    guard !settings.learnedNames.contains(name) else { return }
+    settings.learnedNames.append(name)
+    glasses.log.notice("Learned another word for the name. Words: \(self.settings.learnedNames.count)")
+    Self.haptic(.success)
+  }
+
   /// Their folders and their Claude Projects.
   private var projectNames: [String] { codeProjects.map(\.name) + boards.map(\.name) }
 
@@ -257,7 +291,7 @@ extension AppModel {
 
   /// What went wrong takes more than one breath, so it ends once they've been quiet for a moment.
   private func telling(_ text: String, isFinal: Bool) {
-    let said = told.isEmpty ? VoiceRouter.addressed(text, projects: projectNames) ?? text : text
+    let said = told.isEmpty ? addressed(text) ?? text : text
     // The end of what they'd said before Claude asked.
     if told.isEmpty {
       if case .feedback(_, nil, _) = VoiceRouter.route(said, voiceContext) { return }
@@ -283,7 +317,7 @@ extension AppModel {
     // As if the work it's for were up: then only what can't be about that is sure.
     var c = voiceContext
     c.runUp = true
-    guard let words = VoiceRouter.addressed(text), case .feedback(let kind, let said, true) = VoiceRouter.route(words, c) else { return false }
+    guard let words = addressed(text), case .feedback(let kind, let said, true) = VoiceRouter.route(words, c) else { return false }
     partial = ""
     asSpoken(true) { startFeedback(kind, said: said, sure: true, words: words) }
     return true
@@ -325,7 +359,7 @@ extension AppModel {
   /// More of a longer message. Only "send it", the button, or a very long silence ends it.
   private func dictated(_ text: String, isFinal: Bool) {
     // "Claude, …" out of habit, at the very start.
-    let said = draft?.words.isEmpty == true ? VoiceRouter.addressed(text, projects: projectNames) ?? text : text
+    let said = draft?.words.isEmpty == true ? addressed(text) ?? text : text
     if let c = VoiceRouter.draft(said) {
       partial = said
       if isFinal { return settle(c) }
