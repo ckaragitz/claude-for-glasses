@@ -103,10 +103,11 @@ no tokens. Set it up once:
 2. On [claude.ai/customize/plugins](https://claude.ai/customize/plugins), remove **glasses-projects** if there's one from before. Then
    choose **Add**, then **Upload plugin**, and pick `glasses-projects.zip` in your Downloads folder. It was made for you and holds the key
    to your address, so don't pass it on.
-3. Start a new thread in one of your Projects, and Terminal says when it has reported. If nothing comes, the network that your threads
-   run in may not let them reach this computer. In the Claude app, open the project's settings, then **Cloud environment**, pick or add
-   one, and add your address under **Allowed domains**. Terminal shows it, like `your-mac.your-tailnet.ts.net`.
-4. The plugin also comes to Claude Code on this computer, where it has nothing to do and complains about that. Turn it off here:
+3. Let your threads reach this computer. The network that a Project's threads run in doesn't allow that by itself. In the Claude app, open
+   the project's settings, then **Cloud environment**, pick or add one, and put your address under **Allowed domains**. Terminal shows it,
+   like `your-mac.your-tailnet.ts.net`. One environment does for all your Projects, but each of them has to use it.
+4. Start a new thread there, and Terminal says when it has reported. Threads that already run don't change.
+5. The plugin also comes to Claude Code on this computer, where it has nothing to do and complains about that. Turn it off here:
 
    ```bash
    claude plugin disable glasses-projects@synced

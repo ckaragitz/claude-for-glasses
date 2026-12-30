@@ -1008,13 +1008,13 @@ test("the setup says what's left, and when it worked", async () => {
   const works = 1_800_000_000_000, plugins = "https://claude.ai/customize/plugins";
   const all = await run(0, 0, works);
   assert.deepEqual([all.pages, all.said.length], [[plugins], 2]);
-  assert.match(all.said[0]!, /^1\. The plugin[\s\S]*remove that one first[\s\S]*new thread/);
+  assert.match(all.said[0]!, /^1\. The plugin[\s\S]*remove that one first[\s\S]*2\. The network[\s\S]*Allowed domains:\n   mac\.example\.ts\.net\n[\s\S]*new thread/);
   assert.match(all.said[1]!, /^It works/);
   const done = await run(works);
   assert.deepEqual([done.pages, done.said.length], [[], 1]);
-  assert.match(done.said[0]!, /^It works[\s\S]*glasses-projects\.zip/);
+  assert.match(done.said[0]!, /^It works[\s\S]*glasses-projects\.zip[\s\S]*Allowed domains/);
   const never = await run(0);
-  assert.match(never.said[1]!, /Allowed domains:\n   mac\.example\.ts\.net\n/, "what may be in the way");
+  assert.match(never.said[1]!, /^Nothing yet[\s\S]*uses that environment/, "what may be in the way");
   assert.match(never.said.at(-1)!, /Run this again/);
 });
 

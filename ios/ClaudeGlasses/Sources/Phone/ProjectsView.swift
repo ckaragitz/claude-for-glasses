@@ -272,7 +272,7 @@ struct ProjectList: View {
       SwiftUI.Text(!mac ? "Talk to a Claude project from your glasses, see what each of its threads is doing, and hear when one needs you. Your Mac passes it all on, so connect that first."
         : help?.open == true ? "Every project shows up here as soon as one of its threads does something."
         : help == nil ? "Update the helper on your Mac first. Then connect your projects, and every thread tells you when it needs you."
-        : "It takes three steps, and only once. Then every thread, also in the cloud, tells you when it needs you.")
+        : "It takes a few steps, and only once. Then every thread, also in the cloud, tells you when it needs you.")
         .font(.subheadline).foregroundStyle(Theme.secondary).multilineTextAlignment(.center)
       if mac {
         NavigationLink(value: ProjectPlace.setup) { SwiftUI.Text(help?.open == true ? "How it's connected" : "Show me how").font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity).padding(.vertical, 14)

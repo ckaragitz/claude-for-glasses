@@ -138,7 +138,7 @@ working there, or starts a new one. Part of the folder's name is enough.
 
 ## 7. Add your Projects from the Claude app
 
-Do this once, and every [Project](https://code.claude.com/docs/en/claude-projects) of yours is on your glasses, with all its threads. Your Mac
+Do this once, and your [Projects](https://code.claude.com/docs/en/claude-projects) are on your glasses, with all their threads. Your Mac
 passes it on, so it works while the Mac is awake. [What's sent and what's open](code-server/README.md#projects-in-the-claude-app)
 
 - [ ] Open Claude on your iPhone (the app from Part 3) and leave it open. Then run this on the Mac:
@@ -156,7 +156,8 @@ passes it on, so it works while the Mac is awake. [What's sent and what's open](
   claude plugin disable glasses-projects@synced
   ```
 
-- [ ] Start a new thread in one of your Projects in the Claude app. Terminal says when it has reported, and it shows up on the iPhone under **Projects**. If nothing comes after five minutes, Terminal says what to change. Then try *"Claude, my projects"*.
+- [ ] Let your Projects reach the Mac. In the Claude app, open a Project's settings, then **Cloud environment**, add one, and put the address that Terminal shows under **Allowed domains**. Pick the same environment in every Project you want on your glasses.
+- [ ] Start a new thread in that Project. Terminal says when it has reported, and it shows up on the iPhone under **Projects**. Threads that already run don't. Then try *"Claude, my projects"*.
 
 **Threads that should work on your Mac:** update Claude Code with `claude update` (2.1.321 or newer). In a new Terminal window, start the link in
 the project's folder and leave it open. In the Claude app, choose **Work locally** from the Project's **+** menu, and pick that folder.

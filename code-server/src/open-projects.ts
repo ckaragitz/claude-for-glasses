@@ -108,15 +108,15 @@ export async function guide({ address, plugin, now, show, say, wait = (ms) => ne
   const upload = `On ${PLUGINS} choose Add, then Upload plugin, and pick
    ${plugin}
    If there's a glasses-projects already, remove that one first. Keep the file to yourself: it holds the key to this address.`;
-  const network = `The network that your threads run in may not let them reach this computer. In the Claude app, open the
-   project's settings, then Cloud environment. Pick or add one, and add this under Allowed domains:
+  const network = `A Project's threads can't reach this computer until you allow it. In the Claude app, open the
+   project's settings, then Cloud environment. Pick or add one, and put this under Allowed domains:
    ${new URL(address).host}
-   New threads use it from then on.`;
-  if (heard) return say(`It works: a thread reported to this computer on ${new Date(heard).toLocaleString()}.\n\nTo add the plugin again: ${upload}\n\nIf newer threads don't report: ${network}\n`);
-  say(`1. The plugin. ${upload}\n\n2. Then start a new thread in one of your Projects. I'll say so here when it has reported. You can also close this window.\n`);
+   One environment does for all your Projects, but each of them has to use it.`;
+  if (heard) return say(`It works: a thread reported to this computer on ${new Date(heard).toLocaleString()}.\n\nTo add the plugin again: ${upload}\n\nFor a project that doesn't show up: ${network}\n`);
+  say(`1. The plugin. ${upload}\n\n2. The network. ${network}\n\n3. Then start a new thread there. I'll say so here when it has reported. You can also close this window.\n`);
   show(PLUGINS);
   if (!await until(Math.min(patience, 5 * 60_000))) {
-    say(`Nothing yet. If you've started a new thread since you added the plugin: ${network}\n`);
+    say("Nothing yet. Only a thread that started after both steps can report, and only in a project that uses that environment.\n");
     if (!await until(patience - 5 * 60_000)) return say("Nothing yet, so this stops waiting. The address stays open. Run this again to go on from here.");
   }
   say(`It works: a thread has reported. It's on your iPhone and glasses now.\n

@@ -62,11 +62,12 @@ struct CloudThreadsView: View {
         step(2, done: heard, "Add the Glasses plugin", "It makes your threads report what they're doing. The file is on your Mac, in Downloads, so it's easiest there. If you added one before, remove that first.") {
           Link("Open plugins", destination: Self.plugins).buttonStyle(.bordered)
         }
-        step(3, done: heard, "Start a new thread in a project", "If it doesn't report, its network may not allow this. In the Claude app, open the project's settings, then Cloud environment, and add your Mac under Allowed domains" + (help?.host == nil ? "." : ":")) {
+        step(3, done: heard, "Let its threads reach your Mac", "Their network blocks that by itself. In the Claude app, open the project's settings, then Cloud environment, pick or add one, and put your Mac under Allowed domains" + (help?.host == nil ? "." : ":")) {
           if let host = help?.host { SwiftUI.Text(host).font(.system(.subheadline, design: .monospaced)).textSelection(.enabled) }
         }
+        step(4, done: heard, "Start a new thread there", "Threads that already run don't report.") {}
       } header: { SwiftUI.Text("Once, and it stays") } footer: {
-        SwiftUI.Text("A thread that already runs may not have the plugin yet.")
+        SwiftUI.Text("For another project, only pick the same cloud environment in its settings.")
       }
       Section {
         HStack(spacing: 12) {
