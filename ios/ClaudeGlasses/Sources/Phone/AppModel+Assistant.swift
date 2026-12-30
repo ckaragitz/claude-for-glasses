@@ -329,7 +329,7 @@ extension AppModel {
       } catch {
         guard epoch == mine else { return }
         let inView = settle(mark).inView
-        couldnt(request, Self.why(error, "Couldn't start on that"), askedFrom: live != nil ? .home : inView ? .starting : nil) { [weak self] in
+        couldnt(request, Self.why(error, "Couldn't start on that"), askedFrom: live != nil ? .home : inView ? .starting : nil, mode: .assistant) { [weak self] in
           self?.make(kind, request, from: source)
         }
       }

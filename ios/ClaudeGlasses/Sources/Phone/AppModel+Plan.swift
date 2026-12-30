@@ -245,13 +245,13 @@ extension AppModel {
     raised = t.id
     approvalsRaised += 1
     Self.haptic(.warning)
-    let shown = (screen == .listening ? before : screen) == .plan(t.id), free = shown || canInterrupt && screen != .quiet
+    let shown = (screen == .listening ? before : screen) == .plan(t.id), free = shown || self.free
     if free, !shown { beforeCard = screen; screen = .plan(t.id) }
     if free { cardSince = .now }
     let q = t.question?.asked, name = t.project ?? t.title
     if !free || glassesStatus != .connected {
       let steps = t.plan.map { $0.steps.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n") }
-      notifier.post(kind: "plan", id: t.id, request: String(t.turn), category: "question", banner: unseen, title: q != nil ? "Claude has a question" : t.plan == nil || t.problem != nil ? "This needs a look" : "The plan is ready",
+      notifier.post(kind: "plan", id: t.id, request: String(t.turn), category: "question", banner: unseen || deaf && !free, title: q != nil ? "Claude has a question" : t.plan == nil || t.problem != nil ? "This needs a look" : "The plan is ready",
                     subtitle: t.title, body: q?.text ?? t.problem ?? steps ?? t.words)
     }
     announce(q.map { Spoken.question(name, $0.text, choices: !$0.options.isEmpty) } ?? Spoken.plan(name, t.plan, settings.speech)) { [weak self] in self?.task(t.id)?.turn == t.turn }
@@ -353,10 +353,14 @@ extension AppModel {
     guard yes else { hint = "The plan changed. Have a look first."; return }
     glasses.log.notice("They said yes to a plan. Where: \(spot.kind.rawValue, privacy: .public)")
     notifier.clear(kind: "plan", id: t.id)
-    guard spot.kind == .queue, let target = spot.target else { return start(t.id, spot) }
-    Self.haptic(.success)
-    updateAwake()
-    followAlerts(restart: target)
+    // From the bell, the job starts by itself while they go on to the next one.
+    let goesOn = round != nil && screen == .plan(t.id)
+    if spot.kind == .queue, let target = spot.target {
+      Self.haptic(.success)
+      updateAwake()
+      followAlerts(restart: target)
+    } else { start(t.id, spot, quietly: goesOn) }
+    if goesOn { goOnFromBell(spot.kind == .queue ? "It's in the queue." : "It's starting.") }
   }
 
   /// Taken off the list. They can still change their mind.
@@ -377,6 +381,7 @@ extension AppModel {
       return "It's back: \(t.title)"
     }
     guard inView else { return }
+    if round != nil { return goOnFromBell("Dropped.") }
     show(assisting == nil ? .home : .assistant)
     hint = "Dropped. Say “undo that” to get it back."
   }

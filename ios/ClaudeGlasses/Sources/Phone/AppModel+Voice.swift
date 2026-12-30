@@ -490,7 +490,10 @@ extension AppModel {
   // MARK: What "Claude, …" means
 
   /// The run a follow-up goes to: the one on the display, or the draft being worked on.
-  private var runInView: String? { before.runId }
+  private var runInView: String? {
+    if let id = before.failedId, case .run(let r)? = notices[id]?.source { return r }
+    return before.runId
+  }
 
   private static func project(of id: String, in sessions: [CodeSession]) -> String { sessions.first { $0.id == id }?.project ?? "" }
 
@@ -557,6 +560,16 @@ extension AppModel {
       // Claude was reading it out, so this is about the voice. The task stays.
       if cutOff, !picked, VoiceRouter.onlyHushes(text) { hint = "It's still here. Say “Claude, drop it” if you don't want it."; return }
       if let c = VoiceRouter.plan(text, question: options), picked || !VoiceRouter.means(VoiceRouter.route(text, voiceContext), ratherThan: c, said: text) { return follow(c, id) }
+    }
+    // With a job up that didn't finish, "try again" is about that. Anything else for it is a follow-up.
+    if bySpeech, let id = screen.failedId, let c = VoiceRouter.failed(text) {
+      switch c {
+      case .retry:
+        retry(notice: id)
+        return
+      case .later: return later()
+      case .dismiss: return dismiss(notice: id)
+      }
     }
     // The same for a report. While Chat's field asks something about it, what's typed there counts too.
     if case .feedback(let id) = screen, let r = report(id), bySpeech || reportAsks != nil {

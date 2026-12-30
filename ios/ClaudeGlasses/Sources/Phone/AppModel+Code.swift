@@ -134,6 +134,7 @@ extension AppModel {
     settings.code.remove(id)
     if !settings.code.targets.contains(where: { $0.backend == .agent }) { KeyStore.delete(.github) }
     alerts.removeAll { $0.targetId == id }
+    onBell { $0.forget { if case .alert(_, _, let on) = $0.source { on == id } else { false } } }
     forgetProjects(on: id)
     online[id] = nil
     stopWaiting(for: id)
@@ -421,7 +422,10 @@ extension AppModel {
         guard epoch == mine else { return }
         let was = settle(mark), inView = was.inView
         if let plan { return didntStart(plan, error, inView: inView, stopped: was.stop) }
-        couldnt(task, "Couldn't start Claude Code: \((error as? ClaudeAPIError)?.description ?? String(describing: error))", askedFrom: mark == nil || inView ? on : nil) { [weak self] in self?.open(task, on: target, sending: sent.map { Sending(title: $0.title, project: $0.project, handed: handed) }, start) }
+        let why = "Couldn't start Claude Code: \((error as? ClaudeAPIError)?.description ?? String(describing: error))"
+        // They only wanted to look at it, and that was a while ago.
+        if sent == nil, screen != on { hint = why; return }
+        couldnt(task, why, askedFrom: mark == nil || inView ? on : nil, mode: .code) { [weak self] in self?.open(task, on: target, sending: sent.map { Sending(title: $0.title, project: $0.project, handed: handed) }, start) }
       }
     }
   }
@@ -594,11 +598,18 @@ extension AppModel {
     case .boards: loadProjects(target)
     case .cleared(let id):
       refreshCodeSessions()
+      // They've looked at it there.
+      onBell { $0.open { if case .alert(id, _, _) = $0.source { !$0.needsYou } else { false } } }
       guard alerts.contains(where: { $0.id == id }) else { return }
       let shown = screen == .alert && alerts.first?.id == id
       alerts.removeAll { $0.id == id }
       notifier.clear(kind: "alert", id: id)
-      if shown { show(alerts.isEmpty ? .home : .alert, byItself: true) }
+      // Any other comes up by itself, unless they've put it off.
+      if shown {
+        let wasRound = round != nil
+        later(byItself: true)
+        if !wasRound { hint = "That one was settled." }
+      }
     case .needsYou(let x):
       refreshCodeSessions()
       // A session that's open here already shows its own cards.
@@ -606,48 +617,61 @@ extension AppModel {
       if x.kind == .finished || x.kind == .waiting, everyBoard.contains(where: { $0.threads.contains { $0.session == x.sessionId } }) { return }
       guard !runs.contains(where: { $0.id == x.sessionId }), !alerts.contains(where: { $0.id == x.id }) else { return }
       let item = AlertItem(targetId: target, attention: x)
-      // Things that block come before things that are finished.
-      let urgent = x.kind == .approval || x.kind == .question
+      // Its computer tells it again whenever the app connects.
+      if x.kind == .finished, notices[self.notice(of: item).id] != nil { return }
+      // Things that block come before one that only waits. One that's finished is news, and only on the bell.
+      let urgent = x.kind == .approval || x.kind == .question, news = x.kind == .finished
       // One that's being read keeps its place, so an answer never lands on a newer one.
       let reading = screen == .alert || screen == .listening && before == .alert
-      urgent ? alerts.insert(item, at: reading ? min(1, alerts.count) : 0) : alerts.append(item)
+      if urgent { alerts.insert(item, at: reading ? min(1, alerts.count) : 0) } else if !news { alerts.append(item) }
+      // It asks the same again, so what they said didn't get there.
+      onBell { $0.reopen { $0.source == self.notice(of: item).source } }
+      let free = self.free && alerts.first?.id == x.id
       raised = nil
       approvalsRaised += 1
       Self.haptic(urgent ? .warning : .success)
       if let early = pendingReplies.removeValue(forKey: x.id), Date().timeIntervalSince(early.at) < 120 { return reply(early.reply, to: item) }
       let notice = x.kind == .approval ? approvalNotice(x.text) : x.text
-      notifier.post(kind: "alert", id: x.id, request: x.requestId ?? "", category: x.kind == .approval ? "approval" : urgent ? "question" : "done", banner: urgent && unseen,
+      notifier.post(kind: "alert", id: x.id, request: x.requestId ?? "", category: x.kind == .approval ? "approval" : urgent ? "question" : "done", banner: !news && (unseen || deaf && !free),
                     title: x.headline, subtitle: [x.project, x.title].filter { !$0.isEmpty }.joined(separator: ": "), body: notice)
       // One that only finished was started somewhere else, so it's shown and not said.
       let name = x.project.isEmpty ? x.title : x.project
-      let news: [String] = switch x.kind {
+      let words: [String] = switch x.kind {
       case .approval: Spoken.needsOK(name)
       case .question: Spoken.question(name, x.text, choices: false)
       case .waiting: Spoken.waiting(name)
       case .finished: []
       }
-      announce(news) { [weak self] in self?.alerts.contains { $0.id == x.id } == true }
-      if canInterrupt, alerts.first?.id == x.id, urgent || screen != .chat, screen != .quiet { beforeCard = screen; screen = .alert }
+      announce(words) { [weak self] in self?.alerts.contains { $0.id == x.id } == true }
+      if free { beforeCard = screen; screen = .alert }
+      updateNotices(new: news ? [self.notice(of: item)] : [])
     }
   }
 
   /// Allow or Deny on the spot, or open its session to talk to it. Only ever the one that was on the display.
   func settleAlert(_ id: String, allow: Bool?) {
     if let a = alerts.first(where: { $0.id == id }) { return settle(a, allow: allow) }
-    show(alerts.isEmpty ? (assisting == nil ? .home : .assistant) : .alert)
+    later(byItself: true)
     hint = "That one was already settled."
   }
 
-  func settle(_ item: AlertItem, allow: Bool?, saying text: String? = nil) {
-    let a = item.attention
+  /// `quietly` from the list on the iPhone: the glasses stay where they are.
+  func settle(_ item: AlertItem, allow: Bool?, saying text: String? = nil, quietly: Bool = false) {
+    let a = item.attention, source = self.notice(of: item).source
     guard let t = settings.code.targets.first(where: { $0.id == item.targetId }), let engine = engine(for: t) else { return }
+    let up = screen == .alert && alerts.first?.id == item.id
+    settled(source, allow.map { $0 ? "You allowed it" : "You said no" } ?? text.map(Self.youSaid) ?? "You opened it")
     alerts.removeAll { $0.id == item.id }
     notifier.clear(kind: "alert", id: a.id)
+    // From the bell, a yes, a no or an answer goes on to the next one right away.
+    let goesOn = allow != nil || text != nil, moved = goesOn && round != nil || quietly
+    if goesOn, up, round != nil { goOnFromBell(allow.map { $0 ? "Allowed." : "Denied." } ?? "Answered.") } else if quietly, up { later(byItself: true) }
     let from = screen
     finishing { [self] in
       guard let run = try? await engine.follow(a.sessionId, title: a.title) else {
         // Don't let it look answered when it wasn't.
-        if !alerts.contains(where: { $0.id == item.id }) { alerts.insert(item, at: 0) }
+        if !alerts.contains(where: { $0.id == item.id }) { alerts.insert(item, at: screen == .alert ? min(1, alerts.count) : 0) }
+        unsettled(source)
         hint = "\(t.name) isn't answering. Try again."
         return
       }
@@ -664,9 +688,9 @@ extension AppModel {
       else if let text, let request = a.requestId { await run.answer(request, with: text) }
       else if let text { await run.send(text) }
       // They've gone on to something else while it was being sent.
-      guard screen == from || screen == .home || screen == .alert else { return }
+      guard !moved, screen == from || screen == .home || screen == .alert else { return }
       guard assisting == nil else { return show(.assistant) }
-      if allow != nil, beforeCard == .chat { return later() }
+      if allow != nil, beforeCard == .chat { return later(byItself: true) }
       // Questions arrive with the session's events and open their own card.
       if allow == nil, text == nil, a.requestId == nil {
         screen = .run(m.id)

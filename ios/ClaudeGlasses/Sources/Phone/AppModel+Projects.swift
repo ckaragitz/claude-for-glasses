@@ -123,13 +123,15 @@ extension AppModel {
     }
     // It was settled in the Claude app, or on the iPhone.
     if let asked, screen != .listening, screen.projectView.map({ if case .ask = $0 { true } else { false } }) == true, thread(asked.spot)?.ask?.id != asked.ask.id, thread(asked.spot)?.ask == nil {
+      let wasRound = round != nil
       later(byItself: true)
-      hint = "That one was settled."
+      if !wasRound { hint = "That one was settled." }
     }
     // Only what they can see is a reason to draw: every new picture takes the focus away from what they're about to press.
     let answered = toldProject.map { screen == .projects(.told($0.spot)) && $0.answer != answer } ?? false
     if answered || GlassesScreens.visible(screen, now) != seen { scheduleRender() }
     projectNews(answer: says)
+    updateNotices()
   }
 
   /// Says what's new, once, and again when something has waited for ten minutes. `answer` is what a thread says to the words they just
@@ -164,9 +166,11 @@ extension AppModel {
     default: "done"
     }
     if n.waits { projectRung.insert(key) }
-    // What can't come up now needs its banner in the open app too, or only a number on a tab changes. Without glasses that's everything:
+    // Still waiting after ten minutes, so an answer never got there.
+    if n.again { onBell { $0.reopen { $0.id == n.id } } }
+    // What can't come up now needs its banner in the open app too, or only a number on the bell changes. Without glasses that's everything:
     // the iPhone stays where it is while they type, and on another project's page.
-    let free = canInterrupt && screen != .quiet && (screen != .chat || chat.done)
+    let free = self.free(for: n)
     notifier.post(kind: "project", id: key, request: ask?.id ?? "", category: category, urgent: n.waits, banner: n.waits && (deaf || !free), title: n.headline, subtitle: spot.isLead ? "" : n.projectName, body: notice)
     let name = spot.isLead ? n.projectName : n.title
     switch n.kind {
@@ -180,11 +184,18 @@ extension AppModel {
     raised = nil
     approvalsRaised += 1
     Self.haptic(.warning)
-    guard free else { return }
+    if free { moment(spot) }
+  }
+
+  /// One that had its turn, and was put off, stays on the bell.
+  private func free(for n: ProjectNews) -> Bool { free && notices[n.id]?.came != true }
+
+  /// A thread that needs them comes up: the picture first, then the words.
+  func moment(_ spot: ProjectSpot) {
     beforeCard = screen
+    hint = nil
     let up = GlassesScreen.projects(.moment(spot))
     screen = up
-    // The picture first, then the words.
     Task { @MainActor [weak self] in
       try? await Task.sleep(for: .seconds(2.4))
       guard let self, self.screen == up else { return }
@@ -255,6 +266,9 @@ extension AppModel {
       return
     }
     let told = ToldPanel(spot: spot, text: said, needMe: needMe, answers: !needMe && thread(spot)?.ask.map { $0.tool == nil } == true), mine = epoch
+    // An answer, or a word to one that stopped, is what they did about it.
+    let stopped = !needMe && thread(spot)?.stopped != nil && thread(spot)?.ask == nil
+    if told.answers || stopped { settled(.thread(spot), stopped && VoiceRouter.failed(said) == .retry ? "Trying again" : Self.youSaid(said)) }
     // One of its choices is still on its card, so it needn't come back as words.
     let picked = thread(spot)?.ask?.options.contains(said) == true
     projectProblem = nil
@@ -276,6 +290,7 @@ extension AppModel {
       } catch {
         guard epoch == mine else { return }
         let why = Self.why(error, "Your words didn't reach \(called(spot))")
+        if told.answers || stopped { unsettled(.thread(spot)) }
         if toldProject?.at == told.at { toldProject = nil }
         if screen == .projects(.told(spot)) { screen = .projects(spot.isLead ? .one(spot.project) : .thread(spot)) }
         unsent(spot, picked ? nil : said, why, away: quietly)
@@ -325,7 +340,10 @@ extension AppModel {
       return
     }
     notifier.clear(kind: "project", id: "\(spot.project)|\(spot.thread)")
-    tellProject(spot, text, quietly: quietly)
+    // From the bell it goes on to the next one, while this one is on its way.
+    let goesOn = round != nil && !quietly
+    tellProject(spot, text, quietly: quietly || goesOn)
+    if goesOn { goOnFromBell("Answered.") } else if quietly, screen == .projects(.ask(spot)) { later(byItself: true) }
   }
 
   /// Yes or no. Only ever to the one that was on the display.
@@ -348,13 +366,18 @@ extension AppModel {
         if projectProblem?.spot == spot { projectProblem = nil }
         notifier.clear(kind: "project", id: "\(spot.project)|\(spot.thread)")
         gotThrough(spot)
+        settled(.thread(spot), allow ? "You allowed it" : "You said no")
         let up = screen == .projects(.ask(spot)) || screen == .projects(.thread(spot))
         // Off the display before the news of it comes in.
-        if up, !quietly || screen == .projects(.ask(spot)) {
-          beforeCard = .home
-          let next = b.waiting.first { $0.ask?.id != ask && $0.id != spot.thread }
+        if up, round != nil {
           replace(b, on: on)
-          if back == .chat { show(.chat) } else if let next { 
+          goOnFromBell(allow ? "Allowed." : "Denied.")
+        } else if up, !quietly || screen == .projects(.ask(spot)) {
+          beforeCard = .home
+          // Not one they've put off.
+          let off = Set(notices.needs.filter(\.came).map(\.source)), next = b.waiting.first { $0.ask?.id != ask && $0.id != spot.thread && !off.contains(.thread(ProjectSpot(spot.project, $0.id))) }
+          replace(b, on: on)
+          if back == .chat { show(.chat) } else if let next {
             openThread(ProjectSpot(spot.project, next.id), byItself: true)
             beforeCard = back
             hint = allow ? "Allowed. This is the next one." : "Denied. This is the next one."
@@ -466,7 +489,10 @@ extension AppModel {
   /// Off the glasses, its news is only on the iPhone.
   func onGlasses(_ id: String, _ on: Bool) {
     if on { settings.hiddenProjects.remove(id) } else { settings.hiddenProjects.insert(id) }
-    if !on, screen.projectView?.spot?.project == id { show(.projects(.all)) }
+    if !on {
+      if screen.projectView?.spot?.project == id { show(.projects(.all)) }
+      forgetNews(of: id)
+    }
     projectNews()
     scheduleRender()
   }
@@ -487,9 +513,15 @@ extension AppModel {
       do {
         try await client.forget(id)
         for (t, all) in boardsOn { take(all.filter { $0.id != id }, from: t) }
+        forgetNews(of: id)
         if screen.projectView?.spot?.project == id { show(.projects(.all)) }
       } catch { projectProblem = (ProjectSpot(id), Self.why(error, "Couldn't take it off")) }
     }
+  }
+
+  /// It's off the glasses, or off the list.
+  private func forgetNews(of project: String) {
+    onBell { $0.forget { if case .thread(let s) = $0.source { s.project == project } else { false } } }
   }
 
   /// A tap on a notification, or an answer in it.
@@ -523,9 +555,11 @@ extension AppModel {
   }
 
   func forgetProjects(on target: String? = nil) {
+    let had = everyBoard.map(\.id)
     for b in everyBoard { for t in [b.lead] + b.threads { gotThrough(ProjectSpot(b.id, t.id)) } }
     if let target { boardsOn[target] = nil; projectSetup[target] = nil } else { boardsOn = [:]; projectSetup = [:]; projectWatch = ProjectWatch(); UserDefaults.standard.removeObject(forKey: "projectWatch") }
     if boardsOn.isEmpty { projectClock?.cancel(); toldProject = nil; projectChoices = [] }
+    for id in had where board(id) == nil { forgetNews(of: id) }
     for id in projectRung { notifier.clear(kind: "project", id: id) }
     projectRung = []
     if let p = screen.projectView, p.spot.map({ board($0.project) == nil }) != false { show(.home) }

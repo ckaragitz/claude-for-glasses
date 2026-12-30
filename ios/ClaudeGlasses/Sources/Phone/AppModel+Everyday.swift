@@ -166,6 +166,7 @@ extension AppModel {
     notifier.clear(kind: "reminder", id: id)
     if ringing?.id == id { ringing = nil }
     rung[id] = nil
+    onBell { $0.forget { $0.source == .reminder(id) } }
     watchReminders()
   }
 
@@ -220,6 +221,7 @@ extension AppModel {
     if r.every == nil { dropReminder(id) } else {
       rung[id] = nil
       if ringing?.id == id { ringing = nil }
+      onBell { $0.forget { $0.source == .reminder(id) } }
       notifier.seen(reminder: id)
     }
     if again { set(Reminder(text: r.text, at: Date().addingTimeInterval(600), timer: r.isTimer)) }
@@ -248,8 +250,8 @@ extension AppModel {
     if assistant?.problem?.hasPrefix("Your glasses") == true { assistant?.problem = nil }
     if assistant?.checkingIn == true, assistant?.pause == .glassesOff, let off = library.awaySince, Date().timeIntervalSince(off) < 600 { keepGoing(quietly: true) }
     greet()
-    let n = news().count
-    if n > 0, greeting == nil, screen == .home { hint = "\(n) thing\(n == 1 ? "" : "s") while you were away. Say “Claude, what did I miss?”" }
+    // What came in meanwhile is on the bell. What needs them comes up from there.
+    bringUpHeld()
   }
 
   /// Once a morning: what's first, and what's due. Worked out here, and only titles, since others can see a screen.
@@ -269,23 +271,12 @@ extension AppModel {
     return (m, open ?? (m.people.isEmpty ? m.place : "With " + m.people.prefix(3).joined(separator: ", ")))
   }
 
-  /// What happened since the glasses were last on.
-  private func news() -> [String] {
-    let since = library.awaySince ?? .distantPast
-    var out = runs.filter(\.feed.needsYou).map { "**Needs you:** \($0.title)" }
-    out += plans.filter(\.needsYou).map { "**\($0.stage == .asking ? "Has a question" : "Plan to look at"):** \($0.title)" }
-    out += reports.filter(\.needsYou).map { "**\($0.stage == .ready ? "Report to read" : "Report to finish"):** \($0.title)" }
-    out += boards.catchUp.map { "**\($0.thread.id == ProjectBoard.lead ? $0.board.name : $0.thread.title):** \($0.thread.why), in \($0.board.name)" }
-    out += alerts.filter { $0.attention.kind != .finished }.map { "**\($0.attention.headline):** \($0.attention.title)" }
-    out += runs.filter { ($0.ended ?? .distantPast) > since && !$0.feed.needsYou }.map { "**\(GlassesScreens.outcome($0.feed)):** \($0.title)" }
-    out += rung.values.filter { $0.at > since }.sorted { $0.at < $1.at }.map { "**Went off:** \($0.title), \($0.at.formatted(date: .omitted, time: .shortened))" }
-    return out
-  }
-
+  /// "What did I miss?" opens the list. Once that's up, "catch me up" goes through what needs them.
   func missed(_ said: String) {
-    let all = news()
-    guard !all.isEmpty else { return tell(said, "Nothing. You're all caught up.") }
-    tell(said, "**\(all.count == 1 ? "One thing" : "\(all.count) things").**\n" + all.prefix(6).map { "- \($0)" }.joined(separator: "\n"))
+    guard !notices.isEmpty else { return tell(said, "Nothing. You're all caught up.") }
+    if screen == .notices, notices.count > 0 { return catchUp() }
+    show(.notices)
+    if bySpeech, talks { speak([notices.headline.map { $0 + "." } ?? "Nothing new."]) }
   }
 
   /// Watches for a meeting that's about to start with someone there's something open with. It all happens on
@@ -414,6 +405,7 @@ extension AppModel {
   /// They've looked at what came out.
   func saw(_ id: String) {
     guard let r = runs.first(where: { $0.id == id }), r.fresh else { return }
+    onBell { $0.open { $0.source == .run(id) } }
     r.fresh = false
     Task { await record(r) }
   }
@@ -565,6 +557,8 @@ extension AppModel {
     behind = []
     sending = nil
     alerts = []
+    unstarted = [:]
+    round = nil
     forgetProjects()
     memoryOffers = []
     newConversation()
@@ -574,6 +568,7 @@ extension AppModel {
     again = nil
     Library.erase()
     library = Library()
+    notices = NoticeBook()
     library.cleanup = left
     agentSetup = nil
     settings = AppSettings()
@@ -597,6 +592,7 @@ extension AppModel {
     inFront = true
     if library.locked {
       library = Library.load()
+      notices = library.notices
       // Nothing could be read before the first unlock, the key and settings included.
       if let s = Self.savedSettings() { settings = s }
       glasses.recall(unknown: false)
