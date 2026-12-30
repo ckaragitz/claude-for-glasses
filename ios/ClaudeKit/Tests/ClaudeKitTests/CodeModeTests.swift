@@ -155,6 +155,33 @@ final class CodeModeTests: XCTestCase {
     await run.dismiss()
   }
 
+  /// Without this, a yes that got lost on the way would leave the job waiting, and nothing would say so.
+  func testItAsksAgainWhenAnAnswerDidntGetThere() async throws {
+    // Nobody answers there.
+    let run = CodeServerRun(client: try XCTUnwrap(CodeServerClient(url: "http://127.0.0.1:9", token: CodeServer.token)), id: "a", title: "Date", autoApprove: false)
+    let ask = Approval(id: "p1", tool: "Bash", summary: "npm test", action: "Run a command", code: "npm test"), question = Question(id: "q1", text: "Which one?", options: ["A", "B"])
+    run.pass(.approval(ask))
+    run.pass(.question(question))
+    await run.decide("p1", allow: true)
+    await run.answer("q1", with: "A")
+    // Settled at the computer in the meantime, so there's nothing left to ask.
+    run.pass(.resolved(id: "p1", label: "Allowed"))
+    await run.decide("p1", allow: true)
+    run.pass(.done(stopReason: "end_turn", elapsedMs: 0))
+    var asked: [String] = [], notes = 0
+    for await e in run.events {
+      switch e {
+      case .approval(let a): asked.append(a.id)
+      case .question(let q): asked.append(q.id)
+      case .note: notes += 1
+      default: break
+      }
+      if case .done = e { break }
+    }
+    XCTAssertEqual(asked, ["p1", "q1", "p1", "q1"])
+    XCTAssertEqual(notes, 3)
+  }
+
   func testAJobGoesOnWhenItsComputerGetsAnotherAddress() async throws {
     let here = try XCTUnwrap(CodeServerClient(url: try CodeServer.url().absoluteString, token: CodeServer.token))
     let started = try await CodeServerEngine(client: here, autoApprove: false).start("fix the date bug", project: nil), id = await started.sessionId()

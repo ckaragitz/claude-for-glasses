@@ -327,4 +327,38 @@ final class NoticesTests: XCTestCase {
     XCTAssertEqual(back[thread.id]?.fresh, false)
     XCTAssertEqual(back.held()?.id, job.id, "the thread's question had its turn")
   }
+
+  /// It fails, they try again, and it fails again right away. That's a new one, and not the one they've dealt with.
+  func testFailingAgainRightAway() {
+    var b = NoticeBook()
+    let first = b.ending("run/a/failed", at: now)
+    b.take([Notice(first, .failed, from: .run("a"), title: "Packing list", at: now)], at: now)
+    b.settle(first, "Trying again", at: now + 10)
+    b.begin(.run("a"))
+    b.take([], at: now + 11)
+    let second = b.ending("run/a/failed", at: now + 25)
+    XCTAssertNotEqual(second, first)
+    b.take([Notice(second, .failed, from: .run("a"), title: "Packing list", at: now + 25)], at: now + 26)
+    XCTAssertEqual(b.count, 1)
+    XCTAssertEqual(b.held()?.id, second, "and it comes up again")
+  }
+
+  /// What they've dismissed stays dismissed, however much comes after it and for as long as it's still so.
+  func testDismissedStaysDismissed() {
+    let old = Notice("run/a/failed/1", .failed, from: .run("a"), title: "Packing list", at: now)
+    var b = NoticeBook()
+    b.take([old], at: now)
+    b.settle(old.id, "You dismissed it", at: now + 1)
+    let later = (0..<40).map { Notice("run/\($0)/done/1", .done, from: .run("job \($0)"), title: "Job \($0)", at: now + 60 + Double($0)) }
+    b.take([old] + later, at: now + 200)
+    b.take([old], at: now + 4 * 86400)
+    XCTAssertEqual(b.count, 0)
+    // The same when that thread has written to them since.
+    let ask = Notice("shop/keys/1", .approval, from: .thread(ProjectSpot("shop", "keys")), title: "Move sign-in", at: now), wrote = Notice("shop/keys/2", .message, from: ask.source, title: "Move sign-in", at: now + 5)
+    b.take([ask], at: now)
+    b.settle(ask.id, "You allowed it", at: now + 1)
+    b.take([ask, wrote], at: now + 6)
+    b.take([ask, wrote], at: now + 7)
+    XCTAssertEqual(b.count, 0)
+  }
 }

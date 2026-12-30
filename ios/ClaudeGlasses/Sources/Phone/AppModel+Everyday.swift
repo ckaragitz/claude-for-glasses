@@ -558,6 +558,7 @@ extension AppModel {
     sending = nil
     alerts = []
     unstarted = [:]
+    stuck = [:]
     round = nil
     forgetProjects()
     memoryOffers = []

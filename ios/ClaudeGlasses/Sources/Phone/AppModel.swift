@@ -435,6 +435,8 @@ final class AppModel {
   var round: Round? { didSet { if round != oldValue { scheduleRender() } } }
   /// Jobs that never began. Only as long as the app is open, because what they said is gone after that.
   @ObservationIgnored var unstarted: [String: Unstarted] = [:]
+  /// Why their answer to something didn't get there, by its notice, until they try again.
+  var stuck: [String: String] = [:]
   /// Waits until they're free for what had to wait.
   @ObservationIgnored var heldClock: Task<Void, Never>?
 
@@ -579,7 +581,10 @@ final class AppModel {
   /// Nothing made up carries over into the real thing.
   private func leaveDemo() {
     if assisting is DemoAssistant { discardAssistant() }
+    let made = Set(runs.filter { !$0.recorded }.map(\.id))
     runs.removeAll { !$0.recorded }
+    unstarted = [:]
+    onBell { $0.forget { if case .run(let id) = $0.source { made.contains(id) } else if case .unstarted = $0.source { true } else { false } } }
     newConversation()
     turns = []
     reopenRuns()
@@ -1200,6 +1205,7 @@ final class AppModel {
   func given(_ r: RunModel, _ asked: String) {
     r.asked = asked
     r.sent = Date()
+    onBell { $0.begin(.run(r.id)) }
     r.ours = true
     r.patient = false
     r.fresh = false
@@ -1250,9 +1256,9 @@ final class AppModel {
 
   /// A job that didn't start. If they've moved on since, it doesn't take the display back: it's on the bell, and comes up once they're free.
   /// `askedFrom` is nil when they've sent something else since.
-  func couldnt(_ said: String, _ message: String, askedFrom: GlassesScreen?, mode: Mode = .agents, again retry: (() -> Void)?) {
+  func couldnt(_ said: String, _ message: String, askedFrom: GlassesScreen?, mode: Mode = .agents, paid: Bool = false, again retry: (() -> Void)?) {
     guard screen != askedFrom else { return failed(said, message, again: retry) }
-    unstarted[UUID().uuidString] = Unstarted(said: said, why: message, mode: mode, again: retry)
+    unstarted[UUID().uuidString] = Unstarted(said: said, why: message, mode: mode, paid: paid, again: retry)
     Self.haptic(.warning)
     updateNotices()
     notifier.post(kind: "app", id: "failed", category: "done", banner: deaf, title: "That didn't start", subtitle: titleFor(said), body: message)
@@ -1522,7 +1528,7 @@ final class AppModel {
         follow(model)
       } catch {
         guard epoch == mine else { return }
-        couldnt(task, Self.why(error, "Couldn't start the agent"), askedFrom: settle(mark).inView ? .starting : nil) { [weak self] in
+        couldnt(task, Self.why(error, "Couldn't start the agent"), askedFrom: settle(mark).inView ? .starting : nil, paid: true) { [weak self] in
           self?.startAgent(task, with: agent)
         }
       }
@@ -1632,7 +1638,7 @@ final class AppModel {
           // Opening an older session, or the computer starting again, replays the past all at once. That isn't news.
           let took = model.working.map { Date().timeIntervalSince($0) } ?? 0
           model.working = nil
-          let news = model.resumed || missed || took > 1
+          let news = model.resumed || missed || took > 1 || reason == "not_sent"
           let watched = self.screen == .run(model.id) && self.glassesStatus == .connected
           if watched { self.touched = .now }
           if news, !watched, model.ours || model.handed, !GlassesScreens.stopped(model.feed) { model.fresh = true }
@@ -1686,10 +1692,14 @@ final class AppModel {
       Self.haptic(.warning)
       let free = self.free || screen == .run(model.id), banner = unseen || deaf && !free
       if free { beforeCard = screen }
-      // After an answer that never got there, it asks the same again.
-      if let asked, model.asking == asked { onBell { $0.reopen { $0.source == .run(model.id) } } }
+      // They answered, and it asks the same again: that never got there.
+      let again = model.asking == asked && !notices.needs.contains { $0.source == .run(model.id) }
+      if again { unsettled(.run(model.id), model.feed.note ?? "That didn't get through.") }
       model.asking = asked
-      defer { updateNotices() }
+      defer {
+        updateNotices()
+        if again, free { hint = model.feed.note }
+      }
       if let a = model.feed.approval {
         if free { screen = .approval(model.id) }
         let notice = approvalNotice(a.code)

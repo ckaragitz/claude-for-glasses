@@ -238,7 +238,10 @@ extension AppModel {
     case .decide(let s, let ask, let allow): if !(allow && tooSoon) { decideThread(s, ask: ask, allow: allow) }
     case .needMe(let s): needMe(s)
     case .stop(let s): stopThread(s)
-    case .retry(let s): tellProject(s, "Try again, please.")
+    case .retry(let s):
+      let goesOn = round != nil
+      tellProject(s, "Try again, please.", quietly: goesOn)
+      if goesOn { goOnFromBell("Trying again.") }
     case .merge(let s): mergeThread(s)
     case .start(let project, let idea): tellProject(ProjectSpot(project), "Start the thread you suggested: “\(idea)”.")
     case .startAll(let project): startAll(project)
@@ -290,7 +293,7 @@ extension AppModel {
       } catch {
         guard epoch == mine else { return }
         let why = Self.why(error, "Your words didn't reach \(called(spot))")
-        if told.answers || stopped { unsettled(.thread(spot)) }
+        if told.answers || stopped { unsettled(.thread(spot), why) }
         if toldProject?.at == told.at { toldProject = nil }
         if screen == .projects(.told(spot)) { screen = .projects(spot.isLead ? .one(spot.project) : .thread(spot)) }
         unsent(spot, picked ? nil : said, why, away: quietly)
@@ -370,8 +373,8 @@ extension AppModel {
         let up = screen == .projects(.ask(spot)) || screen == .projects(.thread(spot))
         // Off the display before the news of it comes in.
         if up, round != nil {
-          replace(b, on: on)
           goOnFromBell(allow ? "Allowed." : "Denied.")
+          replace(b, on: on)
         } else if up, !quietly || screen == .projects(.ask(spot)) {
           beforeCard = .home
           // Not one they've put off.
@@ -389,7 +392,9 @@ extension AppModel {
       } catch {
         guard epoch == mine else { return }
         // Don't let it look settled when it wasn't.
-        unsent(spot, nil, Self.why(error, "That didn't reach \(called(spot))"), away: quietly)
+        let why = Self.why(error, "That didn't reach \(called(spot))")
+        unsettled(.thread(spot), why)
+        unsent(spot, nil, why, away: quietly)
         loadProjects()
       }
       scheduleRender()

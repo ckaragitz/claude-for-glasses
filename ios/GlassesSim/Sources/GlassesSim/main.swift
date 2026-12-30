@@ -598,6 +598,9 @@ write("132-catch-up-yes", "One after the other: a yes or no", bell(bellful, on: 
 fromBell.screen = .projects(.ask(ProjectSpot("book", "cover")))
 fromBell.nth = "2 of 3"
 write("132b-catch-up-question", "then a question", bell(bellful, on: fromBell))
+var halfway = projects(.thread(ProjectSpot("book", "share")), [photoBook([stopped, upload])])
+halfway.fromBell = true
+write("132c-catch-up-stopped", "and a thread that stopped", bell(bellful, on: halfway))
 var broke = snap(.failed("packing"))
 broke.failed = FailedJob(id: "packing", title: "Packing list for Lisbon", from: "Agents", why: "The weather site didn't answer, so the list has no clothes for rain yet.", at: noon + 100)
 write("133-failed", "A job didn't finish, and you're free", bell(bellful, on: broke))

@@ -240,6 +240,11 @@ extension AppModel {
     if t.needsYou { bringUp(t) }
   }
 
+  /// That was its last question. From the bell, Claude writes the plan while they go on to the next one.
+  private func answered(_ id: String) {
+    if round != nil, screen == .plan(id), task(id)?.isThinking == true { goOnFromBell("Answered.") }
+  }
+
   /// A question or a plan that's waiting for them.
   private func bringUp(_ t: PlannedTask) {
     raised = t.id
@@ -268,9 +273,11 @@ extension AppModel {
       guard !early else { return }
       change(id) { $0.answer(text, to: question) }
       goOn(id)
+      answered(id)
     case .skip:
       change(id) { $0.skip() }
       goOn(id)
+      answered(id)
     case .go(let spot, let turn):
       guard !early else { return }
       approve(t, spot, turn: turn)
@@ -296,10 +303,12 @@ extension AppModel {
       guard same, let q = t.question?.asked else { hint = "That changed while you were talking. Have a look."; return }
       change(id) { $0.answer(text, to: q.text) }
       goOn(id)
+      answered(id)
     case .skip(let all):
       guard same || all else { hint = "That changed while you were talking. Have a look."; return }
       change(id) { if !all, let q = $0.question?.asked { $0.answer("", to: q.text) } else { $0.skip() } }
       goOn(id)
+      answered(id)
     case .change where t.stage == .thinking: hint = "One moment. You can tell me with the first question."
     case .change(let text):
       change(id) { $0.change(text) }

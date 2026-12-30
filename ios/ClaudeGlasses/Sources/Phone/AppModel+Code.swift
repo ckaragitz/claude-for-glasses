@@ -425,7 +425,8 @@ extension AppModel {
         let why = "Couldn't start Claude Code: \((error as? ClaudeAPIError)?.description ?? String(describing: error))"
         // They only wanted to look at it, and that was a while ago.
         if sent == nil, screen != on { hint = why; return }
-        couldnt(task, why, askedFrom: mark == nil || inView ? on : nil, mode: .code) { [weak self] in self?.open(task, on: target, sending: sent.map { Sending(title: $0.title, project: $0.project, handed: handed) }, start) }
+        let paid = settings.code.targets.contains { $0.id == target && $0.backend == .agent }
+        couldnt(task, why, askedFrom: mark == nil || inView ? on : nil, mode: .code, paid: paid) { [weak self] in self?.open(task, on: target, sending: sent.map { Sending(title: $0.title, project: $0.project, handed: handed) }, start) }
       }
     }
   }
@@ -600,10 +601,10 @@ extension AppModel {
       refreshCodeSessions()
       // They've looked at it there.
       onBell { $0.open { if case .alert(id, _, _) = $0.source { !$0.needsYou } else { false } } }
+      notifier.clear(kind: "alert", id: id)
       guard alerts.contains(where: { $0.id == id }) else { return }
       let shown = screen == .alert && alerts.first?.id == id
       alerts.removeAll { $0.id == id }
-      notifier.clear(kind: "alert", id: id)
       // Any other comes up by itself, unless they've put it off.
       if shown {
         let wasRound = round != nil
@@ -630,7 +631,7 @@ extension AppModel {
       raised = nil
       approvalsRaised += 1
       Self.haptic(urgent ? .warning : .success)
-      if let early = pendingReplies.removeValue(forKey: x.id), Date().timeIntervalSince(early.at) < 120 { return reply(early.reply, to: item) }
+      if !news, let early = pendingReplies.removeValue(forKey: x.id), Date().timeIntervalSince(early.at) < 120 { return reply(early.reply, to: item) }
       let notice = x.kind == .approval ? approvalNotice(x.text) : x.text
       notifier.post(kind: "alert", id: x.id, request: x.requestId ?? "", category: x.kind == .approval ? "approval" : urgent ? "question" : "done", banner: !news && (unseen || deaf && !free),
                     title: x.headline, subtitle: [x.project, x.title].filter { !$0.isEmpty }.joined(separator: ": "), body: notice)
@@ -645,6 +646,8 @@ extension AppModel {
       announce(words) { [weak self] in self?.alerts.contains { $0.id == x.id } == true }
       if free { beforeCard = screen; screen = .alert }
       updateNotices(new: news ? [self.notice(of: item)] : [])
+      // They tapped its notification before it had loaded.
+      if news, pendingReplies.removeValue(forKey: x.id) != nil { openNotice(self.notice(of: item).id, onPhone: true) }
     }
   }
 
@@ -671,8 +674,9 @@ extension AppModel {
       guard let run = try? await engine.follow(a.sessionId, title: a.title) else {
         // Don't let it look answered when it wasn't.
         if !alerts.contains(where: { $0.id == item.id }) { alerts.insert(item, at: screen == .alert ? min(1, alerts.count) : 0) }
-        unsettled(source)
-        hint = "\(t.name) isn't answering. Try again."
+        let why = "\(t.name) isn't answering. Try again."
+        unsettled(source, why)
+        hint = why
         return
       }
       let m = RunModel(run: run, mode: .code, title: a.project.isEmpty ? a.title : "\(a.project): \(a.title)", place: .target(t.id))
@@ -722,7 +726,10 @@ extension AppModel {
         guard case .say(let text) = reply else { return }
         if String(t.turn) == request { self.submit(text, intent: .plan(id)) } else { self.hint = "That changed since you were asked, so I didn't use your answer. Have a look." }
       case "alert":
-        if let item = self.alerts.first(where: { $0.id == id }) { self.reply(reply, to: item) } else { await self.hold(reply, for: id) }
+        if let item = self.alerts.first(where: { $0.id == id }) { self.reply(reply, to: item) }
+        // One that finished is only on the bell.
+        else if let n = self.notices.all.first(where: { $0.id == "alert/\(id)" }), !n.needsYou { self.openNotice(n.id, onPhone: true) }
+        else { await self.hold(reply, for: id) }
       case "run":
         guard let run = self.runs.first(where: { $0.id == id }) else { return }
         // iOS may have closed the app since. The job is coming back, but what it asked for isn't here yet.

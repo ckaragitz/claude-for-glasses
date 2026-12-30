@@ -196,6 +196,8 @@ enum GlassesScreens {
     if stopped(f) { return "Stopped" }
     // Without an end of its own, it's the computer or the app that has something to say about it.
     let ended = (f.stopReason ?? "end_turn") == "end_turn" || f.stopReason == "handed_off" && f.phaseLabel == "Done"
+    // Whatever it was doing when it was cut off.
+    if ["closed", "terminated"].contains(f.stopReason ?? "") { return "Didn't finish" }
     return f.error != nil || !ended && f.phaseLabel == "Done" ? "Didn't finish" : ended && f.phaseLabel != "Has a question" ? "Done" : f.phaseLabel
   }
 

@@ -97,7 +97,8 @@ private struct NoticeCard: View {
     VStack(alignment: .leading, spacing: 12) {
       if model.canOpen(notice) { Button { go(notice.id) } label: { head(true) }.buttonStyle(.plain).accessibilityHint("Opens it") } else { head(false) }
       content
-      if let problem { SwiftUI.Text(problem).font(.footnote).foregroundStyle(.orange) }
+      // It comes back with the reason when what they did about it didn't get through.
+      if let problem = problem ?? model.stuck[notice.id] { SwiftUI.Text(problem).font(.footnote).foregroundStyle(.orange) }
     }
     .padding(14).frame(maxWidth: .infinity, alignment: .leading).card(22)
     .transition(.opacity)
@@ -177,8 +178,6 @@ private struct NoticeCard: View {
       SwiftUI.Text("It takes the answer in the Claude app now.").font(.footnote).foregroundStyle(Theme.secondary)
       OpenInClaude(url: t.url ?? model.board(spot.project)?.url, label: "Open in Claude").buttonStyle(.bordered)
     }
-    // It comes back with the reason when an answer didn't get through.
-    if let p = model.projectProblem, p.spot == spot { SwiftUI.Text(p.text).font(.footnote).foregroundStyle(.orange) }
   }
 
   @ViewBuilder private func plan(_ t: PlannedTask) -> some View {

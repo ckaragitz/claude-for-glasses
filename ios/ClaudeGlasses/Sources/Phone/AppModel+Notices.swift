@@ -19,6 +19,8 @@ struct Unstarted {
   var said: String
   var why: String
   var mode: Mode
+  /// It only runs with the key.
+  var paid = false
   var at = Date()
   var again: (() -> Void)?
 }
@@ -116,13 +118,17 @@ extension AppModel {
 
   /// They've dealt with what was there. It stays on the list, with what they did about it.
   func settled(_ from: Notice.Source, _ words: String) {
-    onBell { b in for n in b.needs where n.source == from { b.settle(n.id, words) } }
+    let these = notices.needs.filter { $0.source == from }.map(\.id)
+    guard !these.isEmpty else { return }
+    for id in these { stuck[id] = nil }
+    onBell { b in for id in these { b.settle(id, words) } }
   }
 
-  /// It didn't get there, so it needs them again.
-  func unsettled(_ from: Notice.Source) {
+  /// It didn't get there, so it needs them again. `why` is for the list on the iPhone.
+  func unsettled(_ from: Notice.Source, _ why: String) {
     onBell { $0.reopen { $0.source == from } }
     updateNotices()
+    for n in notices.needs where n.source == from { stuck[n.id] = why }
   }
 
   /// In few words, for the list.
@@ -243,6 +249,7 @@ extension AppModel {
       show(n.kind == .failed ? .failed(id) : GlassesScreens.screen(for: summary(of: job)))
       suggest(job)
     case .alert(let a, let session, let on):
+      if !n.needsYou { notifier.clear(kind: "alert", id: a) }
       if toFront(a) { show(.alert) } else { look(into: session, on: on, title: n.title, onPhone: onPhone) }
     case .thread(let spot):
       guard thread(spot) != nil else { return nothingThere(onPhone) }
@@ -344,9 +351,20 @@ extension AppModel {
       send(job.feed.stopReason == "not_sent" ? job.words ?? Self.pickUpAgain : Self.pickUpAgain, to: job, titled: job.asked ?? job.title)
       if quietly { if screen == .failed(id) { screen = .run(r) } } else if round != nil { goOnFromBell("Trying again.") } else { show(.run(r)) }
     case .unstarted(let u):
-      guard let job = unstarted.removeValue(forKey: u) else { return nil }
+      guard let job = unstarted[u], let again = job.again else { return nil }
+      if job.paid, let over = overToday {
+        if !quietly { tell(n.title, over) }
+        return over
+      }
+      unstarted[u] = nil
       settled(n.source, "Trying again")
-      job.again?()
+      let was = screen, r = round
+      again()
+      // It's on the list of what's starting. They go on to the next one, or the glasses stay where they were.
+      if let r {
+        round = r
+        goOnFromBell("Trying again.")
+      } else if quietly, screen == .starting, was != .failed(id) { screen = was }
     case .thread(let spot): tellProject(spot, "Try again, please.", quietly: quietly)
     default: break
     }

@@ -25,7 +25,7 @@ public struct Notice: Codable, Sendable, Equatable, Identifiable {
   }
 
   /// The same for as long as it's the same thing.
-  public let id: String
+  public internal(set) var id: String
   public var kind: Kind
   public let source: Source
   public var title: String
@@ -198,17 +198,27 @@ public struct NoticeBook: Codable, Sendable, Equatable {
       }
       next.append(n)
     }
-    let here = Set(next.map(\.id)), renewed = Set(next.filter { !$0.needsYou }.map(\.source))
+    let here = Set(next.map(\.id)), renewed = Set(next.filter { !$0.needsYou }.map(\.source)), told = Set(now.map(\.id))
     for var o in all where !here.contains(o.id) {
-      if o.passes {
+      let over = renewed.contains(o.source) || time.timeIntervalSince(o.at) > Self.days * 86400
+      if told.contains(o.id) {
+        // They've dealt with it. Without it here it would need them again, so it only leaves the list.
+        if over { o.gone = o.gone ?? time }
+      } else if o.passes {
         o.gone = o.gone ?? time
         guard time.timeIntervalSince(o.gone ?? time) < 86400 else { continue }
-      } else if renewed.contains(o.source) || time.timeIntervalSince(o.at) > Self.days * 86400 { continue }
+      } else if over { continue }
       next.append(o)
     }
-    let kept = Set(next.filter { !$0.needsYou }.sorted(by: Self.newest).prefix(Self.most).map(\.id))
+    let kept = Set(next.filter { !$0.needsYou && $0.isThere }.sorted(by: Self.newest).prefix(Self.most).map(\.id))
     // Always in the same order, so what hasn't changed looks the same.
-    all = next.filter { $0.needsYou || kept.contains($0.id) }.sorted(by: Self.newest)
+    all = next.compactMap { n in
+      if n.needsYou || !n.isThere || kept.contains(n.id) { return n }
+      guard n.kind == .settled, told.contains(n.id) else { return nil }
+      var off = n
+      off.gone = time
+      return off
+    }.sorted(by: Self.newest)
   }
 
   /// What a job's end is called on the list. Its computer tells it again now and then, and not always to the second.
@@ -218,6 +228,14 @@ public struct NoticeBook: Codable, Sendable, Equatable {
       return abs(was - time.timeIntervalSince1970) < 60
     }
     return same?.id ?? "\(what)/\(Int(time.timeIntervalSince1970))"
+  }
+
+  /// It got something new to do. However soon that ends, it's another end than the one before.
+  public mutating func begin(_ source: Notice.Source) {
+    for i in all.indices where all[i].source == source && !all[i].needsYou && !all[i].id.hasSuffix("/before") { all[i].id += "/before" }
+    // One that happened before that is enough to look back on.
+    var had = Set<String>()
+    all.removeAll { $0.source == source && $0.id.hasSuffix("/before") && !had.insert($0.id).inserted }
   }
 
   /// They dealt with it, and this is what they did: "You allowed it". It stays as news, so they can look back.

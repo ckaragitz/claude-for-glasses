@@ -296,7 +296,7 @@ extension GlassesScreens {
       ButtonGroup(alignment: .start) {
         if let t = asks { press(verb(t), .open(ProjectSpot(b.id, t.id)), act, style: .primary, icon: .arrowRight).actionRole(.primary); press("Talk", .say(lead), act) }
         else { press("Talk", .say(lead), act, style: .primary, icon: .speechBubble).actionRole(.primary) }
-        if s.fromBell { back("Notifications", .notices, act) } else { show("Projects", .all, act, icon: .arrowLeft) }
+        if s.fromBell { fromBell(b.lead, act) } else { show("Projects", .all, act, icon: .arrowLeft) }
         // "2 more" leads there too, and there's room for three.
         if !b.threads.isEmpty, asks == nil, !s.fromBell { show("Threads", .threads(b.id), act) }
       }
@@ -388,9 +388,15 @@ extension GlassesScreens {
         case .landing, .resting, .idle, .done:
           press("Talk", .say(spot), act, style: .primary, icon: .speechBubble).actionRole(.primary)
         }
-        if s.fromBell { back("Notifications", .notices, act) } else { show("Threads", .threads(b.id), act) }
+        if s.fromBell { fromBell(t, act) } else { show("Threads", .threads(b.id), act) }
       }
     }
+  }
+
+  /// The way on from something they opened from the bell. While it still needs them, that's "Later", which goes on to the next one when they're catching up.
+  @MainActor
+  static func fromBell(_ t: ProjectThread, _ act: GlassesActions) -> Button {
+    t.state == .needs ? Button(label: "Later", style: .secondary) { Task { @MainActor in act.later() } } : back("Notifications", .notices, act)
   }
 
   @MainActor
