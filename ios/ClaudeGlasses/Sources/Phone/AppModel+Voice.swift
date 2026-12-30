@@ -178,8 +178,8 @@ extension AppModel {
       text = mine
     }
     // The recognizer may write just the name as a word like it. That only counts once it's sure nothing follows.
-    let called = VoiceRouter.addressed(text) ?? (isFinal && VoiceRouter.soundsLikeName(text) ? "" : nil)
-    if isFinal { glasses.log.notice("Heard speech. Words: \(text.split(separator: " ").count), listening: \(self.screen == .listening), for Claude: \(called != nil)") }
+    let called = VoiceRouter.addressed(text, projects: codeProjects.map(\.name) + boards.map(\.name)) ?? (isFinal && VoiceRouter.soundsLikeName(text) ? "" : nil)
+    if isFinal { glasses.log.notice("Heard speech. Words: \(text.split(separator: " ").count), listening: \(self.screen == .listening), for Claude: \(called != nil), name: \(VoiceRouter.name(in: text).rawValue, privacy: .public)") }
     if let at = settledAt {
       if isFinal || Date().timeIntervalSince(at) > 4 { settledAt = nil }
       if Date().timeIntervalSince(at) <= 4 { return }

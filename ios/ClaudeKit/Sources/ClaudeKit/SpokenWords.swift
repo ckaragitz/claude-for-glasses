@@ -222,7 +222,7 @@ public enum Spoken {
     }
     if meant(heard) { return heard }
     // They talked over it, so its words come first: "…sunny with a high of Claude, stop".
-    let marks = heard.ranges(of: /(?i)\b(?:(?:hey|ok|okay)[,.]? )?(?:claude|claud|cloud|clawed|clod)\b/)
+    let marks = heard.ranges(of: /(?i)\b(?:(?:hey|ok|okay)[,.]? )?(?:claude|claud|cloud|cloth|clod|clot|clawed|clawd)\b/)
     // The first one is where they came in: "Claude, run it in the cloud". Unless Claude says its own name, then it's the last.
     for r in own.contains(name) ? marks.reversed() : marks where r.lowerBound > heard.startIndex {
       let mine = String(heard[r.lowerBound...])

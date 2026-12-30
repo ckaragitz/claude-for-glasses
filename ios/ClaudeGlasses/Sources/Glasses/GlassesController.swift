@@ -473,6 +473,7 @@ final class GlassesController {
           // Silence comes through as results without words. They'd wipe the words before them.
           guard !r.text.isEmpty else { return }
           self.heardAt = .now
+          if r.isFinal { self.log.notice("Words are final. Confidence: \(r.confidence, format: .fixed(precision: 2))") }
           self.onTranscript?(r.text, r.isFinal)
         }
       }.store(in: bag)
@@ -480,7 +481,10 @@ final class GlassesController {
         Task { @MainActor in
           guard let self else { return }
           self.log.notice("Speech: \(String(describing: state), privacy: .public)")
-          if state == .started { self.renewSpeechInTime() }
+          if state == .started {
+            self.log.notice("Listening for: \(self.speech?.locale ?? "unknown", privacy: .public)")
+            self.renewSpeechInTime()
+          }
           if state == .stopped { self.renewal?.cancel(); self.onSpeechStopped?() }
         }
       }.store(in: bag)
