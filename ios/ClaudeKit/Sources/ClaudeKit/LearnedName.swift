@@ -47,7 +47,7 @@ extension VoiceRouter {
       rest = more
       called = true
     }
-    return called && Set(plain(rest).split(separator: " ")).count > 2
+    return called && Set(plain(rest).split(separator: " ")).count > 2 && rest.range(of: "^\\s*\(request)", options: [.regularExpression, .caseInsensitive]) != nil
   }
 
   /// Something the app does, and not a question for Claude.

@@ -802,9 +802,10 @@ final class GlassesController {
         onPhotoOver?()
       }
     }
-    if speech?.state == .started {
-      speech?.stop()
-      for _ in 0..<20 where speech?.state != .stopped { try? await Task.sleep(for: .milliseconds(50)) }
+    // Also when it's only just starting, like right after the photo before.
+    if let speech, speech.state != .stopped {
+      speech.stop()
+      for _ in 0..<20 where speech.state != .stopped { try? await Task.sleep(for: .milliseconds(50)) }
     }
     let data = mock == nil ? try await still(from: s) : try await simulatedPhoto(from: s)
     log.notice("Photo after \(Self.seconds(since: began), format: .fixed(precision: 1)) s, \(data.count / 1024) KB")
