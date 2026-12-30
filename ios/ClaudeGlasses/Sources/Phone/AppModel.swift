@@ -377,6 +377,15 @@ final class AppModel {
   @ObservationIgnored var cutOff = false
   /// The recognizer hasn't settled on whether they're talking to Claude or about Claude.
   var calledByName = false
+  /// "Claude…" and nothing after it yet.
+  @ObservationIgnored var namePause = NamePause()
+  /// The same, with everything that can come before it: "Oh well, Claude".
+  @ObservationIgnored var onlyCalled = false
+  @ObservationIgnored var nameClock: Task<Void, Never>?
+  /// Brings back what listening took off the screen, for when it was only a word like the name.
+  @ObservationIgnored var bringBack: (() -> Void)?
+  /// When this sentence began, and when a word was last added to it. Only for the times in the log.
+  @ObservationIgnored var sentence: (text: String, began: ContinuousClock.Instant, changed: ContinuousClock.Instant)?
   /// The words since the last finished phrase, so a stop halfway doesn't lose them.
   var unfinished = ""
   var micRetry: Task<Void, Never>?
@@ -799,6 +808,8 @@ final class AppModel {
     switch input {
     case .action where screen == .check: draftCommand(.more)
     case .action where screen == .listening && draft != nil: draftCommand(.send)
+    // The listening screen came up by itself, just as they pressed the button for it.
+    case .action where screen == .listening && bringBack != nil && partial.isEmpty: listen(.command)
     case .action: screen == .listening ? finishListening(partial) : listen(.command)
     case .capture where assistant?.result == nil && assistant != nil: capture()
     case .capture where !settings.lookEnabled: tell(nil, Self.lookIsOff)
