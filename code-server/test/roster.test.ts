@@ -15,7 +15,8 @@ type Seat = import("../src/roster.ts").Seat;
 type Doing = import("../src/roster.ts").Doing;
 type PlanItem = import("../src/events.ts").PlanItem;
 
-const pause = (ms = 60) => new Promise((r) => setTimeout(r, ms));
+// Many short waits and not one long one, so what looks every 10 ms also gets its turns when the computer is busy.
+const pause = async (ms = 60) => { for (let i = 0; i < ms / 5; i++) await new Promise((r) => setTimeout(r, 5)); };
 const seat = (sessionId: string, state: Seat["state"], more: Partial<Seat> = {}): Seat =>
   ({ sessionId, state, cwd: "/tmp", background: true, id: sessionId.slice(0, 4), startedAt: Date.now(), ...more });
 
