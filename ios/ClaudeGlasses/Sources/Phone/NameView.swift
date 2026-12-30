@@ -10,7 +10,9 @@ struct NameView: View {
     let tries = model.nameTries ?? [], names = model.settings.learnedNames
     Form {
       Section {
-        if model.glassesStatus != .connected {
+        if model.assisting != nil {
+          Label("Assistant is listening. Try this once it's finished", systemImage: "waveform").foregroundStyle(Theme.secondary)
+        } else if model.glassesStatus != .connected {
           Label(model.glassesStatus == .closed ? "Open Claude on your glasses first" : "Put your glasses on first", systemImage: "eyeglasses").foregroundStyle(Theme.secondary)
         } else {
           Label(tries.isEmpty ? "Say “Claude”" : "Say it again", systemImage: "waveform")

@@ -170,20 +170,17 @@ extension AppModel {
 
   func heard(_ text: String, isFinal: Bool) {
     var text = text
-    // They're trying out the name on the iPhone, so none of this is a request. Unless they've pressed Talk.
-    if let tries = nameTries, ![.listening, .check].contains(screen) {
-      guard isFinal else { return }
-      nameTries = Array(([NameAttempt(heard: text)] + tries).prefix(8))
-      // What's going on around them still belongs in their notes.
-      if let assisting, assistant?.checkingIn != true { Task { await assisting.hear(text, toClaude: false) } }
-      return
-    }
     // The microphone hears Claude too. Only what they said over it counts.
     if let own = speaker.echo {
       let mine = Spoken.wearer(text, over: own, projects: projectNames, learned: settings.learnedNames)
       if isFinal { speaker.forgetEcho() }
       guard let mine else { return }
       text = mine
+    }
+    // They're trying out the name on the iPhone, so none of this is a request. Unless they've pressed Talk, or Assistant listens to everyone.
+    if let tries = nameTries, assisting == nil, ![.listening, .check].contains(screen) {
+      if isFinal { nameTries = Array(([NameAttempt(heard: text)] + tries).prefix(8)) }
+      return
     }
     // The recognizer may write just the name as a word like it. That only counts once it's sure nothing follows.
     let named = VoiceRouter.withName(text, settings.learnedNames)
@@ -206,7 +203,8 @@ extension AppModel {
     if screen == .listening {
       // They may say "Claude" out of habit after pressing the button.
       let before = partial
-      partial = called ?? addressed(text) ?? text
+      // "Close" is a command here, also when it's how the glasses write their "Claude". After pressing the button nobody needs the name.
+      partial = called == "" && !calledByName && named != text && VoiceRouter.isCommand(text) ? text : called ?? addressed(text) ?? text
       if calledByName {
         if isFinal { calledByName = false }
         // "Claude said he'd send it" starts like a request. It was about Claude, not to Claude.

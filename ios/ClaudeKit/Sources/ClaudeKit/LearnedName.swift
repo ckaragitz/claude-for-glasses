@@ -18,8 +18,8 @@ extension VoiceRouter {
     if words.count > 1, ["hey", "hi", "hello", "ok", "okay", "yo", "so", "oh", "well"].contains(words[0]) { words.removeFirst() }
     guard let first = words.first else { return nil }
     func known(_ name: String) -> Bool { addressed(name + " what time is it") == "what time is it" }
-    // One or two words are the name on its own. In a longer one they said more after it.
-    let name = words.count == 2 ? words.joined(separator: " ") : first
+    // One or two words are the name on its own, unless it's the name twice, or with a request. In a longer one they said more after it.
+    let name = words.count == 2 && words[1] != first && addressed("cloud " + words[1]) == nil ? words.joined(separator: " ") : first
     if withName(heard, learned) != heard || known(name) || known(first) { return .works }
     return name.count < 3 || name.split(separator: " ").allSatisfy({ common.contains(String($0)) }) ? .common(name) : .new(name)
   }
@@ -37,6 +37,11 @@ extension VoiceRouter {
     guard let r = text.range(of: "\(before)\(odd)(?:\(names.joined(separator: "|")))\(odd)(?=$|[\\s,.!?:])", options: [.regularExpression, .caseInsensitive]),
           let lead = text[r].range(of: before, options: [.regularExpression, .caseInsensitive]) else { return text }
     return text.replacingCharacters(in: lead.upperBound..<r.upperBound, with: "cloud")
+  }
+
+  /// Something the app does, and not a question for Claude.
+  public static func isCommand(_ text: String) -> Bool {
+    if case .ask = route(text) { false } else { true }
   }
 
   private static let common: Set<String> = [

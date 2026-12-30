@@ -198,7 +198,7 @@ public enum VoiceRouter {
     // "Cloud" is a real word, so it only counts after a greeting, before a pause, or with a request after it.
     let start = #"^(?:(?:(?:um|uh|so|oh|well|now|and|yes|yeah|no|alright|all right|please|excuse me)[,.]?\s+){1,3}(?=(?:(?:hey|hi|hello|ok|okay)[,.!]?\s+)?claud))?(?:(?:um|uh|so|oh|well|excuse me)[,.]?\s+)?"#
     let after = "[,.!?]|\\s+\(isFinal ? request : requestSoFar)\(isFinal ? "|$" : "")"
-    let name = "(?:(?:hey|hi|hello)[,.!]?\\s+(?:claude|claud|cloud|clod|clawed)|(?:hey|hi|hello)\\s+(?:\(alikes))|(?:ok|okay|yo)[,.!]?\\s+(?:clod|clawed)|(?:(?:ok|okay|yo|hey|hi|hello)[,.!]?\\s+)?(?:claude|claud|(?:\(alikes))(?=\(after))))"
+    let name = "(?:(?:hey|hi|hello)[,.!]?\\s+(?:claude|claud|cloud|clod|clawed)|(?:hey|hi|hello)\\s+(?:cloth|clot|clawd)|(?:ok|okay|yo)[,.!]?\\s+(?:clod|clawed)|(?:(?:ok|okay|yo|hey|hi|hello)[,.!]?\\s+)?(?:claude|claud|(?:\(alikes))(?=\(after))))"
     let pattern = start + name + #"(?=$|[\s,.!?:])[\s,.!?:]*"#
     guard let r = t.range(of: pattern, options: [.regularExpression, .caseInsensitive]) ?? beforeProject(t, projects) else { return nil }
     let rest = String(t[r.upperBound...])
