@@ -26,6 +26,8 @@ final class GlassesController {
     case closed
     case failed(String)
 
+    static let outdated = Status.failed("Update your glasses. Tap to open the Meta AI app")
+
     /// Not connected, but it may be any moment.
     var looking: Bool {
       switch self {
@@ -44,6 +46,22 @@ final class GlassesController {
       case .connected: "Connected"
       case .closed: "Closed on your glasses. Tap to open"
       case .failed(let m): m
+      }
+    }
+
+    /// The same for the line at the top of the iPhone. The bell and the gear are next to it, and iOS puts them away when it gets too long.
+    /// Settings has all of it.
+    var short: String {
+      switch self {
+      case .needsRegistration: return "Connect glasses"
+      case .registering: return "Approve in Meta AI"
+      case .closed: return "Closed. Tap to open"
+      case .outdated: return "Update in Meta AI"
+      // "Could not connect: …", without what the toolkit adds to it.
+      case .failed(let m):
+        let first = m.components(separatedBy: ": ")[0].components(separatedBy: ". ")[0]
+        return first.count > 24 ? "Couldn't connect" : first
+      case .starting, .waitingForGlasses, .connecting, .connected: return label
       }
     }
   }
@@ -354,7 +372,7 @@ final class GlassesController {
           self.log.notice("Session error: \(String(describing: error), privacy: .public)")
           if case .datAppOnTheGlassesUpdateRequired = error {
             self.needsUpdate = true
-            self.status = .failed("Update your glasses. Tap to open the Meta AI app")
+            self.status = .outdated
           } else if !self.closed, self.session == nil || self.session === s {
             self.status = .failed(error.localizedDescription)
           }

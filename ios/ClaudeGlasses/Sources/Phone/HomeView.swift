@@ -272,11 +272,14 @@ struct HomeView: View {
     Button { if model.glassesStatus == .needsRegistration { Task { await model.glasses.register() } } else { model.glasses.reopen() } } label: {
       HStack(spacing: 6) {
         PulsingDot(color: statusColor, pulsing: false)
-        SwiftUI.Text(model.glassesStatus.label).font(.subheadline).foregroundStyle(Theme.secondary)
+        SwiftUI.Text(model.glassesStatus.short).font(.subheadline).foregroundStyle(Theme.secondary)
       }
       .fixedSize()
+      // The bell and the gear always need their room.
+      .dynamicTypeSize(...DynamicTypeSize.xLarge)
     }
     .buttonStyle(.plain)
+    .accessibilityLabel(model.glassesStatus.label).accessibilityInputLabels([model.glassesStatus.short, model.glassesStatus.label])
     .accessibilityHint(model.glassesStatus == .connected ? "" : model.glassesStatus == .closed ? "Opens Claude on your glasses" : "Tries to connect again")
   }
 

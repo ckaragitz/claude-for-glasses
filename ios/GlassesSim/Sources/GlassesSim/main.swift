@@ -598,6 +598,24 @@ write("132-catch-up-yes", "One after the other: a yes or no", bell(bellful, on: 
 fromBell.screen = .projects(.ask(ProjectSpot("book", "cover")))
 fromBell.nth = "2 of 3"
 write("132b-catch-up-question", "then a question", bell(bellful, on: fromBell))
+var nextUp = snap(.approval("c1"), runs: [RunSummary(id: "c1", title: "Shop Checkout: Move sign-in to passkeys", feed: codeAsking, mode: .code)], code: panel)
+nextUp.fromBell = true
+nextUp.nth = "2 of 3"
+nextUp.hint = "Allowed. This is the next one."
+write("132d-catch-up-next", "The next one still says whose it is", bell(bellful, on: nextUp))
+// As much as there can be under it, with a page that's full.
+let cut = String(repeating: exact + "\n", count: 3) + "… 40 more lines not shown"
+var tooLong = codeWorking; tooLong.apply(.approval(Approval(id: "cut", tool: "Bash", summary: exact, action: "Run a command", code: cut)))
+nextUp.runs = [RunSummary(id: "c1", title: "Shop Checkout: Move sign-in to passkeys and keep the old one", feed: tooLong, mode: .code)]
+write("132e-catch-up-warning", "And that it doesn't show all of it", bell(bellful, on: nextUp))
+nextUp.screen = .alert
+nextUp.hint = "There's more to read. Say “Claude, next”, then allow it."
+nextUp.alert = Attention(id: "a3", kind: .approval, sessionId: "demo-3", title: "Ship the auth fix, and look at the logs after", project: "shop-api", text: cut, requestId: "r3")
+write("132f-catch-up-terminal", "The same for a session at the desk", bell(bellful, on: nextUp))
+nextUp.hint = "I can't talk right now. The network connection was lost, and it's not known when it comes back."
+write("132g-catch-up-long-hint", "Whatever else there is to say, the top stays", bell(bellful, on: nextUp))
+nextUp.alert = Attention(id: "a4", kind: .approval, sessionId: "demo-3", title: "Ship the auth fix, and look at the logs after", project: "shop-api", text: String(repeating: exact + "\n", count: 3), requestId: "r4")
+write("132h-catch-up-long-hint", "And without the warning", bell(bellful, on: nextUp))
 var halfway = projects(.thread(ProjectSpot("book", "share")), [photoBook([stopped, upload])])
 halfway.fromBell = true
 write("132c-catch-up-stopped", "and a thread that stopped", bell(bellful, on: halfway))

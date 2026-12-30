@@ -951,7 +951,7 @@ enum GlassesScreens {
     let lang = codeLang(tool: a.tool)
     let pages = a.kind == .approval ? approvalPages(a.text, lang: lang) : []
     let page = min(s.page, max(pages.count - 1, 0)), last = page >= pages.count - 1
-    return FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
+    return FlexBox(direction: .column, spacing: a.kind == .approval && s.hint != nil ? 8 : 14, padding: EdgeInsets(all: 24)) {
       if a.kind == .approval {
         asks("CLAUDE CODE WANTS TO", approvalAction((a.tool ?? "bash").lowercased()), mark(for: .code), nth: s.nth)
       } else {
@@ -963,8 +963,7 @@ enum GlassesScreens {
       } else if a.kind != .approval, !a.text.isEmpty {
         Text(tail(a.text, 220), style: .body)
       }
-      let from = a.kind == .approval ? [a.project, a.title].filter { !$0.isEmpty }.joined(separator: " · ") : nil
-      for c in note(s.hint ?? (a.kind == .approval ? missing(a.text) ?? from : from)) { c }
+      if a.kind == .approval { about([a.project, a.title].filter { !$0.isEmpty }.joined(separator: " · "), missing(a.text), s.hint) } else { for c in note(s.hint) { c } }
       ButtonGroup(alignment: .start) {
         if a.kind == .approval {
           Button(label: "Allow", iconName: .checkmark) { Task { @MainActor in act.alert(a.id, true) } }.actionRole(.primary)
@@ -1380,18 +1379,30 @@ enum GlassesScreens {
     }.alignSelf(.stretch)
   }
 
+  /// Under what's being allowed: which job wants it, and what they can't see of it. What just happened comes after that, and never takes its place.
+  @MainActor
+  static func about(_ job: String, _ missing: String?, _ hint: String?) -> FlexBox {
+    // Two lines at most. Under a full page, a third one would push the top off the display.
+    let more = [missing, hint.map { head($0, missing == nil ? 95 : 60) }].compactMap { $0 }.joined(separator: " ")
+    return FlexBox(direction: .column, spacing: 4) {
+      Text(head(job, more.isEmpty ? 60 : 44), style: .meta, color: .secondary)
+      if !more.isEmpty { Text(more, style: .meta, color: .secondary) }
+    }.alignSelf(.stretch)
+  }
+
   @MainActor
   static func approval(_ s: GlassesSnapshot, _ r: RunSummary, _ act: GlassesActions) -> FlexBox {
     guard let a = r.feed.approval else { return run(s, r, act) }
     let lang = codeLang(tool: a.tool), pages = approvalPages(a.code, lang: lang), at = min(s.page, max(pages.count - 1, 0)), last = at >= pages.count - 1
-    return FlexBox(direction: .column, spacing: 16, padding: EdgeInsets(all: 24)) {
+    // A full page, the name, a warning and a hint only fit closer together.
+    return FlexBox(direction: .column, spacing: s.hint == nil ? 16 : 8, padding: EdgeInsets(all: 24)) {
       asks(r.isCode ? "CLAUDE CODE WANTS TO" : "THE AGENT WANTS TO", a.action, mark(for: r.mode, s.tick), nth: s.nth)
       if pages.indices.contains(at) {
         codeCard(pages[at], label: toolName(a.tool), trailing: pages.count > 1 ? "\(at + 1) of \(pages.count)" : nil, shell: isShell(lang))
       } else if let step = toolStep(a.tool) {
         Text(head(step, 60), style: .body)
       }
-      Text(s.hint ?? missing(a.code) ?? head(r.title, 60), style: .meta, color: .secondary)
+      about(r.title, missing(a.code), s.hint)
       ButtonGroup(alignment: .start) {
         Button(label: "Allow", iconName: .checkmark) { Task { @MainActor in act.decide(r.id, a.id, true) } }.actionRole(.primary)
         if !last { Button(label: "More", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.page(1) } } }

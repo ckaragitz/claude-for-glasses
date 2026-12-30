@@ -771,8 +771,10 @@ struct HudMirror: View {
             if let step = toolStep(a.tool) { SwiftUI.Text(step).font(.subheadline).foregroundStyle(Theme.secondary) }
           }
         }
+        SwiftUI.Text(r.title).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
         if let code = a.code { exact(code, a.tool) } else { Spacer(minLength: 0) }
-        if let hint = snap.hint ?? missing(a.code) { SwiftUI.Text(hint).font(.footnote).foregroundStyle(Theme.secondary) }
+        if let gap = missing(a.code) { SwiftUI.Text(gap).font(.footnote).foregroundStyle(.orange) }
+        if let hint = snap.hint { SwiftUI.Text(hint).font(.footnote).foregroundStyle(Theme.secondary) }
         HStack(spacing: 10) {
           hudButton("Allow", "checkmark", primary: true) { act.decide(r.id, a.id, true) }
           hudButton("Deny", "xmark") { act.decide(r.id, a.id, false) }
