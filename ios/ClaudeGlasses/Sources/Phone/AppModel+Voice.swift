@@ -425,9 +425,9 @@ extension AppModel {
     guard screen == .listening, ahead == nil, draft == nil, isForChat(partial) else { return }
     let engine = chatEngine, question = partial, known = context(for: partial)
     ahead = Ahead(
-      start: HeadStart(question, spent: { [weak self] d in Task { @MainActor [weak self] in self?.spent(d) } }) {
+      start: HeadStart(question, spent: { [weak self] d in Task { @MainActor [weak self] in self?.spent(d) } }) { sure in
         await (engine as? MacChat)?.setPlanOnly(false)
-        return engine.ask(question, photo: nil, context: known.isEmpty ? nil : known)
+        return engine.ask(question, photo: nil, context: known.isEmpty ? nil : known, sure: sure)
       },
       at: .now, madeWith: chatMadeWith, listed: pointable, mayPass: canHandOver)
   }
@@ -445,6 +445,7 @@ extension AppModel {
   func takeAhead(_ text: String) -> Ahead? {
     guard let a = ahead, a.start.fits(text), a.madeWith == chatMadeWith else { return nil }
     ahead = nil
+    a.start.take()
     return a
   }
 
@@ -452,6 +453,7 @@ extension AppModel {
     guard let a = ahead else { return }
     ahead = nil
     a.start.drop()
+    glasses.log.notice("A head start was dropped after \(GlassesController.seconds(since: a.at), format: .fixed(precision: 1)) s. Still listening: \(self.screen == .listening)")
     // Claude Code on their computer ends together with its question, so another one gets ready while they finish theirs.
     guard screen == .listening, let macChat else { return }
     Task {

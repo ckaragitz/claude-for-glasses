@@ -62,10 +62,12 @@ public actor MacChat: ChatAnswering {
     _ = try? await computers[lastGood].send("POST", "/v1/chat/warm", body: body, timeout: 5)
   }
 
-  public nonisolated func ask(_ text: String, photo: Data?, context: String?) -> AsyncStream<HudEvent> {
+  public nonisolated func ask(_ text: String, photo: Data?, context: String?) -> AsyncStream<HudEvent> { ask(text, photo: photo, context: context, sure: { true }) }
+
+  public nonisolated func ask(_ text: String, photo: Data?, context: String?, sure: @escaping @Sendable () async -> Bool) -> AsyncStream<HudEvent> {
     AsyncStream { c in
       let task = Task {
-        await self.run(text, photo: photo, context: context) { c.yield($0) }
+        await self.run(text, photo: photo, context: context, sure: sure) { c.yield($0) }
         c.finish()
       }
       c.onTermination = { _ in task.cancel() }
@@ -82,7 +84,7 @@ public actor MacChat: ChatAnswering {
     case cancelled
   }
 
-  private func run(_ text: String, photo: Data?, context: String?, emit: @escaping @Sendable (HudEvent) -> Void) async {
+  private func run(_ text: String, photo: Data?, context: String?, sure: @escaping @Sendable () async -> Bool, emit: @escaping @Sendable (HudEvent) -> Void) async {
     let started = Date()
     if Date().timeIntervalSince(lastAsk) > idleReset { forget() }
     lastAsk = Date()
@@ -97,13 +99,13 @@ public actor MacChat: ChatAnswering {
       if Task.isCancelled { return }
       switch place {
       case .local:
-        guard let reason = await askComputers(text, photo: photo, context: context, chat: mine, started: started, emit: emit) else { return }
+        guard let reason = await askComputers(text, photo: photo, context: context, chat: mine, started: started, sure: sure, emit: emit) else { return }
         why = why ?? reason
       case .remote:
         guard let key else { continue }
         if planOnly { capped = true; continue }
         let next = places.dropFirst(n + 1).contains(.local) && !computers.isEmpty
-        guard let reason = await askKey(key, text, photo: photo, context: context, chat: mine, elseTry: next, emit: emit) else { return }
+        guard let reason = await askKey(key, text, photo: photo, context: context, chat: mine, elseTry: next, sure: sure, emit: emit) else { return }
         why = why ?? reason
       }
     }
@@ -113,7 +115,7 @@ public actor MacChat: ChatAnswering {
   }
 
   /// Nil when it was answered, or there's nothing more to do. Otherwise why no computer could, with nothing shown yet.
-  private func askComputers(_ text: String, photo: Data?, context: String?, chat mine: String, started: Date, emit: @escaping @Sendable (HudEvent) -> Void) async -> String? {
+  private func askComputers(_ text: String, photo: Data?, context: String?, chat mine: String, started: Date, sure: @Sendable () async -> Bool, emit: @escaping @Sendable (HudEvent) -> Void) async -> String? {
     var why: String?
     let up = probes()
     for i in order where await up[i].value {
@@ -124,7 +126,7 @@ public actor MacChat: ChatAnswering {
       case .answered(let a, let stop, let mail):
         lastGood = i
         // A declined question stays out of the conversation, as it does with the key.
-        if stop != "refusal", mine == chat { said.append(Said(q: text, a: a, mail: mail)) }
+        if stop != "refusal", await sure(), mine == chat { said.append(Said(q: text, a: a, mail: mail)) }
         emit(.note("Answered on your Claude plan"))
         emit(.phase(.done, "Done"))
         emit(.done(stopReason: stop, elapsedMs: Int(Date().timeIntervalSince(started) * 1000)))
@@ -140,7 +142,7 @@ public actor MacChat: ChatAnswering {
   }
 
   /// The same with their key. `elseTry` when a computer can still answer, so a failure isn't shown.
-  private func askKey(_ key: any ChatAnswering, _ text: String, photo: Data?, context: String?, chat mine: String, elseTry: Bool, emit: @escaping @Sendable (HudEvent) -> Void) async -> String? {
+  private func askKey(_ key: any ChatAnswering, _ text: String, photo: Data?, context: String?, chat mine: String, elseTry: Bool, sure: @escaping @Sendable () async -> Bool, emit: @escaping @Sendable (HudEvent) -> Void) async -> String? {
     // The key's engine forgets after a pause too, counted from the last thing it was asked.
     if Date().timeIntervalSince(keyAsked) >= idleReset - 5 { keyKnows = 0 }
     // It searches the web, so it isn't told what an email said.
@@ -149,11 +151,11 @@ public actor MacChat: ChatAnswering {
     let all = [earlier, context].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
     keyAsked = Date()
     var answer = ""
-    for await e in key.ask(text, photo: photo, context: all.isEmpty ? nil : all) {
+    for await e in key.ask(text, photo: photo, context: all.isEmpty ? nil : all, sure: sure) {
       if elseTry, answer.isEmpty, case .error(let why, _) = e { return why }
       emit(e)
       if case .text(let t) = e { answer += t }
-      if case .done(let stop, _) = e, stop != "refusal", mine == chat {
+      if case .done(let stop, _) = e, stop != "refusal", await sure(), mine == chat {
         said.append(Said(q: text, a: answer, mail: false))
         keyKnows = said.count
       }
