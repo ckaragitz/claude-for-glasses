@@ -165,8 +165,8 @@ async function bridge(sessions: Sessions, memory: Memory, boards: Boards, phone:
     const b = await body(req, 2_000_000);
     if (action === "recall") return send(res, 200, { known: memory.recall(str(b.about)) ?? null });
     if (action === "remember") {
-      const sync = memory.isTask(b.sync);
-      return send(res, 200, { sent: memory.offer(b.facts, { sync, asked: b.asked === true }), saves: sync && memory.saves });
+      const sync = memory.saves && memory.isTask(b.sync);
+      return send(res, 200, { sent: memory.offer(b.facts, { sync, asked: b.asked === true }), saves: sync });
     }
     throw new HttpError(404, "Not found");
   }
@@ -324,7 +324,7 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
         if (!parts[2] && req.method === "GET") return send(res, 200, { shared: memory.shared, waiting: memory.waiting, daily: true });
         if (!parts[2] && req.method === "PUT") {
           const b = await body(req, 2_000_000), first = !memory.shared;
-          memory.share(b.about, b.facts, b.saves);
+          memory.share(b.about, b.facts, b.saves, b.adds);
           return send(res, 200, { ok: true, ...(first ? await claude.linkMemory() : {}) });
         }
         if (!parts[2] && req.method === "DELETE") { memory.unshare(); return send(res, 200, { ok: true }); }

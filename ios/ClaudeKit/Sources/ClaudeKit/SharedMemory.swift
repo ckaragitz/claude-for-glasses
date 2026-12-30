@@ -49,9 +49,10 @@ extension CodeServerClient {
 
   /// Sends the copy. The first time, it also connects the Claude app and Claude Code there, and says how that went.
   /// `saves` is whether this phone saves what the daily task sends without asking, so Claude can say what happens to it.
+  /// `adds` tells the helper that this app adds a fact to what it has by that name. Older ones replace that.
   @discardableResult
   public func shareMemory(about: String, _ memory: MemoryGraph, saves: Bool = false) async throws -> MemoryLinked? {
-    let r = try await send("PUT", "/v1/memory", body: .object(["about": .string(about), "facts": .array(memory.shared.map(JSON.string)), "saves": .bool(saves)]), timeout: 60)
+    let r = try await send("PUT", "/v1/memory", body: .object(["about": .string(about), "facts": .array(memory.shared.map(JSON.string)), "saves": .bool(saves), "adds": .bool(true)]), timeout: 60)
     return r["code"]?.bool.map { MemoryLinked(claudeCode: $0, restart: r["restart"]?.bool == true) }
   }
 

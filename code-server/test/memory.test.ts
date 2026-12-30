@@ -97,7 +97,7 @@ test("only the daily task's facts can be saved without a yes, and Claude says wh
   const waiting = async () => (await call("GET", "/v1/memory")).json.waiting;
   const setUp = async () => { await call("POST", "/v1/memory/ask", { daily: true }); return /"sync" set to "([0-9a-f]{24})"/.exec(asked.at(-1)!)![1]!; };
   try {
-    await call("PUT", "/v1/memory", { about: "", facts: [], saves: true });
+    await call("PUT", "/v1/memory", { about: "", facts: [], saves: true, adds: true });
     const sync = await setUp();
     assert.equal(asked.at(-1), daily(sync));
     assert.ok(chatLink(daily(sync)).endsWith("each%20way."), "none of it is cut off");
@@ -110,6 +110,11 @@ test("only the daily task's facts can be saved without a yes, and Claude says wh
       assert.match(await tool("remember", { facts, ...other }), /nothing is saved until/);
       assert.deepEqual([(await waiting())[0].sync, (await waiting())[0].id], [undefined, first.id], "the same words aren't news");
     }
+    // An older app would replace what it knows by that name, so there it waits for a yes.
+    await call("PUT", "/v1/memory", { about: "", facts: [], saves: true });
+    assert.match(await tool("remember", { facts, sync }), /nothing is saved until/);
+    assert.equal((await waiting())[0].sync, undefined);
+    await call("PUT", "/v1/memory", { about: "", facts: [], saves: true, adds: true });
     // They told Claude to remember it, and then the task sends the same.
     await tool("remember", { facts, asked: true });
     await tool("remember", { facts, sync });
@@ -119,7 +124,7 @@ test("only the daily task's facts can be saved without a yes, and Claude says wh
     await call("PUT", "/v1/memory", { about: "", facts: [] });
     assert.equal(new Memory(file).isTask(sync), false);
     assert.match(await tool("remember", { facts, sync }), /nothing is saved until/);
-    await call("PUT", "/v1/memory", { about: "", facts: [], saves: true });
+    await call("PUT", "/v1/memory", { about: "", facts: [], saves: true, adds: true });
     assert.notEqual(await setUp(), sync);
     assert.equal(new Memory().isTask(undefined), false);
   } finally {

@@ -15,7 +15,7 @@ export type Kind = (typeof KINDS)[number];
  * replaces that. Several facts about the same thing are on a line each.
  */
 export interface Offered { id: string; kind: Kind; name: string; note: string; at: number; adds?: true; sync?: true; asked?: true }
-interface Kept { about?: string; facts?: string[]; saves?: boolean; code?: string; waiting: Offered[] }
+interface Kept { about?: string; facts?: string[]; saves?: boolean; adds?: boolean; code?: string; waiting: Offered[] }
 
 /** About 5,000 tokens for a question, and twice that for everything, which the daily task compares with its own. */
 const ROOM = 20_000;
@@ -48,23 +48,26 @@ export class Memory {
     if (!file) return;
     try {
       const k = JSON.parse(readFileSync(file, "utf8")) as Partial<Kept>;
-      this.kept = { ...(Array.isArray(k.facts) ? { facts: k.facts.map(String), about: String(k.about ?? ""), saves: k.saves === true, ...(k.saves === true && typeof k.code === "string" ? { code: k.code } : {}) } : {}), waiting: Array.isArray(k.waiting) ? k.waiting : [] };
+      this.kept = { ...(Array.isArray(k.facts) ? { facts: k.facts.map(String), about: String(k.about ?? ""), saves: k.saves === true, adds: k.adds === true, ...(k.saves === true && typeof k.code === "string" ? { code: k.code } : {}) } : {}), waiting: Array.isArray(k.waiting) ? k.waiting : [] };
     } catch { /* nothing yet, or damaged: the phone sends its copy again */ }
   }
 
   get shared() { return this.kept.facts !== undefined; }
   get waiting(): Offered[] { return this.kept.waiting; }
-  /** The phone saves what the daily task sends without asking. */
-  get saves() { return this.kept.saves === true; }
+  /**
+   * The phone saves what the daily task sends without asking. An older app can't add to what it has: it would replace
+   * all it knows by a name with the one thing that's new, so there everything waits for a yes.
+   */
+  get saves() { return this.kept.saves === true && this.kept.adds === true; }
 
   // For the phone -------------------------------------------------------------
 
   /** Replaces the copy with what the phone knows now. */
-  share(about: unknown, facts: unknown, saves: unknown = false) {
+  share(about: unknown, facts: unknown, saves: unknown = false, adds: unknown = false) {
     if (!Array.isArray(facts)) throw new HttpError(400, "Missing facts");
     // Turning it off ends what the task may do. The next one gets a new code.
     const { code, ...kept } = this.kept;
-    this.save({ ...kept, ...(saves === true && code ? { code } : {}), about: typeof about === "string" ? about.trim().slice(0, 8000) : "", facts: facts.map((f) => line(f, 100_000)).filter(Boolean), saves: saves === true });
+    this.save({ ...kept, ...(saves === true && code ? { code } : {}), about: typeof about === "string" ? about.trim().slice(0, 8000) : "", facts: facts.map((f) => line(f, 100_000)).filter(Boolean), saves: saves === true, adds: adds === true });
   }
 
   /** Forgets the copy. What's still waiting for the phone stays. */
