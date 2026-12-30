@@ -321,6 +321,8 @@ final class AppModel {
   let calls = CallWatcher()
   let awake = StayAwake()
   private var wokeForLeft = false
+  /// The app is what's open on the phone.
+  @ObservationIgnored var inFront = false
   /// Goes up when everything is erased, so work that was already under way doesn't bring any of it back.
   var epoch = 0
   /// What "undo that" takes back.
@@ -662,7 +664,8 @@ final class AppModel {
       guard let self else { return }
       let was = self.glassesStatus
       self.glassesStatus = s
-      self.updateAwake()
+      // Looking for them goes back and forth. That mustn't make it stay awake for longer each time.
+      if !was.looking || !s.looking || !self.awake.isEnding { self.updateAwake() }
       guard s == .connected else {
         if was == .connected { self.glassesLeft() }
         return
@@ -708,6 +711,8 @@ final class AppModel {
         wokeForLeft = true
         awake.start()
       }
+      // They may put the glasses on once the phone is back in their pocket. It can't start then, and nothing would hear "Claude".
+      if inFront, glassesStatus != .closed { return awake.start() }
       awake.stopLater(after: glassesStatus == .closed ? .seconds(4 * 3600) : .seconds(600)) { [weak self] in
         guard let self else { return false }
         // A task in the queue starts once their computer is back, and only while this is awake.

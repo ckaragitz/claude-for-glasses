@@ -71,6 +71,8 @@ final class StayAwake {
   private var player: AVAudioPlayer?
   private var wanted = false
   private var ending: Task<Void, Never>?
+  /// It stops by itself after a while.
+  var isEnding: Bool { ending != nil }
   private let log = Logger(subsystem: "ClaudeGlasses", category: "awake")
 
   init() {
@@ -90,12 +92,14 @@ final class StayAwake {
   /// iOS only lets this start while the app is open on the phone.
   func start() {
     ending?.cancel()
+    ending = nil
     wanted = true
     play()
   }
 
   func stop() {
     ending?.cancel()
+    ending = nil
     wanted = false
     guard let player else { return }
     player.stop()

@@ -26,6 +26,14 @@ final class GlassesController {
     case closed
     case failed(String)
 
+    /// Not connected, but it may be any moment.
+    var looking: Bool {
+      switch self {
+      case .starting, .waitingForGlasses, .connecting, .failed: true
+      case .needsRegistration, .registering, .connected, .closed: false
+      }
+    }
+
     var label: String {
       switch self {
       case .starting: "Starting"
