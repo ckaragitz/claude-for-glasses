@@ -80,6 +80,7 @@ extension AppModel {
     // When it was only the name, the next sentence is the request, and doesn't need the name.
     if screen == .listening, calledByName, partial.isEmpty { if namePause.alone || onlyCalled { calledByName = false } else { cancelListening() } }
     sentence = nil
+    settledAt = nil
     onlyCalled = false
     namePause = NamePause()
     nameClock?.cancel()
@@ -198,7 +199,6 @@ extension AppModel {
       // What it's in the middle of hearing may still have Claude's own words in it, or be what they've just closed or sent.
       let ending = settledAt.map { Date().timeIntervalSince($0) < 4 } == true
       glasses.listenAfresh(now: over || heardItself || ending)
-      settledAt = nil
     }
     if draft != nil { armDraftDeadline() } else { armListenDeadline(seconds: 12) }
   }
