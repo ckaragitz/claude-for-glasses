@@ -190,7 +190,9 @@ the microphone is off each time that changes.
 
 The glasses often write "Claude" as "cloud", "cloth" or "clod", and the toolkit takes no list of expected words. `CalledByName.swift` has what
 counts as the name anyway: one of those words with a pause or a request after it, not "cloud storage". For each thing it hears, the log says
-whether it was for Claude and where the name was (`first`, `alike`, `later` or `no`), and never the words. For a voice that comes out as yet
+whether it was for Claude, where the name was (`first`, `alike`, `later` or `no`) and how long it took, and never the words. When only such a
+word was said, `NamePause` brings up the listening screen after half a second, because it takes the glasses longer to call the sentence over. It
+goes away again if what follows isn't for Claude. For a voice that comes out as yet
 another word, Settings shows what the glasses write, and the wearer can say that it was "Claude" (`LearnedName.swift`).
 
 iOS pauses the app when the phone is locked or another app is open, even with the Bluetooth background modes Meta asks for. The glasses keep

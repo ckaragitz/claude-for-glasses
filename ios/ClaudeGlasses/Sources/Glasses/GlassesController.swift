@@ -582,6 +582,8 @@ final class GlassesController {
   /// The wait between two frames. A new screen cuts it short, so a press shows right away.
   private var rest: Task<Void, Never>?
   private var hurry = false
+  /// When a new screen was asked for, until it's there.
+  private var asked: ContinuousClock.Instant?
 
   func render(_ view: FlexBox, now: Bool = false) {
     lastView = view
@@ -590,6 +592,7 @@ final class GlassesController {
     pendingView = view
     if now {
       hurry = true
+      asked = .now
       rest?.cancel()
     }
     guard !sending, !playingClip, displayReady else { return }
@@ -599,8 +602,10 @@ final class GlassesController {
       while let self, self.drawing == mine, !self.playingClip, let next = self.pendingView {
         self.pendingView = nil
         self.hurry = false
-        let began = ContinuousClock.now
+        let asked = self.asked, began = ContinuousClock.now
+        self.asked = nil
         await self.deliver(next)
+        if let asked, self.drawing == mine { self.log.notice("New screen after \(Self.seconds(since: asked), format: .fixed(precision: 2)) s") }
         // The wait includes the time it took, so a slow link doesn't get slower.
         let took = ContinuousClock.now - began
         // At most two thirds of the time goes to sending. On a slower link it eases off, so frames never pile up.
