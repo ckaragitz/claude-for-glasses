@@ -601,7 +601,7 @@ extension AppModel {
     }
     if glassesStatus != .connected { glasses.reconnect() }
     // It can only start from here, if it couldn't while the phone was locked.
-    updateAwake()
+    updateAwake(opened: true)
     // It may be another day, with its own limit for the key.
     thinkWithKey()
     reportsGoOn()

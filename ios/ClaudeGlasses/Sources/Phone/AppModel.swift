@@ -698,7 +698,8 @@ final class AppModel {
     if settings.simulatedGlasses { glasses.useSimulatedGlasses() }
   }
 
-  func updateAwake() {
+  /// `opened`: the app has just come to the front on the phone.
+  func updateAwake(opened: Bool = false) {
     if !settings.stayAwake || settings.simulatedGlasses || glassesStatus == .needsRegistration { awake.stop() }
     else if glassesStatus == .connected { awake.start() }
     // They left for another app. "Hey Meta, open the Claude app" only gets through while this one is awake.
@@ -708,6 +709,8 @@ final class AppModel {
         wokeForLeft = true
         awake.start()
       }
+      // They may put the glasses on after the phone is back in their pocket. It can't start then, and nothing would hear "Claude".
+      if opened, glassesStatus != .closed { awake.start() }
       awake.stopLater(after: glassesStatus == .closed ? .seconds(4 * 3600) : .seconds(600)) { [weak self] in
         guard let self else { return false }
         // A task in the queue starts once their computer is back, and only while this is awake.
