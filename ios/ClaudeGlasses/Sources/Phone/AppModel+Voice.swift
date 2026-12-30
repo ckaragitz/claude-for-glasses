@@ -195,8 +195,10 @@ extension AppModel {
     updateMicrophone()
     if !already {
       speaker.forgetEcho(soon: true)
-      // What it's in the middle of hearing may still have Claude's own words in it.
-      glasses.listenAfresh(now: over || heardItself)
+      // What it's in the middle of hearing may still have Claude's own words in it, or be what they've just closed or sent.
+      let ending = settledAt.map { Date().timeIntervalSince($0) < 4 } == true
+      glasses.listenAfresh(now: over || heardItself || ending)
+      settledAt = nil
     }
     if draft != nil { armDraftDeadline() } else { armListenDeadline(seconds: 12) }
   }

@@ -836,7 +836,11 @@ final class AppModel {
 
   func goBack() {
     switch screen {
-    case .listening: cancelListening(); screen = before
+    case .listening:
+      // The glasses are still in the middle of that sentence, and its end must not send it after all.
+      if sentence != nil, !partial.isEmpty { settledAt = Date() }
+      cancelListening()
+      screen = before
     case .check: draftCommand(.cancel)
     case .desktop(let id), .ideas(let id), .full(.some(let id)): show(.run(id))
     case .full(nil): show(.chat)
