@@ -41,7 +41,7 @@ extension CodeServerClient {
     let r = try await send("GET", "/v1/memory", timeout: 10)
     let waiting = (r["waiting"]?.array ?? []).compactMap { w -> OfferedFact? in
       guard let id = w["id"]?.string, let name = w["name"]?.string, !name.isEmpty else { return nil }
-      return OfferedFact(id: id, entry: .init(kind: MemoryNode.Kind(rawValue: w["kind"]?.string ?? "") ?? .fact, name: name, note: w["note"]?.string ?? ""), sync: w["sync"]?.bool == true, asked: w["asked"]?.bool == true,
+      return OfferedFact(id: id, entry: .init(kind: MemoryNode.Kind(rawValue: w["kind"]?.string ?? "") ?? .fact, name: name, note: w["note"]?.string ?? "", adds: w["adds"]?.bool == true), sync: w["sync"]?.bool == true, asked: w["asked"]?.bool == true,
                          at: Date(timeIntervalSince1970: (w["at"]?.double ?? 0) / 1000))
     }
     return MemoryState(shared: r["shared"]?.bool == true, waiting: waiting, daily: r["daily"]?.bool == true)

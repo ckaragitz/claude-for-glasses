@@ -192,7 +192,11 @@ off ends the code. The iPhone lists what was saved, with an undo. It still asks 
 would change what you said yourself. That goes by the words, so do look at the list. What you undo, drop or forget doesn't come back in the same words.
 
 The task runs in Anthropic's cloud and reaches this Mac through the Claude app, so your Mac has to be awake with the Claude app open. For that,
-**Require this computer** has to be on in the task's settings in the Claude app. Claude can't turn that on itself when it makes the task.
+**Require this computer** has to be on in the task's settings in the Claude app. Claude often turns that on itself when it makes the task, but
+check it. The time it picks can be some minutes off from 8 AM.
+
+Several facts with the same kind and name are one entry on the iPhone, with a line for each. What `remember` sends is added to that entry. With
+`corrects` it replaces it, and a correction that would take away more than one line waits for a yes.
 
 Turning the switch on adds both to Claude Code. You can also do it here:
 

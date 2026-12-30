@@ -10,16 +10,20 @@ import { HttpError } from "./sessions.ts";
 
 export const KINDS = ["person", "project", "decision", "todo", "fact"] as const;
 export type Kind = (typeof KINDS)[number];
-/** Something Claude wants to add, or a correction when the phone knows one of that kind and name. */
-export interface Offered { id: string; kind: Kind; name: string; note: string; at: number; sync?: true; asked?: true }
+/**
+ * Something Claude wants to add. With `adds` it goes with what the phone knows by that kind and name, and otherwise it
+ * replaces that. Several facts about the same thing are on a line each.
+ */
+export interface Offered { id: string; kind: Kind; name: string; note: string; at: number; adds?: true; sync?: true; asked?: true }
 interface Kept { about?: string; facts?: string[]; saves?: boolean; code?: string; waiting: Offered[] }
 
-/** Small enough to give Claude all of it: about 5,000 tokens. */
+/** About 5,000 tokens for a question, and twice that for everything, which the daily task compares with its own. */
 const ROOM = 20_000;
 const MOST_WAITING = 1000;
 
 const line = (v: unknown, most: number) => (typeof v === "string" ? [...v.replace(/\s+/g, " ").trim()].slice(0, most).join("") : "");
-const key = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+const key = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "") || s;
+const lines = (note: string) => note.split("\n").filter(Boolean);
 const words = (s: string) => new Set(s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2));
 
 export class Memory {
@@ -47,7 +51,7 @@ export class Memory {
     if (!Array.isArray(facts)) throw new HttpError(400, "Missing facts");
     // Turning it off ends what the task may do. The next one gets a new code.
     const { code, ...kept } = this.kept;
-    this.save({ ...kept, ...(saves === true && code ? { code } : {}), about: typeof about === "string" ? about.trim().slice(0, 8000) : "", facts: facts.map((f) => line(f, 4000)).filter(Boolean), saves: saves === true });
+    this.save({ ...kept, ...(saves === true && code ? { code } : {}), about: typeof about === "string" ? about.trim().slice(0, 8000) : "", facts: facts.map((f) => line(f, 10_000)).filter(Boolean), saves: saves === true });
   }
 
   /** Forgets the copy. What's still waiting for the phone stays. */
@@ -79,13 +83,14 @@ export class Memory {
 
   /** What's known, what bears on `about` first. Everything, as long as it's not too much. Nothing when it isn't shared. */
   recall(about = ""): string | undefined {
-    const { facts } = this.kept;
-    if (!facts) return undefined;
+    if (!this.kept.facts) return undefined;
+    // The phone may not get what the task sent for days, and the task shouldn't send it again until then.
+    const facts = [...this.kept.facts, ...this.kept.waiting.filter((w) => w.sync).map((w) => `[${w.kind}, on its way to their iPhone] ${w.name}: ${w.note.replace(/([.!?])?\n/g, (_, end?: string) => `${end ?? "."} `)}`)];
     const want = words(about);
     const hits = (f: string) => [...words(f)].filter((w) => want.has(w)).length;
     // Sorting keeps the phone's order, newest first, among equals.
     const sorted = facts.map((f) => ({ f, hits: hits(f) })).sort((a, b) => b.hits - a.hits);
-    let room = ROOM;
+    let room = want.size ? ROOM : 2 * ROOM;
     const picked: string[] = [];
     for (const { f } of sorted) {
       if ((room -= f.length) < 0) break;
@@ -95,27 +100,45 @@ export class Memory {
     return [this.kept.about, picked.map((f) => `- ${f}`).join("\n"), left ? `(${left} more. Ask about something specific to find them.)` : ""].filter(Boolean).join("\n\n");
   }
 
-  /** Offers facts to the phone. Saying something about the same thing again replaces what was waiting. */
+  /**
+   * Offers facts to the phone. Facts about the same thing go together. A correction replaces what was waiting about it.
+   * What the task sent and what a chat sent stay apart, because only the first can be saved without a yes.
+   */
   offer(facts: unknown, { sync = false, asked = false } = {}): number {
     if (!Array.isArray(facts)) throw new HttpError(400, "Missing facts");
-    const fresh = facts.flatMap((f: Record<string, unknown> | null): Offered[] => {
+    const same = (a: Offered, b: Offered) => a.kind === b.kind && key(a.name) === key(b.name);
+    /** Both, without what the first says already. */
+    const both = (a: string, b: string) => [...lines(a), ...lines(b).filter((l) => !lines(a).some((k) => key(k) === key(l)))].join("\n");
+    let sent = 0;
+    const fresh: Offered[] = [];
+    for (const f of facts as (Record<string, unknown> | null)[]) {
       const note = line(f?.note, 2000), kind = KINDS.find((k) => k === f?.kind) ?? "fact";
       const first = note.split(" ");
       const name = line(f?.name, 120) || first.slice(0, 6).join(" ") + (first.length > 6 ? "…" : "");
-      return name ? [{ id: randomUUID(), kind, name, note, at: Date.now(), ...(sync ? { sync } : {}), ...(asked ? { asked } : {}) }] : [];
-    });
-    if (!fresh.length) throw new HttpError(400, "Nothing to remember in that");
-    const same = (a: Offered) => `${a.kind} ${key(a.name)}`;
-    const next = new Map(this.kept.waiting.map((w) => [same(w), w]));
-    for (const w of fresh) {
-      const had = next.get(same(w));
-      // Word for word the same is nothing new to tell them about.
-      next.set(same(w), had?.note === w.note ? { ...w, id: had.id, ...(had.asked ? { asked: true } : {}) } : w);
+      if (!name) continue;
+      sent++;
+      const w: Offered = { id: randomUUID(), kind, name, note, at: Date.now(), ...(f?.corrects === true ? {} : { adds: true }), ...(sync ? { sync } : {}), ...(asked ? { asked } : {}) };
+      const had = fresh.find((x) => same(x, w));
+      if (!had) { fresh.push(w); continue; }
+      had.note = both(had.note, w.note);
+      if (!w.adds) delete had.adds;
     }
-    if (next.size > MOST_WAITING) throw new HttpError(409, "Too much is waiting on their iPhone already. They can keep or drop it there first");
-    this.save({ ...this.kept, waiting: [...next.values()] });
-    for (const w of this.watchers) w({ type: "memory", waiting: next.size });
-    return fresh.length;
+    if (!fresh.length) throw new HttpError(400, "Nothing to remember in that");
+    let next = [...this.kept.waiting];
+    for (const w of fresh) {
+      const had = next.find((x) => same(x, w) && x.note === w.note && x.adds === w.adds) ?? next.find((x) => same(x, w) && x.sync === w.sync);
+      if (!had) { next.push(w); continue; }
+      const note = w.adds ? both(had.note, w.note) : w.note;
+      // Word for word the same is nothing new to tell them about. Anything else needs a new number: the phone may be
+      // keeping the old one right now.
+      const now: Offered = { ...w, note, ...(note === had.note ? { id: had.id } : {}), ...(had.asked ? { asked: true } : {}) };
+      if (!had.adds) delete now.adds;
+      next = next.map((x) => (x === had ? now : x));
+    }
+    if (next.length > MOST_WAITING) throw new HttpError(409, "Too much is waiting on their iPhone already. They can keep or drop it there first");
+    this.save({ ...this.kept, waiting: next });
+    for (const w of this.watchers) w({ type: "memory", waiting: next.length });
+    return sent;
   }
 
   private save(next: Kept) {
