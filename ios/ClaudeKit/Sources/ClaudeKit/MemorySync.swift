@@ -56,6 +56,18 @@ extension MemoryGraph {
     }
   }
 
+  /// What to show with each of these before it's kept: what it would replace, and what else is close to it, here or
+  /// earlier among these.
+  public func compared(_ entries: [MemoryDelta.Entry]) -> [News] {
+    var all = nodes.map { (id: $0.id, said: $0.said, marks: marks($0.name + " " + $0.note)) }
+    return zip(entries, newsEach(entries)).map { e, new in
+      let m = marks(e.name + " " + e.note), same = node(like: e)?.id
+      let near = all.filter { $0.id != same && Self.close(m, $0.marks) }.max { $0.marks.intersection(m).count < $1.marks.intersection(m).count }
+      all.append((id: "", said: MemoryNode(kind: e.kind, name: e.name, note: e.note).said, marks: m))
+      return News(entry: e, was: new?.was, near: near?.said)
+    }
+  }
+
   /// Saves these, and lists them to look over.
   public mutating func arrive(_ entries: [MemoryDelta.Entry], at date: Date = Date()) {
     let before = Dictionary(nodes.map { ($0.id, $0.note) }, uniquingKeysWith: { a, _ in a })

@@ -172,7 +172,9 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
   public struct News: Sendable, Equatable {
     public var entry: MemoryDelta.Entry
     public var was: String?
-    public init(entry: MemoryDelta.Entry, was: String? = nil) { self.entry = entry; self.was = was }
+    /// Something else in much the same words. It could be a repeat, or the opposite.
+    public var near: String?
+    public init(entry: MemoryDelta.Entry, was: String? = nil, near: String? = nil) { self.entry = entry; self.was = was; self.near = near }
   }
 
   /// What these would add or change. Things that are known already, in any wording of name and note, are left out.

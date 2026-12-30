@@ -381,5 +381,6 @@ extension AppModel {
     lastNote = nil
     undo = nil
     library.save()
+    dropMemoryOffers()
   }
 }
