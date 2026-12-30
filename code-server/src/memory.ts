@@ -19,6 +19,19 @@ interface Kept { about?: string; facts?: string[]; saves?: boolean; code?: strin
 
 /** About 5,000 tokens for a question, and twice that for everything, which the daily task compares with its own. */
 const ROOM = 20_000;
+/** The part of a long entry that's closest to what's asked. Nothing when even that doesn't fit. */
+function shorten(entry: string, most: number, hits: (s: string) => number): string | undefined {
+  const parts = entry.split(/(?<=[.!?]) /), more = " (There's more about this.)";
+  let room = most - more.length - parts[0]!.length;
+  if (room < 0) return undefined;
+  const keep = new Set([0]);
+  for (const i of [...parts.keys()].slice(1).sort((a, b) => hits(parts[b]!) - hits(parts[a]!))) {
+    if (parts[i]!.length + 1 > room) continue;
+    keep.add(i);
+    room -= parts[i]!.length + 1;
+  }
+  return parts.filter((_, i) => keep.has(i)).join(" ") + more;
+}
 const MOST_WAITING = 1000;
 
 const line = (v: unknown, most: number) => (typeof v === "string" ? [...v.replace(/\s+/g, " ").trim()].slice(0, most).join("") : "");
@@ -51,7 +64,7 @@ export class Memory {
     if (!Array.isArray(facts)) throw new HttpError(400, "Missing facts");
     // Turning it off ends what the task may do. The next one gets a new code.
     const { code, ...kept } = this.kept;
-    this.save({ ...kept, ...(saves === true && code ? { code } : {}), about: typeof about === "string" ? about.trim().slice(0, 8000) : "", facts: facts.map((f) => line(f, 10_000)).filter(Boolean), saves: saves === true });
+    this.save({ ...kept, ...(saves === true && code ? { code } : {}), about: typeof about === "string" ? about.trim().slice(0, 8000) : "", facts: facts.map((f) => line(f, 100_000)).filter(Boolean), saves: saves === true });
   }
 
   /** Forgets the copy. What's still waiting for the phone stays. */
@@ -91,13 +104,18 @@ export class Memory {
     // Sorting keeps the phone's order, newest first, among equals.
     const sorted = facts.map((f) => ({ f, hits: hits(f) })).sort((a, b) => b.hits - a.hits);
     let room = want.size ? ROOM : 2 * ROOM;
+    // One that there's a lot about leaves room for others.
+    const most = facts.length > 1 ? room / 2 : room;
     const picked: string[] = [];
+    let left = 0;
     for (const { f } of sorted) {
-      if ((room -= f.length) < 0) break;
-      picked.push(f);
+      const fits = f.length <= Math.min(room, most) ? f : shorten(f, Math.min(room, most), hits);
+      if (fits !== f) left++;
+      if (!fits) continue;
+      room -= fits.length;
+      picked.push(fits);
     }
-    const left = facts.length - picked.length;
-    return [this.kept.about, picked.map((f) => `- ${f}`).join("\n"), left ? `(${left} more. Ask about something specific to find them.)` : ""].filter(Boolean).join("\n\n");
+    return [this.kept.about, picked.map((f) => `- ${f}`).join("\n"), left ? `(${left} more, or more about them. Ask about something specific to find them.)` : ""].filter(Boolean).join("\n\n");
   }
 
   /**
@@ -130,10 +148,11 @@ export class Memory {
       const had = next.find((x) => same(x, w) && x.note === w.note && x.adds === w.adds) ?? next.find((x) => same(x, w) && x.sync === w.sync);
       if (!had) { next.push(w); continue; }
       const note = w.adds || lines(had.note).length > 1 ? both(had.note, w.note) : w.note;
+      const now: Offered = { ...w, note, ...(had.asked ? { asked: true } : {}) };
+      if (!had.adds) delete now.adds;
       // Word for word the same is nothing new to tell them about. Anything else needs a new number: the phone may be
       // keeping the old one right now.
-      const now: Offered = { ...w, note, ...(note === had.note ? { id: had.id } : {}), ...(had.asked ? { asked: true } : {}) };
-      if (!had.adds) delete now.adds;
+      if (note === had.note && now.adds === had.adds) now.id = had.id;
       next = next.map((x) => (x === had ? now : x));
     }
     if (next.length > MOST_WAITING) throw new HttpError(409, "Too much is waiting on their iPhone already. They can keep or drop it there first");

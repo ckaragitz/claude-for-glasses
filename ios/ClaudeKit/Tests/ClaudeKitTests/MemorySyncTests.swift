@@ -193,6 +193,26 @@ final class MemorySyncTests: XCTestCase {
     XCTAssertEqual(g.nodes[0].note, "Sold in May")
   }
 
+  func testTwoProjectsCanHaveTheSameSaidOfThem() {
+    var g = MemoryGraph()
+    let words = ["Boat", "Shed", "Cafe"].map { Entry(kind: .project, name: $0, note: "Made of oak\nPaid for", adds: true) }
+    XCTAssertEqual(sync(&g, words), [])
+    XCTAssertEqual(g.nodes.map(\.name), ["Boat", "Shed", "Cafe"])
+    XCTAssertEqual(verdict(g, Entry(kind: .project, name: "Kayak", note: "Paid for", adds: true)), .save(was: nil))
+    XCTAssertEqual(verdict(g, words[1]), .skip)
+    // The same under a name of Claude's own making is a repeat.
+    XCTAssertEqual(verdict(g, fact("Boat is made of oak", "Boat material")), .ask(was: nil))
+  }
+
+  func testALotAboutOneThingLeavesRoomForTheRest() throws {
+    var g = MemoryGraph()
+    let many = (1...150).map { "Fact \($0) " + String(repeating: "word ", count: 25) + ($0 == 9 ? "mast" : "") }
+    g.add([Entry(kind: .project, name: "Boat", note: many.joined(separator: "\n")), Entry(kind: .person, name: "Per", note: "Sold me the boat")])
+    let said = try XCTUnwrap(g.context(for: "How is the mast of my boat?"))
+    XCTAssertTrue(said.contains("Fact 9 ") && said.contains("Fact 150 ") && said.contains("There's more about this.") && said.contains("Per: Sold me the boat"), said)
+    XCTAssertLessThan(said.count, 12_100)
+  }
+
   func testACorrectionTakesAwayOnlyWhatItCorrects() {
     func boat(_ note: String) -> Entry { Entry(kind: .project, name: "Boat", note: note) }
     let was = "It has a blue hull\nThe engine is from 1994"

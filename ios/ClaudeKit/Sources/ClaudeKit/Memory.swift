@@ -206,8 +206,11 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
 
   /// The same, with nil for each that's known.
   func newsEach(_ entries: [MemoryDelta.Entry]) -> [News?] {
-    let known = Set(nodes.flatMap { n in ([n.note] + Self.lines(n.note)).flatMap { [Self.key($0), Self.key(n.name + $0)] } }.filter { !$0.isEmpty })
-    func has(_ e: MemoryDelta.Entry, _ said: String) -> Bool { known.contains(Self.key(said)) || known.contains(Self.key(e.name + said)) }
+    func subject(_ k: MemoryNode.Kind) -> Bool { k == .person || k == .project }
+    // The same words under another name are the same thing, but two people or two projects can have a lot in common.
+    let named = Set(nodes.flatMap { n in ([n.note] + Self.lines(n.note)).map { Self.key(n.name + $0) } }).union(nodes.map { Self.key($0.note) })
+    let known = Set(nodes.map { Self.key($0.note) }.filter { !$0.isEmpty }), loose = Set(nodes.filter { !subject($0.kind) }.map { Self.key($0.note) }.filter { !$0.isEmpty })
+    func has(_ e: MemoryDelta.Entry, _ said: String) -> Bool { (subject(e.kind) ? loose : known).contains(Self.key(said)) || named.contains(Self.key(e.name + said)) }
     return entries.map { e in
       let same = node(like: e)
       if e.note.isEmpty { return e.name.isEmpty || same != nil ? nil : News(entry: e) }
@@ -386,8 +389,13 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
     if asking, Self.isAboutThem(text) {
       more(nodes.filter { $0.done == nil && $0.kind != .todo }.sorted { ($0.kind == .person ? 1 : 0, $0.updated) > ($1.kind == .person ? 1 : 0, $1.updated) })
     }
-    var left = room
-    let lines = picked.map { "- " + line($0) }.prefix { left -= $0.count; return left >= 0 }
+    var left = room, lines: [String] = []
+    for n in picked {
+      // One that they know a lot about leaves room for others.
+      guard let said = line(n, within: min(left, picked.count > 1 ? room / 2 : room) - 2, for: text) else { continue }
+      lines.append("- " + said)
+      left -= said.count + 2
+    }
     return lines.isEmpty ? nil : "What you remember that may help:\n" + lines.joined(separator: "\n")
   }
 
@@ -401,6 +409,22 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
   /// All in one line, with an end to each fact.
   static func flat(_ s: String) -> String {
     lines(s).reduce("") { $0.isEmpty ? $1 : $0 + ($0.last.map { ".!?:;,".contains($0) } == true ? " " : ". ") + $1 }.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+  }
+
+  /// The same with only the facts there's room for: the ones closest to some text, then the newest.
+  private func line(_ n: MemoryNode, within room: Int, for text: String) -> String? {
+    let all = line(n)
+    if all.count <= room { return all }
+    let facts = Self.lines(n.note), want = Self.words(text), more = " There's more about this."
+    var left = room - (all.count - Self.flat(n.note).count) - more.count, kept: Set<Int> = []
+    for i in facts.indices.reversed().sorted(by: { Self.words(facts[$0]).intersection(want).count > Self.words(facts[$1]).intersection(want).count }) where facts[i].count + 2 <= left {
+      kept.insert(i)
+      left -= facts[i].count + 2
+    }
+    guard facts.count > 1, !kept.isEmpty else { return nil }
+    var short = n
+    short.note = (facts.indices.filter(kept.contains).map { facts[$0] } + [String(more.dropFirst())]).joined(separator: "\n")
+    return line(short)
   }
 
   private func line(_ n: MemoryNode) -> String {

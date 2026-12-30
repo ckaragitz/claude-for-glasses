@@ -142,6 +142,9 @@ test("facts about the same thing go together, and none of them gets lost", () =>
   const [first] = m.waiting;
   m.offer([boat("The engine is from 1994")], { sync: true });
   assert.equal(m.waiting[0]!.id, first!.id, "nothing new");
+  const ana = m.waiting[1]!.id;
+  m.offer([{ kind: "person", name: "Ana", note: "A vet", corrects: true }], { sync: true });
+  assert.notEqual(m.waiting[1]!.id, ana, "it replaces something now, and the phone may have the old one");
   m.offer([boat("I bought it from Per")], { sync: true });
   assert.notEqual(m.waiting[0]!.id, first!.id);
   assert.equal(m.waiting[0]!.note, "It has a blue hull\nThe engine is from 1994\nI bought it from Per");
@@ -177,10 +180,24 @@ test("a big memory gives the closest part and says there's more", () => {
   m.share("", [...Array(300).keys()].map((i) => `[fact] Thing ${i}: ${"word ".repeat(30)}`).concat("[person] Priya: designs the lamps"));
   const got = m.recall("What does Priya design?")!;
   assert.match(got, /^- \[person\] Priya/);
-  assert.match(got, /\(\d+ more\. Ask about something specific/);
+  assert.match(got, /\(\d+ more, or more about them\. Ask about something specific/);
   assert.ok(got.length < 21_500);
   const every = m.recall()!.length;
   assert.ok(every > got.length && every < 43_000, "more when it's all of it that's wanted, but not without end");
+});
+
+test("a lot about one thing leaves room for the rest", () => {
+  const m = new Memory();
+  m.share("", ["[project] Boat: small", "[fact] Tea: green"]);
+  m.offer([...Array(150).keys()].map((i) => ({ kind: "project", name: "Boat", note: `Fact ${i} ${"word ".repeat(30)}${i === 140 ? "mast" : ""}` })), { sync: true });
+  for (const about of ["Boat", "the mast of the boat", ""]) {
+    const got = m.recall(about)!;
+    assert.match(got, /Tea: green/);
+    assert.match(got, /Fact 1 .*There's more about this/);
+    assert.match(got, /Ask about something specific/);
+    assert.ok(got.length < (about ? 21_500 : 43_000));
+  }
+  assert.match(m.recall("mast")!, /Fact 140/);
 });
 
 test("a damaged file starts over", () => {
