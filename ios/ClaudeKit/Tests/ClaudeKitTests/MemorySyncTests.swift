@@ -245,9 +245,9 @@ final class MemorySyncTests: XCTestCase {
     var met = g
     met.merge(MemoryDelta(entries: [boat("It has a blue hull"), engine]))
     XCTAssertEqual(met.nodes[0].note, was + "\nThe engine is from 1995")
-    // They said yes to it.
-    g.add([boat("It has a blue hull")])
-    XCTAssertEqual(g.nodes[0].note, "It has a blue hull")
+    // They said yes to it, and to something the task sent about it before.
+    g.add([Entry(kind: .project, name: "Boat", note: "It sleeps four", adds: true), boat("It has a blue hull")])
+    XCTAssertEqual(g.nodes[0].note, "It has a blue hull\nIt sleeps four")
   }
 
   func testWhatGoesWithTheirOwnWordsAsks() throws {

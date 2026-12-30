@@ -244,7 +244,8 @@ public struct MemoryGraph: Sendable, Equatable, Codable {
   /// or added to when it says so.
   public mutating func add(_ entries: [MemoryDelta.Entry], at date: Date = Date()) {
     let had = Set(nodes.map(\.id))
-    for e in entries {
+    // Corrections first, so they don't take away what comes with them.
+    for e in entries.filter({ !$0.adds }) + entries.filter(\.adds) {
       welcome(e.name, e.note)
       // Without a name it's a sentence, the same as something they said.
       if !e.name.isEmpty { put(e, at: date) }
