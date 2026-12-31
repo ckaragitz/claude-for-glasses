@@ -1686,7 +1686,7 @@ final class AppModel {
     // The computer may have got another address while this one began.
     findComputer(model)
     Task { @MainActor [weak self] in
-      for await e in model.run.events {
+      for await all in model.run.events.together() { for e in all {
         // Its session was opened again, and that one is being followed now.
         guard let self else { return }
         guard self.runs.contains(where: { $0 === model }) else {
@@ -1795,7 +1795,7 @@ final class AppModel {
         default: break
         }
         self.draw(e, of: model)
-      }
+      } }
     }
   }
 

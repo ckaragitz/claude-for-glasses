@@ -93,6 +93,22 @@ final class ManySessionsTests: XCTestCase {
     XCTAssertEqual(codeSession(["id": "x", "status": "running", "origin": "terminal"])?.state, .working)
   }
 
+  func testWhatCameInTogetherIsTakenInTogether() async {
+    let (events, out) = AsyncStream<Int>.makeStream()
+    for n in 0..<400 { out.yield(n) }
+    var got: [Int] = [], turns = 0
+    for await all in events.together() {
+      got += all
+      turns += 1
+      // More comes in while the screen is worked out. Then it ends, and nothing gets lost on the way.
+      try? await Task.sleep(for: .milliseconds(20))
+      if got.count == 400 { for n in 400..<500 { out.yield(n) } }
+      if got.count == 500 { out.yield(500); out.finish() }
+    }
+    XCTAssertEqual(got, Array(0...500))
+    XCTAssertLessThan(turns, 20)
+  }
+
   func testANewTurnStartsClean() {
     var f = Feed()
     f.apply(.text("First.")); f.apply(.phase(.done, "Done")); f.apply(.done(stopReason: "end_turn", elapsedMs: 1))

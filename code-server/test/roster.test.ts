@@ -20,14 +20,14 @@ const pause = async (ms = 60) => { for (let i = 0; i < ms / 5; i++) await new Pr
 const seat = (sessionId: string, state: Seat["state"], more: Partial<Seat> = {}): Seat =>
   ({ sessionId, state, cwd: "/tmp", background: true, id: sessionId.slice(0, 4), startedAt: Date.now(), ...more });
 
-function machine(first: Seat[]) {
+function machine(first: Seat[], peekMs = 10) {
   const m = {
     seats: first as Seat[] | undefined, sent: [] as string[], stopped: [] as string[], idle: 600,
     list: async () => m.seats, lastWords: async (id: string) => `**Done** with ${id}`,
     now: [] as Doing[], plan: [] as PlanItem[], since: undefined as number | undefined, looks: 0, doing: async () => { m.looks++; return { steps: m.now, plan: m.plan, since: m.since }; },
     send: async (_: Seat, text: string) => { m.sent.push(text); }, stop: async (s: Seat) => { m.stopped.push(s.id!); },
   };
-  const sessions = makeSessions({ roster: m, rosterPollMs: 10, peekMs: 10, awayPollMs: 10, idleSeconds: async () => m.idle, listExisting: async () => [
+  const sessions = makeSessions({ roster: m, rosterPollMs: 10, peekMs, awayPollMs: 10, idleSeconds: async () => m.idle, listExisting: async () => [
     { id: "bbbb-2", title: "Fix the checkout", project: "tmp", cwd: "/tmp", lastModified: Date.now(), status: "idle", state: "earlier", origin: "keyboard" },
     { id: "old-1", title: "Last week", project: "tmp", cwd: "/tmp", lastModified: 5, status: "idle", state: "earlier", origin: "keyboard" },
   ] });
@@ -112,6 +112,19 @@ test("one that's open on the computer shows what it's doing, only while someone 
   assert.ok(m.looks <= looks + 1);
   m.seats = [seat("aaaa-1", "done", { background: false })];
   await sessions.list();
+});
+
+test("whoever opens one sees its steps right away, and not at the next look", async () => {
+  const { m, sessions } = machine([seat("aaaa-1", "working", { background: false })], 20_000);
+  m.now = [{ id: "s1", tool: "Read", input: { file_path: "/tmp/a.ts" }, state: "going", at: Date.now() }];
+  const first = await follow(sessions, "aaaa-1");
+  await pause();
+  assert.ok(first.some((e) => e.type === "step"));
+  // Also when it had been opened before, and nobody was looking for a while.
+  const looks = m.looks;
+  await follow(sessions, "aaaa-1");
+  await pause();
+  assert.equal(m.looks, looks + 1);
 });
 
 test("a watched session shows its plan, its words between steps, and since when", async () => {

@@ -88,6 +88,30 @@ public struct AgentSetup: Sendable, Equatable, Codable {
   }
 }
 
+extension AsyncStream where Element: Sendable {
+  /// Everything that has come in since the last time, together. One by one, the main actor takes a turn for each, and the iPhone's screen is worked out
+  /// again after every turn: a session that has been at it for a while tells hundreds of things when it's opened, and that took eight seconds.
+  public func together() -> AsyncMapSequence<AsyncStream<Void>, [Element]> {
+    let (bells, bell) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1)), pile = Pile<Element>()
+    let pump = Task {
+      for await e in self {
+        pile.add(e)
+        bell.yield()
+      }
+      bell.finish()
+    }
+    bell.onTermination = { _ in pump.cancel() }
+    return bells.map { pile.take() }
+  }
+}
+
+private final class Pile<Thing: Sendable>: @unchecked Sendable {
+  private let lock = NSLock()
+  private var things: [Thing] = []
+  func add(_ t: Thing) { lock.withLock { things.append(t) } }
+  func take() -> [Thing] { lock.withLock { defer { things = [] }; return things } }
+}
+
 /// A running (or finished) agent task, seen as HUD events.
 public protocol AgentRunning: AnyObject, Sendable {
   var id: String { get }
