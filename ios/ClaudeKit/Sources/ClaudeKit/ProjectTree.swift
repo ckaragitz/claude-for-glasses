@@ -30,6 +30,21 @@ extension ProjectBoard {
   /// The threads behind that last row.
   public var quiet: [ProjectThread] { rows.lazy.compactMap { if case .quiet(let q) = $0 { q } else { nil } }.first ?? [] }
 
+  /// What needs them first, then what's at work, then the rest. At work, the one where a thread started last comes first, and not the one that
+  /// reported last: that changes every few seconds. The orchestrator only counts when it's alone, because it wakes up for each of its threads.
+  public static func inOrder(_ all: [ProjectBoard]) -> [ProjectBoard] {
+    var places: [String: (group: Int, at: Date)] = [:]
+    for b in all {
+      let on = b.threads.filter { $0.state == .working }, started = (on.isEmpty && b.lead.state == .working ? [b.lead] : on).map { $0.began ?? $0.since }.max()
+      places[b.id] = (b.waiting.isEmpty ? started == nil ? 2 : 1 : 0, started ?? b.at)
+    }
+    return all.sorted { a, b in
+      guard let x = places[a.id], let y = places[b.id] else { return false }
+      if x.group != y.group { return x.group < y.group }
+      return x.at != y.at ? x.at > y.at : a.id < b.id
+    }
+  }
+
   /// All of a computer's projects, as it sent them, except the ones with `newer` news: those stay as they are `now`, or stay away.
   public static func latest(_ all: [ProjectBoard], keeping newer: Set<String>, of now: [ProjectBoard]) -> [ProjectBoard] {
     all.filter { !newer.contains($0.id) } + now.filter { newer.contains($0.id) }

@@ -593,4 +593,29 @@ final class ThreadArtTests: XCTestCase {
     let got = ProjectBoard.latest([b("a", "1"), b("b", "2"), b("c", "1")], keeping: ["a", "c", "d"], of: [b("a", "3"), b("b", "1"), b("d", "1"), b("x", "1")])
     XCTAssertEqual(got.map { "\($0.id)\($0.lead.last?.text ?? "")" }, ["b2", "a3", "d1"])
   }
+
+  func testRowsStandStillWhileThreadsReport() {
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    func t(_ id: String, _ state: ProjectThread.State, began: Double? = nil, since: Double = 0, at: Double) -> ProjectThread {
+      var t = ProjectThread(id: id, title: id, state: state); t.began = began.map { t0 + $0 }; t.since = t0 + since; t.at = t0 + at; return t
+    }
+    // Who reports last doesn't matter, only who started last. "old" got new work, and an older helper doesn't say when.
+    var b = ProjectBoard(id: "b", name: "B", threads: [t("old", .working, began: 9, since: 1, at: 40), t("new", .working, began: 5, since: 5, at: 50), t("unsaid", .working, since: 7, at: 60), t("done1", .finished, since: 9, at: 10), t("done2", .finished, at: 20)])
+    let order = ["old", "unsaid", "new", "done2", "done1"]
+    XCTAssertEqual(b.sorted.map(\.id), order)
+    b.threads[1].at = t0 + 90
+    XCTAssertEqual(b.sorted.map(\.id), order)
+
+    // The same for projects: what needs them, what's at work, and then the one with the latest news.
+    func p(_ id: String, _ threads: [ProjectThread], at: Double, lead: Double? = nil) -> ProjectBoard {
+      var b = ProjectBoard(id: id, name: id, lead: t("lead", lead == nil ? .idle : .working, began: lead, at: 0), threads: threads); b.at = t0 + at; return b
+    }
+    var all = [p("quiet", [t("a", .finished, at: 5)], at: 70), p("quieter", [], at: 60), p("one", [t("c", .working, began: 7, at: 60)], at: 60, lead: 30), p("two", [t("d", .working, began: 8, at: 50)], at: 50),
+               p("thinks", [], at: 40, lead: 6), p("asks", [t("e", .needs, at: 1)], at: 1)]
+    let places = ["asks", "two", "one", "thinks", "quiet", "quieter"]
+    XCTAssertEqual(ProjectBoard.inOrder(all).map(\.id), places)
+    all[2].at = t0 + 100
+    all[2].lead.began = t0 + 90
+    XCTAssertEqual(ProjectBoard.inOrder(all).map(\.id), places)
+  }
 }

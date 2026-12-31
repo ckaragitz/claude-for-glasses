@@ -256,7 +256,13 @@ final class AppModel {
   var screen: GlassesScreen = .home {
     didSet {
       // A new screen starts at its first page. Listening is only a visit.
-      if screen != .listening, screen != pageOwner { page = 0; pageOwner = screen }
+      if screen != .listening, screen != pageOwner {
+        pagesLeft.removeAll { $0.screen == pageOwner }
+        // From Home everything starts at its first page again.
+        if screen == .home { pagesLeft = [] } else if page > 0 { pagesLeft.append((pageOwner, page)) }
+        page = 0
+        pageOwner = screen
+      }
       // Moving on from a reminder puts it down, so the next one can ring.
       if screen != .reminder, screen != .listening { ringing = nil }
       // A longer message that was put aside for something else is gone.
@@ -281,6 +287,8 @@ final class AppModel {
     }
   }
   var pageOwner: GlassesScreen = .home
+  /// Where they were when they opened something from a later page, for the way back.
+  @ObservationIgnored var pagesLeft: [(screen: GlassesScreen, page: Int)] = []
   /// Which request the page belongs to, so a new one always starts from the top.
   var pagedRequest: String?
   /// The request on the display when they started talking. A yes only counts for that one.
@@ -314,7 +322,8 @@ final class AppModel {
   /// When a job's news was last drawn, and the drawing that's waiting its turn.
   @ObservationIgnored var newsDrawn = ContinuousClock.now
   @ObservationIgnored var newsWaiting: Task<Void, Never>?
-  /// The steps of a project's threads as they were last drawn, and the drawing of the next ones.
+  /// What's on the display that can change by itself, and what everything there is doing, as they were last drawn. And the drawing of the next steps.
+  @ObservationIgnored var visibleDrawn: [String] = []
   @ObservationIgnored var stepsDrawn: [String] = []
   @ObservationIgnored var stepsWaiting: Task<Void, Never>?
   var partial = "" {
@@ -502,7 +511,7 @@ final class AppModel {
   // Code
   var alerts: [AlertItem] = [] { didSet { scheduleRender() } }
   /// Which computers are answering. Missing means not known yet.
-  var online: [String: Bool] = [:] { didSet { scheduleRender() } }
+  var online: [String: Bool] = [:] { didSet { if online != oldValue { scheduleRender() } } }
   var alertTasks: [String: Task<Void, Never>] = [:]
   /// Replies from a notification to something that hasn't loaded yet.
   var pendingReplies: [String: (reply: Notifier.Reply, at: Date)] = [:]
@@ -511,7 +520,7 @@ final class AppModel {
   let notifier = Notifier()
 
   /// Sessions from your own Claude Code that the glasses can pick up.
-  var codeSessions: [CodeSession] = [] { didSet { scheduleRender() } }
+  var codeSessions: [CodeSession] = [] { didSet { if GlassesScreens.isList(screen) { drawNews() } else { scheduleRender() } } }
   /// They asked for Claude by voice, so it listens as soon as it's on the glasses.
   private var opening: ContinuousClock.Instant?
   /// The folders Claude Code can work in on their computer.
@@ -860,17 +869,26 @@ final class AppModel {
     case .approval, .question, .plan, .alert, .failed: later()
     case .notices: show(assisting == nil ? .home : .assistant)
     // They came from the bell, and that's where it leads back to.
-    case .run where round != nil, .projects(.one(_)) where round != nil, .projects(.thread(_)) where round != nil && askInView == nil: show(.notices)
+    case .run where round != nil, .projects(.one(_)) where round != nil, .projects(.thread(_)) where round != nil && askInView == nil: goBack(to: .notices)
     case .feedback(let id): putReportAway(id)
     case .assistant where assistant?.confirmingWrap == true: assistant?.confirmingWrap = false
     case .wrapUp where assisting != nil: if assistant?.writing != true { assistant?.problem = nil; screen = .assistant }
     case .chat, .run: show(assistant?.result == nil && assistant != nil ? .assistant : .home)
-    case .agents, .code: show(assistant?.result == nil && assistant != nil ? .assistant : GlassesScreens.above(snapshot))
-    case .destinations: show(.code)
+    case .agents, .code: goBack(to: assistant?.result == nil && assistant != nil ? .assistant : GlassesScreens.above(snapshot))
+    case .destinations: goBack(to: .code)
     case .projects(let v): backInProjects(v)
     case .reminder: settleReminder(again: false)
     default: show(.home)
     }
+  }
+
+  /// Up to a screen they came from, on the page where they left it.
+  func goBack(to s: GlassesScreen, byItself: Bool = false) {
+    let from = pageOwner, left = pagesLeft.last { $0.screen == s }?.page
+    show(s, byItself: byItself)
+    // What they went up out of starts at its first page the next time.
+    pagesLeft.removeAll { $0.screen == from || $0.screen == s }
+    if let left, screen == s { page = min(left, max(pageCount(of: s), 1) - 1) }
   }
 
   /// Something comes up by itself, over what's there now.
@@ -890,8 +908,8 @@ final class AppModel {
     beforeCard = .home
     // A project they were looking at, but not one more card.
     if assisting == nil, let v = back.projectView, !v.isCard {
-      if case .thread(let s) = v, thread(s)?.ask != nil { return show(.projects(.one(s.project)), byItself: byItself) }
-      return show(back, byItself: byItself)
+      if case .thread(let s) = v, thread(s)?.ask != nil { return goBack(to: .projects(.one(s.project)), byItself: byItself) }
+      return goBack(to: back, byItself: byItself)
     }
     show(assisting != nil ? .assistant : back == .chat ? .chat : .home, byItself: byItself)
   }
@@ -940,6 +958,10 @@ final class AppModel {
       askToWrapUp: { [weak self] in self?.assistant?.confirmingWrap = true },
       saveAsIs: { [weak self] in self?.saveAsIs() },
       back: { [weak self] in self?.goBack() },
+      backTo: { [weak self] in
+        self?.glasses.log.notice("Pressed a button that opens a screen")
+        self?.goBack(to: $0)
+      },
       stopChat: { [weak self] in self?.stopChat() },
       later: { [weak self] in self?.later() },
       offer: { [weak self] in self?.settleOffer($0) },
@@ -1039,7 +1061,11 @@ final class AppModel {
     if !somethingMoving, tick != 0 { tick = 0 }
     let now = snapshot
     glasses.show(now, actions)
+    visibleDrawn = GlassesScreens.visible(now)
     stepsDrawn = GlassesScreens.steps(now)
+    // The next steps count from this picture.
+    stepsWaiting?.cancel()
+    stepsWaiting = nil
     for r in now.runs where r.detailed { runs.first { $0.id == r.id }?.drawn = r.state(at: now.now) }
     updateTicker()
     updateClock()

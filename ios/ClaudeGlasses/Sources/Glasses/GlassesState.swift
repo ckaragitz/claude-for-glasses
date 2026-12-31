@@ -466,6 +466,8 @@ struct GlassesActions: Sendable {
   var saveAsIs: @Sendable @MainActor () -> Void = {}
   /// Back to wherever they were.
   var back: @Sendable @MainActor () -> Void = {}
+  /// Up to a screen they came from, on the page where they left it.
+  var backTo: @Sendable @MainActor (GlassesScreen) -> Void = { _ in }
   var stopChat: @Sendable @MainActor () -> Void = {}
   /// Puts a card away for now. It stays on the bell until it's settled.
   var later: @Sendable @MainActor () -> Void = {}
