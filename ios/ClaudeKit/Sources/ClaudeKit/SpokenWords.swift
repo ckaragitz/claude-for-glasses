@@ -279,6 +279,17 @@ public enum Spoken {
     wearer(heard, over: said, projects: projects, learned: learned, afterwards: afterwards, names: [])
   }
 
+  /// What has come after `sent` in the same sentence. A request goes out after a pause, and the glasses may not call its sentence over by then.
+  /// Then they write Claude's answer behind it, or the next thing that's said. All of it when it isn't the same sentence after all.
+  public static func more(_ heard: String, after sent: String) -> String {
+    func each(_ s: String) -> [String] { s.split(whereSeparator: \.isWhitespace).map { VoiceRouter.soundsLikeName(String($0)) ? name : VoiceRouter.plain(String($0)) } }
+    let old = each(sent), now = each(heard), start = Set(now.prefix(old.count + 2))
+    guard let last = old.last, 2 * old.filter(start.contains).count >= old.count else { return heard }
+    // The glasses may have changed a word or two of it since.
+    let end = now.indices.filter { now[$0] == last && abs($0 - old.count + 1) <= 2 }.min { abs($0 - old.count + 1) < abs($1 - old.count + 1) } ?? old.count - 1
+    return heard.split(whereSeparator: \.isWhitespace).dropFirst(end + 1).joined(separator: " ")
+  }
+
   /// How many words came before theirs.
   public static func cameIn(_ mine: String, in heard: String) -> Int { max(0, list(heard).count - list(mine).count) }
 

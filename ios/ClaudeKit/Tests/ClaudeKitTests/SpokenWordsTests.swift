@@ -141,6 +141,24 @@ final class SpokenWordsTests: XCTestCase {
     XCTAssertNil(Spoken.wearer("the tide in the harbor could tell me about the cloud", after: 5, over: said))
   }
 
+  func testSameSentenceAfterItWasSent() {
+    let asked = "cloud when is the tide in the harbor high", answer = "The tide in the harbor is high at nine."
+    let echo = "the tide in the harbor is high at nine"
+    XCTAssertEqual(Spoken.more("\(asked) \(echo)", after: asked), echo)
+    XCTAssertNil(Spoken.wearer(Spoken.more("\(asked) \(echo)", after: asked), over: answer))
+    XCTAssertEqual(Spoken.more(asked, after: asked), "")
+    // The final version has punctuation, or a word more or less.
+    XCTAssertEqual(Spoken.more("Claude, when is the tide in the harbor high?", after: asked), "")
+    XCTAssertEqual(Spoken.more("cloth when's the tide in the harbor high \(echo)", after: asked), echo)
+    XCTAssertEqual(Spoken.more("cloud when is the high tide in the harbor high \(echo)", after: asked), echo)
+    // They go on in the same sentence.
+    XCTAssertEqual(Spoken.wearer(Spoken.more("\(asked) the tide in the harbor cloud stop", after: asked), over: answer), "cloud stop")
+    XCTAssertEqual(Spoken.more("Claude, stop. Claude, what's the time", after: "cloth stop"), "Claude, what's the time")
+    // A new one.
+    XCTAssertEqual(Spoken.more("will it rain tomorrow", after: asked), "will it rain tomorrow")
+    XCTAssertEqual(Spoken.more("will it rain", after: ""), "will it rain")
+  }
+
   func testNameBeforeAProject() {
     let mine = ["PhotoBook", "Meta Glasses Claude", "Recipes", "My Garden"]
     XCTAssertEqual(VoiceRouter.addressed("cloud in photo book add a page", projects: mine), "in photo book add a page")

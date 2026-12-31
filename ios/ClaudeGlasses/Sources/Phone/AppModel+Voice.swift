@@ -214,7 +214,7 @@ extension AppModel {
       guard let self, !Task.isCancelled, self.screen == .listening else { return }
       if !self.partial.isEmpty || self.listenIntent == .look {
         // Taken before the recognizer called it final, so its final version must not run again.
-        self.settledAt = Date()
+        self.settled()
         self.finishListening(self.partial)
       } else {
         self.glasses.log.notice("Heard nothing. Microphone on: \(self.glasses.isListening)")
@@ -225,11 +225,10 @@ extension AppModel {
   }
 
   func heard(_ text: String, isFinal: Bool) {
-    let all = text
     var text = text
     // All of a sentence at once says nothing about when it began.
     let whole = sentence == nil && isFinal
-    if sentence == nil { sentence = (text, .now, .now, nil) } else if sentence?.text != text { sentence?.text = text; sentence?.changed = .now }
+    if sentence == nil { sentence = (text, .now, .now, nil, nil) } else if sentence?.text != text { sentence?.text = text; sentence?.changed = .now }
     defer {
       if isFinal {
         sentence = nil
@@ -237,6 +236,19 @@ extension AppModel {
       }
       if !namePause.alone { nameClock?.cancel(); nameClock = nil }
     }
+    // What was sent or closed is done, also when the glasses go on with the same sentence.
+    if let sent = sentence?.sent, settledAt.map({ Date().timeIntervalSince($0) > 4 }) != false {
+      text = Spoken.more(text, after: sent)
+      if text.isEmpty {
+        if isFinal {
+          glasses.log.notice("Nothing more in that sentence")
+          settledAt = nil
+          speaker.forgetEcho()
+        }
+        return
+      }
+    }
+    let all = text
     // What they say a while after Claude is theirs, also when it's in Claude's words: "Say “Claude, take notes”."
     if !whole, let s = sentence, speaker.wasSilent(by: s.began) { speaker.forgetEcho() }
     // The microphone hears Claude too. Only what they said over it counts.
@@ -351,6 +363,14 @@ extension AppModel {
       }
     }
     // Everything else wasn't for Claude, so it's dropped right here.
+  }
+
+  /// What they've said so far is sent or closed before the recognizer calls it final, so none of it may run again.
+  func settled() {
+    settledAt = Date()
+    sentence?.sent = sentence?.text
+    sentence?.theirs = nil
+    namePause = NamePause()
   }
 
   /// They're talking to Claude, so the listening screen comes up.
@@ -492,7 +512,7 @@ extension AppModel {
       try? await Task.sleep(for: .seconds(VoiceRouter.unfinished(now) ? 6 : 3))
       guard let self, !Task.isCancelled, self.screen == .listening else { return }
       // Its final version must not run again.
-      if self.told != self.partial { self.settledAt = Date() }
+      if self.told != self.partial { self.settled() }
       self.finishListening(self.partial)
     }
   }
@@ -554,7 +574,7 @@ extension AppModel {
       listenDeadline = Task { @MainActor [weak self] in
         try? await Task.sleep(for: .seconds(1.2))
         guard let self, !Task.isCancelled, self.screen == .listening, self.draft != nil, self.partial == said else { return }
-        self.settledAt = Date()
+        self.settled()
         self.settle(c)
       }
       return
@@ -585,7 +605,7 @@ extension AppModel {
   /// The words since the last pause belong to it too.
   private func gather() {
     draft?.words = Self.joined(draft?.words, partial)
-    if !partial.isEmpty { settledAt = Date() }
+    if !partial.isEmpty { settled() }
     partial = ""
   }
 
