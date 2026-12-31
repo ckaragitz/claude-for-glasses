@@ -282,14 +282,16 @@ public enum Spoken {
   /// How many words came before theirs.
   public static func cameIn(_ mine: String, in heard: String) -> Int { max(0, list(heard).count - list(mine).count) }
 
-  /// The same sentence a few words later. The name has counted `after` that many words, and Claude went silent then.
-  /// So whatever follows is theirs, also when it's all in Claude's words. Nil when the name isn't there any more.
-  public static func wearer(_ heard: String, after: Int, over said: String, learned: [String] = []) -> String? {
-    guard after > 0 else { return heard }
+  /// The same sentence a few words later, while Claude is silent and still listening to it. The name has counted `after` that many words,
+  /// so whatever follows is theirs, also when it's all in Claude's words. Nil when the name isn't there any more.
+  public static func wearer(_ heard: String, after: Int, over said: String, projects: [String] = [], learned: [String] = []) -> String? {
     let named = VoiceRouter.withName(heard, learned, over: said)
     // The words before it may be written a little differently by now.
-    let near = named.ranges(of: anyName).map { (at: $0.lowerBound, off: abs(list(String(named[..<$0.lowerBound])).count - after)) }.min { $0.off < $1.off }
-    return near.flatMap { $0.off <= 2 ? String(named[$0.at...]) : nil }
+    let near = named.ranges(of: anyName).map { (mine: String(named[$0.lowerBound...]), off: abs(list(String(named[..<$0.lowerBound])).count - after)) }
+      .filter { $0.off <= 2 }.sorted { $0.off < $1.off }.map(\.mine)
+    let all = (after == 0 ? [VoiceRouter.withName(heard, learned)] : []) + near
+    // Claude may have said a word like it just before: "…in the cloud today Claude, tell me a joke".
+    return all.first { VoiceRouter.addressed($0, projects: projects) != nil } ?? all.first
   }
 
   /// `names` are the wearer's own words for the name, when one of them was written as "cloud" here.
@@ -306,10 +308,11 @@ public enum Spoken {
       return w.isEmpty || Double(w.filter { own.contains($0) }.count) >= 0.6 * Double(w.count)
     }
     /// "Claude, stop" is never an echo, unless that's really what Claude is saying.
-    func meant(_ s: String) -> Bool {
+    func meant(_ s: String, after before: String = "") -> Bool {
       guard let rest = VoiceRouter.addressed(s, projects: projects) ?? (VoiceRouter.soundsLikeName(s) ? "" : nil) else { return false }
       // "Say “undo that” to put it back." So "cloud undo that" is them, doing what it said.
-      if offered.contains(list(rest)) { return true }
+      // Unless that's Claude's own word: "the boat is cloud undo that", when it was "called" and the microphone missed "say".
+      if offered.contains(list(rest)), !leadsToName(before, s) { return true }
       if own.contains(name) { return !echo(rest) && !rest.isEmpty }
       if rest.isEmpty || VoiceRouter.name(in: s) == .first || !echo(rest) { return true }
       // "Wash the clothes. Add soda" can be heard as "cloth add soda": Claude says those words right after one that sounds like the name.
@@ -321,13 +324,20 @@ public enum Spoken {
         return sounds.contains { near($0, sound) || $0.count > 1 && sound.starts(with: $0) } && Double(after.filter { next.contains($0) }.count) >= 0.6 * Double(after.count)
       }
     }
+    /// Claude says a word like the name right after these.
+    func leadsToName(_ before: String, _ s: String) -> Bool {
+      guard let last = list(before).last, let called = VoiceRouter.plain(s).split(separator: " ").first(where: { VoiceRouter.soundsLikeName(String($0)) }) else { return false }
+      let sounds = ([String(called)] + names).map(consonants)
+      return inOrder.indices.dropLast().contains { i in inOrder[i] == last && sounds.contains { near($0, consonants(inOrder[i + 1])) } }
+    }
     if meant(heard) { return heard }
     // They talked over it, so its words come first: "…sunny with a high of Claude, stop".
     let marks = heard.ranges(of: anyName)
     // The first one is where they came in: "Claude, run it in the cloud". Unless Claude says its own name, then it's the last.
     for r in own.contains(name) ? marks.reversed() : marks where r.lowerBound > heard.startIndex {
       let mine = String(heard[r.lowerBound...])
-      if echo(String(heard[..<r.lowerBound])), meant(mine) { return mine }
+      let before = String(heard[..<r.lowerBound])
+      if echo(before), meant(mine, after: before) { return mine }
     }
     return echo(heard) ? nil : heard
   }

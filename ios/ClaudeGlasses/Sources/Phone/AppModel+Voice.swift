@@ -241,7 +241,9 @@ extension AppModel {
     if !whole, let s = sentence, speaker.wasSilent(by: s.began) { speaker.forgetEcho() }
     // The microphone hears Claude too. Only what they said over it counts.
     if let own = speaker.echo {
-      let mine = sentence?.theirs.flatMap { Spoken.wearer(text, after: $0, over: own, learned: settings.learnedNames) }
+      // Once their request has gone out, the same sentence can go on with Claude's answer to it.
+      let after = calledByName && screen == .listening && !speaker.speaking ? sentence?.theirs : nil
+      let mine = after.flatMap { Spoken.wearer(text, after: $0, over: own, projects: projectNames, learned: settings.learnedNames) }
         ?? Spoken.wearer(text, over: own, projects: projectNames, learned: settings.learnedNames, afterwards: speaker.silentAgain)
       if isFinal { speaker.forgetEcho() }
       guard let mine else {

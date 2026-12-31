@@ -111,6 +111,9 @@ final class SpokenWordsTests: XCTestCase {
       XCTAssertEqual(Spoken.wearer("\(fact) cloud undo that", over: said), "cloud undo that", fact)
       XCTAssertNil(Spoken.wearer("undo that to put it back", over: said), fact)
       XCTAssertNil(Spoken.wearer("\(fact) say undo that to put it back", over: said), fact)
+      // Its own voice, with the last word heard as the name and "say" missed.
+      let own = fact.split(separator: " ").dropLast().joined(separator: " ")
+      if !fact.contains("gate") { XCTAssertNil(Spoken.wearer("\(own) cloud undo that", over: said), fact) }
     }
     let two = "It was cold. Say “I'm home” when you're back, or “undo that” if I misheard."
     XCTAssertEqual(Spoken.wearer("cloth I’m home", over: two), "cloth I’m home")
@@ -128,6 +131,10 @@ final class SpokenWordsTests: XCTestCase {
     }
     XCTAssertEqual(Spoken.wearer("the tide in clock is the harbor in the cloud", after: 3, over: said, learned: ["clock"]), "cloud is the harbor in the cloud")
     XCTAssertEqual(Spoken.wearer("klaus is the harbor in the cloud", after: 0, over: said), "klaus is the harbor in the cloud")
+    // Claude said a word like it just before, or the glasses add a word of Claude's in front.
+    XCTAssertEqual(Spoken.wearer("stored in the cloud today Claude tell me a joke", after: 3, over: "Your photos are stored in the cloud today."), "Claude tell me a joke")
+    XCTAssertEqual(Spoken.wearer("high Claude tell me a joke", after: 0, over: said), "Claude tell me a joke")
+    XCTAssertEqual(Spoken.wearer("Claude, cloud storage at the gate", after: 0, over: said), "Claude, cloud storage at the gate")
     // The glasses made something else of the name after all.
     XCTAssertNil(Spoken.wearer("the tide in the harbor could tell me about the cloud", after: 5, over: said))
   }
