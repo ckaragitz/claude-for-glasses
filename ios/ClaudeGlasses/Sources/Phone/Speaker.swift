@@ -79,7 +79,8 @@ final class Speaker {
   }
 
   /// Claude stopped talking a few seconds ago, so a new sentence isn't its own.
-  var silentAgain: Bool { !speaking && ContinuousClock.now - stoppedAt > .seconds(3) }
+  var silentAgain: Bool { wasSilent(by: .now) }
+  func wasSilent(by t: ContinuousClock.Instant) -> Bool { !speaking && t - stoppedAt > .seconds(3) }
   @ObservationIgnored private var stoppedAt = ContinuousClock.now
 
   /// They may have cut in halfway through what the microphone was hearing, and gone on for a while.

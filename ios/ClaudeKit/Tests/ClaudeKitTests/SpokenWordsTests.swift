@@ -84,8 +84,86 @@ final class SpokenWordsTests: XCTestCase {
     // Claude talked over, with its name written as another word.
     XCTAssertEqual(Spoken.wearer("sunny with a high of cloth stop", over: "It's sunny with a high of 75."), "cloth stop")
     XCTAssertNil(Spoken.wearer("wash the cloth add a cup of soda", over: "Wash the clothes. Add a cup of soda and wait."))
+    for word in ["clothes", "clothing", "clothes in the big machine first"] {
+      XCTAssertNil(Spoken.wearer("cloth add a cup of soda", over: "Wash the \(word). Add a cup of soda and wait."), word)
+      XCTAssertNil(Spoken.wearer("cloth add soda", over: "Wash the \(word). Add soda and wait."), word)
+    }
+    for word in ["loud", "a crowd", "what they called", "allowed"] {
+      XCTAssertNil(Spoken.wearer("cloud stop the music", over: "It was \(word). Stop the music first."), word)
+    }
+    XCTAssertNil(Spoken.wearer("quote stop the music", over: "Here are the quotes. Stop the music first.", learned: ["quote"]))
+    XCTAssertEqual(Spoken.wearer("quote stop the music", over: "Say “stop the music” when it's enough.", learned: ["quote"]), "cloud stop the music")
+    // They say what Claude just told them to, or ask about what it said.
+    let hint = "Forgotten: the shed key hangs by the door. Say “undo that” to put it back."
+    for name in ["cloud", "Cloth", "hey cloud", "Claude,"] { XCTAssertEqual(Spoken.wearer("\(name) undo that", over: hint), "\(name) undo that") }
+    XCTAssertEqual(Spoken.wearer("say undo that to put it cloud undo that", over: hint), "cloud undo that")
+    XCTAssertEqual(Spoken.wearer("cloud where's the shed key", over: hint), "cloud where's the shed key")
+    XCTAssertNil(Spoken.wearer("undo that to put it back", over: hint))
     XCTAssertEqual(Spoken.wearer("sunny with a high of cloud in photo book add a page", over: "It's sunny with a high of 75.", projects: ["PhotoBook"]), "cloud in photo book add a page")
     XCTAssertEqual(Spoken.wearer("the cloud can be cheap Claude, explain the cloud please", over: "The cloud can be cheap if you keep it in one region."), "Claude, explain the cloud please")
+  }
+
+  func testDoingWhatClaudeOffers() {
+    // The word right before it may sound like the name. "Say" comes in between.
+    for fact in ["the boat is called", "the key is by the gate", "the cabin gets cold", "you pay for Claude"] {
+      let said = "Forgotten: \(fact).\n\nSay “undo that” to put it back."
+      XCTAssertEqual(Spoken.wearer("cloud undo that", over: said), "cloud undo that", fact)
+      XCTAssertEqual(Spoken.wearer("\(fact) cloud undo that", over: said), "cloud undo that", fact)
+      XCTAssertNil(Spoken.wearer("undo that to put it back", over: said), fact)
+      XCTAssertNil(Spoken.wearer("\(fact) say undo that to put it back", over: said), fact)
+      // Its own voice, with the last word heard as the name and "say" missed.
+      let own = fact.split(separator: " ").dropLast().joined(separator: " ")
+      if !fact.contains("gate") { XCTAssertNil(Spoken.wearer("\(own) cloud undo that", over: said), fact) }
+    }
+    XCTAssertNil(Spoken.wearer("wash the cloth undo that", over: "Forgotten: wash the clothing. Say “undo that” to put it back."))
+    XCTAssertNil(Spoken.wearer("the boat cloud undo that", over: "Forgotten: the boat is called. Say “undo that” to put it back."))
+    let two = "It was cold. Say “I'm home” when you're back, or “undo that” if I misheard."
+    XCTAssertEqual(Spoken.wearer("cloth I’m home", over: two), "cloth I’m home")
+    XCTAssertEqual(Spoken.wearer("cloth undo that", over: two), "cloth undo that")
+    XCTAssertNil(Spoken.wearer("cloud stop the music", over: "It got loud. He called it “stop the music” once."))
+  }
+
+  func testRestOfTheirSentence() {
+    let said = "There was a crowd at the gate. The tide in the harbor is high at noon."
+    XCTAssertEqual(Spoken.wearer("the tide in the harbor cloud tell me", over: said), "cloud tell me")
+    XCTAssertEqual(Spoken.cameIn("cloud tell me", in: "the tide in the harbor cloud tell me"), 5)
+    // Once the name has counted, it doesn't matter whose words come after it.
+    for before in ["", "the tide in the harbor ", "tide in the harbor ", "the tides in the harbor is "] {
+      XCTAssertEqual(Spoken.wearer("\(before)cloud at the gate the tide in the harbor", after: before.isEmpty ? 0 : 5, over: said), "cloud at the gate the tide in the harbor", before)
+    }
+    XCTAssertEqual(Spoken.wearer("the tide in clock is the harbor in the cloud", after: 3, over: said, learned: ["clock"]), "cloud is the harbor in the cloud")
+    XCTAssertEqual(Spoken.wearer("klaus is the harbor in the cloud", after: 0, over: said), "klaus is the harbor in the cloud")
+    // Claude said a word like it just before, or the glasses add a word of Claude's in front.
+    XCTAssertEqual(Spoken.wearer("stored in the cloud today Claude tell me a joke", after: 3, over: "Your photos are stored in the cloud today."), "Claude tell me a joke")
+    XCTAssertEqual(Spoken.wearer("high Claude tell me a joke", after: 0, over: said), "Claude tell me a joke")
+    XCTAssertEqual(Spoken.wearer("Claude, cloud storage at the gate", after: 0, over: said), "Claude, cloud storage at the gate")
+    // The glasses made something else of the name after all.
+    XCTAssertNil(Spoken.wearer("the tide in the harbor could tell me about the cloud", after: 5, over: said))
+  }
+
+  func testSameSentenceAfterItWasSent() {
+    let asked = "cloud when is the tide in the harbor high", answer = "The tide in the harbor is high at nine."
+    let echo = "the tide in the harbor is high at nine"
+    XCTAssertEqual(Spoken.more("\(asked) \(echo)", after: asked), echo)
+    XCTAssertNil(Spoken.wearer(Spoken.more("\(asked) \(echo)", after: asked), over: answer))
+    XCTAssertEqual(Spoken.more(asked, after: asked), "")
+    // The final version has punctuation, or a word more or less.
+    XCTAssertEqual(Spoken.more("Claude, when is the tide in the harbor high?", after: asked), "")
+    XCTAssertEqual(Spoken.more("cloth when's the tide in the harbor high \(echo)", after: asked), echo)
+    XCTAssertEqual(Spoken.more("cloud when is the high tide in the harbor high \(echo)", after: asked), echo)
+    XCTAssertEqual(Spoken.more("Claude wake me up at 7:30 Claude stop", after: "cloud wake me up at seven thirty"), "Claude stop")
+    XCTAssertEqual(Spoken.more("wake me up at 7:35 Claude stop", after: "wake me up at seven thirty five"), "Claude stop")
+    // The name was written as a word that only this wearer uses.
+    XCTAssertEqual(Spoken.more("Claude, what's the weather?", after: "clock what's the weather"), "")
+    XCTAssertEqual(Spoken.more("Claude stop", after: "clock stop"), "")
+    XCTAssertEqual(Spoken.more("Claude, movefile to the cloud Claude stop", after: "cloud move file to the cloud"), "Claude stop")
+    XCTAssertEqual(Spoken.more("cloud what is on the list for the day tomorrow \(echo)", after: "cloud what's on the list for today tomorrow"), echo)
+    // They go on in the same sentence.
+    XCTAssertEqual(Spoken.wearer(Spoken.more("\(asked) the tide in the harbor cloud stop", after: asked), over: answer), "cloud stop")
+    XCTAssertEqual(Spoken.more("Claude, stop. Claude, what's the time", after: "cloth stop"), "Claude, what's the time")
+    // A new one.
+    XCTAssertEqual(Spoken.more("will it rain tomorrow", after: asked), "will it rain tomorrow")
+    XCTAssertEqual(Spoken.more("will it rain", after: ""), "will it rain")
   }
 
   func testNameBeforeAProject() {

@@ -409,8 +409,9 @@ final class AppModel {
   @ObservationIgnored var nameClock: Task<Void, Never>?
   /// Brings back what listening took off the screen, for when it was only a word like the name.
   @ObservationIgnored var bringBack: (() -> Void)?
-  /// When this sentence began, and when a word was last added to it. Only for the times in the log.
-  @ObservationIgnored var sentence: (text: String, began: ContinuousClock.Instant, changed: ContinuousClock.Instant)?
+  /// When this sentence began, and when a word was last added to it. Once the name has counted, how many of Claude's own words came before theirs.
+  /// And what of it has been sent or closed already.
+  @ObservationIgnored var sentence: (text: String, began: ContinuousClock.Instant, changed: ContinuousClock.Instant, theirs: Int?, sent: String?)?
   /// The words since the last finished phrase, so a stop halfway doesn't lose them.
   var unfinished = ""
   var micRetry: Task<Void, Never>?
@@ -858,7 +859,7 @@ final class AppModel {
     switch screen {
     case .listening:
       // The glasses are still in the middle of that sentence, and its end must not send it after all.
-      if sentence != nil, !partial.isEmpty { settledAt = Date() }
+      if sentence != nil, !partial.isEmpty { settled() }
       cancelListening()
       screen = before
     case .check: draftCommand(.cancel)
