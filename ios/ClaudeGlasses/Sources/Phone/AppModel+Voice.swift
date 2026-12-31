@@ -297,8 +297,8 @@ extension AppModel {
       glasses.log.notice("Heard speech. Words: \(text.split(separator: " ").count), listening: \(self.screen == .listening), for Claude: \(called != nil), name: \(VoiceRouter.name(in: named).rawValue, privacy: .public)")
       logTimes()
     }
-    // What's behind it counts right away. A sentence that began after it may still be the same words.
-    if recent, sentence?.sent == nil { return }
+    // Right behind what was sent, only the next "Claude" counts. Anything else may still be the end of it, and a new sentence the same words again.
+    if recent, sentence?.sent == nil || called == nil && !calledByName && !namePause.alone { return }
     if screen == .check {
       // Only what belongs to the list. Anything else wasn't for Claude.
       if isFinal, let c = VoiceRouter.draft(text), c.message.isEmpty { draftCommand(c.does) } else if isFinal { _ = aside(text) }
@@ -677,6 +677,7 @@ extension AppModel {
   /// Send, start over, add more or cancel: by voice or with a button.
   func draftCommand(_ c: DraftCommand) {
     guard let d = draft else { return }
+    if sendClock != nil { wentOut = .now }
     sendClock?.cancel()
     sendClock = nil
     switch c {
@@ -693,6 +694,7 @@ extension AppModel {
       armDraftDeadline()
     case .more:
       guard screen == .check else { return }
+      settledAt = nil
       var again = Draft(intent: d.intent)
       again.words = d.words
       listenIntent = d.intent
