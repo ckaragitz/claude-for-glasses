@@ -181,7 +181,9 @@ final class ProgressTests: XCTestCase {
   }
 
   func testOnlyATurnThatWasFollowedIsNews() {
-    func live(_ seen: Double, _ there: Double, later: Bool = true, followed: Double = 700, last: Bool = true) -> Bool { Feed.endedLive(seen: seen, there: there, later: later, followed: followed, last: last) }
+    func live(_ seen: Double, _ there: Double, ago: Double = 0, later: Bool = true, followed: Double = 700, sent: Double? = nil, last: Bool = true) -> Bool {
+      Feed.endedLive(seen: seen, there: there, ago: ago, later: later, followed: followed, sent: sent, last: last)
+    }
     XCTAssertTrue(live(40, 40))
     XCTAssertTrue(live(40, 0, followed: 2), "its computer doesn't say when")
     // It went on while the iPhone slept, and came in all at once. Of a few in a row, only the last one is news.
@@ -191,6 +193,21 @@ final class ProgressTests: XCTestCase {
     XCTAssertFalse(live(0.1, 600, followed: 0.5))
     XCTAssertFalse(live(0.1, 600, later: false))
     XCTAssertFalse(live(0, 0))
+    // On a slow line the past of an older session takes longer than a second to get here.
+    XCTAssertFalse(live(1.7, 37, ago: 10, later: false, followed: 1.7))
+    XCTAssertFalse(live(4, 0, ago: 600, followed: 4))
+    // One that was followed all along ended while the line was cut, or the computer's clock is a little behind.
+    XCTAssertTrue(live(28, 16, ago: 12, followed: 28))
+    XCTAssertTrue(live(2, 2, ago: 2, followed: 2))
+    // They asked for it, and it was over before the first word of it got here, or that clock is further behind.
+    XCTAssertTrue(live(1.5, 4, ago: 9, followed: 1.5, sent: 14))
+    XCTAssertTrue(live(5, 5, ago: 15, followed: 5, sent: 6))
+    // That clock is two minutes behind, and they watched it for a minute.
+    XCTAssertTrue(live(60, 60, ago: 120, followed: 60, sent: 61))
+    XCTAssertTrue(live(60, 660, ago: 120, followed: 60))
+    // What the session did before that is still the past.
+    XCTAssertFalse(live(4, 0, ago: 600, followed: 4, sent: 5))
+    XCTAssertFalse(live(8, 90, ago: 600, followed: 9))
   }
 
   func testAskingForAnotherView() {

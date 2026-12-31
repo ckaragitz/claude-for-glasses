@@ -177,6 +177,8 @@ final class RunModel: Identifiable {
   var fromNotes = false
   /// The approval or question that has been raised. One from long ago goes by when an older session is opened, and never is.
   @ObservationIgnored var asking: String?
+  /// The requests its computer had told about before they opened it. They know those, so they don't buzz again.
+  @ObservationIgnored var told: Set<String> = []
   /// What they said to it last, word for word, in case it never got there.
   @ObservationIgnored var words: String?
   /// Their last answer, and to which question, until it's known that it got there.
@@ -1774,7 +1776,8 @@ final class AppModel {
           // Opening an older session, or the computer starting again, replays the past all at once. That isn't news.
           let seen = model.working.map { Date().timeIntervalSince($0) } ?? 0, there = model.workingThere.map { at.timeIntervalSince($0) } ?? 0
           let last = !all.dropFirst(n + 1).contains { if case .done = $0 { true } else { $0 == .began } }
-          let live = Feed.endedLive(seen: seen, there: there, later: later, followed: model.followed.map { Date().timeIntervalSince($0) } ?? 0, last: last)
+          let live = Feed.endedLive(seen: seen, there: there, ago: Date().timeIntervalSince(at), later: later, followed: model.followed.map { Date().timeIntervalSince($0) } ?? 0,
+                                    sent: model.sent.map { Date().timeIntervalSince($0) }, last: last)
           model.working = nil
           model.workingThere = nil
           let news = model.resumed || missed || live || reason == "not_sent"
@@ -1827,13 +1830,16 @@ final class AppModel {
       if let asked, let early = pendingReplies.removeValue(forKey: asked), Date().timeIntervalSince(early.at) < 120 {
         return reply(early.reply, to: model, request: asked)
       }
-      raised = model.id
-      approvalsRaised += 1
-      Self.haptic(.warning)
-      let free = self.free || screen == .run(model.id), banner = unseen || deaf && !free
-      if free { cardComes() }
       // They answered, and it asks the same again: that never got there.
       let again = asked.map { notices.isAnswered("run/\(model.id)/\($0)") } == true
+      // They heard of it before they opened its session, so it only has to come up. When it can't, it buzzes like any other.
+      let free = self.free || screen == .run(model.id), up = free || [.approval(model.id), .question(model.id)].contains(screen)
+      let known = asked.map { model.told.contains($0) } == true && !again && up
+      raised = model.id
+      approvalsRaised += 1
+      if !known { Self.haptic(.warning) }
+      let banner = !known && (unseen || deaf && !free)
+      if free { cardComes() }
       if again {
         unsettled(.run(model.id), model.feed.note ?? "That didn't get through.")
         // Their own words are back where they can send them again.
@@ -1847,13 +1853,13 @@ final class AppModel {
       if let a = model.feed.approval {
         if free { screen = .approval(model.id) }
         let notice = approvalNotice(a.code)
-        notifier.post(kind: "run", id: model.id, request: a.id, category: "approval", banner: banner, title: fullAction(a.action, tool: a.tool), subtitle: model.title, body: notice)
-        if model.announced != a.id { announce(Spoken.needsOK(spokenName(model), a.action)) { model.feed.approval?.id == a.id } }
+        notifier.post(kind: "run", id: model.id, request: a.id, category: "approval", banner: banner, quiet: known, title: fullAction(a.action, tool: a.tool), subtitle: model.title, body: notice)
+        if !known, model.announced != a.id { announce(Spoken.needsOK(spokenName(model), a.action)) { model.feed.approval?.id == a.id } }
         model.announced = a.id
       } else if let q = model.feed.question {
         if free { screen = .question(model.id) }
-        notifier.post(kind: "run", id: model.id, request: q.id, category: "question", banner: banner, title: "Claude has a question", subtitle: model.title, body: q.text)
-        if model.announced != q.id { announce(Spoken.question(spokenName(model), q.text, choices: !q.options.isEmpty)) { model.feed.question?.id == q.id } }
+        notifier.post(kind: "run", id: model.id, request: q.id, category: "question", banner: banner, quiet: known, title: "Claude has a question", subtitle: model.title, body: q.text)
+        if !known, model.announced != q.id { announce(Spoken.question(spokenName(model), q.text, choices: !q.options.isEmpty)) { model.feed.question?.id == q.id } }
         model.announced = q.id
       }
     }

@@ -45,10 +45,14 @@ extension Feed {
   /// Whether a turn ended while this iPhone was following along, or is only part of a past that's being told. That comes in within a second, however
   /// long it took, and so does a turn that went on while the iPhone slept. But a past is told right when its session is opened.
   ///
-  /// `seen` and `there` are how long the turn took by the clock here and by its computer's, `later` that it ended after the last one that's known,
-  /// `followed` how long ago the first word of its session got here, and `last` that nothing newer came in with it.
-  public static func endedLive(seen: TimeInterval, there: TimeInterval, later: Bool, followed: TimeInterval, last: Bool) -> Bool {
-    seen > 1 || there > 1 && later && followed > 5 && last
+  /// `seen` and `there` are how long the turn took by the clock here and by its computer's, `ago` how long ago it ended, `later` that it ended after the
+  /// last one that's known, `followed` how long ago the first word of its session got here, `sent` how long ago they asked it for something, if they
+  /// did, and `last` that nothing newer came in with it.
+  public static func endedLive(seen: TimeInterval, there: TimeInterval, ago: TimeInterval, later: Bool, followed: TimeInterval, sent: TimeInterval?, last: Bool) -> Bool {
+    // It was over before anything of its session got here, so it's the past, however slowly that comes in. The two clocks can be a little apart, so
+    // what they asked for themselves gets more time. After half a minute all of the past is in, and then those clocks don't matter.
+    guard followed > 30 || ago < followed + 3 || sent.map({ ago < $0 + 30 }) == true else { return false }
+    return seen > 1 || there > 1 && later && followed > 5 && last
   }
 
   /// "Running the tests", or what it's up to between steps.
