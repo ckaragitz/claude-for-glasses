@@ -256,7 +256,7 @@ extension GlassesScreens {
   /// By its name, where that fits. The buttons have to stay on one line, or the screen loses its top.
   @MainActor
   static func talk(to b: ProjectBoard, crowded: Bool = false, _ act: GlassesActions) -> Button {
-    talk("Talk to \(b.name.count <= (crowded ? 11 : 20) ? b.name : crowded ? "project" : "the project")", .say(ProjectSpot(b.id)), act)
+    talk("Talk to \(b.name.count <= (crowded ? 10 : 20) ? b.name : crowded ? "project" : "the project")", .say(ProjectSpot(b.id)), act)
   }
 
   /// A place to go into. What needs them is in white, and everything else in gray.

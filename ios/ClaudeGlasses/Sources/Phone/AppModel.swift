@@ -319,7 +319,7 @@ final class AppModel {
   /// Keeps the clocks on the glasses going.
   @ObservationIgnored var clock: Task<Void, Never>?
   @ObservationIgnored var clockEvery: Double?
-  /// When a job's news was last drawn, and the drawing that's waiting its turn.
+  /// When the last picture was drawn, and the one with a job's news that's waiting its turn.
   @ObservationIgnored var newsDrawn = ContinuousClock.now
   @ObservationIgnored var newsWaiting: Task<Void, Never>?
   /// What's on the display that can change by itself, and what everything there is doing, as they were last drawn. And the drawing of the next steps.
@@ -1063,9 +1063,12 @@ final class AppModel {
     glasses.show(now, actions)
     visibleDrawn = GlassesScreens.visible(now)
     stepsDrawn = GlassesScreens.steps(now)
+    newsDrawn = .now
     // The next steps count from this picture.
     stepsWaiting?.cancel()
     stepsWaiting = nil
+    newsWaiting?.cancel()
+    newsWaiting = nil
     for r in now.runs where r.detailed { runs.first { $0.id == r.id }?.drawn = r.state(at: now.now) }
     updateTicker()
     updateClock()

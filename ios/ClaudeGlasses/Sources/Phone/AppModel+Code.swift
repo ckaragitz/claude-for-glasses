@@ -447,23 +447,24 @@ extension AppModel {
     return s
   }
 
-  /// Draws what's new about a job. Every new picture makes the buttons blink and takes the focus back to the first one,
-  /// so quick steps share one, and words that keep coming in don't draw anything by themselves.
+  /// Draws what's new about a job. Every new picture takes the focus back to the first button, and Stop isn't that one. So on its own page the steps
+  /// share a picture every ten seconds, counted from the last one, and words that keep coming in don't draw anything by themselves. Until its first
+  /// step is done there's little to see yet, so that one comes up sooner. What it needs from them, and its end, never wait.
   func draw(_ e: HudEvent, of model: RunModel) {
     guard shows(e, of: model) else { return }
     if GlassesScreens.isList(screen) { return drawNews() }
     guard model.detailed, model.feed.isBusy, !model.feed.needsYou else { return scheduleRender() }
-    let left = .seconds(1.5) - (ContinuousClock.now - newsDrawn)
-    guard left > .zero else {
-      newsDrawn = .now
-      return scheduleRender()
-    }
+    // Answered somewhere else, so the question has to go.
+    if case .resolved = e { return scheduleRender() }
+    let left = .seconds(model.feed.history.isEmpty ? 1.5 : 10) - (ContinuousClock.now - newsDrawn)
+    guard left > .zero else { return scheduleRender() }
     guard newsWaiting == nil else { return }
     newsWaiting = Task { @MainActor [weak self] in
       try? await Task.sleep(for: left)
-      self?.newsWaiting = nil
-      self?.newsDrawn = .now
-      self?.scheduleRender()
+      // Another picture had it already.
+      guard let self, !Task.isCancelled else { return }
+      self.newsWaiting = nil
+      self.scheduleRender()
     }
   }
 
@@ -496,8 +497,9 @@ extension AppModel {
     clock = Task { @MainActor [weak self] in
       while !Task.isCancelled {
         try? await Task.sleep(for: .seconds(every))
-        guard !Task.isCancelled else { return }
-        self?.scheduleRender()
+        guard let self, !Task.isCancelled else { return }
+        // One that's just come up has the time right.
+        if ContinuousClock.now - self.newsDrawn > .seconds(5) { self.scheduleRender() }
       }
     }
   }
