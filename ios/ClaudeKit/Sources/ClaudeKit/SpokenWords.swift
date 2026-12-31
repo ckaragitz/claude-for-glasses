@@ -279,6 +279,19 @@ public enum Spoken {
     wearer(heard, over: said, projects: projects, learned: learned, afterwards: afterwards, names: [])
   }
 
+  /// How many words came before theirs.
+  public static func cameIn(_ mine: String, in heard: String) -> Int { max(0, list(heard).count - list(mine).count) }
+
+  /// The same sentence a few words later. The name has counted `after` that many words, and Claude went silent then.
+  /// So whatever follows is theirs, also when it's all in Claude's words. Nil when the name isn't there any more.
+  public static func wearer(_ heard: String, after: Int, over said: String, learned: [String] = []) -> String? {
+    guard after > 0 else { return heard }
+    let named = VoiceRouter.withName(heard, learned, over: said)
+    // The words before it may be written a little differently by now.
+    let near = named.ranges(of: anyName).map { (at: $0.lowerBound, off: abs(list(String(named[..<$0.lowerBound])).count - after)) }.min { $0.off < $1.off }
+    return near.flatMap { $0.off <= 2 ? String(named[$0.at...]) : nil }
+  }
+
   /// `names` are the wearer's own words for the name, when one of them was written as "cloud" here.
   private static func wearer(_ heard: String, over said: String, projects: [String], learned: [String], afterwards: Bool, names: [String]) -> String? {
     // Just the name is them calling, also when Claude's answer was about Claude.
@@ -286,7 +299,7 @@ public enum Spoken {
     // Their own word for the name counts wherever they came in.
     let named = VoiceRouter.withName(heard, learned, over: said)
     if named != heard, let mine = wearer(named, over: said, projects: projects, learned: [], afterwards: false, names: learned), VoiceRouter.addressed(mine, projects: projects) != nil || VoiceRouter.soundsLikeName(mine) { return mine }
-    let inOrder = list(said), own = Set(inOrder)
+    let inOrder = list(said), own = Set(inOrder), offered = offers(said)
     /// How much of it is in what Claude's saying.
     func echo(_ s: String) -> Bool {
       let w = words(s)
@@ -295,10 +308,11 @@ public enum Spoken {
     /// "Claude, stop" is never an echo, unless that's really what Claude is saying.
     func meant(_ s: String) -> Bool {
       guard let rest = VoiceRouter.addressed(s, projects: projects) ?? (VoiceRouter.soundsLikeName(s) ? "" : nil) else { return false }
+      // "Say “undo that” to put it back." So "cloud undo that" is them, doing what it said.
+      if offered.contains(list(rest)) { return true }
       if own.contains(name) { return !echo(rest) && !rest.isEmpty }
       if rest.isEmpty || VoiceRouter.name(in: s) == .first || !echo(rest) { return true }
       // "Wash the clothes. Add soda" can be heard as "cloth add soda": Claude says those words right after one that sounds like the name.
-      // It doesn't in "Say undo that to put it back". So "cloud undo that" is them, doing what it said.
       guard let called = VoiceRouter.plain(s).split(separator: " ").first(where: { VoiceRouter.soundsLikeName(String($0)) }) else { return false }
       let sounds = ([String(called)] + names).map(consonants), after = list(rest)
       return !inOrder.indices.contains { i in
@@ -309,7 +323,7 @@ public enum Spoken {
     }
     if meant(heard) { return heard }
     // They talked over it, so its words come first: "…sunny with a high of Claude, stop".
-    let marks = heard.ranges(of: /(?i)\b(?:(?:hey|ok|okay)[,.]? )?(?:claude|claud|cloud|cloth|clod|clot|clawed|clawd|claw|clause|laud|quad)\b/)
+    let marks = heard.ranges(of: anyName)
     // The first one is where they came in: "Claude, run it in the cloud". Unless Claude says its own name, then it's the last.
     for r in own.contains(name) ? marks.reversed() : marks where r.lowerBound > heard.startIndex {
       let mine = String(heard[r.lowerBound...])
@@ -319,6 +333,13 @@ public enum Spoken {
   }
 
   private static let name = "claude"
+  private static var anyName: Regex<Substring> { /(?i)\b(?:(?:hey|ok|okay)[,.]? )?(?:claude|claud|cloud|cloth|clod|clot|clawed|clawd|claw|clause|laud|quad)\b/ }
+
+  /// What Claude tells them to say. Not with its name, because then its own voice sounds just like them.
+  private static func offers(_ said: String) -> [[String]] {
+    said.matches(of: /(?i)\b(?:say|or) [“"]([^”"]{1,60})[”"]/).map { list(String($0.1)) }.filter { !$0.isEmpty && !$0.contains(name) }
+  }
+
   private static func words(_ s: String) -> Set<String> { Set(list(s)) }
   private static func list(_ s: String) -> [String] {
     VoiceRouter.plain(s).split(separator: " ").map { VoiceRouter.soundsLikeName(String($0)) ? name : String($0) }

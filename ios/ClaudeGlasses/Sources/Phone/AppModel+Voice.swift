@@ -225,10 +225,11 @@ extension AppModel {
   }
 
   func heard(_ text: String, isFinal: Bool) {
+    let all = text
     var text = text
     // All of a sentence at once says nothing about when it began.
     let whole = sentence == nil && isFinal
-    if sentence == nil { sentence = (text, .now, .now) } else if sentence?.text != text { sentence?.text = text; sentence?.changed = .now }
+    if sentence == nil { sentence = (text, .now, .now, nil) } else if sentence?.text != text { sentence?.text = text; sentence?.changed = .now }
     defer {
       if isFinal {
         sentence = nil
@@ -240,7 +241,8 @@ extension AppModel {
     if !whole, let s = sentence, speaker.wasSilent(by: s.began) { speaker.forgetEcho() }
     // The microphone hears Claude too. Only what they said over it counts.
     if let own = speaker.echo {
-      let mine = Spoken.wearer(text, over: own, projects: projectNames, learned: settings.learnedNames, afterwards: speaker.silentAgain)
+      let mine = sentence?.theirs.flatMap { Spoken.wearer(text, after: $0, over: own, learned: settings.learnedNames) }
+        ?? Spoken.wearer(text, over: own, projects: projectNames, learned: settings.learnedNames, afterwards: speaker.silentAgain)
       if isFinal { speaker.forgetEcho() }
       guard let mine else {
         if isFinal { glasses.log.notice("Heard Claude's own voice. Words: \(text.split(separator: " ").count)") }
@@ -315,6 +317,8 @@ extension AppModel {
       if said.isEmpty, namePause.counted { return }
       // Show the words as they arrive, from the moment Claude is called.
       nameCounts(isFinal ? "at the end" : "with words")
+      // Claude is silent from here on.
+      sentence?.theirs = Spoken.cameIn(text, in: all)
       calledByName = !isFinal
       partial = said
       if isFinal, !said.isEmpty { finishListening(said) } else { armListenDeadline(seconds: Self.patience(said)) }

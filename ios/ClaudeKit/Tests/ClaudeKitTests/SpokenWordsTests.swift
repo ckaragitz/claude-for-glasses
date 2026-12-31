@@ -103,6 +103,35 @@ final class SpokenWordsTests: XCTestCase {
     XCTAssertEqual(Spoken.wearer("the cloud can be cheap Claude, explain the cloud please", over: "The cloud can be cheap if you keep it in one region."), "Claude, explain the cloud please")
   }
 
+  func testDoingWhatClaudeOffers() {
+    // The word right before it may sound like the name. "Say" comes in between.
+    for fact in ["the boat is called", "the key is by the gate", "the cabin gets cold", "you pay for Claude"] {
+      let said = "Forgotten: \(fact).\n\nSay “undo that” to put it back."
+      XCTAssertEqual(Spoken.wearer("cloud undo that", over: said), "cloud undo that", fact)
+      XCTAssertEqual(Spoken.wearer("\(fact) cloud undo that", over: said), "cloud undo that", fact)
+      XCTAssertNil(Spoken.wearer("undo that to put it back", over: said), fact)
+      XCTAssertNil(Spoken.wearer("\(fact) say undo that to put it back", over: said), fact)
+    }
+    let two = "It was cold. Say “I'm home” when you're back, or “undo that” if I misheard."
+    XCTAssertEqual(Spoken.wearer("cloth I’m home", over: two), "cloth I’m home")
+    XCTAssertEqual(Spoken.wearer("cloth undo that", over: two), "cloth undo that")
+    XCTAssertNil(Spoken.wearer("cloud stop the music", over: "It got loud. He called it “stop the music” once."))
+  }
+
+  func testRestOfTheirSentence() {
+    let said = "There was a crowd at the gate. The tide in the harbor is high at noon."
+    XCTAssertEqual(Spoken.wearer("the tide in the harbor cloud tell me", over: said), "cloud tell me")
+    XCTAssertEqual(Spoken.cameIn("cloud tell me", in: "the tide in the harbor cloud tell me"), 5)
+    // Once the name has counted, it doesn't matter whose words come after it.
+    for before in ["", "the tide in the harbor ", "tide in the harbor ", "the tides in the harbor is "] {
+      XCTAssertEqual(Spoken.wearer("\(before)cloud at the gate the tide in the harbor", after: before.isEmpty ? 0 : 5, over: said), "cloud at the gate the tide in the harbor", before)
+    }
+    XCTAssertEqual(Spoken.wearer("the tide in clock is the harbor in the cloud", after: 3, over: said, learned: ["clock"]), "cloud is the harbor in the cloud")
+    XCTAssertEqual(Spoken.wearer("klaus is the harbor in the cloud", after: 0, over: said), "klaus is the harbor in the cloud")
+    // The glasses made something else of the name after all.
+    XCTAssertNil(Spoken.wearer("the tide in the harbor could tell me about the cloud", after: 5, over: said))
+  }
+
   func testNameBeforeAProject() {
     let mine = ["PhotoBook", "Meta Glasses Claude", "Recipes", "My Garden"]
     XCTAssertEqual(VoiceRouter.addressed("cloud in photo book add a page", projects: mine), "in photo book add a page")
