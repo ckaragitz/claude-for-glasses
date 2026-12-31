@@ -88,8 +88,8 @@ extension GlassesScreens {
       for c in note(s.hint ?? (asks ? nil : "You can leave this screen. The plan comes up when it's ready.")) { c }
       ButtonGroup(alignment: .start) {
         back(.home, act).actionRole(.primary)
-        if asks { Button(label: "Skip questions", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.plan(t.id, .skip) } } }
-        Button(label: "Cancel", style: .outline, iconName: .x) { Task { @MainActor in act.plan(t.id, .drop) } }
+        if asks { Button(label: "Skip questions", style: .secondary) { Task { @MainActor in act.plan(t.id, .skip) } } }
+        Button(label: "Cancel", style: .outline) { Task { @MainActor in act.plan(t.id, .drop) } }
       }
     }
   }
@@ -112,7 +112,7 @@ extension GlassesScreens {
       for c in note(s.hint) { c }
       ButtonGroup(alignment: .start) {
         Button(label: "Say it", iconName: .speechBubble) { Task { @MainActor in act.plan(t.id, .say) } }.actionRole(.primary)
-        Button(label: "Skip", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.plan(t.id, .answer("", to: q.text)) } }
+        Button(label: "Skip", style: .secondary) { Task { @MainActor in act.plan(t.id, .answer("", to: q.text)) } }
         Button(label: "Later", style: .secondary) { Task { @MainActor in act.plan(t.id, .later) } }
       }
     }
