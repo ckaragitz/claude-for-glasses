@@ -177,6 +177,8 @@ class Live {
   used = false;
   /** Someone else's session: this only shows what Claude Code says about it. */
   seat?: Seat;
+  /** Looks at what it's doing right away, and not at its next turn. */
+  look?: () => void;
   url?: string;
   /** What the glasses app knows about the wearer that may help. */
   about?: string;
@@ -398,7 +400,7 @@ export class Sessions {
           l.emit({ type: "phase", phase: "thinking", label: "Thinking" });
         }
       }
-      await new Promise((r) => setTimeout(r, this.cfg.peekMs ?? 2000).unref());
+      await new Promise<void>((r) => { l.look = r; setTimeout(r, this.cfg.peekMs ?? 2000).unref(); });
     }
   }
 
@@ -1279,6 +1281,7 @@ export class Sessions {
     if (!l) throw new HttpError(404, "This session isn't running here. Send it a message to pick it up.");
     for (const e of l.events) if (e.seq > after) on(e);
     l.listeners.add(on);
+    l.look?.();
     return () => l.listeners.delete(on);
   }
 

@@ -140,8 +140,18 @@ final class RunModel: Identifiable {
     return !feed.phaseLabel.contains("Cowork")
   }
   let started: Date
+  /// Since when it's heard from here. A computer that's asleep can take a while to answer.
+  @ObservationIgnored var followed: Date?
   /// When the work that's going on now began, as seen from here.
   @ObservationIgnored var working: Date?
+  /// The same by its computer's clock.
+  @ObservationIgnored var workingThere: Date?
+  /// The first sign of work in a turn.
+  func works() {
+    guard working == nil else { return }
+    working = Date()
+    workingThere = feed.heard
+  }
   /// Where it runs, to find it again after the app closes. Nil until that's known.
   var place: RunRecord.Place?
   /// What they said to it last, in a few words, and when. Nil for one that was only opened.
@@ -1686,7 +1696,7 @@ final class AppModel {
     // The computer may have got another address while this one began.
     findComputer(model)
     Task { @MainActor [weak self] in
-      for await e in model.run.events {
+      for await all in model.run.events.together() { for (n, e) in all.enumerated() {
         // Its session was opened again, and that one is being followed now.
         guard let self else { return }
         guard self.runs.contains(where: { $0 === model }) else {
@@ -1712,14 +1722,15 @@ final class AppModel {
         }
         let waited = model.feed.needsYou
         model.feed.contact = Date()
+        if model.followed == nil { model.followed = model.feed.contact }
         switch e {
         case .step:
-          model.working = model.working ?? Date()
+          model.works()
           model.patient = false
-        case .text, .thinking: model.working = model.working ?? Date()
+        case .text, .thinking: model.works()
         case .next: model.ideasAt = .now
         case .phase(let p, _) where p != .done:
-          model.working = model.working ?? Date()
+          model.works()
           // It got more to do, here or at the computer. How it ended before doesn't matter any more.
           if p == .thinking || p == .working, let at = model.feed.heard, let over = model.over, at > over { model.reason = nil }
         default: break
@@ -1759,9 +1770,12 @@ final class AppModel {
           if [.approval(model.id), .question(model.id), .desktop(model.id)].contains(self.screen) { self.screen = .run(model.id) }
           self.suggest(model)
           // Opening an older session, or the computer starting again, replays the past all at once. That isn't news.
-          let took = model.working.map { Date().timeIntervalSince($0) } ?? 0
+          let seen = model.working.map { Date().timeIntervalSince($0) } ?? 0, there = model.workingThere.map { at.timeIntervalSince($0) } ?? 0
+          let last = !all.dropFirst(n + 1).contains { if case .done = $0 { true } else { $0 == .began } }
+          let live = Feed.endedLive(seen: seen, there: there, later: later, followed: model.followed.map { Date().timeIntervalSince($0) } ?? 0, last: last)
           model.working = nil
-          let news = model.resumed || missed || took > 1 || reason == "not_sent"
+          model.workingThere = nil
+          let news = model.resumed || missed || live || reason == "not_sent"
           let watched = self.screen == .run(model.id) && self.glassesStatus == .connected
           if watched { self.touched = .now }
           if news, !watched, model.ours || model.handed, !GlassesScreens.stopped(model.feed) { model.fresh = true }
@@ -1771,7 +1785,7 @@ final class AppModel {
             Self.haptic(.success)
             self.notifier.post(kind: "run", id: model.id, category: "done", title: "Done", subtitle: model.title, body: model.detailed ? model.feed.answer : model.feed.text)
             // One that ended a while ago, like while the app was closed, is in the list. Hearing about it out of the blue would only confuse.
-            if model.ours, took > 1, Date().timeIntervalSince(at) < 120 { self.announce(Spoken.done(self.spokenName(model), model.feed.answer, self.settings.speech)) { model.feed.done } }
+            if model.ours, live, Date().timeIntervalSince(at) < 120 { self.announce(Spoken.done(self.spokenName(model), model.feed.answer, self.settings.speech)) { model.feed.done } }
             // It never takes the display: a dot on the bell says that it's there. Only on its own screen there's something to celebrate.
             if self.screen == .run(model.id) { self.playMoment(.done) } else if model.ours, self.screen.runId != nil {
               self.hint = "“\(splitTitle(model.title).project ?? titleFor(model.title))” is done."
@@ -1795,15 +1809,16 @@ final class AppModel {
         default: break
         }
         self.draw(e, of: model)
-      }
+      } }
     }
   }
 
   /// Brings up what a run needs, if it still needs it a moment later (an older session replays
   /// approvals that were settled long ago).
   func raise(_ model: RunModel) {
+    // Which one, before anything else is taken in: with the past of a session come requests that were settled, right behind each other.
+    let asked = model.feed.approval?.id ?? model.feed.question?.id
     Task { @MainActor in
-      let asked = model.feed.approval?.id ?? model.feed.question?.id
       try? await Task.sleep(for: .milliseconds(350))
       guard asked != nil, asked == model.feed.approval?.id ?? model.feed.question?.id, runs.contains(where: { $0.id == model.id }) else { return }
       // Answered from the notification before it had loaded.
