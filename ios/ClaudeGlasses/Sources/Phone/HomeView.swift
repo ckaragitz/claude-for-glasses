@@ -312,12 +312,14 @@ struct HomeView: View {
   }
 
   private var listening: some View {
-    let heard = model.snapshot.partialTranscript
+    let now = model.snapshot, heard = now.partialTranscript
     return VStack(spacing: 20) {
-      Waveform(level: heard.isEmpty ? 0.35 : 0.8).frame(width: 200, height: 48)
+      Waveform(level: heard.isEmpty || now.goesOut ? 0.35 : 0.8).frame(width: 200, height: 48)
       SwiftUI.Text(heard.isEmpty ? "Listening…" : GlassesScreens.tail(heard, 140))
         .font(.title2.bold()).foregroundStyle(heard.isEmpty ? Theme.secondary : .primary).multilineTextAlignment(.center)
         .contentTransition(.opacity).animation(.easeOut(duration: 0.2), value: heard)
+      // Always there, so the words don't move when it comes up.
+      SwiftUI.Text("Sending…").font(.subheadline).foregroundStyle(Theme.secondary).opacity(now.goesOut ? 1 : 0).accessibilityHidden(!now.goesOut)
     }
     .frame(maxWidth: .infinity).padding(.vertical, 110)
     .transition(.opacity)
