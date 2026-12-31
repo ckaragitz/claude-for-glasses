@@ -72,6 +72,9 @@ public struct ProjectThread: Sendable, Equatable, Identifiable {
   public var silent = false
   public var since = Date(), at = Date()
 
+  /// It goes on by itself, now or in a while.
+  public var isAtWork: Bool { [.working, .landing, .resting].contains(state) }
+
   public init(id: String, title: String, state: State, note: String = "") { self.id = id; self.title = title; self.state = state; self.note = note }
 
   public var onTheMac: Bool { session != nil }
@@ -111,12 +114,13 @@ public struct ProjectBoard: Sendable, Equatable, Identifiable {
 
   public func thread(_ id: String) -> ProjectThread? { id == Self.lead ? lead : threads.first { $0.id == id } }
 
-  /// What needs you first, then by group, and the newest first in each.
+  /// What needs you first, then by group, and the newest first in each. Those at work report every few seconds, so they stand in the order they
+  /// were started, or they'd keep swapping places.
   public var sorted: [ProjectThread] {
     let order = ProjectThread.State.allCases
     return threads.sorted { a, b in
-      let x = order.firstIndex(of: a.state)!, y = order.firstIndex(of: b.state)!
-      return x != y ? x < y : a.at != b.at ? a.at > b.at : a.id < b.id
+      let x = order.firstIndex(of: a.state)!, y = order.firstIndex(of: b.state)!, p = a.isAtWork ? a.since : a.at, q = b.isAtWork ? b.since : b.at
+      return x != y ? x < y : p != q ? p > q : a.id < b.id
     }
   }
   /// The orchestrator can need something too.

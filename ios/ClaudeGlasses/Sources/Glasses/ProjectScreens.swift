@@ -121,18 +121,39 @@ extension GlassesScreens {
     }
   }
 
-  /// What a screen shows of the projects. Nothing is drawn again while this stays the same: a new picture takes the focus away from what
-  /// they're about to press, so what's on another page, or not on this screen at all, isn't in it.
+  /// Home and the lists: what's on them changes with every job, project and session, and most of that isn't worth a new picture.
+  static func isList(_ s: GlassesScreen) -> Bool { [.home, .more, .code, .agents].contains(s) }
+
+  /// What a list shows of the jobs and sessions, without what they're doing right now.
+  private static func jobs(_ s: GlassesSnapshot) -> [String] {
+    func job(_ r: RunSummary) -> String {
+      let on = r.feed.isBusy && !r.feed.needsYou && r.planned == nil && r.starting == nil
+      return "\(r.id)\(r.title)\(r.fresh)" + (on ? "\(r.state(at: s.now) == .lost)" : inShort(r, s))
+    }
+    func page<T>(_ all: [[T]]) -> [T] { all.isEmpty ? [] : all[min(s.page, all.count - 1)] }
+    let code = [tally(board(s)) ?? "", "\(s.code?.offline == true)"], agents = [tally(s.agentRuns) ?? ""], projects = s.projects?.boards ?? []
+    switch s.screen {
+    case .home: return ["\(projects.isEmpty)", "\(s.runs.filter { $0.feed.isBusy && $0.planned == nil }.count)"] + (going(s).map { [job($0)] } ?? []) + (projects.isEmpty ? code + agents : [])
+    case .more: return code + agents + ["\(projects.count)", "\(homeRows(s).boards.count)"]
+    case .agents: return agents + ["\(jobPages(s).count)"] + page(jobPages(s)).map(job)
+    case .code: return code + ["\(boardPages(s).count)"] + page(boardPages(s)).map { "\($0.id)\($0.title)\($0.state)\($0.cut)\($0.queued)" + ($0.state == .needs ? $0.detail : "") }
+    default: return []
+    }
+  }
+
+  /// What a screen shows of the projects, and Home and the lists of everything. Nothing is drawn again while this stays the same: a new picture
+  /// takes the focus away from what they're about to press, so what's on another page, or not on this screen at all, isn't in it.
   static func visible(_ s: GlassesSnapshot) -> [String] {
     let boards = s.projects?.boards ?? []
     func all(_ t: ProjectThread?) -> [String] {
       guard let t else { return [] }
-      return ["\(t.id)\(t.title)\(ThreadLook(t))", t.status(), t.last?.text ?? t.note, "\(t.steps)", "\(String(describing: t.ask))", "\(String(describing: t.pull))", t.stopped ?? "", "\(t.hears)"]
+      return ["\(t.id)\(t.title)\(t.state)", "\(String(describing: t.ask))", "\(String(describing: t.pull))", t.stopped ?? "", "\(t.hears)"]
+        + (t.state == .working ? [] : ["\(ThreadLook(t))", t.status(), t.last?.text ?? t.note])
     }
     // The step it's on is in `steps`.
     func row(_ t: ProjectThread) -> String { "\(t.id)\(t.title)\(t.state)" + (t.state == .working ? "" : t.status()) }
     func row(_ b: ProjectBoard) -> String { "\(b.id)\(b.name)\(b.inShort())\(b.dots(3))" }
-    guard let v = onScreen(s) else { return s.screen == .home ? ["\(boards.isEmpty)"] + homeRows(s).boards.map(row) : s.screen == .more ? ["\(boards.count)"] : [] }
+    guard let v = onScreen(s) else { return jobs(s) + (s.screen == .home ? homeRows(s).boards.map(row) : []) }
     guard let spot = v.spot, let b = boards.first(where: { $0.id == spot.project }) else {
       switch v {
       case .catchUp:
@@ -156,14 +177,27 @@ extension GlassesScreens {
     }
   }
 
-  /// The step each thread in the rows on this screen is on. With a few at work there's a new one every few seconds, so these wait for each other.
+  /// What everything on this screen that's at work is doing right now. There's something new every few seconds, so these wait for each other.
   static func steps(_ s: GlassesSnapshot) -> [String] {
-    let shown: [ProjectThread] = switch onScreen(s) {
-    case .one(let p): s.projects?.board(p).map { b in rows(b, s.page).compactMap { if case .thread(let t) = $0 { t } else { nil } } } ?? []
-    case .told: s.projects?.told?.moved ?? []
-    default: []
+    func page<T>(_ all: [[T]]) -> [T] { all.isEmpty ? [] : all[min(s.page, all.count - 1)] }
+    func doing(_ r: RunSummary) -> String { r.detailed && r.planned == nil ? r.feed.doing : label(r) }
+    switch s.screen {
+    case .home: return going(s).map { [doing($0)] } ?? []
+    case .agents: return page(jobPages(s)).filter(\.feed.isBusy).map(doing)
+    case .code: return page(boardPages(s)).map(\.detail)
+    default: break
     }
-    return shown.filter { $0.state == .working }.map { $0.status() }
+    let told = s.projects?.told?.moved ?? []
+    func rowsOf(_ all: [ProjectThread]) -> [String] { all.filter { $0.state == .working }.map { $0.status() } }
+    switch onScreen(s) {
+    case .one(let p): return s.projects?.board(p).map { b in rowsOf(rows(b, s.page).compactMap { if case .thread(let t) = $0 { t } else { nil } }) } ?? []
+    case .told where !told.isEmpty: return rowsOf(told)
+    // On its own page there's more of it.
+    case .thread(let spot), .told(let spot):
+      guard let t = s.projects?.boards.thread(spot), t.state == .working else { return [] }
+      return ["\(t.steps)", t.status(), t.last?.text ?? t.note]
+    default: return []
+    }
   }
 
   @MainActor

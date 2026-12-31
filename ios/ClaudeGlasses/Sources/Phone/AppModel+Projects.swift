@@ -13,10 +13,7 @@ extension AppModel {
   private static func merged(_ all: [String: [ProjectBoard]]) -> [ProjectBoard] {
     var best: [String: ProjectBoard] = [:]
     for b in all.values.joined() where best[b.id].map({ $0.at < b.at }) != false { best[b.id] = b }
-    return best.values.sorted { a, b in
-      let x = !a.waiting.isEmpty, y = !b.waiting.isEmpty
-      return x != y ? x : a.at != b.at ? a.at > b.at : a.id < b.id
-    }
+    return ProjectBoard.inOrder(Array(best.values))
   }
 
   /// Every computer has said that no Claude Projects are connected, and Claude can tell which folders there are. Until then they may only be late.
@@ -61,14 +58,19 @@ extension AppModel {
     return p
   }
 
-  /// Every new picture takes the focus back to the first button, so what the threads of a project are at is drawn three times a minute at most.
-  private func drawSteps() {
-    guard stepsWaiting == nil else { return }
+  /// Something changed that may be on the display. Every new picture takes the focus back to the first button, so there's only one when they
+  /// can see the difference, and what everything is doing right now is drawn three times a minute at most. On a thread's own page it's six
+  /// times: that's what they're there for.
+  func drawNews() {
+    let here = snapshot
+    if GlassesScreens.visible(here) != visibleDrawn { return scheduleRender() }
+    guard stepsWaiting == nil, GlassesScreens.steps(here) != stepsDrawn else { return }
+    let wait: Duration = switch screen { case .projects(.thread), .projects(.told): .seconds(10); default: .seconds(20) }
     stepsWaiting = Task { @MainActor [weak self] in
-      try? await Task.sleep(for: .seconds(20))
-      guard let self else { return }
+      try? await Task.sleep(for: wait)
+      // Another picture had them already.
+      guard let self, !Task.isCancelled else { return }
       self.stepsWaiting = nil
-      // Another picture may have had them already, or they went to another project.
       if GlassesScreens.steps(self.snapshot) != self.stepsDrawn { self.scheduleRender() }
     }
   }
@@ -132,7 +134,6 @@ extension AppModel {
     let asked = askInView
     var says: (spot: ProjectSpot, text: String)?
     guard boardsOn[target] != all else { return }
-    let seen = GlassesScreens.visible(snapshot)
     boardsOn[target] = all
     let now = boards
     if var told = toldProject, let from = toldFrom, let b = now.first(where: { $0.id == told.spot.project }) {
@@ -152,9 +153,7 @@ extension AppModel {
       later(byItself: true)
       if !wasRound { hint = "That one was settled." }
     }
-    // Only what they can see is a reason to draw: every new picture takes the focus away from what they're about to press.
-    let here = snapshot
-    if GlassesScreens.visible(here) != seen { scheduleRender() } else if GlassesScreens.steps(here) != stepsDrawn { drawSteps() }
+    drawNews()
     projectNews(answer: says)
     updateNotices()
   }
@@ -249,7 +248,7 @@ extension AppModel {
   func backInProjects(_ v: ProjectView) {
     switch v {
     case .ask, .moment: later()
-    default: show(GlassesScreens.above(v, snapshot))
+    default: goBack(to: GlassesScreens.above(v, snapshot))
     }
   }
 

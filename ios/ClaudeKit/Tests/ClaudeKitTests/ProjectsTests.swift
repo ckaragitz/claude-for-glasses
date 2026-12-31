@@ -593,4 +593,25 @@ final class ThreadArtTests: XCTestCase {
     let got = ProjectBoard.latest([b("a", "1"), b("b", "2"), b("c", "1")], keeping: ["a", "c", "d"], of: [b("a", "3"), b("b", "1"), b("d", "1"), b("x", "1")])
     XCTAssertEqual(got.map { "\($0.id)\($0.lead.last?.text ?? "")" }, ["b2", "a3", "d1"])
   }
+
+  func testRowsStandStillWhileThreadsReport() {
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    func t(_ id: String, _ state: ProjectThread.State, since: Double, at: Double) -> ProjectThread {
+      var t = ProjectThread(id: id, title: id, state: state); t.since = t0 + since; t.at = t0 + at; return t
+    }
+    // Whoever reports last doesn't matter, only who was started last.
+    var b = ProjectBoard(id: "b", name: "B", threads: [t("old", .working, since: 1, at: 50), t("new", .working, since: 2, at: 40), t("done1", .finished, since: 9, at: 10), t("done2", .finished, since: 3, at: 20)])
+    XCTAssertEqual(b.sorted.map(\.id), ["new", "old", "done2", "done1"])
+    b.threads[0].at = t0 + 30
+    XCTAssertEqual(b.sorted.map(\.id), ["new", "old", "done2", "done1"])
+
+    // The same for projects: what needs them, what's at work, and then the one with the latest news.
+    func p(_ id: String, _ threads: [ProjectThread], at: Double) -> ProjectBoard {
+      var b = ProjectBoard(id: id, name: id, threads: threads); b.lead.since = t0; b.lead.at = t0; b.at = t0 + at; return b
+    }
+    var all = [p("quiet", [t("a", .finished, since: 5, at: 5)], at: 99), p("quieter", [], at: 98), p("one", [t("c", .working, since: 7, at: 60)], at: 60), p("two", [t("d", .landing, since: 8, at: 50)], at: 50), p("asks", [t("e", .needs, since: 1, at: 1)], at: 1)]
+    XCTAssertEqual(ProjectBoard.inOrder(all).map(\.id), ["asks", "two", "one", "quiet", "quieter"])
+    all[2].at = t0 + 100
+    XCTAssertEqual(ProjectBoard.inOrder(all).map(\.id), ["asks", "two", "one", "quiet", "quieter"])
+  }
 }

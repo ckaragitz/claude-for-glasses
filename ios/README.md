@@ -184,6 +184,13 @@ reporting a bug by voice, the bell and its list, staying closed after the app re
 ClaudeKit, the glasses screens and the app's logic (`AppModel*.swift`) compile on Linux with Swift 6. The SwiftUI views have been
 type-checked there too, against stand-ins for Apple's frameworks and Meta's real 1.2.0 interfaces.
 
+Every picture that's sent replaces the whole screen, and the focus goes back to the first button. While something works there's news every few
+seconds, and then nothing but that button can be pressed. So a new picture needs a reason: `GlassesScreens.visible` has what's on Home, the
+lists and the screens of Projects, and only when that changes it's drawn right away. What everything is doing at the moment is in `steps`, and
+waits up to 20 seconds, or 10 on a thread's own page. When you put something new on one of those screens, add it to one of the two. Rows
+that are at work must not trade places either. In Meta's simulated glasses, an outlined button with an icon shows its word only while it has
+the focus.
+
 The toolkit's speech runs for about a minute at a time and then goes silent while its state stays `started`
 ([Meta's issue 360](https://github.com/facebook/meta-wearables-dat-ios/issues/360)). `GlassesController` starts it again every 45 seconds, and when Talk is pressed late in a run.
 It can also stop, or hang while it starts or stops, without anything else happening, and a photo needs it off. So `HearingWatch` looks every two
