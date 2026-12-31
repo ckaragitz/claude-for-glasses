@@ -84,7 +84,10 @@ final class SpokenWordsTests: XCTestCase {
     // Claude talked over, with its name written as another word.
     XCTAssertEqual(Spoken.wearer("sunny with a high of cloth stop", over: "It's sunny with a high of 75."), "cloth stop")
     XCTAssertNil(Spoken.wearer("wash the cloth add a cup of soda", over: "Wash the clothes. Add a cup of soda and wait."))
-    XCTAssertNil(Spoken.wearer("cloth add a cup of soda", over: "Wash the clothes. Add a cup of soda and wait."))
+    for word in ["clothes", "clothing", "clothes in the big machine first"] {
+      XCTAssertNil(Spoken.wearer("cloth add a cup of soda", over: "Wash the \(word). Add a cup of soda and wait."), word)
+      XCTAssertNil(Spoken.wearer("cloth add soda", over: "Wash the \(word). Add soda and wait."), word)
+    }
     for word in ["loud", "a crowd", "what they called", "allowed"] {
       XCTAssertNil(Spoken.wearer("cloud stop the music", over: "It was \(word). Stop the music first."), word)
     }

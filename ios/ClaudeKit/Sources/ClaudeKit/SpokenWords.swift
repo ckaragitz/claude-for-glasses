@@ -284,8 +284,9 @@ public enum Spoken {
       guard let called = VoiceRouter.plain(s).split(separator: " ").first(where: { VoiceRouter.soundsLikeName(String($0)) }) else { return false }
       let sounds = ([String(called)] + names).map(consonants), after = list(rest)
       return !inOrder.indices.contains { i in
-        let sound = consonants(inOrder[i]), next = inOrder[(i + 1)...].prefix(after.count + 2)
-        return sounds.contains { near($0, sound) } && Double(after.filter { next.contains($0) }.count) >= 0.6 * Double(after.count)
+        // The microphone misses a few words now and then, and may write only the start of one: "cloth" for "clothing".
+        let sound = consonants(inOrder[i]), next = inOrder[(i + 1)...].prefix(after.count + 5)
+        return sounds.contains { near($0, sound) || $0.count > 1 && sound.starts(with: $0) } && Double(after.filter { next.contains($0) }.count) >= 0.6 * Double(after.count)
       }
     }
     if meant(heard) { return heard }
