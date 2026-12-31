@@ -202,8 +202,12 @@ final class ProgressTests: XCTestCase {
     // They asked for it, and it was over before the first word of it got here, or that clock is further behind.
     XCTAssertTrue(live(1.5, 4, ago: 9, followed: 1.5, sent: 14))
     XCTAssertTrue(live(5, 5, ago: 15, followed: 5, sent: 6))
+    // That clock is two minutes behind, and they saw all of it.
+    XCTAssertTrue(live(60, 60, ago: 120, followed: 60, sent: 61))
+    XCTAssertTrue(live(60, 61, ago: 120, followed: 63))
     // What the session did before that is still the past.
     XCTAssertFalse(live(4, 0, ago: 600, followed: 4, sent: 5))
+    XCTAssertFalse(live(8, 90, ago: 600, followed: 9))
   }
 
   func testAskingForAnotherView() {

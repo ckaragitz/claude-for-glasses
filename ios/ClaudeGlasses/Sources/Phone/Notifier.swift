@@ -83,7 +83,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
       c.sound = .default
       if urgent ?? (category != "done") { c.interruptionLevel = .timeSensitive }
     }
-    c.userInfo = ["kind": kind, "id": id, "request": request, "banner": banner]
+    c.userInfo = ["kind": kind, "id": id, "request": request, "banner": banner, "quiet": quiet]
     UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "\(kind).\(id)", content: c, trigger: nil))
   }
 
@@ -123,10 +123,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
   }
 
   // With the app open, the card on the glasses and in the app is enough. A reminder still makes its sound, and `banner` says when there's
-  // no card, so it's kept in the list too.
+  // no card, so it's kept in the list too. One that takes the place of another goes on the list and nothing else.
   nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                           withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
     let c = notification.request.content
+    if c.userInfo["quiet"] as? Bool == true { return done(.list) }
     done(c.categoryIdentifier == "reminder" ? [.banner, .sound] : c.userInfo["banner"] as? Bool == true ? [.banner, .sound, .list] : [])
   }
 }

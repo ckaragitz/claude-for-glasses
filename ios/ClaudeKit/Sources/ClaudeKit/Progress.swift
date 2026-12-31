@@ -49,9 +49,9 @@ extension Feed {
   /// last one that's known, `followed` how long ago the first word of its session got here, `sent` how long ago they asked it for something, if they
   /// did, and `last` that nothing newer came in with it.
   public static func endedLive(seen: TimeInterval, there: TimeInterval, ago: TimeInterval, later: Bool, followed: TimeInterval, sent: TimeInterval?, last: Bool) -> Bool {
-    // It was over before anything of its session got here, so it's the past, however slowly that comes in. The two clocks can be a little apart. What
-    // they asked for themselves is never missed for that.
-    guard ago < followed + 3 || sent.map({ ago < $0 + 30 }) == true else { return false }
+    // It was over before anything of its session got here, so it's the past, however slowly that comes in. The two clocks can be a little apart, so
+    // what they asked for themselves gets more time. And one that took as long here as it did there was followed, whatever those clocks say.
+    guard ago < followed + 3 || sent.map({ ago < $0 + 30 }) == true || seen > 5 && seen > there * 0.8 else { return false }
     return seen > 1 || there > 1 && later && followed > 5 && last
   }
 
