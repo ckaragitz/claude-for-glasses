@@ -240,14 +240,12 @@ extension AppModel {
     }
     // What was sent or closed is done, also when the glasses go on with the same sentence.
     let recent = settledAt.map { Date().timeIntervalSince($0) <= 4 } == true
+    if settledAt != nil, isFinal || !recent { settledAt = nil }
     if let sent = sentence?.sent {
       text = Spoken.more(text, after: sent)
       // Just after that, it may also be all of it once more, written in another way.
       if recent, text == sentence?.text {
-        if isFinal {
-          settledAt = nil
-          speaker.forgetEcho()
-        }
+        if isFinal { speaker.forgetEcho() }
         return
       }
       if text.isEmpty {
@@ -259,7 +257,6 @@ extension AppModel {
         if isFinal {
           glasses.log.notice("Nothing more in that sentence")
           logTimes()
-          settledAt = nil
           speaker.forgetEcho()
         }
         return
@@ -300,11 +297,8 @@ extension AppModel {
       glasses.log.notice("Heard speech. Words: \(text.split(separator: " ").count), listening: \(self.screen == .listening), for Claude: \(called != nil), name: \(VoiceRouter.name(in: named).rawValue, privacy: .public)")
       logTimes()
     }
-    if let at = settledAt {
-      if isFinal || Date().timeIntervalSince(at) > 4 { settledAt = nil }
-      // What's behind it counts right away. A sentence that began after it may still be the same words.
-      if recent, sentence?.sent == nil { return }
-    }
+    // What's behind it counts right away. A sentence that began after it may still be the same words.
+    if recent, sentence?.sent == nil { return }
     if screen == .check {
       // Only what belongs to the list. Anything else wasn't for Claude.
       if isFinal, let c = VoiceRouter.draft(text), c.message.isEmpty { draftCommand(c.does) } else if isFinal { _ = aside(text) }
@@ -397,11 +391,11 @@ extension AppModel {
     namePause = NamePause()
   }
 
-  /// The glasses write a little later than people speak, so the last words may still be on their way when they press the button.
+  /// They've pressed the button to send it. The glasses write a little later than people speak, so the last words may still be on their way.
   /// It goes once no new word has come for a second, and after a second and a half at the latest. Pressing again sends it right away.
-  func onceWritten(_ go: @escaping @MainActor (AppModel) -> Void) {
+  func sendOnceWritten() {
     let latest = ContinuousClock.now + .seconds(1.5)
-    guard sendClock == nil, writtenBy(latest) > .now else { return go(self) }
+    guard sendClock == nil, writtenBy(latest) > .now else { return sendNow() }
     // If that was all, the answer is on its way already.
     startAhead()
     sendClock = Task { @MainActor [weak self] in
@@ -411,8 +405,28 @@ extension AppModel {
       }
       guard let self else { return }
       self.sendClock = nil
-      if self.screen == .listening { go(self) }
+      guard self.screen == .listening else { return }
+      self.wentOut = .now
+      self.sendNow()
     }
+  }
+
+  /// It may have turned into a longer message since they pressed, or ended with "start over".
+  private func sendNow() {
+    if draft != nil {
+      guard let c = VoiceRouter.draft(partial), c.does != .more else { return draftCommand(.send) }
+      settled()
+      return settle(c)
+    }
+    // The recognizer may still be in the middle of it, and its final version must not run again.
+    if sentence != nil, !partial.isEmpty { settled() }
+    finishListening(partial)
+  }
+
+  /// It went out by itself just now, so this press was still meant to send it, and not for what came up instead.
+  func pressedTooLate() -> Bool {
+    defer { wentOut = nil }
+    return wentOut.map { ContinuousClock.now - $0 < .seconds(0.7) } == true
   }
 
   /// When their last word is surely there. One that stops in the middle gets longer: "What's the weather in".
@@ -477,6 +491,7 @@ extension AppModel {
 
   func finishListening(_ text: String) {
     let intent = listenIntent, over = cutOff
+    if sendClock != nil { wentOut = .now }
     if !text.isEmpty { bringBack = nil }
     // Closing the listening screen drops it, and this is what it was for.
     let head = ahead
