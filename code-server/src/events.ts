@@ -335,6 +335,56 @@ export function approvalAction(name: string): string {
   }
 }
 
+/**
+ * What a step would do and to what, as an order: "Delete the artifact “Trip plan”". The names in it are Claude's, so this
+ * only says what it's about. The card shows exactly what the tool is given.
+ */
+export function stepFor(tool: string, input: Input = {}): string {
+  const file = str(input.file_path) ?? str(input.notebook_path), site = domain(str(input.url));
+  switch (tool) {
+    case "Bash": return "Run a command";
+    case "Read": case "Write": case "Edit": case "MultiEdit": case "NotebookEdit":
+      return `${tool === "Read" ? "Read" : tool === "Write" ? "Write" : "Edit"} ${file ? `the file ${named(file.split(/[\\/]/).pop()!, 60)}` : "a file"}`;
+    case "WebFetch": return site ? `Open a page on ${site}` : "Open a web page";
+    case "WebSearch": return str(input.query) ? `Search the web for “${named(str(input.query)!, 60)}”` : "Search the web";
+    case "Glob": case "Grep": return "Search your files";
+  }
+  const [, server, name = ""] = /^mcp__(.+?)__(.+)$/.exec(tool) ?? [];
+  if (!server) return `Use ${tool || "a tool"}`;
+  // "claude_ai_Gmail" is Gmail. Some are only known by a number, and Claude's own don't need a name.
+  const from = server.replace(/^claude_ai_/i, "").split(/[_\s-]+/).filter(Boolean), own = /^claude$/i.test(from[0] ?? "") || from.some((w) => /^(?=.*\d)[\da-f]{6,}$/i.test(w));
+  const where = own ? "" : from.map((w) => (/^github$/i.test(w) ? "GitHub" : w[0]!.toUpperCase() + w.slice(1))).join(" ");
+  const all = name.replace(/([a-z\d])([A-Z])/g, "$1 $2").split(/[_\s-]+/).filter(Boolean).map((w) => w.toLowerCase());
+  // "slack_send_message", from Slack.
+  const words = all.length > 1 && all[0] === from[0]?.toLowerCase() ? all.slice(1) : all, verb = words[0] ?? "", what = words.slice(1);
+  if (!VERBS.has(verb)) return `Use ${where ? `${where}: ` : ""}${words.join(" ") || "a tool"}`;
+  // "Create an event", but "delete the event" and "list events".
+  const called = nameIn(input), numbered = /^\d/.test(called), many = /[^s]s$/.test(what.at(-1) ?? "");
+  const a = many || numbered || !what.length ? "" : MAKES.has(verb) ? (/^[aeio]/.test(what[0]!) ? "an " : "a ") : "the ";
+  const it = what.length ? ` ${a}${what.join(" ")}` : "", to = /^(send|forward|share|reply|invite)$/.test(verb) ? toIn(input) : "";
+  return `${verb[0]!.toUpperCase()}${verb.slice(1)}${it}${called ? ` ${called}` : ""}${to ? ` ${verb === "share" ? "with" : "to"} ${to}` : ""}${where ? ` in ${where}` : ""}`;
+}
+const MAKES = new Set(["create", "add", "make", "new", "send", "post", "write", "draft", "start", "open", "book", "schedule", "upload", "generate", "insert"]);
+const VERBS = new Set([...MAKES, "delete", "remove", "update", "edit", "change", "rename", "move", "copy", "merge", "close", "reopen", "approve", "reject", "publish", "unpublish", "share", "forward", "reply", "invite", "archive", "unarchive", "trash", "restore", "cancel", "stop", "restart", "run", "execute", "deploy", "install", "uninstall", "enable", "disable", "set", "switch", "replace", "assign", "label", "pin", "unpin", "read", "get", "list", "search", "find", "fetch", "download", "export", "import", "push", "pull", "sync", "submit", "pay", "buy", "order", "respond", "subscribe", "unsubscribe", "connect", "disconnect", "apply", "clear", "register", "fork", "resolve"]);
+
+/** On one line, and short enough to say out loud. */
+const named = (s: string, most: number) => { const t = s.replace(/\s+/g, " ").trim(); return t.length > most ? `${t.slice(0, most - 1).trimEnd()}…` : t; };
+/** What the thing is called, when what the tool gets says so. */
+function nameIn(input: Input): string {
+  for (const like of [/^(title|name|subject|summary)$/i, /(_|[a-z](?=[TN]))(title|name)$/i]) {
+    const key = Object.keys(input).find((k) => like.test(k) && !/^(user|owner|server|tool|repo|file|first|last)/i.test(k) && str(input[k])?.trim());
+    if (key) return `“${named(str(input[key])!, 60)}”`;
+  }
+  const number = Object.keys(input).find((k) => /(^|_)(number|index)$|Number$/.test(k) && /^\d{1,9}$/.test(String(input[k])));
+  if (number) return String(input[number]);
+  const path = Object.values(input).map((v) => (typeof v === "string" && /^[~./\w][^\s:]*\/[^\s/]+\.\w{1,8}$/.test(v) ? v.split("/").pop()! : "")).find(Boolean);
+  return path ? `“${named(path, 60)}”` : "";
+}
+function toIn(input: Input): string {
+  const v = input.to ?? input.recipients ?? input.recipient ?? input.channel ?? input.emails ?? input.email, all = (Array.isArray(v) ? v : [v]).map((x) => str(x)).filter((x): x is string => !!x?.trim());
+  return all.length > 1 ? `${named(all[0]!, 40)} and ${all.length - 1} more` : all[0] ? named(all[0], 40) : "";
+}
+
 /** The exact thing being approved, shown in a code card. Nothing is left out without saying so. */
 export function exactTarget(name: string, input: Input): string | undefined {
   const all = target(name, input);

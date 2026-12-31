@@ -120,7 +120,7 @@ function hooks(boards: Boards, hold: number) {
     if (!it.ask) {
       const gone = new AbortController(), helper = typeof h.agent_id === "string" && h.agent_id.length <= 200 ? h.agent_id : undefined;
       if (r.place) boards.report({ event: "FileChanged", session: r.session, place: r.place });
-      const ask: Once["ask"] = { gone, waiting: 0, answer: boards.permit({ session: r.session, tool: r.tool ?? "", ...(r.input ? { input: r.input } : {}), ...(helper ? { helper } : {}) }, gone.signal, hold).finally(() => { ask!.over = true; }) };
+      const ask: Once["ask"] = { gone, waiting: 0, answer: boards.permit({ session: r.session, tool: r.tool ?? "", ...(r.input ? { input: r.input } : {}), ...(helper ? { helper } : {}), ...(h.permission_mode === "auto" ? { auto: true } : {}) }, gone.signal, hold).finally(() => { ask!.over = true; }) };
       it.ask = ask;
     }
     const ask = it.ask;

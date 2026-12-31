@@ -14,6 +14,7 @@ process.env.MOCK_SPEED = "50";
 process.env.REPORTS_KEY_FILE = join(mkdtempSync(join(tmpdir(), "key-")), "key");
 const { Boards, readPlace, readReset, readSettled, readSteps, readWake } = await import("../src/boards.ts");
 const { makeReports, readHook } = await import("../src/reports.ts");
+const { stepFor } = await import("../src/events.ts");
 const { demoBoards } = await import("../src/demo-boards.ts");
 const { makeServer, makeSessions } = await import("../src/server.ts");
 const { reportsKey, newReportsKey, bridgeKey } = await import("../src/secrets.ts");
@@ -164,7 +165,9 @@ test("through the orchestrator, a thread that can't report shows up too", () => 
   assert.deepEqual([thread()!.state, thread()!.said.at(-1)!.text], ["working", "Sharpen them"]);
   assert.equal(boards.list()[0]!.lead.said.length, 0, "you said that to the thread, not to the orchestrator");
   lead.begins(activity("thread-activity", said("A", "All sharp now."), "Update type: ready"));
-  assert.equal(thread()!.state, "review");
+  assert.deepEqual([thread()!.state, thread()!.finished], ["review", undefined], "it waits for a go-ahead");
+  lead.begins(activity("thread-activity", said("A", "They're on the site now."), "Update type: result"));
+  assert.deepEqual([thread()!.state, thread()!.finished], ["review", true], "it only says what came of it");
 });
 
 test("a thread that reports itself isn't counted twice, and knows best if it's still working", () => {
@@ -192,6 +195,9 @@ test("the project's own list fills in what we missed", () => {
     {"last_activity_at":"${at(9000)}","session_id":"cse_01D","state":"stopped","thread_id":"cmsg_D","title":"Older one"}],"total":4}\n</child>`);
   assert.deepEqual(boards.list()[0]!.threads.map((t) => [t.title, t.state]).sort(), [["Fix blurry photos", "needs"], ["Share albums", "review"]]);
   assert.equal(thread()!.hears, true);
+  // The list doesn't say what for. It's no news to anyone that something is wanted, so that's all this says.
+  assert.deepEqual([thread()!.ask!.late, thread()!.ask!.text], [true, "It's waiting for you in the Claude app. It can't say here what for."]);
+  assert.equal(thread("cmsg_B")!.finished, true, "and it doesn't say that this one waits for a review");
   // What a thread says itself is newer than an old list.
   as("s-one").begins(wake(message("Go on")));
   lead.uses("list_threads", {}, `{"sessions":[{"last_activity_at":"${at(10)}","session_id":"cse_01A","state":"blocked","thread_id":"cmsg_A","title":"Fix blurry photos"}]}`);
@@ -492,6 +498,54 @@ test("a yes from the glasses goes to the thread that asked, once", async () => {
   boards.decide("chan_1", "cmsg_A", thread()!.ask!.id, false);
   assert.equal(await second, false);
   assert.equal(thread()!.ask!.id, "cmsg_card", "its question is still open");
+});
+
+test("a request says what it's about in plain words", () => {
+  const says: [string, Record<string, unknown>, string][] = [
+    ["mcp__claude-artifacts__delete_artifact", { artifact_title: "Trip plan", slug: "0f3a" }, "Delete the artifact “Trip plan”"],
+    ["mcp__github__merge_pull_request", { owner: "example", repo: "photo-book", pullNumber: 12 }, "Merge pull request 12 in GitHub"],
+    ["mcp__github__create_issue", { title: "The cover\nis late", repo: "example/photo-book" }, "Create an issue “The cover is late” in GitHub"],
+    ["mcp__claude_ai_Gmail__send_message", { to: ["sam@example.com", "kim@example.com"], subject: "Dinner" }, "Send a message “Dinner” to sam@example.com and 1 more in Gmail"],
+    ["mcp__slack__slack_send_message", { channel: "#general", text: "Hi" }, "Send a message to #general in Slack"],
+    ["mcp__Google_Calendar__list_events", {}, "List events in Google Calendar"],
+    ["mcp__0f3a8b11-22__createCustomer", { name: "Sam" }, "Create a customer “Sam”"],
+    ["mcp__files__delete_file", { path: "/home/user/book/old.txt" }, "Delete the file “old.txt” in Files"],
+    ["mcp__till__refund", { order: 7 }, "Use Till: refund"],
+    ["Edit", { file_path: "/home/user/book/cart.ts" }, "Edit the file cart.ts"], ["Edit", {}, "Edit a file"],
+    ["WebFetch", { url: "https://www.example.com/a?b=c" }, "Open a page on example.com"], ["Bash", { command: "ls" }, "Run a command"], ["Skill", {}, "Use Skill"], ["", {}, "Use a tool"],
+  ];
+  for (const [tool, input, words] of says) assert.equal(stepFor(tool, input), words);
+  assert.ok(stepFor("mcp__x__delete_page", { title: "long ".repeat(100) }).length < 90);
+});
+
+test("in auto mode, a connector's step can only get its yes in the Claude app", async () => {
+  const { as, thread, boards } = project();
+  const t = as("s-one"), gone = new AbortController().signal, ask = { session: "s-one", tool: "mcp__claude-artifacts__delete_artifact", input: { artifact_title: "Trip plan" } };
+  t.begins(wake(message("Go")));
+  assert.equal(await boards.permit({ ...ask, auto: true }, gone, 60_000), undefined, "nobody waits here");
+  assert.deepEqual([thread()!.state, thread()!.ask!.late, thread()!.ask!.text], ["needs", true, "Delete the artifact “Trip plan”"]);
+  boards.report({ event: "FileChanged", session: "s-one", settled: { ago: 0 } });
+  assert.equal(thread()!.state, "working", "it was answered there");
+  const yes = boards.permit(ask, gone, 60_000);
+  assert.equal(thread()!.ask!.late, undefined);
+  boards.decide("chan_1", "cmsg_A", thread()!.ask!.id, true);
+  assert.equal(await yes, true);
+  void boards.permit({ session: "s-one", tool: "Bash", input: { command: "ls" }, auto: true }, gone, 60_000);
+  assert.equal(thread()!.ask!.late, undefined, "a hook can say yes to a command");
+});
+
+test("a thread that never reports here doesn't look busy for hours", async () => {
+  const { as, boards, thread, wait } = project({ send: async () => {} });
+  const t = as("s-one"), at = new Date(1_800_000_000_000).toISOString();
+  t.begins(wake(message("Go")));
+  t.uses("list_threads", {}, `{"sessions":[{"last_activity_at":"${at}","session_id":"cse_01B","state":"blocked","thread_id":"cmsg_B","title":"Share albums"}]}`);
+  assert.equal(thread("cmsg_B")!.silent, true);
+  await boards.say("chan_1", "cmsg_B", "Do you need anything from me?");
+  assert.equal(thread("cmsg_B")!.state, "working");
+  wait(16 * 60_000);
+  assert.deepEqual([thread("cmsg_B")!.state, thread()!.state, thread()!.silent], ["idle", "working", undefined]);
+  as("s-lead").begins(wake(message("Where are we?"), null));
+  assert.equal(thread("cmsg_B")!.silent, undefined, "the orchestrator tells what it says");
 });
 
 test("an OK that waited too long says so, and is gone when the thread goes on", async () => {
@@ -837,7 +891,7 @@ test("a request for an OK waits until you answer, and gets that back like a hook
   boards.decide("chan_1", "cmsg_A", (await waits()).id, false);
   assert.equal((await no).hookSpecificOutput.decision.behavior, "deny");
   const other = ask({ order: 1234, dollars: 500 }, "mcp__till__refund"), card = await waits();
-  assert.deepEqual([card.text, card.detail], ["Use till: refund", "dollars: 500\norder: 1234"], "a yes is never for something you can't see");
+  assert.deepEqual([card.text, card.detail], ["Use Till: refund", "dollars: 500\norder: 1234"], "a yes is never for something you can't see");
   boards.decide("chan_1", "cmsg_A", card.id, false);
   await other;
   assert.deepEqual(await ask("too long to pass on", "mcp__till__refund"), {}, "so without that, it's for the Claude app");

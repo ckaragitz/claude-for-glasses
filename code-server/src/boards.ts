@@ -6,7 +6,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { Cloud } from "./cloud.ts";
-import { approvalAction, exactTarget, textIn, titleFor, type PlanItem } from "./events.ts";
+import { exactTarget, stepFor, textIn, titleFor, type PlanItem } from "./events.ts";
 import type { Pull } from "./pulls.ts";
 import { HttpError } from "./sessions.ts";
 
@@ -21,7 +21,7 @@ export interface BoardAsk {
   tool?: string;
   /** Exactly what it would do: the command, the change to a file, or everything a tool is given. */
   detail?: string;
-  /** Too late to answer from here. It still waits in the Claude app. */
+  /** It can only be answered in the Claude app: it waited too long here, or a yes from here doesn't count for it. */
   late?: boolean;
   /** Which of the thread's own helpers wants it. The thread can carry on or stop meanwhile. */
   helper?: string;
@@ -54,6 +54,10 @@ export interface BoardThread {
   session?: string;
   /** Whether your words can reach it from here. */
   hears: boolean;
+  /** For "review": it told you a result, and doesn't wait for a go-ahead or a merge. */
+  finished?: boolean;
+  /** It has never reported here itself, so what it says can only be read in the Claude app. */
+  silent?: boolean;
   since: number;
   at: number;
 }
@@ -82,7 +86,7 @@ export interface Report {
 }
 export interface Place { cloud: string; name?: string; /** Which project and thread it is, in case the prompt that says so got lost. */ project?: string; thread?: string }
 /** What a thread wants an OK for: the tool, and everything it would be given. */
-export interface Wants { session: string; tool: string; input?: Record<string, unknown>; helper?: string }
+export interface Wants { session: string; tool: string; input?: Record<string, unknown>; helper?: string; /** Auto mode decides on everything that doesn't need a person. */ auto?: boolean }
 
 /** `id` is the message's own. `heard` means that only the orchestrator told us about it, and it may have been shortened. */
 interface Words extends Said { id?: string; heard?: boolean }
@@ -95,6 +99,8 @@ interface Thread {
   resolved: boolean;
   /** When it had something for you to look at. */
   ready?: number;
+  /** That was only a result. It doesn't wait for you. */
+  finished?: boolean;
   ask?: BoardAsk;
   /** Questions that are over, because news about them can come late. */
   closed: string[];
@@ -512,7 +518,10 @@ export class Boards {
     if (!p || !t || gone.aborted) return Promise.resolve(undefined);
     // All of it, so nothing gets a yes unseen. When we can't tell what it is, a yes has to come in the Claude app.
     const detail = w.input && exactTarget(w.tool, w.input), about = w.tool === "Bash" ? flat(str(w.input?.description)) : "";
-    const ask: BoardAsk = { id: `ok-${randomUUID()}`, text: cut(about || toolWants(w.tool), 300), options: [], tool: cut(w.tool, 80), at: this.now(), ...(detail ? { detail } : {}), ...(w.input ? {} : { late: true }), ...(w.helper ? { helper: cut(w.helper, 80) } : {}) };
+    // In auto mode Claude Code only asks about a connector's tool when a person has to say yes in the Claude app. A yes from a hook
+    // doesn't count for those, and nothing says so. So this doesn't offer one.
+    const there = !w.input || (w.auto && w.tool.startsWith("mcp__"));
+    const ask: BoardAsk = { id: `ok-${randomUUID()}`, text: cut(about || stepFor(w.tool, w.input), 300), options: [], tool: cut(w.tool, 80), at: this.now(), ...(detail ? { detail } : {}), ...(there ? { late: true } : {}), ...(w.helper ? { helper: cut(w.helper, 80) } : {}) };
     // It got to the next one, so the last one was answered in the Claude app. Unless it asks for several at once, which come in together.
     // Two commands in one step run one after the other, and there's no news until both are done.
     const over = t.permits.filter((a) => a.helper === ask.helper && a.at < ask.at - 1000 && (alone(a) || alone(ask)));
@@ -574,6 +583,8 @@ export class Boards {
     switch (name) {
       case "post_message":
         if (text) this.posted(t, text, kind, { id: idIn(output, "message_id") });
+        // Better than no name, until the thread says where it is.
+        if (p.name === NAMELESS && !p.named) p.name = cut(nice(/https:\/\/github\.com\/[\w.-]+\/([\w.-]+)\/pull\/\d/.exec(text)?.[1] ?? NAMELESS), 60);
         this.brought(t, input.attached_outputs);
         return;
       case "edit_message": {
@@ -643,7 +654,7 @@ export class Boards {
     this.push(t, { who: "claude", text: cut(text, 4000), at: this.now(), ...(m.id ? { id: m.id } : {}), ...(m.heard ? { heard: true } : {}) });
     if (kind === "needs_you") t.ask = { id: m.id ?? `said-${this.now()}`, text: cut(text, 1500), options: [], at: this.now() };
     // Something new to look at. A card that's still open stays open.
-    if (kind === "ready" || kind === "result") { t.ready = this.now(); if (!t.ask?.options.length) this.closes(t, t.ask?.id); }
+    if (kind === "ready" || kind === "result") { t.ready = this.now(); t.finished = kind === "result"; if (!t.ask?.options.length) this.closes(t, t.ask?.id); }
   }
 
   /** What a message delivers: files, pages and links. The newest one counts. */
@@ -681,9 +692,10 @@ export class Boards {
     t.at = Math.max(t.at, at);
     t.resolved = state === "done";
     t.running = state === "working";
-    if (state === "review_ready") t.ready ??= at;
+    // It doesn't say why, and most are only done. What waits for a go-ahead says so in its own report.
+    if (state === "review_ready" && !t.ready) { t.ready = at; t.finished = true; }
     if (state === "failed") t.stopped ??= { text: "It stopped with an error.", at }; else delete t.stopped;
-    if (state === "blocked") t.ask ??= { id: `blocked-${id}`, text: "It needs something from you.", options: [], at };
+    if (state === "blocked") t.ask ??= { id: `blocked-${id}`, text: "It's waiting for you in the Claude app. It can't say here what for.", options: [], late: true, at };
     else if (state !== "working") this.closes(t, t.ask?.id);
   }
 
@@ -698,7 +710,7 @@ export class Boards {
 
   private push(t: Thread, s: Said) { t.said.push(s); t.said = t.said.slice(-MOST.said); }
 
-  private answered(t: Thread) { this.closes(t, t.ask?.id); delete t.ready; }
+  private answered(t: Thread) { this.closes(t, t.ask?.id); delete t.ready; delete t.finished; }
 
   /** The orchestrator hears about a question in a turn of its own, which can be after you answered it. */
   private closes(t: Thread, id: string | undefined) {
@@ -748,11 +760,14 @@ export class Boards {
     const threads = Object.values(p.threads).filter((t) => !t.resolved || t.at > this.now() - DONE).sort((a, b) => a.since - b.since || (a.id < b.id ? -1 : 1));
     const started = new Set(Object.values(p.threads).filter((t) => t.since >= (p.ideasAt ?? 0)).map((t) => t.title.toLowerCase()));
     const ideas = (p.ideasAt ?? 0) > this.now() - IDEAS ? p.ideas.filter((i) => !started.has(i.title.toLowerCase())) : [];
-    return { id: p.id, name: p.name, url: `https://claude.ai/code/project/${p.id}`, lead: this.show(p.lead), threads: threads.map((t) => this.show(t)), told: p.told, ideas, at: p.at };
+    // The orchestrator hears what every thread says, so then nothing is missed.
+    const deaf = !p.lead.own;
+    return { id: p.id, name: p.name, url: `https://claude.ai/code/project/${p.id}`, lead: this.show(p.lead, deaf), threads: threads.map((t) => this.show(t, deaf)), told: p.told, ideas, at: p.at };
   }
 
-  private show(t: Thread): BoardThread {
-    const working = t.running && t.at > this.now() - QUIET, here = t.session ? this.look?.(t.session) : undefined;
+  private show(t: Thread, deaf: boolean): BoardThread {
+    // One that never says when it's done isn't at work for hours.
+    const silent = deaf && !t.own, working = t.running && t.at > this.now() - (silent ? HOUR / 4 : QUIET), here = t.session ? this.look?.(t.session) : undefined;
     // A yes comes first: it's quick, and nothing happens in that thread before it.
     const ask = t.permits.find((a) => !a.late) ?? t.permits[0] ?? t.ask, pull = t.pull?.state, over = pull === "merged" || pull === "closed";
     const resting = t.rests && (t.rests.until ?? t.rests.at + 5 * HOUR) > this.now() - HOUR / 2;
@@ -764,7 +779,8 @@ export class Boards {
       id: t.id, title: t.title, state, note: cut(flat(note), 200), steps: t.steps, ...(ask ? { ask } : {}), ...(t.stopped ? { stopped: t.stopped } : {}),
       ...(state === "resting" && t.rests?.until ? { until: t.rests.until } : {}), said: t.said.map(({ who, text, at }) => ({ who, text, at })), made: t.made,
       ...(pr ? { pr } : {}), ...(t.pull && t.pull.url === pr ? { pull: t.pull } : {}), ...(t.cloud ? { url: `https://claude.ai/code/${t.cloud.replace(/^cse_/, "session_")}` } : {}),
-      ...(t.session ? { session: t.session } : {}), hears: !!(t.session || t.cloud || t.running), since: t.since, at: t.at,
+      ...(t.session ? { session: t.session } : {}), hears: !!(t.session || t.cloud || t.running),
+      ...(state === "review" && t.finished && pull !== "open" ? { finished: true } : {}), ...(silent ? { silent: true } : {}), since: t.since, at: t.at,
     };
   }
 
@@ -837,12 +853,6 @@ export class Boards {
 
 const UNNAMED = "New thread";
 const fresh = (id: string, title: string, at: number): Thread => ({ id, title, named: id === LEAD, running: false, resolved: false, closed: [], permits: [], made: [], steps: [], said: [], next: [], since: at, at });
-
-/** "mcp__github__merge" reads as "Use github: merge". */
-const toolWants = (tool: string) => {
-  const [, server, name] = /^mcp__(.+?)__(.+)$/.exec(tool) ?? [];
-  return server ? `Use ${server.replace(/_/g, " ")}: ${name!.replace(/_/g, " ")}` : approvalAction(tool);
-};
 
 /** "resets 3:45pm" or "resets Mon 12:00am", as a moment. In the cloud that's in UTC, unless it says otherwise. */
 export function readReset(text: string, now: number): number | undefined {
