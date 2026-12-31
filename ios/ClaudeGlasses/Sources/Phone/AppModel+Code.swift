@@ -485,7 +485,7 @@ extension AppModel {
     case .run(let id), .desktop(let id): runs.first { $0.id == id }.flatMap { $0.detailed && $0.feed.isBusy && !$0.feed.needsYou ? 10 : nil }
     case .starting: 10
     case .plan(let id): task(id)?.isThinking == true ? 10 : nil
-    case .home, .more, .agents: runs.contains { $0.detailed && $0.feed.isBusy && !$0.feed.needsYou } ? 60 : nil
+    case .home, .agents: runs.contains { $0.detailed && $0.feed.isBusy && !$0.feed.needsYou } ? 60 : nil
     default: nil
     }
     guard every != clockEvery else { return }

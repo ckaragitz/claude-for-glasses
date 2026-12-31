@@ -263,6 +263,7 @@ final class AppModel {
       if ![.check, .listening].contains(screen) { draft = nil }
       if screen != oldValue {
         screenSince = .now
+        if screen != .listening, screen != openedCard { openedCard = nil }
         leftTheBell()
         if oldValue == .listening { dropAhead() }
       }
@@ -349,6 +350,8 @@ final class AppModel {
   var rung: [String: Reminder] = [:]
   /// Where a card found them, to go back to.
   var beforeCard: GlassesScreen = .home
+  /// The card they opened by themselves, from Home, a list or a project.
+  @ObservationIgnored var openedCard: GlassesScreen?
   /// When the card on the display appeared or turned a page. A pinch meant for the screen before it doesn't count.
   var cardSince = ContinuousClock.now - .seconds(5)
   var offer: Offer? { didSet { scheduleRender() } }
@@ -527,6 +530,7 @@ final class AppModel {
   /// Computers whose new way in is being tried right now.
   @ObservationIgnored var moving: Set<String> = []
   @ObservationIgnored var projectClock: Task<Void, Never>?
+  @ObservationIgnored var projectsAsked = ContinuousClock.now
   /// Notifications about something that waits for them.
   @ObservationIgnored var projectRung: Set<String> = []
   /// They're typing on the iPhone, so the app stays on the tab it's on.
@@ -869,8 +873,10 @@ final class AppModel {
   /// Puts a card away for now, back to whatever it interrupted. It stays on the bell.
   func later(byItself: Bool = false) {
     if round != nil { return laterFromBell(byItself: byItself) }
-    // "Later" is about everything that's waiting, or one card would only make room for the next.
-    if !byItself, screen != .headsUp { onBell { $0.putOff() } }
+    // Leaving a card that came up is about everything that's waiting, or it would only make room for the next. One they opened is only itself.
+    let theirs = openedCard == screen || { if case .projects(.thread) = screen { true } else { false } }()
+    openedCard = nil
+    if !byItself, !theirs, screen != .headsUp { onBell { $0.putOff() } }
     // A thread's own screen turns into its question when it asks something, so nothing was interrupted.
     let back: GlassesScreen = if case .projects(.thread(let s)) = screen { .projects(.one(s.project)) } else { beforeCard }
     beforeCard = .home
@@ -1025,7 +1031,7 @@ final class AppModel {
     if !somethingMoving, tick != 0 { tick = 0 }
     let now = snapshot
     glasses.show(now, actions)
-    stepsDrawn = GlassesScreens.steps(screen, now.projects?.boards ?? [])
+    stepsDrawn = GlassesScreens.steps(now)
     for r in now.runs where r.detailed { runs.first { $0.id == r.id }?.drawn = r.state(at: now.now) }
     updateTicker()
     updateClock()
@@ -1097,7 +1103,12 @@ final class AppModel {
     if assistant?.result != nil, s != .wrapUp { assistant = nil }
     screen = quiet && s == .home ? .quiet : s
     if s == .code { watchBoard() }
-    if s == .projects(.all) { loadProjects() }
+    // What the computer said may have got lost on the way.
+    switch s {
+    case .projects(.all): loadProjects()
+    case .home where !boards.isEmpty, .projects(.one): if ContinuousClock.now - projectsAsked > .seconds(10) { loadProjects() }
+    default: break
+    }
   }
 
   /// Whose answer a screen shows, short or in full: a job's id, or empty for Chat.

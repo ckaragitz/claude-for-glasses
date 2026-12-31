@@ -537,7 +537,6 @@ longName.name = "Family Photo Albums"
 write("112i-project-long-name", "A long name has the line to itself", projects(.one("book"), [longName]))
 longName.threads.removeLast(2)
 write("112j-project-long-name-short", "And its button too, where there's room", projects(.one("book"), [longName]))
-write("113-threads", "The ones with nothing to do", projects(.threads("book"), [photoBook([cover, preview, captioned, thread("font", "Fix the title font", .finished), thread("index", "Page numbers in the index", .done) { $0.pull = .init(url: "", number: 46, state: .merged) }])]))
 write("114-thread", "A thread at work", projects(.thread(ProjectSpot("book", "preview")), [photoBook([cover, upload, preview]) { $0.told = [.init(from: ProjectBoard.lead, to: "preview", text: "Pages are 8 by 10 inches now.")] }]))
 write("114b-thread-steps", "The same without news from the orchestrator", projects(.thread(ProjectSpot("book", "preview"))))
 write("115-thread-asks", "A question", projects(.ask(ProjectSpot("book", "cover"))))
@@ -561,6 +560,7 @@ write("116c-thread-approval-tool", "What it wants, in plain words", wanting(dele
 write("116d-thread-approval-late", "Only the Claude app can take this yes", wanting(delete, late: true))
 write("116e-thread-blocked", "It waits, and nobody says for what", wanting(.init(id: "blocked-trip", text: "It's waiting for you in the Claude app. It can't say here what for."), late: true))
 let captioned = thread("captions", "Photo captions", .finished) { $0.said = [.init(you: false, text: "Every photo has its caption now, also the old ones.")] }
+write("113-threads", "The ones with nothing to do", projects(.threads("book"), [photoBook([cover, preview, captioned, thread("font", "Fix the title font", .finished), thread("index", "Page numbers in the index", .done) { $0.pull = .init(url: "", number: 46, state: .merged) }])]))
 write("113b-threads-finished", "Finished ones ask for nothing", projects(.threads("book"), [photoBook([cover, captioned, thread("font", "Fix the title font", .finished), preview])]))
 write("117c-thread-finished", "Finished, with nothing to do", projects(.thread(ProjectSpot("book", "captions")), [photoBook([captioned])]))
 write("117-thread-review", "Ready for review", projects(.thread(ProjectSpot("book", "upload"))) { $0.merging = true })

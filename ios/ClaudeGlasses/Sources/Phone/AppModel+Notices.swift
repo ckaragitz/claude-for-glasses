@@ -274,6 +274,7 @@ extension AppModel {
       show(.failed(id))
     }
     beforeCard = from
+    openedCard = screen
     // The pinch that opened it isn't a yes to what's there.
     cardSince = .now
   }

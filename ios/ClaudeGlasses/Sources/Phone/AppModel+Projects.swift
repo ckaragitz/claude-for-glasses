@@ -69,7 +69,7 @@ extension AppModel {
       guard let self else { return }
       self.stepsWaiting = nil
       // Another picture may have had them already, or they went to another project.
-      if GlassesScreens.steps(self.screen, self.boards) != self.stepsDrawn { self.scheduleRender() }
+      if GlassesScreens.steps(self.snapshot) != self.stepsDrawn { self.scheduleRender() }
     }
   }
 
@@ -77,7 +77,8 @@ extension AppModel {
 
   /// Asks a computer for everything, after it came back or when they open the list.
   @discardableResult func loadProjects(_ target: String? = nil) -> [Task<Void, Never>] {
-    settings.code.targets.filter { $0.backend == .server && (target == nil || $0.id == target) }.compactMap { t in
+    if target == nil { projectsAsked = .now }
+    return settings.code.targets.filter { $0.backend == .server && (target == nil || $0.id == target) }.compactMap { t in
       guard let client = client(for: t) else { return nil }
       return Task { @MainActor in
         // An older helper doesn't know about projects. That's no reason to say anything.
@@ -109,10 +110,10 @@ extension AppModel {
   }
 
   private func take(_ all: [ProjectBoard], from target: String) {
-    let old = boards, asked = askInView
+    let asked = askInView
     var says: (spot: ProjectSpot, text: String)?
     guard boardsOn[target] != all else { return }
-    let seen = GlassesScreens.visible(screen, old), answer = toldProject?.answer
+    let seen = GlassesScreens.visible(snapshot)
     boardsOn[target] = all
     let now = boards
     if var told = toldProject, let from = toldFrom, let b = now.first(where: { $0.id == told.spot.project }) {
@@ -133,8 +134,8 @@ extension AppModel {
       if !wasRound { hint = "That one was settled." }
     }
     // Only what they can see is a reason to draw: every new picture takes the focus away from what they're about to press.
-    let answered = toldProject.map { screen == .projects(.told($0.spot)) && $0.answer != answer } ?? false
-    if answered || GlassesScreens.visible(screen, now) != seen { scheduleRender() } else if GlassesScreens.steps(screen, now) != stepsDrawn { drawSteps() }
+    let here = snapshot
+    if GlassesScreens.visible(here) != seen { scheduleRender() } else if GlassesScreens.steps(here) != stepsDrawn { drawSteps() }
     projectNews(answer: says)
     updateNotices()
   }
@@ -218,7 +219,7 @@ extension AppModel {
     if t.ask != nil {
       // Where Later goes. A card that came up by itself has that already.
       let from = screen == .listening ? before : screen
-      if !byItself, from != .projects(.moment(spot)) { beforeCard = from }
+      if !byItself, from != .projects(.moment(spot)) { beforeCard = from; openedCard = .projects(.ask(spot)) }
       cardSince = .now
       show(.projects(.ask(spot)), byItself: byItself)
     } else { show(.projects(spot.isLead ? .one(spot.project) : .thread(spot)), byItself: byItself) }

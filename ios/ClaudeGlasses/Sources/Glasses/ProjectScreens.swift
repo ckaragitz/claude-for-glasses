@@ -86,6 +86,9 @@ struct ToldPanel: Equatable, Sendable {
   /// It had asked them something.
   var answers = false
   var answer: ProjectAnswer? = nil
+
+  /// The threads the project started or told something for it. There's room for three.
+  var moved: [ProjectThread] { spot.isLead ? Array((answer.map { $0.new + $0.told } ?? []).prefix(3)) : [] }
 }
 
 /// What they can press. An answer carries the question it was drawn with, so it never counts for a newer one.
@@ -101,30 +104,46 @@ enum ProjectPress: Equatable, Sendable {
 }
 
 extension GlassesScreens {
-  /// What a screen shows of the projects. Nothing is drawn again while this stays the same.
-  static func visible(_ screen: GlassesScreen, _ boards: [ProjectBoard]) -> [String] {
-    func look(_ t: ProjectThread) -> String { "\(t.id)\(t.title)\(ThreadLook(t))" }
+  /// What a screen shows of the projects. Nothing is drawn again while this stays the same: a new picture takes the focus away from what
+  /// they're about to press, so what's on another page, or not on this screen at all, isn't in it.
+  static func visible(_ s: GlassesSnapshot) -> [String] {
+    let boards = s.projects?.boards ?? []
     func all(_ t: ProjectThread?) -> [String] {
       guard let t else { return [] }
-      return [look(t), t.status(), t.last?.text ?? t.note, "\(t.steps)", "\(String(describing: t.ask))", "\(String(describing: t.pull))", t.stopped ?? "", "\(t.hears)"]
+      return ["\(t.id)\(t.title)\(ThreadLook(t))", t.status(), t.last?.text ?? t.note, "\(t.steps)", "\(String(describing: t.ask))", "\(String(describing: t.pull))", t.stopped ?? "", "\(t.hears)"]
     }
-    guard let v = screen.projectView else {
-      return screen == .home ? boards.flatMap { [$0.id, $0.name, $0.inShort()] + $0.dots(3).map(\.rawValue) } : screen == .more ? ["\(boards.count)"] : []
-    }
+    // The step it's on is in `steps`.
+    func row(_ t: ProjectThread) -> String { "\(t.id)\(t.title)\(t.state)" + (t.state == .working ? "" : t.status()) }
+    func row(_ b: ProjectBoard) -> String { "\(b.id)\(b.name)\(b.inShort())\(b.dots(3))" }
+    guard let v = s.screen.projectView else { return s.screen == .home ? ["\(boards.isEmpty)"] + homeRows(s).boards.map(row) : s.screen == .more ? ["\(boards.count)"] : [] }
     guard let spot = v.spot, let b = boards.first(where: { $0.id == spot.project }) else {
-      return boards.flatMap { b in [b.id, b.name, b.inShort()] + b.dots(3).map(\.rawValue) } + (v == .catchUp ? boards.catchUp.flatMap { all($0.thread) } : [])
+      switch v {
+      case .catchUp: return boards.catchUp.flatMap { all($0.thread) }
+      case .which: return (s.projects?.choices ?? []).compactMap { c in boards.first { $0.id == c.project }.map { b in c.isLead ? row(b) : b.thread(c.thread)?.title ?? "" } }
+      default: return ["\(boards.count)"] + boards.dropFirst(min(s.page, (boards.count - 1) / 4) * 4).prefix(4).map(row)
+      }
     }
+    let told = s.projects?.told.flatMap { $0.spot == spot ? $0 : nil }
     switch v {
-    case .one, .ideas, .threads,
-         .told where spot.isLead: return [b.name, "\(b.ideas)", "\(String(describing: b.resting?.until))"] + (v == .told(spot) || b.lead.state == .needs ? all(b.lead) : [b.lead.last?.text ?? ""]) + b.sorted.flatMap { ["\($0.id)\($0.title)\($0.state)", $0.state == .working ? "" : $0.status()] }
-    default: return [b.name] + all(b.thread(spot.thread)) + [b.word(to: spot.thread)?.text ?? ""]
+    case .ideas where !b.ideas.isEmpty: return [b.name, "\(b.ideas)"]
+    case .threads where !b.quiet.isEmpty: return [b.name, "\(quietPages(b))"] + b.quiet.dropFirst(min(s.page, quietPages(b) - 1) * 4).prefix(4).map(row)
+    case .one, .ideas, .threads:
+      return [b.name, b.tally ?? "", "\(String(describing: b.resting?.until))", words(b, now: s.now) ?? "", "\(rowPages(b).count)"] + rows(b, s.page).map {
+        switch $0 { case .thread(let t): row(t); case .ideas(let i): "\(i)"; case .quiet(let q): quietly(q) }
+      }
+    case .told where told?.answer != nil: return [b.name, told?.answer?.says ?? "", told?.answer?.headline ?? ""] + (told?.moved.map(row) ?? []) + (told?.moved.isEmpty == true ? all(b.thread(spot.thread)) : [])
+    default: return [b.name, "\(told?.sending == true)\(told?.later == true)"] + all(b.thread(spot.thread)) + [b.word(to: spot.thread)?.text ?? ""]
     }
   }
 
-  /// The step each thread in a project's rows is on. With a few at work there's a new one every few seconds, so these wait for each other.
-  static func steps(_ screen: GlassesScreen, _ boards: [ProjectBoard]) -> [String] {
-    guard case .projects(.one(let p)) = screen, let b = boards.first(where: { $0.id == p }) else { return [] }
-    return b.sorted.filter { $0.state == .working }.map { $0.status() }
+  /// The step each thread in the rows on this screen is on. With a few at work there's a new one every few seconds, so these wait for each other.
+  static func steps(_ s: GlassesSnapshot) -> [String] {
+    let shown: [ProjectThread] = switch s.screen.projectView {
+    case .one(let p): s.projects?.board(p).map { b in rows(b, s.page).compactMap { if case .thread(let t) = $0 { t } else { nil } } } ?? []
+    case .told(let spot): s.projects?.told.flatMap { $0.spot == spot ? $0.moved : nil } ?? []
+    default: []
+    }
+    return shown.filter { $0.state == .working }.map { $0.status() }
   }
 
   @MainActor
@@ -239,6 +258,11 @@ extension GlassesScreens {
     let rows = b.rows
     return stride(from: 0, to: rows.count, by: 4).map { Array(rows[$0..<min($0 + 4, rows.count)]) }
   }
+  /// The ones on this page.
+  static func rows(_ b: ProjectBoard, _ page: Int) -> [ProjectBoard.Row] {
+    let pages = rowPages(b)
+    return pages.isEmpty ? [] : pages[min(page, pages.count - 1)]
+  }
   /// Those that share a row.
   static func quietly(_ q: [ProjectThread]) -> String { "\(q.count) \(q.contains { $0.state == .idle } ? "quiet" : "finished") threads" }
   static func quietPages(_ b: ProjectBoard) -> Int { max(1, (b.quiet.count + 3) / 4) }
@@ -287,13 +311,11 @@ extension GlassesScreens {
     return FlexBox(direction: .column, spacing: 8, padding: EdgeInsets(all: 24)) {
       place(small(Art.tile(b)), b.name, s, trailing: pages.count > 1 ? "\(at + 1)/\(pages.count)" : tally, act)
       if b.threads.isEmpty { Text("No threads yet. Say what you want done, and it starts them.", style: .body, color: .secondary) }
-      if pages.indices.contains(at) {
-        for r in pages[at] {
-          switch r {
-          case .thread(let t): row(b, t, s, act)
-          case .ideas(let i): listed(Icon(name: .magicWand), i.count == 1 ? "1 suggested thread" : "\(i.count) suggested threads", i.map(\.title).joined(separator: ", ")) { act.show(.projects(.ideas(b.id))) }
-          case .quiet(let q): listed(small(Art.icon(ThreadLook(topic: ThreadTopic.of(q[0].title), style: .idle))), quietly(q), "Nothing to do there") { act.show(.projects(.threads(b.id))) }
-          }
+      for r in rows(b, at) {
+        switch r {
+        case .thread(let t): row(b, t, s, act)
+        case .ideas(let i): listed(Icon(name: .magicWand), i.count == 1 ? "1 suggested thread" : "\(i.count) suggested threads", i.map(\.title).joined(separator: ", ")) { act.show(.projects(.ideas(b.id))) }
+        case .quiet(let q): listed(small(Art.icon(ThreadLook(topic: ThreadTopic.of(q[0].title), style: .idle))), quietly(q), "Nothing to do there") { act.show(.projects(.threads(b.id))) }
         }
       }
       if let w = words(b, now: s.now) { Text(head(w, 72), style: .body, color: .secondary) }
@@ -568,7 +590,7 @@ extension GlassesScreens {
   @MainActor
   static func toldIt(_ s: GlassesSnapshot, _ b: ProjectBoard, _ t: ProjectThread, _ told: ToldPanel, _ act: GlassesActions) -> FlexBox {
     let spot = told.spot, name = spot.isLead ? b.name : t.title, answer = told.answer, says = answer?.says.map { withoutLinks($0, pulls: true) }
-    let moved = (answer.map { $0.new + $0.told } ?? []).prefix(3)
+    let moved = told.moved
     let quote = "“\(head(told.text, moved.isEmpty ? 90 : 40))”"
     let waits = told.sending ? "On its way…" : told.later ? "It's in the middle of something, and gets this as soon as it stops for a moment." : told.answers ? "It has your answer." : spot.isLead ? "It's working out who does this." : "It has your message."
     // One that never reports here can hear them, and only the Claude app has what it says.
