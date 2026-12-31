@@ -307,28 +307,32 @@ public enum Spoken {
       let w = words(s)
       return w.isEmpty || Double(w.filter { own.contains($0) }.count) >= 0.6 * Double(w.count)
     }
-    /// "Claude, stop" is never an echo, unless that's really what Claude is saying.
+    /// "Claude, stop" is never an echo, unless that's really what Claude is saying. `before` is what was heard before it.
     func meant(_ s: String, after before: String = "") -> Bool {
       guard let rest = VoiceRouter.addressed(s, projects: projects) ?? (VoiceRouter.soundsLikeName(s) ? "" : nil) else { return false }
+      let called = VoiceRouter.plain(s).split(separator: " ").first { VoiceRouter.soundsLikeName(String($0)) }
+      let sounds = called.map { ([String($0)] + names).map(consonants) } ?? []
+      /// Claude's own word, which the microphone may write as the name. Maybe only its start: "cloth" for "clothing".
+      func alike(_ word: String) -> Bool {
+        let sound = consonants(word)
+        return sounds.contains { near($0, sound) || $0.count > 1 && sound.starts(with: $0) }
+      }
       // "Say “undo that” to put it back." So "cloud undo that" is them, doing what it said.
-      // Unless that's Claude's own word: "the boat is cloud undo that", when it was "called" and the microphone missed "say".
-      if offered.contains(list(rest)), !leadsToName(before, s) { return true }
+      // Unless Claude was about to say a word like that: "the boat is cloud undo that", when it was "called" and the microphone missed "say".
+      if offered.contains(list(rest)) {
+        let last = list(before).last
+        if !inOrder.indices.contains(where: { i in inOrder[i] == last && inOrder[(i + 1)...].prefix(2).contains(where: alike) }) { return true }
+      }
       if own.contains(name) { return !echo(rest) && !rest.isEmpty }
       if rest.isEmpty || VoiceRouter.name(in: s) == .first || !echo(rest) { return true }
       // "Wash the clothes. Add soda" can be heard as "cloth add soda": Claude says those words right after one that sounds like the name.
-      guard let called = VoiceRouter.plain(s).split(separator: " ").first(where: { VoiceRouter.soundsLikeName(String($0)) }) else { return false }
-      let sounds = ([String(called)] + names).map(consonants), after = list(rest)
+      guard called != nil else { return false }
+      let after = list(rest)
       return !inOrder.indices.contains { i in
-        // The microphone misses a few words now and then, and may write only the start of one: "cloth" for "clothing".
-        let sound = consonants(inOrder[i]), next = inOrder[(i + 1)...].prefix(after.count + 5)
-        return sounds.contains { near($0, sound) || $0.count > 1 && sound.starts(with: $0) } && Double(after.filter { next.contains($0) }.count) >= 0.6 * Double(after.count)
+        // The microphone misses a few words now and then.
+        let next = inOrder[(i + 1)...].prefix(after.count + 5)
+        return alike(inOrder[i]) && Double(after.filter { next.contains($0) }.count) >= 0.6 * Double(after.count)
       }
-    }
-    /// Claude says a word like the name right after these.
-    func leadsToName(_ before: String, _ s: String) -> Bool {
-      guard let last = list(before).last, let called = VoiceRouter.plain(s).split(separator: " ").first(where: { VoiceRouter.soundsLikeName(String($0)) }) else { return false }
-      let sounds = ([String(called)] + names).map(consonants)
-      return inOrder.indices.dropLast().contains { i in inOrder[i] == last && sounds.contains { near($0, consonants(inOrder[i + 1])) } }
     }
     if meant(heard) { return heard }
     // They talked over it, so its words come first: "…sunny with a high of Claude, stop".

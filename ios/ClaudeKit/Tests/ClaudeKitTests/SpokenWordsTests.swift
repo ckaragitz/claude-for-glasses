@@ -115,6 +115,8 @@ final class SpokenWordsTests: XCTestCase {
       let own = fact.split(separator: " ").dropLast().joined(separator: " ")
       if !fact.contains("gate") { XCTAssertNil(Spoken.wearer("\(own) cloud undo that", over: said), fact) }
     }
+    XCTAssertNil(Spoken.wearer("wash the cloth undo that", over: "Forgotten: wash the clothing. Say “undo that” to put it back."))
+    XCTAssertNil(Spoken.wearer("the boat cloud undo that", over: "Forgotten: the boat is called. Say “undo that” to put it back."))
     let two = "It was cold. Say “I'm home” when you're back, or “undo that” if I misheard."
     XCTAssertEqual(Spoken.wearer("cloth I’m home", over: two), "cloth I’m home")
     XCTAssertEqual(Spoken.wearer("cloth undo that", over: two), "cloth undo that")
