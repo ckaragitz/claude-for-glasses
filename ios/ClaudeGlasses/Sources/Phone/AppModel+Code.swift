@@ -458,14 +458,15 @@ extension AppModel {
     guard screen.runId == model.id, let lag = model.feed.lag else { return drawNews() }
     let most = max(model.mostLag ?? lag, lag), first = justOpened(model) && !(model.feed.steps.isEmpty && model.feed.plan.isEmpty)
     model.mostLag = most
-    if first, model.feed.isCurrent { return scheduleRender() }
     if !first { drawNews() }
     // A session that's opened, or back after a break, tells all of its past at once: more than a few seconds of it since the last picture. The first
     // of that may be up now, so where it is today has to follow.
     guard first || most - lag > 5 else { return }
+    // On a page that was just opened, what's up next is right behind, and longer so while it's still in its past. It's never later than other news.
+    let left = Duration.seconds(1.5) - (ContinuousClock.now - newsDrawn), quiet = Duration.milliseconds(first && model.feed.isCurrent ? 200 : 500)
     pastWaiting?.cancel()
     pastWaiting = Task { @MainActor [weak self] in
-      try? await Task.sleep(for: .milliseconds(500))
+      try? await Task.sleep(for: first ? max(.zero, min(quiet, left)) : quiet)
       guard let self, !Task.isCancelled else { return }
       guard justOpened(model) else { return drawSoon() }
       pageOpened = nil
@@ -473,8 +474,8 @@ extension AppModel {
     }
   }
 
-  /// Its session is only being told, so there's nothing to read on its page yet, and no light they've moved. What it's doing now comes up right away,
-  /// once, and its past doesn't.
+  /// Its session is only being told, so there's nothing to read on its page yet, and no light they've moved. What it's doing comes up as soon as
+  /// that's in, once.
   private func justOpened(_ model: RunModel) -> Bool {
     pageOpened == model.id && screen == .run(model.id) && ContinuousClock.now - screenSince < .seconds(3) && model.followed.map { Date().timeIntervalSince($0) < 3 } == true
   }
