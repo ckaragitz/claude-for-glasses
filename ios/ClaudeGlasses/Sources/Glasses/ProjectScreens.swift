@@ -124,6 +124,27 @@ extension GlassesScreens {
   /// Home and the lists: what's on them changes with every job, project and session, and most of that isn't worth a new picture.
   static func isList(_ s: GlassesScreen) -> Bool { [.home, .more, .code, .agents].contains(s) }
 
+  /// The job that's up, while it works and needs nothing.
+  static func atWork(_ s: GlassesSnapshot) -> RunSummary? {
+    switch s.screen {
+    case .run(let id), .desktop(let id), .ideas(let id), .full(.some(let id)): s.run(id).flatMap { $0.detailed && $0.feed.isBusy && !$0.feed.needsYou ? $0 : nil }
+    default: nil
+    }
+  }
+
+  /// What can't wait on such a page: that it's a different one now (nothing new for a while, or its computer is gone), a note, the first step and the
+  /// first list of what to do, and which buttons there are. The steps come with the clock, every ten seconds, or nobody gets to Stop.
+  private static func page(of r: RunSummary, _ s: GlassesSnapshot) -> [String] {
+    let feed = r.feed, state = r.state(at: s.now)
+    switch s.screen {
+    case .full: return [feed.answer]
+    case .ideas: return feed.ideas
+    default:
+      return [r.id, r.title, [.starting, .quiet, .lost].contains(state) ? "\(state)" : "", feed.note ?? "",
+              "\(feed.steps.isEmpty)\(feed.history.isEmpty)\(feed.plan.isEmpty)\(feed.log.isEmpty)", "\(needing(s, but: r.id))\(row(r, s)?.watchOnly == true)"]
+    }
+  }
+
   /// What a list shows of the jobs and sessions, without what they're doing right now.
   private static func jobs(_ s: GlassesSnapshot) -> [String] {
     func job(_ r: RunSummary) -> String {
@@ -141,9 +162,10 @@ extension GlassesScreens {
     }
   }
 
-  /// What a screen shows of the projects, and Home and the lists of everything. Nothing is drawn again while this stays the same: a new picture
-  /// takes the focus away from what they're about to press, so what's on another page, or not on this screen at all, isn't in it.
+  /// What a screen shows of the projects, Home and the lists of everything, and a job's page while it works. Nothing is drawn again while this stays
+  /// the same: a new picture takes the focus away from what they're about to press, so what's on another page, or not on this screen at all, isn't in it.
   static func visible(_ s: GlassesSnapshot) -> [String] {
+    if let r = atWork(s) { return page(of: r, s) }
     let boards = s.projects?.boards ?? []
     func all(_ t: ProjectThread?) -> [String] {
       guard let t else { return [] }

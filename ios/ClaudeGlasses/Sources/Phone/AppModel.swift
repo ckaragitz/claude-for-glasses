@@ -319,9 +319,8 @@ final class AppModel {
   /// Keeps the clocks on the glasses going.
   @ObservationIgnored var clock: Task<Void, Never>?
   @ObservationIgnored var clockEvery: Double?
-  /// When the last picture was drawn, and the one with a job's news that's waiting its turn.
+  /// When the last picture was drawn.
   @ObservationIgnored var newsDrawn = ContinuousClock.now
-  @ObservationIgnored var newsWaiting: Task<Void, Never>?
   /// What's on the display that can change by itself, and what everything there is doing, as they were last drawn. And the drawing of the next steps.
   @ObservationIgnored var visibleDrawn: [String] = []
   @ObservationIgnored var stepsDrawn: [String] = []
@@ -520,7 +519,7 @@ final class AppModel {
   let notifier = Notifier()
 
   /// Sessions from your own Claude Code that the glasses can pick up.
-  var codeSessions: [CodeSession] = [] { didSet { if GlassesScreens.isList(screen) { drawNews() } else { scheduleRender() } } }
+  var codeSessions: [CodeSession] = [] { didSet { holdsStill ? drawNews() : scheduleRender() } }
   /// They asked for Claude by voice, so it listens as soon as it's on the glasses.
   private var opening: ContinuousClock.Instant?
   /// The folders Claude Code can work in on their computer.
@@ -1067,8 +1066,6 @@ final class AppModel {
     // The next steps count from this picture.
     stepsWaiting?.cancel()
     stepsWaiting = nil
-    newsWaiting?.cancel()
-    newsWaiting = nil
     for r in now.runs where r.detailed { runs.first { $0.id == r.id }?.drawn = r.state(at: now.now) }
     updateTicker()
     updateClock()

@@ -447,26 +447,14 @@ extension AppModel {
     return s
   }
 
-  /// Draws what's new about a job. Every new picture takes the focus back to the first button, and Stop isn't that one. So on its own page the steps
-  /// share a picture every ten seconds, counted from the last one, and words that keep coming in don't draw anything by themselves. Until its first
-  /// step is done there's little to see yet, so that one comes up sooner. What it needs from them, and its end, never wait.
+  /// Draws what's new about a job, when it's worth a new picture. Words that keep coming in aren't.
   func draw(_ e: HudEvent, of model: RunModel) {
     guard shows(e, of: model) else { return }
-    if GlassesScreens.isList(screen) { return drawNews() }
-    guard model.detailed, model.feed.isBusy, !model.feed.needsYou else { return scheduleRender() }
-    // Answered somewhere else, so the question has to go.
-    if case .resolved = e { return scheduleRender() }
-    let left = .seconds(model.feed.history.isEmpty ? 1.5 : 10) - (ContinuousClock.now - newsDrawn)
-    guard left > .zero else { return scheduleRender() }
-    guard newsWaiting == nil else { return }
-    newsWaiting = Task { @MainActor [weak self] in
-      try? await Task.sleep(for: left)
-      // Another picture had it already.
-      guard let self, !Task.isCancelled else { return }
-      self.newsWaiting = nil
-      self.scheduleRender()
-    }
+    holdsStill ? drawNews() : scheduleRender()
   }
+
+  /// There's news here all the time, and a button they want to get to.
+  var holdsStill: Bool { GlassesScreens.isList(screen) || GlassesScreens.atWork(snapshot) != nil }
 
   private func shows(_ e: HudEvent, of model: RunModel) -> Bool {
     guard model.detailed else { return true }
@@ -481,7 +469,8 @@ extension AppModel {
     }
   }
 
-  /// The clocks move every ten seconds on a job's own screen, and every minute on Home. More often would get in the way of the buttons.
+  /// The clocks move every ten seconds on a job's own screen, and its steps with them, and every minute on Home. More often would get in the way
+  /// of the buttons.
   func updateClock() {
     let every: Double? = switch screen {
     case .run(let id), .desktop(let id): runs.first { $0.id == id }.flatMap { $0.detailed && $0.feed.isBusy && !$0.feed.needsYou ? 10 : nil }
