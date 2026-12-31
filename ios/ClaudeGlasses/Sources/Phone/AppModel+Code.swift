@@ -455,6 +455,9 @@ extension AppModel {
   func draw(_ e: HudEvent, of model: RunModel) {
     guard shows(e, of: model) else { return }
     guard holdsStill else { return scheduleRender() }
+    // On a page that was just opened there's nothing to read yet, and no light they've moved. What it's doing comes up as soon as its past is in.
+    let bare = bareDrawn == model.id && screen == .run(model.id) && !model.feed.steps.isEmpty
+    if bare, let lag = model.feed.lag, lag < 3 { return scheduleRender() }
     drawNews()
     // A session that's opened, or back after a break, tells all of its past at once: more than a few seconds of it since the last picture. The first
     // of that may be up now, so where it is today has to follow.
@@ -465,7 +468,8 @@ extension AppModel {
     pastWaiting?.cancel()
     pastWaiting = Task { @MainActor [weak self] in
       try? await Task.sleep(for: .milliseconds(500))
-      if !Task.isCancelled { self?.drawSoon() }
+      guard let self, !Task.isCancelled else { return }
+      if bareDrawn == model.id { scheduleRender() } else { drawSoon() }
     }
   }
 

@@ -341,6 +341,8 @@ final class AppModel {
   @ObservationIgnored var visibleDrawn: [String] = []
   @ObservationIgnored var stepsDrawn: [String] = []
   @ObservationIgnored var stepsWaiting: Task<Void, Never>?
+  /// The job whose page is up without a single step so far.
+  @ObservationIgnored var bareDrawn: String?
   var partial = "" {
     didSet {
       // They went on, or it's written another way now.
@@ -1087,6 +1089,7 @@ final class AppModel {
     let now = snapshot
     glasses.show(now, actions)
     visibleDrawn = GlassesScreens.visible(now)
+    bareDrawn = GlassesScreens.atWork(now).flatMap { $0.feed.steps.isEmpty && $0.feed.log.isEmpty ? $0.id : nil }
     stepsDrawn = GlassesScreens.steps(now)
     newsDrawn = .now
     // The next steps count from this picture.
