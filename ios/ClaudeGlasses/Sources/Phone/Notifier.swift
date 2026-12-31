@@ -71,15 +71,18 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: Self.ids("reminder", id))
   }
 
-  func post(kind: String, id: String, request: String = "", category: String, urgent: Bool? = nil, banner: Bool = false, title: String, subtitle: String = "", body: String) {
+  /// `quiet` when it only takes the place of one they've seen: it's on the list, without a sound.
+  func post(kind: String, id: String, request: String = "", category: String, urgent: Bool? = nil, banner: Bool = false, quiet: Bool = false, title: String, subtitle: String = "", body: String) {
     let c = UNMutableNotificationContent()
     c.title = title
     c.subtitle = subtitle
     c.body = String(body.prefix(400))
     c.categoryIdentifier = category
     c.threadIdentifier = id
-    c.sound = .default
-    if urgent ?? (category != "done") { c.interruptionLevel = .timeSensitive }
+    if quiet { c.interruptionLevel = .passive } else {
+      c.sound = .default
+      if urgent ?? (category != "done") { c.interruptionLevel = .timeSensitive }
+    }
     c.userInfo = ["kind": kind, "id": id, "request": request, "banner": banner]
     UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "\(kind).\(id)", content: c, trigger: nil))
   }

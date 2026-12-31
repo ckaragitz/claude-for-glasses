@@ -414,7 +414,11 @@ extension AppModel {
         runs.insert(m, at: 0)
         let was = settle(mark)
         if was.stop { await run.interrupt() }
+        // What it needs comes up as its own card now.
+        let had = alerts.filter { $0.attention.sessionId == run.id }
+        if sent == nil { m.told = Set(had.compactMap(\.attention.requestId)) }
         alerts.removeAll { $0.attention.sessionId == run.id }
+        for a in had { notifier.clear(kind: "alert", id: a.id) }
         if mark == nil ? screen == on : was.inView { screen = .run(m.id) }
         follow(m)
         refreshCodeSessions()
@@ -702,6 +706,7 @@ extension AppModel {
       m.ours = text != nil
       m.asked = text.map(Self.brief)
       m.words = text
+      if allow == nil, text == nil { m.told = Set(([item] + alerts.filter { $0.attention.sessionId == a.sessionId }).compactMap(\.attention.requestId)) }
       m.feed.phaseLabel = "Opening it"
       if !runs.contains(where: { $0.id == m.id }) {
         runs.insert(m, at: 0)
