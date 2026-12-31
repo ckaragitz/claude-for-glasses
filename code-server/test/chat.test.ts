@@ -164,6 +164,79 @@ test("hanging up stops Claude Code", async () => {
   assert.ok(f.started[0]!.closed);
 });
 
+/** Stands in for a Claude Code that can be told to stop. A question with a "…" is one it's still busy with then. */
+function stoppable(ms = 5) {
+  const started: Array<{ said: any[]; closed: boolean; stops: number }> = [];
+  const start: any = (prompt: AsyncIterable<any>) => {
+    const me = { said: [] as any[], closed: false, stops: 0 };
+    started.push(me);
+    let halt = () => {};
+    async function* run() {
+      for await (const m of prompt) {
+        me.said.push(m.message.content);
+        yield { type: "system", subtype: "init" };
+        if (JSON.stringify(m.message.content).includes("…")) {
+          yield { type: "assistant", parent_tool_use_id: null, message: { id: "half", content: [{ type: "text", text: "Half an" }] } };
+          await new Promise<void>((r) => { halt = r; });
+          yield { type: "result", subtype: "error_during_execution", is_error: true };
+        } else yield* reply(`Answer ${me.said.length}`).slice(1);
+      }
+    }
+    return Object.assign(run(), { close() { me.closed = true; }, async interrupt() { me.stops++; setTimeout(() => halt(), ms).unref(); } });
+  };
+  return { started, start };
+}
+/** Asks something, and hangs up once Claude Code is at it. */
+async function hangUp(url: string, b: unknown, said: () => number) {
+  const c = new AbortController(), before = said();
+  const p = fetch(url, { method: "POST", headers, body: JSON.stringify(b), signal: c.signal }).then((r) => r.text());
+  while (said() === before) await new Promise((r) => setTimeout(r, 5));
+  c.abort();
+  await assert.rejects(p);
+}
+
+test("a question that's dropped leaves Claude Code ready for the whole one", async () => {
+  const f = stoppable(), chats = new Chats({ start: f.start }), url = await serve(chats);
+  const history = [{ q: "first", a: "one" }], said = () => f.started[0]?.said.length ?? 0;
+  for (let i = 0; i < 2; i++) await hangUp(url, ask({ history, question: "the weather…" }), said);
+  const r = await post(url, ask({ history, question: "the weather in Rome" }));
+  assert.equal(text(r.events), "Answer 3");
+  assert.equal(r.events.at(-1).type, "done");
+  assert.equal(f.started.length, 1);
+  assert.equal(f.started[0]!.stops, 2);
+  assert.ok(!f.started[0]!.closed);
+  // It may not have got to what was said earlier, so it hears that again. After an answer it knows.
+  assert.match(JSON.stringify(f.started[0]!.said[2]), /took back[\s\S]*Wearer: first/);
+  assert.doesNotMatch(JSON.stringify(f.started[0]!.said[0]), /took back/);
+  await post(url, ask({ history: [...history, { q: "the weather in Rome", a: "Answer 3" }], question: "and tomorrow" }));
+  assert.equal(f.started.length, 1);
+  assert.doesNotMatch(JSON.stringify(f.started[0]!.said[3]), /Wearer: first|took back/);
+  chats.close();
+});
+
+test("of three questions right after each other, the last one is answered", async () => {
+  const f = stoppable(), chats = new Chats({ start: f.start }), url = await serve(chats);
+  const [one, two, three] = await Promise.all(["the…", "the weather…", "the weather in Rome"].map(async (question, i) => {
+    await new Promise((r) => setTimeout(r, i * 20));
+    return post(url, ask({ question }));
+  }));
+  // Nothing more comes for the others, and the phone isn't told that something failed.
+  for (const r of [one!, two!]) assert.ok(!r.events.some((e) => ["done", "failed"].includes(e.type)));
+  assert.equal(text(three!.events), "Answer 3");
+  assert.equal(f.started.length, 1);
+  chats.close();
+});
+
+test("one that doesn't stop is replaced", async () => {
+  const f = stoppable(60_000), chats = new Chats({ start: f.start }), url = await serve(chats);
+  await hangUp(url, ask({ question: "the weather…" }), () => f.started[0]?.said.length ?? 0);
+  const r = await post(url, ask({ question: "the weather in Rome" }));
+  assert.equal(text(r.events), "Answer 1");
+  assert.equal(f.started.length, 2);
+  assert.ok(f.started[0]!.closed);
+  chats.close();
+});
+
 test("it can only answer and search, on the plan and not a key", async () => {
   const on = chatOptions({ system: "s", web: true }, "sonnet", "/tmp"), off = chatOptions({ system: "s", web: false }, "sonnet", "/tmp");
   assert.deepEqual(on.tools, ["WebSearch"]);
