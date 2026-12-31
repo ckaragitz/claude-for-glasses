@@ -144,14 +144,14 @@ extension AppModel {
     for (t, c) in memoryComputers {
       guard await c.awake(within: 4) else { continue }
       do {
-        // Claude can't tie a task to a computer itself, and only then does it reach the glasses' connector there.
-        let tie = "Then open the task there and turn on Require this computer, so it can reach your glasses. If it asks about them, choose Always allow."
+        // Claude often ties the task to the computer itself, but not always, and only then does it reach the glasses' connector there.
+        let tie = "It may ask you first: say yes, or click Schedule. Then open the task under Scheduled and check that Require this computer is on. If it asks about your glasses, choose Always allow."
         if daily, try await !c.memory().daily { why = Self.tooOld; continue }
         return switch try await c.askForMemory(daily: daily) {
-        case .sent: daily ? "The Claude app on \(t.name) is making a task for every morning. Click Schedule there. \(tie)"
+        case .sent: daily ? "The Claude app on \(t.name) is making a task for every morning. If the message is still in its text field, press Return there. \(tie)"
           : "The Claude app on \(t.name) is going through what it remembers. It shows up here when it's done."
         case .locked: "\(t.name) is locked. Unlock it and try again."
-        case .notInFront, .notAllowed: daily ? "Almost done. In the Claude app on \(t.name), press Return, and click Schedule. \(tie)"
+        case .notInFront, .notAllowed: daily ? "Almost done. In the Claude app on \(t.name), press Return to send the message. \(tie)"
           : "The question is ready in the Claude app on \(t.name). Press Return there to send it."
         }
       } catch { why = Self.old(error) ?? (error as? CodeModeError)?.description ?? "That didn't work. Try again." }

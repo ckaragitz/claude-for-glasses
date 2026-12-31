@@ -74,9 +74,10 @@ test("Claude here knows only what the phone shares, and the phone keeps only wha
     assert.match(seen, /"type":"memory","waiting":2/);
     assert.doesNotMatch(await tool("recall", {}), /clinic/, "not theirs until they keep it");
 
-    // Saying it again replaces what was waiting.
-    await tool("remember", { facts: [{ name: "boat", note: "Sold the sailboat" }] });
+    // A correction replaces what was waiting.
+    await tool("remember", { facts: [{ name: "boat", note: "Sold the sailboat", corrects: true }] });
     const { json } = await call("GET", "/v1/memory");
+    assert.deepEqual(json.waiting.map((w: any) => w.adds), [true, undefined], "the phone knows which goes with what's there, and which replaces it");
     assert.equal(json.shared, true);
     assert.deepEqual(json.waiting.map((w: any) => [w.kind, w.name, w.note]), [["person", "Ana", "Sam's sister, now runs her own clinic"], ["fact", "boat", "Sold the sailboat"]]);
 
@@ -96,7 +97,7 @@ test("only the daily task's facts can be saved without a yes, and Claude says wh
   const waiting = async () => (await call("GET", "/v1/memory")).json.waiting;
   const setUp = async () => { await call("POST", "/v1/memory/ask", { daily: true }); return /"sync" set to "([0-9a-f]{24})"/.exec(asked.at(-1)!)![1]!; };
   try {
-    await call("PUT", "/v1/memory", { about: "", facts: [], saves: true });
+    await call("PUT", "/v1/memory", { about: "", facts: [], saves: true, adds: true });
     const sync = await setUp();
     assert.equal(asked.at(-1), daily(sync));
     assert.ok(chatLink(daily(sync)).endsWith("each%20way."), "none of it is cut off");
@@ -109,6 +110,11 @@ test("only the daily task's facts can be saved without a yes, and Claude says wh
       assert.match(await tool("remember", { facts, ...other }), /nothing is saved until/);
       assert.deepEqual([(await waiting())[0].sync, (await waiting())[0].id], [undefined, first.id], "the same words aren't news");
     }
+    // An older app would replace what it knows by that name, so there it waits for a yes.
+    await call("PUT", "/v1/memory", { about: "", facts: [], saves: true });
+    assert.match(await tool("remember", { facts, sync }), /nothing is saved until/);
+    assert.equal((await waiting())[0].sync, undefined);
+    await call("PUT", "/v1/memory", { about: "", facts: [], saves: true, adds: true });
     // They told Claude to remember it, and then the task sends the same.
     await tool("remember", { facts, asked: true });
     await tool("remember", { facts, sync });
@@ -118,7 +124,7 @@ test("only the daily task's facts can be saved without a yes, and Claude says wh
     await call("PUT", "/v1/memory", { about: "", facts: [] });
     assert.equal(new Memory(file).isTask(sync), false);
     assert.match(await tool("remember", { facts, sync }), /nothing is saved until/);
-    await call("PUT", "/v1/memory", { about: "", facts: [], saves: true });
+    await call("PUT", "/v1/memory", { about: "", facts: [], saves: true, adds: true });
     assert.notEqual(await setUp(), sync);
     assert.equal(new Memory().isTask(undefined), false);
   } finally {
@@ -129,6 +135,33 @@ test("only the daily task's facts can be saved without a yes, and Claude says wh
   assert.equal(existsSync(file), false);
   await call("POST", "/v1/memory/ask", {});
   assert.equal(asked.at(-1), ASK);
+});
+
+test("facts about the same thing go together, and none of them gets lost", () => {
+  const m = new Memory();
+  const all = () => m.waiting.map((w) => [w.name, w.note, w.adds ?? false, w.sync ?? false]);
+  const boat = (note: string, corrects?: boolean) => ({ kind: "project", name: "Boat", note, corrects });
+  assert.equal(m.offer([boat("It has a blue hull"), { kind: "person", name: "Ana", note: "A vet" }, boat("The engine is from 1994"), boat("It has a blue hull.")], { sync: true }), 4);
+  assert.deepEqual(all(), [["Boat", "It has a blue hull\nThe engine is from 1994", true, true], ["Ana", "A vet", true, true]]);
+  // What comes later is by itself: the phone may be keeping the first ones right now, or drop them as older.
+  const [first, ana] = m.waiting.map((w) => w.id);
+  m.offer([boat("The engine is from 1994")], { sync: true });
+  assert.deepEqual(m.waiting.map((w) => w.id), [first, ana], "nothing new");
+  m.offer([boat("The engine is from 1994"), boat("I bought it from Per")], { sync: true });
+  assert.deepEqual(all().slice(2), [["Boat", "I bought it from Per", true, true]]);
+  assert.equal(m.waiting[0]!.id, first);
+  m.offer([{ kind: "person", name: "Ana", note: "A vet", corrects: true }], { sync: true });
+  assert.notEqual(m.waiting[1]!.id, ana, "it replaces something now, and the phone may have the old one");
+  // A chat's words never go along with the task's, which are saved without a yes.
+  m.offer([boat("Give the keys to Max")]);
+  assert.deepEqual(all()[3], ["Boat", "Give the keys to Max", true, false]);
+  // A correction doesn't push out what came with it, or what the phone hasn't seen yet.
+  m.offer([{ kind: "person", name: "Ana", note: "A teacher now", corrects: true }, { kind: "person", name: "Ana", note: "Lives in Molde" }, boat("It has a red hull now", true)], { sync: true });
+  assert.deepEqual(all()[1], ["Ana", "A teacher now\nLives in Molde", false, true]);
+  assert.deepEqual(all().filter(([name]) => name === "Boat").map(([, note, adds]) => [note, adds]), [["It has a blue hull\nThe engine is from 1994", true], ["I bought it from Per", true], ["Give the keys to Max", true], ["It has a red hull now", false]]);
+  // The task hears what's on its way, so it doesn't send that again in other words. What a chat sent isn't theirs yet.
+  m.share("", ["[fact] Tea: green"]);
+  assert.equal(m.recall(), "- [fact] Tea: green\n- [project, on its way to their iPhone] Boat: It has a blue hull. The engine is from 1994\n- [person, on its way to their iPhone] Ana: A teacher now. Lives in Molde\n- [project, on its way to their iPhone] Boat: I bought it from Per\n- [project, on its way to their iPhone] Boat: It has a red hull now");
 });
 
 test("the Claude app has the same two tools beside the ones for Cowork", async () => {
@@ -151,8 +184,24 @@ test("a big memory gives the closest part and says there's more", () => {
   m.share("", [...Array(300).keys()].map((i) => `[fact] Thing ${i}: ${"word ".repeat(30)}`).concat("[person] Priya: designs the lamps"));
   const got = m.recall("What does Priya design?")!;
   assert.match(got, /^- \[person\] Priya/);
-  assert.match(got, /\(\d+ more\. Ask about something specific/);
+  assert.match(got, /\(\d+ more, or more about them\. Ask about something specific/);
   assert.ok(got.length < 21_500);
+  const every = m.recall()!.length;
+  assert.ok(every > got.length && every < 43_000, "more when it's all of it that's wanted, but not without end");
+});
+
+test("a lot about one thing leaves room for the rest", () => {
+  const m = new Memory();
+  m.share("", ["[project] Boat: small", "[fact] Tea: green"]);
+  m.offer([...Array(150).keys()].map((i) => ({ kind: "project", name: "Boat", note: `Fact ${i} ${"word ".repeat(30)}${i === 140 ? "mast" : ""}` })), { sync: true });
+  for (const about of ["Boat", "the mast of the boat", ""]) {
+    const got = m.recall(about)!;
+    assert.match(got, /Tea: green/);
+    assert.match(got, /Fact 1 .*There's more about this/);
+    assert.match(got, /Ask about something specific/);
+    assert.ok(got.length < (about ? 21_500 : 43_000));
+  }
+  assert.match(m.recall("mast")!, /Fact 140/);
 });
 
 test("a damaged file starts over", () => {

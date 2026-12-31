@@ -47,7 +47,7 @@ struct MemoryArrivedCard: View {
   @State private var looking = false
 
   var body: some View {
-    let new = model.library.memory.arrived, changes = new.filter { $0.was != nil }.count
+    let new = model.library.memory.arrived, changes = new.filter(\.changed).count
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 10) {
         ModeMark(mode: .assistant, active: true, size: 30)
@@ -80,7 +80,7 @@ struct MemoryArrivedList: View {
         Section {
           ForEach(new) { a in
             HStack(alignment: .top, spacing: 12) {
-              MemoryWords(name: a.node.isSentence ? "" : a.node.name, note: a.node.note, was: a.was)
+              MemoryWords(name: a.node.isSentence && a.added == nil ? "" : a.node.name, note: a.added ?? a.node.note, was: a.changed ? a.was : nil)
               Spacer(minLength: 0)
               Button("Undo") { model.takeBack([a.id]) }.buttonStyle(.bordered).controlSize(.small)
             }
@@ -262,8 +262,9 @@ struct ShareMemoryRow: View {
     Section {
       Toggle(isOn: Binding(get: { model.settings.saveMemory }, set: { step($0) })) { Label("Keep in step every day", systemImage: "arrow.triangle.2.circlepath") }
         .disabled(working)
-      if model.settings.saveMemory { Button("Set it up again on my Mac") { step(true) }.disabled(working) }
       if let next { SwiftUI.Text(next).font(.footnote).foregroundStyle(.orange) }
+      // After what to do now, so it isn't taken for the next step.
+      if model.settings.saveMemory { Button("Set it up again on my Mac") { step(true) }.disabled(working) }
     } footer: {
       SwiftUI.Text(model.settings.saveMemory
         ? "Every morning, a task in the Claude app compares what Claude remembers with what's here, both ways. What's new is saved right away. You see it here, and can undo it. Everything else Claude sends waits for your yes. Your Mac has to be awake then, with the Claude app open."

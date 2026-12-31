@@ -108,6 +108,21 @@ final class ChatEngineTests: XCTestCase {
     XCTAssertEqual(history[1]["content"]?[1]?["input"]?["query"]?.string, "weather today")
   }
 
+  /// "I'll look that up." and what it found are two paragraphs. A sentence with a source in it comes in pieces, and stays one.
+  func testWhatItFoundIsANewParagraph() {
+    func start(_ i: Int, _ block: JSON) -> JSON { ["type": "content_block_start", "index": .int(i), "content_block": block] }
+    func text(_ i: Int, _ t: String) -> [JSON] { [start(i, ["type": "text", "text": ""]), ["type": "content_block_delta", "index": .int(i), "delta": ["type": "text_delta", "text": .string(t)]]] }
+    func read(_ events: [JSON], goesOn: Bool = false) -> String {
+      var m = MessageAccumulator(goesOn: goesOn), feed = Feed()
+      for e in events { for h in m.consume(e) { feed.apply(h) } }
+      return feed.text
+    }
+    let search = [start(1, ["type": "server_tool_use", "id": "s1", "name": "web_search"]), ["type": "content_block_stop", "index": 1] as JSON]
+    XCTAssertEqual(read(text(0, "I'll look that up.") + search + text(2, "It closes at 5, ") + text(3, "says the museum.")), "I'll look that up.\n\nIt closes at 5, says the museum.")
+    XCTAssertEqual(read([start(0, ["type": "thinking"])] + search + text(2, "It closes at 5.")), "It closes at 5.")
+    XCTAssertEqual(read(text(0, "It closes at 5."), goesOn: true), "\n\nIt closes at 5.")
+  }
+
   func testPhotoIsSentAsImageBlock() async throws {
     let engine = ChatEngine(config: ClaudeConfig(apiKey: "sk-test", baseURL: try FakeAPI.url()))
     let jpeg = Data([0xFF, 0xD8, 0xFF, 0xD9])

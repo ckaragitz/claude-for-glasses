@@ -121,9 +121,9 @@ Chat can then use your Claude plan instead of the paid key, decks open in the Cl
   and paste its answer.
 - [ ] To let Claude on your Mac look things up in it, turn on **Use on my computer** there.
 - [ ] To keep both the same without doing anything, turn on **Keep in step every day** there. On your Mac, press Return in the Claude app if the
-  message wasn't sent, and click **Schedule**. Then open the task "Glasses memory" under **Scheduled** and turn on **Require this computer**:
-  without that it can't reach the glasses. Click **Run now** once, and choose **Always allow** if it asks about them. It runs while your Mac is
-  awake and the Claude app is open.
+  message wasn't sent. Claude may ask before it makes the task: say yes, or click **Schedule**. Then open the task "Glasses memory" under
+  **Scheduled** and check that **Require this computer** is on: without that it can't reach the glasses. Click **Run now** once, and choose
+  **Always allow** if it asks about them. It runs while your Mac is awake and the Claude app is open.
 - [ ] In the iPhone app, **Settings → My Mac** should show it connected. **Settings → Local or Remote** shows what your Mac does and what needs an API key.
 
 ## 6. Link your Claude Code sessions

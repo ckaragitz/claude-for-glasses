@@ -71,18 +71,25 @@ extension AppModel {
   }
 
   func forget(_ said: String, _ what: String) {
-    let hit = what.isEmpty ? library.memory.nodes.max { $0.updated < $1.updated } : library.memory.find(what)
-    guard let n = hit else { return tell(said, what.isEmpty ? "There's nothing to forget." : "I couldn't tell which one you mean. You can pick it in the app, under Memory.") }
-    let ties = library.memory.links.filter { $0.from == n.id || $0.to == n.id }
-    library.memory.forget(n.id)
+    guard let (n, fact) = library.memory.pick(what) else { return tell(said, what.isEmpty ? "There's nothing to forget." : "I couldn't tell which one you mean. You can pick it in the app, under Memory.") }
     // This conversation may have heard it too.
     let engine = chatEngine
     Task { await engine.reset() }
+    // Only that, and not all they know by the same name.
+    if let fact, let at = library.memory.forget(fact, in: n.id) {
+      return keep(said, "Forgotten: \(fact)\n\nSay “undo that” to put it back.", undoing: { m in m.memory.restore(fact, in: n.id, at: at); return "It's back." })
+    }
+    let ties = library.memory.links.filter { $0.from == n.id || $0.to == n.id }
+    library.memory.forget(n.id)
     keep(said, "Forgotten: \(n.note.isEmpty ? n.name : n.note)\n\nSay “undo that” to put it back.", undoing: { m in m.memory.restore(n, ties); return "It's back." })
   }
 
   func finished(_ said: String, _ what: String) {
-    guard let n = library.memory.find(what, kind: .todo) else { return tell(said, "I couldn't find that on your list.") }
+    guard let (n, fact) = library.memory.pick(what, kind: .todo) else { return tell(said, "I couldn't find that on your list.") }
+    // One of several by that name, and the others stay open.
+    if let fact, let done = library.memory.finish(fact, in: n.id) {
+      return keep(said, "Done: \(fact)\n\n\(n.name) stays on your list for the rest.", undoing: { m in m.memory.reopen(done.id, fact, in: n.id, at: done.at); return "Back on your list." })
+    }
     library.memory.setDone(n.id, true)
     let left = library.memory.openTodos.count
     keep(said, "Done: \(n.name)\n\n\(left == 0 ? "That's everything on your list." : "\(left) left on your list.")", undoing: { m in m.memory.setDone(n.id, false); return "Back on your list." })
@@ -193,7 +200,7 @@ extension AppModel {
       self.ringing = next
       self.screen = .reminder
       Self.haptic(.warning)
-      self.announce(Spoken.reminder(next)) { [weak self] in self?.ringing?.id == next.id }
+      self.announce(Spoken.reminder(next), soon: true) { [weak self] in self?.ringing?.id == next.id }
       self.watchReminders()
     }
   }
@@ -310,7 +317,7 @@ extension AppModel {
     offer = Offer(text: "Take notes?", yes: "Take notes")
     offered = { [weak self] in self?.startAssistant(about: "\(h.title), with \(h.with)") }
     screen = .headsUp
-    announce(Spoken.headsUp(h)) { [weak self] in self?.headsUp == h }
+    announce(Spoken.headsUp(h), soon: true) { [weak self] in self?.headsUp == h }
     UIImpactFeedbackGenerator(style: .soft).impactOccurred()
     Task { @MainActor [weak self] in
       try? await Task.sleep(for: .seconds(25))

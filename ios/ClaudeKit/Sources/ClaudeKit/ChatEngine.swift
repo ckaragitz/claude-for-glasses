@@ -134,7 +134,7 @@ public actor ChatEngine: ChatAnswering {
           "messages": .array(messages),
         ]
         if let container { body["container"] = .string(container) }
-        var turn = MessageAccumulator()
+        var turn = MessageAccumulator(goesOn: wrote)
         // Asking something else drops this answer, but what it used is still billed. It goes on the next one's tally.
         defer { if turn.stopReason == nil { owed += Spend.cost(of: turn.usage, model: turn.model) } }
         var tries = 0
@@ -162,7 +162,7 @@ public actor ChatEngine: ChatAnswering {
             // Nothing has been shown yet, so a quick second try is invisible.
             tries += 1
             owed += Spend.cost(of: turn.usage, model: turn.model)
-            turn = MessageAccumulator()
+            turn = MessageAccumulator(goesOn: wrote)
             try await Task.sleep(nanoseconds: UInt64(tries) * retryPause)
           }
         }
@@ -175,7 +175,7 @@ public actor ChatEngine: ChatAnswering {
         // Append the full content: thinking, tool and fallback blocks included.
         messages.append(["role": "assistant", "content": .array(turn.blocks)])
         if stopReason == "refusal" {
-          emit(.text(turn.wroteText ? "\n\nI can't help with that one." : "I can't help with that one."))
+          emit(.text(wrote ? "\n\nI can't help with that one." : "I can't help with that one."))
           break
         }
         if stopReason != "pause_turn" { break }
@@ -211,6 +211,12 @@ struct MessageAccumulator {
   /// Token counts: the ones at the start, updated by the running totals that follow.
   private(set) var usage: JSON = [:]
   private var partialJSON: [Int: String] = [:]
+  /// It went and looked something up after what it wrote, so what comes next is a new paragraph. Not every text block is one:
+  /// a sentence with a source in it comes in pieces.
+  private var gap: Bool
+
+  /// `goesOn` when it wrote something before this message, in the same answer.
+  init(goesOn: Bool = false) { gap = goesOn }
 
   mutating func consume(_ event: JSON) -> [HudEvent] {
     var out: [HudEvent] = []
@@ -228,6 +234,7 @@ struct MessageAccumulator {
         out.append(.phase(.thinking, "Thinking"))
       case "server_tool_use":
         partialJSON[index] = ""
+        gap = gap || wroteText
         // Search now runs inside code that filters its results. Only the searches are worth showing.
         if block["name"]?.string == "web_search" { out.append(.phase(.searching, "Searching the web")) }
       case "web_search_tool_result":
@@ -251,6 +258,8 @@ struct MessageAccumulator {
         }
       case "text":
         if !wroteText { out.append(.phase(.writing, "Answering")) }
+        if gap { out.append(.text("\n\n")) }
+        gap = false
         wroteText = true
       case "fallback":
         if let model = block["to"]?["model"]?.string { out.append(.note("Answered by \(model)")) }

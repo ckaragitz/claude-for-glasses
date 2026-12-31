@@ -49,7 +49,9 @@ struct AppSettings: Codable, Equatable {
   /// Other words the glasses write when this wearer says "Claude".
   var learnedNames: [String] = []
   /// How much Claude says out loud on the glasses, once there's an ElevenLabs key, and in which voice.
-  var speech = SpeechMode.short
+  var speech = SpeechMode.usual { didSet { if speech != .off { speechWhenOn = speech } } }
+  /// What "voice on" goes back to. Versions that saved one short line without anyone picking it didn't have this one.
+  private(set) var speechWhenOn = SpeechMode.usual
   var voiceId = SpeakingVoice.british[0].id
   /// Assistant remembers people, projects and decisions (on this phone only).
   var memory = true
@@ -98,7 +100,9 @@ struct AppSettings: Codable, Equatable {
     stayAwake = (try? c.decodeIfPresent(Bool.self, forKey: .stayAwake)) ?? d.stayAwake
     handsFree = (try? c.decodeIfPresent(Bool.self, forKey: .handsFree)) ?? d.handsFree
     learnedNames = (try? c.decodeIfPresent([String].self, forKey: .learnedNames)) ?? d.learnedNames
-    speech = (try? c.decodeIfPresent(SpeechMode.self, forKey: .speech)) ?? d.speech
+    let whenOn = try? c.decodeIfPresent(SpeechMode.self, forKey: .speechWhenOn)
+    speech = SpeechMode.saved(try? c.decodeIfPresent(SpeechMode.self, forKey: .speech), pick: whenOn != nil)
+    speechWhenOn = whenOn ?? d.speechWhenOn
     voiceId = (try? c.decodeIfPresent(String.self, forKey: .voiceId)) ?? d.voiceId
     memory = (try? c.decodeIfPresent(Bool.self, forKey: .memory)) ?? d.memory
     shareMemory = (try? c.decodeIfPresent(Bool.self, forKey: .shareMemory)) ?? d.shareMemory
@@ -1389,7 +1393,7 @@ final class AppModel {
           self.glasses.log.notice("First words after \(GlassesController.seconds(since: asked), format: .fixed(precision: 1)) s, photo: \(image != nil)")
         }
         // It looks something up first, so what it said until now wasn't the answer.
-        if case .step = e, self.chat.answer.isEmpty { self.answerVoice?.goesOn() }
+        if case .step = e, self.chat.answer.isEmpty { self.sayBeforeStep() }
         if case .text = e { self.sayAnswer(done: false) }
         if case .spent(let d) = e { self.spent(d) }
         if case .done = e {

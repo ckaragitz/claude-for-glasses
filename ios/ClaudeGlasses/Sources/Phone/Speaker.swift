@@ -53,9 +53,10 @@ final class Speaker {
   }
 
   /// Says these after whatever is being said now. `anywhere` is for trying it out, also without the glasses.
-  func say(_ lines: [String], as voice: String, with client: ElevenLabs, anywhere: Bool = false) {
+  /// `next` when they go before what's still waiting to be said.
+  func say(_ lines: [String], as voice: String, with client: ElevenLabs, anywhere: Bool = false, next: Bool = false) {
     guard !lines.isEmpty else { return }
-    queue += lines
+    queue.insert(contentsOf: lines, at: next ? 0 : queue.count)
     guard work == nil else { return }
     self.anywhere = anywhere
     speaking = true
