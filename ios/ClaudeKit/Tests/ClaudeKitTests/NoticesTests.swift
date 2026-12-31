@@ -23,7 +23,7 @@ final class NoticesTests: XCTestCase {
     XCTAssertEqual(b.count, 3)
     XCTAssertEqual(b.tally, "3 need you")
     XCTAssertEqual(b.headline, "3 things need you")
-    XCTAssertEqual(book(notice("a", .waiting)).headline, "1 thing needs you")
+    XCTAssertEqual(book(notice("a", .waiting)).headline, "Something: waits for you", "one alone says what it is")
     XCTAssertEqual(book(notice("a", .waiting)).tally, "1 needs you")
   }
 
@@ -231,7 +231,7 @@ final class NoticesTests: XCTestCase {
     ])
     b.lead = lead
     let all = Notice.from(b, now: now), book = { var x = NoticeBook(); x.take(all, at: self.now); return x }()
-    XCTAssertEqual(book.needs.map(\.says), ["Wants a yes or no", "Stopped", "Has a question"])
+    XCTAssertEqual(book.needs.map(\.says), ["Now?", "Stopped", "Now?"], "what it's about, and not only that there's something")
     XCTAssertEqual(book.needs.map(\.source), [.thread(ProjectSpot("chan", "t2")), .thread(ProjectSpot("chan", "t5")), .thread(ProjectSpot("chan", "t1"))])
     XCTAssertEqual(book.news.map(\.headline), ["Photo book wrote to you", "“Shorter trail names” is ready for review"])
     var quiet = ProjectAlerts()

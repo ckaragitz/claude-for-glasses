@@ -13,6 +13,8 @@ final class ProjectsTests: XCTestCase {
     return t
   }
   func question(_ id: String = "q1", tool: String? = nil) -> ProjectThread.Ask { .init(id: id, text: "Which **day**?", options: tool == nil ? ["The photos", "The order"] : [], at: now - 60, tool: tool) }
+  /// What the helper makes of a thread that waits, when nobody says for what.
+  let unsaid = ProjectThread.Ask(id: "blocked-cmsg_1", text: "It's waiting for you in the Claude app. It can't say here what for.", at: Date(timeIntervalSince1970: 1_800_000_000), late: true)
   var book: ProjectBoard {
     ProjectBoard(id: "chan_book", name: "Photo book", threads: [
       thread("cmsg_1", "Cover shows the wrong day", .needs, ask: question()), thread("cmsg_2", "Faster photo upload", .review, last: "Done."), thread("cmsg_3", "Print preview", .working),
@@ -67,8 +69,14 @@ final class ProjectsTests: XCTestCase {
 
   func testStatusUsesTheClaudeAppsWords() {
     let utc = TimeZone(identifier: "UTC")!
-    XCTAssertEqual(book.threads[0].status(now: now), "Waiting on you · Which day?")
-    XCTAssertEqual(thread("a", "A", .needs, ask: question(tool: "Bash")).status(now: now), "Waiting on you · Yes or no?")
+    XCTAssertEqual(book.threads[0].status(now: now), "Asks you: Which day?")
+    let delete = ProjectThread.Ask(id: "d", text: "Delete the artifact “Trip plan”", tool: "mcp__claude-artifacts__delete_artifact")
+    XCTAssertEqual(thread("a", "A", .needs, ask: delete).status(now: now), "Asks you: Delete the artifact “Trip plan”?", "what it wants, not only that it wants something")
+    var there = delete
+    there.late = true
+    XCTAssertEqual(thread("a", "A", .needs, ask: there).status(now: now), "Asks in the Claude app: Delete the artifact “Trip plan”?")
+    XCTAssertEqual(thread("a", "A", .needs, ask: unsaid).status(now: now), "Waits for you in the Claude app")
+    XCTAssertEqual(thread("a", "A", .finished).status(now: now), "Finished")
     var t = thread("a", "A", .review)
     t.pull = .init(url: "https://github.com/a/b/pull/48", number: 48, checks: .passed)
     XCTAssertEqual(t.status(now: now), "Ready for review · #48, checks passed")
@@ -90,8 +98,13 @@ final class ProjectsTests: XCTestCase {
     XCTAssertEqual(shop.status(now: now), "1 working")
     var b = book
     b.threads += [t, thread("c", "C", .needs, ask: question(tool: "Bash"))]
-    XCTAssertEqual(b.status(now: now), "Has a question, wants a yes or no, 1 stopped")
+    XCTAssertEqual(b.status(now: now), "Has a question, wants your OK, 1 stopped")
     XCTAssertEqual(b.brief(now: now), "3 need you")
+    b.threads = [thread("a", "A", .finished), thread("b", "B", .finished), thread("c", "C", .finished)]
+    XCTAssertEqual([b.status(now: now), b.tally ?? "", [b].status], ["Nothing needs you", "", "Nothing needs you"], "finished ones aren't waiting for anyone")
+    XCTAssertTrue([b].catchUp.isEmpty)
+    b.threads[0] = thread("a", "A", .needs, ask: unsaid)
+    XCTAssertEqual(b.status(now: now), "1 waits in the Claude app")
     b.threads = [thread("a", "A", .resting), thread("b", "B", .done)]
     XCTAssertNotNil(b.resting)
     b.threads.append(thread("c", "C", .working))
@@ -127,6 +140,22 @@ final class ProjectsTests: XCTestCase {
     // It comes back from the app's own storage.
     let kept = try? JSONDecoder().decode(ProjectWatch.self, from: JSONEncoder().encode(w))
     XCTAssertEqual(kept, w)
+  }
+
+  func testAThreadThatOnlyFinishedAsksForNothing() {
+    var w = ProjectWatch(), b = book
+    b.threads = [thread("a", "Fix the photos", .finished, last: "They're sharp now."), thread("b", "Print preview", .needs, ask: unsaid)]
+    let news = w.take([b], now: now)
+    XCTAssertEqual(news.map(\.headline), ["Fix the photos is done", "Print preview waits for you in the Claude app"])
+    XCTAssertEqual(news.map(\.waits), [false, false], "no alarm when nobody can say what it's about")
+    XCTAssertNil(w.next([b]), "and it isn't said twice")
+    b.threads[1].ask = .init(id: "p", text: "Merge pull request 12 in GitHub", at: now, tool: "mcp__github__merge")
+    let wants = w.take([b], now: now)
+    XCTAssertEqual(wants.map(\.headline), ["Print preview wants your OK"])
+    XCTAssertEqual(wants.map(\.text), ["Merge pull request 12 in GitHub?"])
+    b.threads.remove(at: 1)
+    b.lead = thread(ProjectBoard.lead, "Orchestrator", .finished, last: "All of it is in.")
+    XCTAssertEqual(w.take([b], now: now).map(\.kind), [.message])
   }
 
   func testNoAlertForWhatTheyLookAtOrDontWant() {

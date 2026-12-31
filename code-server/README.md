@@ -139,6 +139,9 @@ repository. The real names come from the project's own chat, once that reports t
 - Your words reach a thread that's working as soon as it stops for a moment. One that has finished is woken up with
   `claude --cloud`, so this computer has to be awake and signed in to the same account.
 - A yes or no from the glasses works for almost ten minutes. After that the thread takes it in the Claude app.
+- Some steps insist on an answer in the Claude app, such as deleting an artifact. Threads run in auto mode, where that's what a connector's
+  request nearly always is, so the card says to answer it there. In another mode it can't tell, and a yes from the glasses to such a step
+  doesn't count.
 - When you answer in the Claude app first, the request leaves the glasses once that step is done. Until then, a no from the glasses comes
   too late to stop it.
 - While this computer sleeps, a thread waits a few seconds with each report, then goes on without it.

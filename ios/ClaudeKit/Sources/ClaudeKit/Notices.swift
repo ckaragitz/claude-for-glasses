@@ -71,7 +71,7 @@ public struct Notice: Codable, Sendable, Equatable, Identifiable {
   public var says: String {
     if let line { return line }
     return switch kind {
-    case .approval: "Wants a yes or no"
+    case .approval: "Wants your OK"
     case .question: "Has a question"
     case .waiting: "Waits for you"
     case .plan: "The plan is ready"
@@ -93,6 +93,8 @@ public struct Notice: Codable, Sendable, Equatable, Identifiable {
     case .review: "“\(title)” is ready for review"
     case .message: "\(title) wrote to you"
     case .turn: "“\(title)” finished a turn"
+    // Its own words stay as they are.
+    case .approval where line != nil, .question where line != nil: "\(title): \(says)"
     default: "\(title): \(says.prefix(1).lowercased() + says.dropFirst())"
     }
   }
@@ -146,9 +148,9 @@ public struct NoticeBook: Codable, Sendable, Equatable {
 
   public subscript(id: String) -> Notice? { all.first { $0.id == id && $0.isThere } }
 
-  /// "3 things need you", or the news in a line. Nil when there's nothing they don't know about.
+  /// "3 things need you", or what the only one is about. Nil when there's nothing they don't know about.
   public var headline: String? {
-    if count > 0 { return count == 1 ? "1 thing needs you" : "\(count) things need you" }
+    if count > 0 { return count == 1 ? needs[0].headline : "\(count) things need you" }
     let new = unseen
     return new.count == 1 ? new[0].headline : new.isEmpty ? nil : "\(new.count) new things"
   }
@@ -211,6 +213,9 @@ public struct NoticeBook: Codable, Sendable, Equatable {
         n.came = o.came
       } else if n.kind == .failed, time.timeIntervalSince(n.at) > 600 {
         // It ended while nobody was looking. That's on the list, and not a reason to bring it up now.
+        n.came = true
+      } else if n.kind == .waiting, case .thread = n.source {
+        // Nobody knows for what, and it's only answered in the Claude app.
         n.came = true
       }
       next.append(n)
@@ -338,17 +343,21 @@ extension Notice {
   public static func from(_ b: ProjectBoard, wants: ProjectAlerts = ProjectAlerts(), now: Date = Date()) -> [Notice] {
     ProjectWatch.news(in: b).compactMap { n in
       let kind: Kind, wanted: Bool
+      var line: String?
       switch n.kind {
-      case .approval: (kind, wanted) = (.approval, true)
-      case .question: (kind, wanted) = (.question, true)
-      case .stopped: (kind, wanted) = (.failed, true)
+      // What it wants is what they need to know, and the picture beside it says that it's a question.
+      case .approval: (kind, wanted, line) = (.approval, true, n.text.isEmpty ? nil : n.text)
+      case .question: (kind, wanted, line) = (.question, true, n.text.isEmpty ? nil : n.text)
+      case .elsewhere: (kind, wanted, line) = (.waiting, true, "Waits for you in the Claude app")
+      case .stopped: (kind, wanted, line) = (.failed, true, "Stopped")
+      case .finished: (kind, wanted) = (.done, wants.review)
       case .review: (kind, wanted) = (.review, wants.review)
       case .message: (kind, wanted) = (.message, wants.messages)
       case .turn: (kind, wanted) = (.turn, wants.turns)
       }
       // What was there long before the app looked isn't news.
-      guard wanted, n.waits || now.timeIntervalSince(n.at) < 86400 else { return nil }
-      return Notice(n.id, kind, from: .thread(ProjectSpot(n.project, n.thread)), title: n.thread == ProjectBoard.lead ? n.projectName : n.title, line: kind == .failed ? "Stopped" : nil, at: n.at)
+      guard wanted, n.waits || n.kind == .elsewhere || now.timeIntervalSince(n.at) < 86400 else { return nil }
+      return Notice(n.id, kind, from: .thread(ProjectSpot(n.project, n.thread)), title: n.thread == ProjectBoard.lead ? n.projectName : n.title, line: line, at: n.at)
     }
   }
 }

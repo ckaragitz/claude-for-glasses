@@ -216,6 +216,17 @@ public enum Spoken {
     return ["\(called(name)) needs your OK\(what.isEmpty ? "" : " to \(what)")."]
   }
 
+  /// The same for a thread, with what it wants to do in its own words. "Allow" and "yes" are never said here: the microphone hears this too.
+  /// `there` when only the Claude app can take the answer.
+  public static func asksOK(_ name: String, _ wants: String, there: Bool = false) -> [String] {
+    let t = clipped(aloud(wants), 160)
+    let quiet = t.isEmpty || t.range(of: #"\b(yes|yeah|yep|allow\w*|approv\w*|do it|go ahead)\b"#, options: [.regularExpression, .caseInsensitive]) != nil
+    return ["\(called(name)) needs your OK."] + (quiet ? [] : [t]) + (there ? ["That one is answered on your phone."] : quiet ? ["It's on your display."] : [])
+  }
+
+  /// A line that's on the display too.
+  public static func line(_ s: String) -> [String] { [aloud(s)].filter { !$0.isEmpty } }
+
   public static func question(_ name: String, _ text: String, choices: Bool) -> [String] {
     ["\(called(name)) has a question."] + sentences(text, done: true).prefix(3).map { clipped($0) } + (choices ? ["The choices are on your display."] : [])
   }

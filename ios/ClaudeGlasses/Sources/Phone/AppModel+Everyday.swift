@@ -283,7 +283,7 @@ extension AppModel {
     guard !notices.isEmpty else { return tell(said, "Nothing. You're all caught up.") }
     if screen == .notices, notices.count > 0 { return catchUp() }
     show(.notices)
-    if bySpeech, talks { speak([notices.headline.map { $0 + "." } ?? "Nothing new."]) }
+    if bySpeech, talks { speak(Spoken.line(notices.headline ?? "Nothing new.")) }
   }
 
   /// Watches for a meeting that's about to start with someone there's something open with. It all happens on

@@ -20,7 +20,7 @@ struct ProjectSettingsView: View {
       }
       Section {
         Toggle(isOn: $model.settings.projectAlerts.needs) { two("A thread needs me or stops", "Then again after 10 minutes") }
-        Toggle("Something is ready for review", isOn: $model.settings.projectAlerts.review)
+        Toggle("Something is finished or ready for review", isOn: $model.settings.projectAlerts.review)
         Toggle("A project writes to me", isOn: $model.settings.projectAlerts.messages)
         Toggle("Any thread finishes a turn", isOn: $model.settings.projectAlerts.turns)
       } header: { SwiftUI.Text("Tell me when") } footer: {

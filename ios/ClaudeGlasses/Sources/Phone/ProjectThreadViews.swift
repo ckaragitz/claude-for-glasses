@@ -38,7 +38,7 @@ struct NeedCard: View {
 
   private var state: some View {
     HStack(spacing: 4) {
-      SwiftUI.Text(thread.stopped != nil ? "Stopped" : thread.ask?.tool != nil ? "Wants a yes or no" : "Waiting on you").font(.footnote.weight(.semibold)).foregroundStyle(thread.tint)
+      SwiftUI.Text(thread.stopped != nil ? "Stopped" : thread.ask?.late == true ? "Asks in the Claude app" : thread.ask != nil ? "Asks you" : "Waiting on you").font(.footnote.weight(.semibold)).foregroundStyle(thread.tint)
       SwiftUI.Text("·").foregroundStyle(Theme.secondary)
       Ago(date: thread.ask?.at ?? thread.stoppedAt ?? thread.at)
     }
@@ -60,7 +60,7 @@ struct NeedCard: View {
   @ViewBuilder private func question(_ a: ProjectThread.Ask) -> some View {
     // A whole message can be the question, and an address in it can be opened.
     if a.text.count > 160 || a.text.contains("://") { MarkdownText(text: a.text, size: 16) } else { SwiftUI.Text(plainInline(a.text)).font(.title3.weight(.semibold)) }
-    if a.late { inClaude } else if a.options.isEmpty {
+    if a.unsaid { OpenInClaude(url: thread.url ?? board.url, label: "Open in Claude").buttonStyle(.bordered) } else if a.late { inClaude } else if a.options.isEmpty {
       if opens, !spot.isLead {
         NavigationLink(value: ProjectPlace.thread(spot)) { SwiftUI.Text("Answer").font(.headline).foregroundStyle(.black).padding(.horizontal, 22).padding(.vertical, 11).background(Theme.accent, in: Capsule()) }.buttonStyle(.plain)
       } else { SwiftUI.Text("Write your answer below, or say it.").font(.footnote).foregroundStyle(Theme.secondary) }
@@ -74,7 +74,7 @@ struct NeedCard: View {
   }
 
   @ViewBuilder private func approval(_ a: ProjectThread.Ask) -> some View {
-    SwiftUI.Text(plainInline(a.text)).font(.subheadline)
+    SwiftUI.Text(thread.asks ?? plainInline(a.text)).font(.title3.weight(.semibold))
     if a.late {
       ExactApproval(text: a.detail ?? "", tool: a.tool, whole: !opens).id(a.id)
       inClaude
@@ -84,7 +84,7 @@ struct NeedCard: View {
   }
 
   @ViewBuilder private var inClaude: some View {
-    SwiftUI.Text("It takes the answer in the Claude app now.").font(.footnote).foregroundStyle(Theme.secondary)
+    SwiftUI.Text(thread.ask?.tool != nil ? "Only the Claude app can take your answer to this one." : "It takes the answer in the Claude app now.").font(.footnote).foregroundStyle(Theme.secondary)
     OpenInClaude(url: thread.url ?? board.url, label: "Open in Claude").buttonStyle(.bordered)
   }
 }
@@ -263,7 +263,7 @@ struct ThreadPage: View {
     case .needs, .resting: nil
     case .review, .landing: t.state.group
     case .working: t.steps.isEmpty ? "Working" : "\(t.stepsDone) of \(t.steps.count) steps"
-    case .idle, .done: t.status()
+    case .finished, .idle, .done: t.status()
     }
   }
 
@@ -314,7 +314,7 @@ struct ThreadPage: View {
           Button { say("How far are you?") } label: { SwiftUI.Text("How far is it?").chip() }
           Button { model.stopThread(spot, quietly: true) } label: { SwiftUI.Text("Stop").chip() }
         }
-        if t.state == .review || t.state == .idle {
+        if t.state == .review || t.state == .finished || t.state == .idle {
           Button { say("Sum up what you did, in three sentences.") } label: { SwiftUI.Text("Sum it up").chip() }
           Button { say("That's all for this one, thanks. Mark this thread as resolved.") } label: { SwiftUI.Text("Mark resolved").chip() }
         }
