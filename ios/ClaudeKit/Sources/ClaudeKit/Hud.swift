@@ -267,7 +267,8 @@ public struct Feed: Sendable, Equatable {
     case .sources(let items):
       sources = items
     case .note(let text):
-      note = text
+      // What Auto mode allowed doesn't push out something they should know, like a Stop that didn't get through.
+      if !Self.isRoutine(text) || worthSaying == nil { note = text }
     case .files, .spent: break
     case .done(let reason, let ms):
       done = true

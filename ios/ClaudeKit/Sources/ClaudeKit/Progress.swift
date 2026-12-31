@@ -37,7 +37,8 @@ extension Feed {
   }
 
   /// A note they should see right away. In Auto mode there's one for nearly every step, and those can wait.
-  public var worthSaying: String? { note.flatMap { $0.hasPrefix("Auto mode allowed") ? nil : $0 } }
+  public var worthSaying: String? { note.flatMap { Self.isRoutine($0) ? nil : $0 } }
+  static func isRoutine(_ note: String) -> Bool { note.hasPrefix("Auto mode allowed") }
 
   /// How long what it said last was on its way, by two clocks that may not agree. When this gets shorter, it's telling its past.
   public var lag: TimeInterval? { contact.flatMap { c in heard.map { c.timeIntervalSince($0) } } }

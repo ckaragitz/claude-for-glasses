@@ -454,7 +454,10 @@ extension AppModel {
     drawNews()
     // A session that's opened, or back after a break, tells all of its past at once: more than a few seconds of it since the last picture. The first
     // of that may be up now, so where it is today has to follow.
-    guard screen.runId == model.id, let then = model.drawnLag, let lag = model.feed.lag, then - lag > 5 else { return }
+    guard screen.runId == model.id, let lag = model.feed.lag else { return }
+    let most = max(model.mostLag ?? lag, lag)
+    model.mostLag = most
+    guard most - lag > 5 else { return }
     pastWaiting?.cancel()
     pastWaiting = Task { @MainActor [weak self] in
       try? await Task.sleep(for: .milliseconds(500))
