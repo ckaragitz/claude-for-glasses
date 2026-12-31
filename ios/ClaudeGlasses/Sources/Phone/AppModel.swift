@@ -283,7 +283,7 @@ final class AppModel {
       if ![.check, .listening].contains(screen) { draft = nil }
       if screen != oldValue {
         screenSince = .now
-        pageOpened = if case .run(let id) = screen { id } else { nil }
+        pageOpened = if case .run(let id) = screen, oldValue.runId != id { id } else { nil }
         leftTheBell()
         if oldValue == .listening { dropAhead() }
       }

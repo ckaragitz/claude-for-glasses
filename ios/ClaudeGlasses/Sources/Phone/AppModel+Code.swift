@@ -468,16 +468,17 @@ extension AppModel {
     pastWaiting = Task { @MainActor [weak self] in
       try? await Task.sleep(for: first ? max(.zero, min(quiet, left)) : quiet)
       guard let self, !Task.isCancelled else { return }
-      guard justOpened(model) else { return drawSoon() }
+      guard first, justOpened(model) else { return drawSoon() }
       pageOpened = nil
       scheduleRender()
     }
   }
 
   /// Its session is only being told, so there's nothing to read on its page yet, and no light they've moved. What it's doing comes up as soon as
-  /// that's in, once.
+  /// that's in, once. Not for one they just gave something to do: its first steps are quick, and share a picture.
   private func justOpened(_ model: RunModel) -> Bool {
-    pageOpened == model.id && screen == .run(model.id) && ContinuousClock.now - screenSince < .seconds(3) && model.followed.map { Date().timeIntervalSince($0) < 3 } == true
+    guard pageOpened == model.id, screen == .run(model.id), model.sent == nil, let followed = model.followed else { return false }
+    return ContinuousClock.now - screenSince < .seconds(3) && Date().timeIntervalSince(followed) < 3
   }
 
   /// News that comes in quick succession shares a picture, like a first step that's over right away.
