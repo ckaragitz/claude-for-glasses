@@ -314,6 +314,9 @@ final class AppModel {
   /// When a job's news was last drawn, and the drawing that's waiting its turn.
   @ObservationIgnored var newsDrawn = ContinuousClock.now
   @ObservationIgnored var newsWaiting: Task<Void, Never>?
+  /// The steps of a project's threads as they were last drawn, and the drawing of the next ones.
+  @ObservationIgnored var stepsDrawn: [String] = []
+  @ObservationIgnored var stepsWaiting: Task<Void, Never>?
   var partial = "" {
     didSet {
       // They went on, or it's written another way now.
@@ -346,6 +349,8 @@ final class AppModel {
   var rung: [String: Reminder] = [:]
   /// Where a card found them, to go back to.
   var beforeCard: GlassesScreen = .home
+  /// The one that's up came by itself. They didn't open it.
+  @ObservationIgnored var cardCame = false
   /// When the card on the display appeared or turned a page. A pinch meant for the screen before it doesn't count.
   var cardSince = ContinuousClock.now - .seconds(5)
   var offer: Offer? { didSet { scheduleRender() } }
@@ -524,6 +529,11 @@ final class AppModel {
   /// Computers whose new way in is being tried right now.
   @ObservationIgnored var moving: Set<String> = []
   @ObservationIgnored var projectClock: Task<Void, Never>?
+  @ObservationIgnored var projectsAsked = ContinuousClock.now
+  /// The number of the last look, the one that each computer's list is from, and the ones that single projects are from.
+  @ObservationIgnored var projectLooks = 0
+  @ObservationIgnored var projectsLooked: [String: Int] = [:]
+  @ObservationIgnored var projectLooked: [String: [String: Int]] = [:]
   /// Notifications about something that waits for them.
   @ObservationIgnored var projectRung: Set<String> = []
   /// They're typing on the iPhone, so the app stays on the tab it's on.
@@ -657,8 +667,8 @@ final class AppModel {
   var placeForAll: Place? { computers.isEmpty ? .remote : hasKey ? settings.places.all : .local }
 
   /// Everything in one place, or nil for each one's own.
-  func switchPlace(_ p: Place?) {
-    show(.home)
+  func switchPlace(_ p: Place?, on s: GlassesScreen = .home) {
+    show(s)
     if p != .local, !hasKey {
       hint = "Remote isn't set up. Add an API key on your iPhone, in Claude's Settings."
     } else if p != .remote, computers.isEmpty {
@@ -673,13 +683,10 @@ final class AppModel {
     }
   }
 
-  /// The button on the glasses goes round: defaults, all Local, all Remote.
+  /// The button on the glasses goes round: defaults, all Local, all Remote. It stays where it is, so they can press it again.
   func nextPlace() {
-    switch placeForAll {
-    case nil: switchPlace(.local)
-    case .local: switchPlace(.remote)
-    case .remote: switchPlace(computers.isEmpty ? .local : nil)
-    }
+    let next: Place? = switch placeForAll { case nil: .local; case .local: .remote; case .remote: computers.isEmpty ? .local : nil }
+    switchPlace(next, on: screen == .more ? .more : .home)
   }
 
   func rebuildEngines() {
@@ -857,7 +864,8 @@ final class AppModel {
     case .feedback(let id): putReportAway(id)
     case .assistant where assistant?.confirmingWrap == true: assistant?.confirmingWrap = false
     case .wrapUp where assisting != nil: if assistant?.writing != true { assistant?.problem = nil; screen = .assistant }
-    case .chat, .run, .agents, .code: show(assistant?.result == nil && assistant != nil ? .assistant : .home)
+    case .chat, .run: show(assistant?.result == nil && assistant != nil ? .assistant : .home)
+    case .agents, .code: show(assistant?.result == nil && assistant != nil ? .assistant : GlassesScreens.above(snapshot))
     case .destinations: show(.code)
     case .projects(let v): backInProjects(v)
     case .reminder: settleReminder(again: false)
@@ -865,12 +873,20 @@ final class AppModel {
     }
   }
 
+  /// Something comes up by itself, over what's there now.
+  func cardComes() {
+    beforeCard = screen
+    cardCame = true
+  }
+
   /// Puts a card away for now, back to whatever it interrupted. It stays on the bell.
   func later(byItself: Bool = false) {
     if round != nil { return laterFromBell(byItself: byItself) }
-    // "Later" is about everything that's waiting, or one card would only make room for the next.
-    if !byItself, screen != .headsUp { onBell { $0.putOff() } }
-    let back = beforeCard
+    // Leaving a card that came up is about everything that's waiting, or it would only make room for the next. One they opened is only itself.
+    if !byItself, cardCame, screen != .headsUp { onBell { $0.putOff() } }
+    cardCame = false
+    // A thread's own screen turns into its question when it asks something, so nothing was interrupted.
+    let back: GlassesScreen = if case .projects(.thread(let s)) = screen { .projects(.one(s.project)) } else { beforeCard }
     beforeCard = .home
     // A project they were looking at, but not one more card.
     if assisting == nil, let v = back.projectView, !v.isCard {
@@ -981,6 +997,7 @@ final class AppModel {
     s.bell = notices
     s.fromBell = round != nil
     s.nth = round.flatMap { notices.place($0.had) }
+    s.goesOn = round.map { $0.all && notices.next(after: notices.passed($0.had, $0.source)) != nil } ?? false
     if case .failed(let id) = screen { s.failed = failedJob(id) }
     return s
   }
@@ -1022,6 +1039,7 @@ final class AppModel {
     if !somethingMoving, tick != 0 { tick = 0 }
     let now = snapshot
     glasses.show(now, actions)
+    stepsDrawn = GlassesScreens.steps(now)
     for r in now.runs where r.detailed { runs.first { $0.id == r.id }?.drawn = r.state(at: now.now) }
     updateTicker()
     updateClock()
@@ -1078,6 +1096,7 @@ final class AppModel {
     // Going to a result, or on from it, takes a press. So they've seen it.
     for id in [screen.runId, s.runId] { if let id { saw(id) } }
     if !byItself {
+      cardCame = false
       touched = .now
       opened(on: screen)
       opened(on: s)
@@ -1093,7 +1112,12 @@ final class AppModel {
     if assistant?.result != nil, s != .wrapUp { assistant = nil }
     screen = quiet && s == .home ? .quiet : s
     if s == .code { watchBoard() }
-    if s == .projects(.all) { loadProjects() }
+    // What the computer said may have got lost on the way.
+    switch s {
+    case .projects(.all): loadProjects()
+    case .home where !boards.isEmpty, .projects(.one): if ContinuousClock.now - projectsAsked > .seconds(10) { loadProjects() }
+    default: break
+    }
   }
 
   /// Whose answer a screen shows, short or in full: a job's id, or empty for Chat.
@@ -1110,7 +1134,7 @@ final class AppModel {
     case .run, .full: return true
     case .plan(let id): return task(id)?.stage == .ready
     case .feedback(let id): return report(id)?.stage == .ready
-    case .projects(let v): return requestInView != nil || askInView != nil && pageCount(of: screen) > 1 || [.all, .catchUp].contains(v) || { if case .threads = v { true } else { false } }()
+    case .projects(let v): return requestInView != nil || askInView != nil && pageCount(of: screen) > 1 || { switch v { case .all, .catchUp, .one, .threads: true; default: false } }()
     default: return [.chat, .wrapUp, .alert, .code, .agents, .notices].contains(screen) || requestInView != nil
     }
   }
@@ -1146,7 +1170,8 @@ final class AppModel {
     case .projects(let v):
       switch v {
       case .all: projectsPanel.map(GlassesScreens.projectPages) ?? 1
-      case .threads(let p): board(p).map(GlassesScreens.threadPages) ?? 1
+      case .one(let p): board(p).map { max(1, GlassesScreens.rowPages($0).count) } ?? 1
+      case .threads(let p): board(p).map(GlassesScreens.quietPages) ?? 1
       case .catchUp: max(1, boards.catchUp.count)
       case .ask(let s), .thread(let s): thread(s)?.ask.map { a in a.tool.map { max(1, approvalPages(a.detail, lang: codeLang(tool: $0)).count) } ?? a.pages.count } ?? 1
       default: 1
@@ -1744,7 +1769,7 @@ final class AppModel {
       approvalsRaised += 1
       Self.haptic(.warning)
       let free = self.free || screen == .run(model.id), banner = unseen || deaf && !free
-      if free { beforeCard = screen }
+      if free { cardComes() }
       // They answered, and it asks the same again: that never got there.
       let again = asked.map { notices.isAnswered("run/\(model.id)/\($0)") } == true
       if again {
@@ -1827,7 +1852,13 @@ final class AppModel {
     hint = nil
     if assisting != nil { return show(.assistant) }
     if round != nil { return goOnFromBell(did) }
-    if let r = runs.first(where: { $0.id == runId }), r.feed.needsYou { return show(r.feed.approval != nil ? .approval(runId) : .question(runId)) }
+    if let r = runs.first(where: { $0.id == runId }), r.feed.needsYou {
+      // It asks the next thing, on the same card.
+      let came = cardCame
+      show(r.feed.approval != nil ? .approval(runId) : .question(runId))
+      cardCame = came
+      return
+    }
     let back = beforeCard
     beforeCard = .home
     // It came up over an answer they were reading.

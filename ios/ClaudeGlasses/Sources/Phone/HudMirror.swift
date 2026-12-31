@@ -61,6 +61,7 @@ struct HudMirror: View {
   @ViewBuilder private var content: some View {
     switch snap.screen {
     case .home: home
+    case .more: more
     case .listening: listening
     case .chat: chat
     case .agents: agents
@@ -124,28 +125,56 @@ struct HudMirror: View {
             .font(.footnote).foregroundStyle(Theme.secondary)
         }
       }
-      if let news = snap.bell.headline {
-        Button { act.show(.notices) } label: {
-          HStack(spacing: 10) {
-            ArtView(art: Art.bell(snap.bell.count > 0 ? .needs : .news), width: 24)
-            SwiftUI.Text(news).font(.subheadline.weight(.semibold)).lineLimit(1)
-            Spacer(minLength: 0)
+      if let p = snap.projects, !p.boards.isEmpty { places(p) } else {
+        if let news = snap.bell.headline {
+          Button { act.show(.notices) } label: {
+            HStack(spacing: 10) {
+              ArtView(art: Art.bell(snap.bell.count > 0 ? .needs : .news), width: 24)
+              SwiftUI.Text(news).font(.subheadline.weight(.semibold)).lineLimit(1)
+              Spacer(minLength: 0)
+            }
+            .padding(10).background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
           }
-          .padding(10).background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+          .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
+        Spacer(minLength: 0)
+        HStack(spacing: 10) {
+          tile(.assistant, "Assistant") { if snap.assistant == nil { act.startAssistant() } else { act.show(.assistant) } }
+          tile(.agents, "Agents") { act.show(.agents) }.disabled(snap.agentsOff && snap.agentRuns.isEmpty).opacity(snap.agentsOff && snap.agentRuns.isEmpty ? 0.4 : 1)
+          if snap.code != nil { tile(.code, "Code") { act.show(.code) } }
+        }
       }
+      HStack(spacing: 10) {
+        hudButton("Talk to Claude", "waveform", primary: true) { act.listen(.command) }
+        if snap.visionEnabled { hudButton("Look", "eye.fill") { act.look() } }
+        if snap.projects?.boards.isEmpty != false, let place = snap.place { hudButton(place, "arrow.triangle.2.circlepath") { act.nextPlace() } }
+      }
+    }
+  }
+
+  /// Home with Claude Projects: what needs them, their projects, and the rest behind "More", like on the glasses.
+  private func places(_ p: ProjectsPanel) -> some View {
+    ScrollView(showsIndicators: false) {
+      VStack(spacing: 8) {
+        if let n = snap.bell.needs.first { row(Art.icon(n.look), n.title, n.says, needs: true) { act.notice(.open(n.id)) } }
+        ForEach(p.boards) { b in row(Art.tile(b), b.name, p.offline ? "\(snap.code?.label ?? "Your computer") is asleep" : b.inShort()) { act.show(.projects(.one(b.id))) } }
+        row(Art.icon(ThreadLook(topic: .list, style: .idle)), "More", snap.assistant != nil ? "Assistant is on" : "Claude Code, assistant, agents") { act.show(.more) }
+      }
+    }
+  }
+
+  private var more: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      header("More", active: false)
       Spacer(minLength: 0)
       HStack(spacing: 10) {
+        if snap.code != nil { tile(.code, "Code") { act.show(.code) } }
         tile(.assistant, "Assistant") { if snap.assistant == nil { act.startAssistant() } else { act.show(.assistant) } }
         tile(.agents, "Agents") { act.show(.agents) }.disabled(snap.agentsOff && snap.agentRuns.isEmpty).opacity(snap.agentsOff && snap.agentRuns.isEmpty ? 0.4 : 1)
-        // The other sessions are on the last page of that list.
-        if let p = snap.projects, !p.boards.isEmpty { tile(.code, "Projects") { act.show(.projects(.all)) } }
-        else if snap.code != nil { tile(.code, "Code") { act.show(.code) } }
       }
+      if let hint = snap.hint { SwiftUI.Text(hint).font(.footnote).foregroundStyle(Theme.secondary) }
       HStack(spacing: 10) {
-        hudButton("Talk", "waveform", primary: true) { act.listen(.command) }
-        if snap.visionEnabled { hudButton("Look", "eye.fill") { act.look() } }
+        hudButton("Talk to Claude", "waveform", primary: true) { act.listen(.command) }
         if let place = snap.place { hudButton(place, "arrow.triangle.2.circlepath") { act.nextPlace() } }
       }
     }

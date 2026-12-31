@@ -117,9 +117,9 @@ extension Art {
     return (you ? 5 : 3, Ink(look.color, you ? 1 : 0.7), look.style == .idle ? [2, 9] : [])
   }
 
-  // MARK: The tree, as it fits on the glasses. One picture for the star and its lines, and one for each thread below it, so each can be pressed.
+  // MARK: Pictures
 
-  /// The star, and a line down to the middle of each column.
+  /// The star, and a line down to each of its threads.
   public static func wires(_ looks: [ThreadLook], width w: Double = 552, height h: Double = 150, star size: Double = 88) -> Art {
     var art = Art(width: w, height: h)
     // Its light ends where the picture does.
@@ -129,33 +129,6 @@ extension Art {
       art.shapes.append(.line("M\(n(sx)) \(n(sy))C\(n(sx)) \(n(sy + down * 0.85)) \(n(x)) \(n(sy + down * 0.4)) \(n(x)) \(n(h + 2))", x: 0, y: 0, scale: 1, width: l.width, l.ink, dash: l.dash))
     }
     art.shapes += [.glow(x: sx, y: sy, r: min(sy, down), Ink(0xD97757, 0.6)), .star(x: sx, y: sy, size: size)]
-    return art
-  }
-
-  /// A thread below its line: its circle, and its name in at most two lines.
-  public static func column(_ look: ThreadLook, _ name: String, strong: Bool = false, width w: Double, size: Double = 102) -> Art {
-    let gap = 14.0, top = gap + size * 0.455, x = w / 2, l = wire(look)
-    var art = Art(width: w, height: gap + size + 58)
-    art.shapes.append(.line("M\(n(x)) 0L\(n(x)) \(n(gap))", x: 0, y: 0, scale: 1, width: l.width, l.ink, dash: l.dash))
-    art.shapes += node(look, x: x, y: top, size: size)
-    for (i, row) in balanced(name, width: w - 10, size: 22, strong ? .semibold : .regular).enumerated() {
-      art.shapes.append(.text(row, x: x, y: top + size * 0.5 + 24 + Double(i) * 26, size: 22, strong ? .semibold : .regular, Ink(strong ? 0xFFFFFF : 0xC3C6CC), centered: true, max: w - 6))
-    }
-    return art
-  }
-
-  /// The ones there's no room for: a dot for each, and how many.
-  public static func more(_ looks: [ThreadLook], width w: Double, size: Double = 102) -> Art {
-    let gap = 14.0, top = gap + size * 0.455, x = w / 2, l = wire(looks.first ?? ThreadLook(topic: nil, style: .idle)), shown = Array(looks.prefix(6)), per = 3
-    var art = Art(width: w, height: gap + size + 58)
-    let rows = (shown.count + per - 1) / per
-    let first = top - Double(rows - 1) * 15
-    art.shapes.append(.line("M\(n(x)) 0L\(n(x)) \(n(first - 18))", x: 0, y: 0, scale: 1, width: 3, Ink(l.ink.hex, 0.7), dash: l.dash))
-    for (i, look) in shown.enumerated() {
-      let r = i / per, inRow = min(per, shown.count - r * per)
-      art.shapes += dot(look.style, x: x + (Double(i % per) - Double(inRow - 1) / 2) * 30, y: first + Double(r) * 30, size: 22)
-    }
-    art.shapes.append(.text("\(looks.count) more", x: x, y: top + size * 0.5 + 24, size: 22, .regular, Ink(0xC3C6CC), centered: true, max: w - 6))
     return art
   }
 

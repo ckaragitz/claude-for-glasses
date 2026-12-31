@@ -7,7 +7,7 @@ extension HudMirror {
     let p = snap.projects ?? ProjectsPanel()
     if let spot = v.spot, let b = p.board(spot.project), let t = b.thread(spot.thread) {
       switch v {
-      case .threads: rows(b.name, b.sorted.map { t in (Art.icon(ThreadLook(t)), t.title, t.status(), { @MainActor in act.project(.open(ProjectSpot(b.id, t.id))) }) })
+      case .threads: rows("In \(b.name)", b.quiet.map { t in (Art.icon(ThreadLook(t)), t.title, t.status(), { @MainActor in act.project(.open(ProjectSpot(b.id, t.id))) }) })
       case .ideas: rows("\(b.name) suggests", b.ideas.map { i in (Art.icon(ThreadLook(topic: ThreadTopic.of(i.title), style: .working)), i.title, i.note, { @MainActor in act.project(.start(b.id, idea: i.title)) }) })
       case .moment: moment(b, t)
       case .merge: merge(b, t)
@@ -20,10 +20,10 @@ extension HudMirror {
     } else if v == .which {
       rows("Which one?", p.choices.compactMap { s in
         guard let b = p.board(s.project), let t = b.thread(s.thread) else { return nil }
-        return (s.isLead ? Art.tile(b) : Art.icon(ThreadLook(t)), s.isLead ? b.name : t.title, s.isLead ? b.status() : b.name, { act.project(.open(s)) })
+        return (s.isLead ? Art.tile(b) : Art.icon(ThreadLook(t)), s.isLead ? b.name : t.title, s.isLead ? b.inShort() : "In \(b.name)", { act.project(.open(s)) })
       })
     } else {
-      rows("Projects", p.boards.map { b in (Art.tile(b), b.name, b.status(), { @MainActor in act.show(.projects(.one(b.id))) }) })
+      rows("Projects", p.boards.map { b in (Art.tile(b), b.name, b.inShort(), { @MainActor in act.show(.projects(.one(b.id))) }) })
     }
   }
 
@@ -35,18 +35,7 @@ extension HudMirror {
       ScrollView(showsIndicators: false) {
         VStack(spacing: 8) {
           ForEach(Array(all.enumerated()), id: \.offset) { _, r in
-            Button(action: r.go) {
-              HStack(spacing: 12) {
-                ArtView(art: r.art, width: 30)
-                VStack(alignment: .leading, spacing: 1) {
-                  SwiftUI.Text(r.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                  if !r.sub.isEmpty { SwiftUI.Text(r.sub).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1) }
-                }
-                Spacer(minLength: 0)
-              }
-              .padding(10).background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
-            }
-            .buttonStyle(.plain)
+            row(r.art, r.title, r.sub, go: r.go)
           }
         }
       }
@@ -54,40 +43,46 @@ extension HudMirror {
     }
   }
 
+  /// One place to go into. What needs them is in white.
+  func row(_ art: Art, _ title: String, _ sub: String, needs: Bool = false, go: @escaping @MainActor () -> Void) -> some View {
+    Button(action: go) {
+      HStack(spacing: 12) {
+        ArtView(art: art, width: 30)
+        VStack(alignment: .leading, spacing: 1) {
+          SwiftUI.Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
+          if !sub.isEmpty { SwiftUI.Text(sub).font(.caption).foregroundStyle(needs ? AnyShapeStyle(.primary) : AnyShapeStyle(Theme.secondary)).lineLimit(1) }
+        }
+        Spacer(minLength: 0)
+      }
+      .padding(10).background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+    }
+    .buttonStyle(.plain)
+  }
+
   @ViewBuilder private var hints: some View {
     if let hint = snap.hint { SwiftUI.Text(hint).font(.footnote).foregroundStyle(Theme.secondary) }
   }
 
+  /// The same rows as on the glasses.
   private func project(_ b: ProjectBoard) -> some View {
-    // The same ones as on the glasses.
-    let all = b.branches(), looks = all.map { switch $0 { case .thread(let t): ThreadLook(t); case .rest(let r): r.first.map { ThreadLook($0) } ?? ThreadLook(topic: nil, style: .idle) } }
-    return VStack(alignment: .leading, spacing: 10) {
+    VStack(alignment: .leading, spacing: 10) {
       header(b.name, active: false, trailing: b.tally)
-      GeometryReader { g in
-        VStack(spacing: 0) {
-          ArtView(art: Art.wires(looks, height: 142), width: g.size.width)
-          HStack(alignment: .top, spacing: 0) {
-            ForEach(Array(all.enumerated()), id: \.offset) { _, a in
-              let w = 552 / Double(all.count), wide = g.size.width / Double(all.count)
-              switch a {
-              case .thread(let t):
-                Button { act.project(.open(ProjectSpot(b.id, t.id))) } label: { ArtView(art: Art.column(ThreadLook(t), t.title, strong: t.state == .needs, width: w), width: wide) }
-                  .buttonStyle(.plain).accessibilityLabel(t.title).accessibilityValue(t.status())
-              case .rest(let r):
-                Button { act.show(.projects(.threads(b.id))) } label: { ArtView(art: Art.more(r.map { ThreadLook($0) }, width: w), width: wide) }.buttonStyle(.plain).accessibilityLabel("\(r.count) more")
-              }
+      ScrollView(showsIndicators: false) {
+        VStack(alignment: .leading, spacing: 8) {
+          if b.threads.isEmpty { SwiftUI.Text("No threads yet. Say what you want done, and it starts them.").font(.footnote).foregroundStyle(Theme.secondary) }
+          ForEach(Array(b.rows.enumerated()), id: \.offset) { _, r in
+            switch r {
+            case .thread(let t): row(Art.icon(ThreadLook(t)), t.id == ProjectBoard.lead ? "The project itself" : t.title, t.status(), needs: t.state == .needs) { act.project(.open(ProjectSpot(b.id, t.id))) }
+            case .ideas(let i): row(Art.icon(ThreadLook(topic: ThreadTopic.of(i[0].title), style: .idle)), i.count == 1 ? "1 suggested thread" : "\(i.count) suggested threads", i.map(\.title).joined(separator: ", ")) { act.show(.projects(.ideas(b.id))) }
+            case .quiet(let q): row(Art.icon(ThreadLook(topic: ThreadTopic.of(q[0].title), style: .idle)), GlassesScreens.quietly(q), "Nothing to do there") { act.show(.projects(.threads(b.id))) }
             }
           }
+          if let says = GlassesScreens.words(b, now: snap.now) { SwiftUI.Text(says).font(.footnote).foregroundStyle(Theme.secondary).lineLimit(3) }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
-      if let t = b.waiting.first { SwiftUI.Text(GlassesScreens.wants(t)).font(.footnote).lineLimit(2) }
-      else if let says = GlassesScreens.said(b.lead) { SwiftUI.Text(says).font(.footnote).foregroundStyle(Theme.secondary).lineLimit(2) }
       hints
-      HStack(spacing: 10) {
-        if let t = b.waiting.first { hudButton(GlassesScreens.verb(t), "arrow.right", primary: true) { act.project(.open(ProjectSpot(b.id, t.id))) } }
-        hudButton("Talk", "waveform", primary: b.waiting.isEmpty) { act.project(.say(ProjectSpot(b.id))) }
-        if b.waiting.isEmpty { hudButton("Threads", "list.bullet") { act.show(.projects(.threads(b.id))) } }
-      }
+      hudButton("Talk to \(b.name)", "waveform", primary: true) { act.project(.say(ProjectSpot(b.id))) }
     }
   }
 
@@ -104,7 +99,7 @@ extension HudMirror {
   private func thread(_ b: ProjectBoard, _ t: ProjectThread) -> some View {
     let spot = ProjectSpot(b.id, t.id)
     return VStack(alignment: .leading, spacing: 12) {
-      header(b.name, active: t.state == .working)
+      header("In \(b.name)", active: t.state == .working)
       who(b, t, t.status())
       ScrollView(showsIndicators: false) {
         SwiftUI.Text(withoutLinks(t.stopped ?? t.last?.text ?? t.note, pulls: true)).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
@@ -112,9 +107,7 @@ extension HudMirror {
       hints
       HStack(spacing: 10) {
         if t.stopped != nil { hudButton("Try again", "arrow.clockwise", primary: true) { act.project(.retry(spot)) } }
-        else if t.state == .working { hudButton("Need me?", "hand.raised", primary: true) { act.project(.needMe(spot)) } }
-        hudButton("Talk", "waveform", primary: t.stopped == nil && t.state != .working) { act.project(.say(spot)) }
-        if t.state == .working { hudButton("Stop", "stop.fill") { act.project(.stop(spot)) } }
+        hudButton(t.stopped == nil ? "Talk to this thread" : "Talk to it", "waveform", primary: t.stopped == nil) { act.project(.say(spot)) }
         if snap.projects?.merging == true, t.pull?.canMerge == true, t.state == .review { hudButton("Merge", "arrow.triangle.merge") { act.show(.projects(.merge(spot))) } }
       }
     }
@@ -149,12 +142,11 @@ extension HudMirror {
         }
         hints
         HStack(spacing: 10) {
-          if a.late { hudButton("OK", "checkmark", primary: true) { act.later() } }
-          else if a.tool != nil {
+          if a.tool != nil, !a.late {
             hudButton("Allow", "checkmark", primary: true) { act.project(.decide(spot, ask: a.id, allow: true)) }
             hudButton("Deny", "xmark") { act.project(.decide(spot, ask: a.id, allow: false)) }
-          } else { hudButton("Say it", "waveform", primary: true) { act.project(.say(spot)) } }
-          if !a.late { hudButton("Later", "clock") { act.later() } }
+          } else if !a.late { hudButton("Say your answer", "waveform", primary: true) { act.project(.say(spot)) } }
+          if snap.goesOn { hudButton("Next", "arrow.right") { act.later() } } else { hudButton("Back", "arrow.left", primary: a.late) { act.later() } }
         }
       }
     }
@@ -170,7 +162,7 @@ extension HudMirror {
       Spacer(minLength: 0)
       hints
       HStack(spacing: 10) {
-        hudButton(t.pull?.canMerge == true ? "Not yet" : "OK", "clock", primary: true) { act.show(.projects(.thread(spot))) }
+        hudButton(t.pull?.canMerge == true ? "Not yet" : "Back", "arrow.left", primary: true) { act.show(.projects(.thread(spot))) }
         if t.pull?.canMerge == true { hudButton("Yes, merge", "checkmark") { act.project(.merge(spot)) } }
       }
     }
@@ -203,8 +195,8 @@ extension HudMirror {
       }
       hints
       HStack(spacing: 10) {
-        hudButton("OK", "checkmark", primary: true) { act.show(.projects(spot.isLead ? .one(b.id) : .thread(spot))) }
-        hudButton("Talk", "waveform") { act.project(.say(spot)) }
+        hudButton(spot.isLead ? "Talk to \(b.name)" : "Talk to this thread", "waveform", primary: true) { act.project(.say(spot)) }
+        hudButton("Back", "arrow.left") { act.show(.projects(spot.isLead ? .one(b.id) : .thread(spot))) }
       }
     }
   }

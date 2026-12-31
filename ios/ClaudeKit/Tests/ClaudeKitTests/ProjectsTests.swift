@@ -79,12 +79,26 @@ final class ProjectsTests: XCTestCase {
     XCTAssertEqual(thread("a", "A", .finished).status(now: now), "Finished")
     var t = thread("a", "A", .review)
     t.pull = .init(url: "https://github.com/a/b/pull/48", number: 48, checks: .passed)
-    XCTAssertEqual(t.status(now: now), "Ready for review · #48, checks passed")
+    XCTAssertEqual(t.status(now: now), "Finished, pull request 48 can go in")
+    // Nobody said how its checks are doing, or it's over.
+    t.pull?.checks = nil
+    XCTAssertEqual(t.status(now: now), "Finished, pull request 48 is open")
+    t.pull?.state = .closed
+    XCTAssertEqual(t.status(now: now), "Finished, pull request 48 is closed")
+    t.pull?.state = .open
+    t.pull?.checks = .failed
+    XCTAssertEqual(t.status(now: now), "Finished, but a check failed")
     t.state = .landing; t.pull?.checks = .running
-    XCTAssertEqual(t.status(now: now), "Landing · Merges when checks pass")
+    XCTAssertEqual(t.status(now: now), "Merging when the checks pass")
     t = thread("a", "A", .working)
     t.steps = [PlanItem("x", .done), PlanItem("y", .doing)]; t.session = "s"
-    XCTAssertEqual(t.status(now: now), "Working on your Mac · 1 of 2 steps")
+    XCTAssertEqual(t.status(now: now), "Working: y")
+    t.steps = [PlanItem("x", .done), PlanItem("Run all the tests", now: "Running all the tests", .doing)]
+    XCTAssertEqual(t.status(now: now), "Working: running all the tests")
+    t.steps = [PlanItem("x", .done), PlanItem("CI is green", .doing)]
+    XCTAssertEqual(t.status(now: now), "Working: CI is green")
+    t.steps = [PlanItem("x", .done), PlanItem("y", .todo)]
+    XCTAssertEqual(t.status(now: now), "Working, 1 of 2 steps done")
     t = thread("a", "A", .resting)
     t.until = now + 3600   // 2027-01-15, 9:00 in UTC
     XCTAssertEqual(t.status(now: now, zone: utc), "Resting until 9 AM")
@@ -92,7 +106,7 @@ final class ProjectsTests: XCTestCase {
     XCTAssertEqual(t.status(now: now, zone: utc), "Resting until Mon 8:15 AM")
     t = thread("a", "A", .needs)
     t.stopped = "No access"
-    XCTAssertEqual(t.status(now: now), "Stopped · No access")
+    XCTAssertEqual(t.status(now: now), "Stopped: No access")
 
     XCTAssertEqual(book.status(now: now), "Has a question")
     XCTAssertEqual(shop.status(now: now), "1 working")
@@ -111,6 +125,35 @@ final class ProjectsTests: XCTestCase {
     XCTAssertNotNil(b.resting, "one that's finished isn't at work")
     b.threads.append(thread("c", "C", .working))
     XCTAssertNil(b.resting, "one of them can still work")
+  }
+
+  func testAProjectIsAListWithWhatNeedsThemFirst() {
+    func shown(_ b: ProjectBoard) -> [String] {
+      b.rows.map { switch $0 { case .thread(let t): t.title; case .ideas(let i): "\(i.count) ideas"; case .quiet(let q): "\(q.count) quiet" } }
+    }
+    var b = book
+    XCTAssertEqual(shown(b), ["Cover shows the wrong day", "Faster photo upload", "Print preview"])
+    XCTAssertEqual(b.inShort(now: now), "1 needs you, 1 ready for review")
+    b.threads.append(thread("d", "Fix the title font", .done))
+    XCTAssertEqual(shown(b).last, "Fix the title font", "one alone has its own row")
+    XCTAssertTrue(b.quiet.isEmpty)
+    b.threads += [thread("e", "Photo captions", .finished), thread("f", "Dark mode", .idle)]
+    b.ideas = [.init(title: "Page numbers")]
+    XCTAssertEqual(shown(b), ["Cover shows the wrong day", "Faster photo upload", "Print preview", "1 ideas", "3 quiet"])
+    XCTAssertEqual(b.quiet.map(\.title), ["Photo captions", "Dark mode", "Fix the title font"])
+    b.lead = thread(ProjectBoard.lead, "Orchestrator", .needs, ask: question("l"))
+    XCTAssertEqual(shown(b).first, "Orchestrator")
+    XCTAssertEqual(shop.inShort(now: now), "1 working")
+    XCTAssertEqual(ProjectBoard(id: "x", name: "X").inShort(now: now), "No threads yet")
+    XCTAssertEqual(ProjectBoard(id: "x", name: "X", threads: [thread("a", "A", .finished)]).inShort(now: now), "Nothing needs you")
+  }
+
+  func testAShortQuestionLeavesRoomForItsPicture() {
+    XCTAssertTrue(question().isShort)
+    XCTAssertTrue(ProjectThread.Ask(id: "a", text: "What should it be called?").isShort)
+    XCTAssertFalse(ProjectThread.Ask(id: "a", text: "Which one?", options: ["One", "Two", "Three", "Four"]).isShort)
+    XCTAssertFalse(ProjectThread.Ask(id: "a", text: String(repeating: "A long one. ", count: 30)).isShort)
+    XCTAssertFalse(question(tool: "Bash").isShort)
   }
 
   func testEveryThreadGetsAnIconThatFits() {
@@ -542,5 +585,12 @@ final class ThreadArtTests: XCTestCase {
     let zone = TimeZone(identifier: "UTC")!, now = Date(timeIntervalSince1970: 1_781_010_900), before: [TimeInterval] = [10, 240, 7200, 20 * 3600, 3 * 86400, 9 * 86400] // Tue Jun 9 2026, 1:15 PM
     XCTAssertEqual(before.map { ago(now.addingTimeInterval(-$0), now: now, zone: zone) }, ["now", "4 min", "2 h", "yesterday", "Sat", "May 31"])
     XCTAssertEqual(ago(now + 5, now: now, zone: zone), "now")
+  }
+
+  func testAnOldAnswerDoesntReplaceWhatChangedSince() {
+    func b(_ id: String, _ says: String) -> ProjectBoard { var b = ProjectBoard(id: id, name: id, threads: []); b.lead.said = [.init(you: false, text: says, at: Date(timeIntervalSince1970: 0))]; return b }
+    // Meanwhile "a" got an answer, "c" was taken off the list and "d" is new. "x" is no longer there.
+    let got = ProjectBoard.latest([b("a", "1"), b("b", "2"), b("c", "1")], keeping: ["a", "c", "d"], of: [b("a", "3"), b("b", "1"), b("d", "1"), b("x", "1")])
+    XCTAssertEqual(got.map { "\($0.id)\($0.lead.last?.text ?? "")" }, ["b2", "a3", "d1"])
   }
 }

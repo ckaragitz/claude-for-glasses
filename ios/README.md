@@ -37,8 +37,10 @@ API directly with your own key. No server is needed.
   [`code-server`](../code-server/README.md).
 - **Projects**: Claude Projects with their threads, as the helper on their computer puts them together (`code-server/src/boards.ts`). `Projects`,
   `ProjectPhrases` and `ProjectTree` in ClaudeKit know what they say, what needs a word and when. `ThreadArt` holds the pictures as shapes, so
-  the glasses (`ProjectScreens`), the iPhone (`ProjectsView`) and the simulator draw the same star and circles. `AppModel+Projects` ties it
-  together. A picture is only sent when something they can see has changed (`GlassesScreens.visible`), since each one moves the focus.
+  the glasses (`ProjectScreens`), the iPhone (`ProjectsView`) and the simulator draw the same circles. On the glasses it's three steps: Home, a
+  project, a thread. Each has where they are on top, places to go into below, a white button that names who hears them, and Back as the last one.
+  `AppModel+Projects` ties it together. A picture is only sent when something they can see has changed (`GlassesScreens.visible`), since each
+  one moves the focus.
 - **Feedback**: "Claude, I found a bug" on any screen starts a `FeedbackReport` (ClaudeKit). `AppModel+Feedback` keeps what was up (`Held`) and
   puts it back after. `FeedbackWriter` has the prompt, `PrivateDetails` takes out what's private once more on the phone, and only a yes to the
   exact text sends it. `POST /v1/feedback` in `code-server` logs it on GitHub. While no computer is awake it waits in the library file.
