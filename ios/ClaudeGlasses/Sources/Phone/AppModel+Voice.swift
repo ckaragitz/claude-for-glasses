@@ -378,7 +378,8 @@ extension AppModel {
   /// What they've said so far is sent or closed before the recognizer calls it final, so none of it may run again.
   func settled() {
     settledAt = Date()
-    sentence?.sent = sentence?.text
+    let all = sentence?.text
+    sentence?.sent = all
     sentence?.theirs = nil
     namePause = NamePause()
   }
