@@ -168,6 +168,8 @@ extension AppModel {
     hush()
     if talks { voice?.getReady() }
     calledByName = false
+    sendClock?.cancel()
+    sendClock = nil
     bringBack = nil
     greeting = nil
     listenIntent = intent
@@ -237,8 +239,17 @@ extension AppModel {
       if !namePause.alone { nameClock?.cancel(); nameClock = nil }
     }
     // What was sent or closed is done, also when the glasses go on with the same sentence.
-    if let sent = sentence?.sent, settledAt.map({ Date().timeIntervalSince($0) > 4 }) != false {
+    let recent = settledAt.map { Date().timeIntervalSince($0) <= 4 } == true
+    if let sent = sentence?.sent {
       text = Spoken.more(text, after: sent)
+      // Just after that, it may also be all of it once more, written in another way.
+      if recent, text == sentence?.text {
+        if isFinal {
+          settledAt = nil
+          speaker.forgetEcho()
+        }
+        return
+      }
       if text.isEmpty {
         // There was more for a moment, and the glasses took it back.
         if calledByName, screen == .listening { cancelListening() }
@@ -291,7 +302,8 @@ extension AppModel {
     }
     if let at = settledAt {
       if isFinal || Date().timeIntervalSince(at) > 4 { settledAt = nil }
-      if Date().timeIntervalSince(at) <= 4 { return }
+      // What's behind it counts right away. A sentence that began after it may still be the same words.
+      if recent, sentence?.sent == nil { return }
     }
     if screen == .check {
       // Only what belongs to the list. Anything else wasn't for Claude.
@@ -348,6 +360,7 @@ extension AppModel {
       unfinished = isFinal ? "" : text
       if isFinal { Task { await assisting.hear(text, toClaude: false) } }
     } else if namePause.alone, !namePause.counted, nameClock == nil {
+      let came = Spoken.cameIn(text, in: all)
       nameClock = Task { @MainActor [weak self] in
         try? await Task.sleep(for: .seconds(NamePause.sign))
         // Not when they've pressed Talk meanwhile, or gone on. And an answer that's being given isn't stopped for what may be another word.
@@ -357,7 +370,7 @@ extension AppModel {
         self.nameCounts("after a pause")
         self.calledByName = true
         // The rest of this sentence isn't Claude's own voice, also when it's about what Claude just said.
-        self.speaker.forgetEcho()
+        self.sentence?.theirs = came
         // Unless something newer came up meanwhile.
         self.bringBack = { [weak self] in
           guard let self else { return }
@@ -382,6 +395,30 @@ extension AppModel {
     sentence?.sent = all
     sentence?.theirs = nil
     namePause = NamePause()
+  }
+
+  /// The glasses write a little later than people speak, so the last words may still be on their way when they press the button.
+  /// It goes once no new word has come for a second, and after a second and a half at the latest. Pressing again sends it right away.
+  func onceWritten(_ go: @escaping @MainActor (AppModel) -> Void) {
+    let latest = ContinuousClock.now + .seconds(1.5)
+    guard sendClock == nil, writtenBy(latest) > .now else { return go(self) }
+    // If that was all, the answer is on its way already.
+    startAhead()
+    sendClock = Task { @MainActor [weak self] in
+      while let at = self?.writtenBy(latest), at > .now {
+        try? await Task.sleep(until: at, clock: .continuous)
+        if Task.isCancelled { return }
+      }
+      guard let self else { return }
+      self.sendClock = nil
+      if self.screen == .listening { go(self) }
+    }
+  }
+
+  /// When their last word is surely there. One that stops in the middle gets longer: "What's the weather in".
+  private func writtenBy(_ latest: ContinuousClock.Instant) -> ContinuousClock.Instant {
+    guard let s = sentence else { return .now }
+    return min(latest, s.changed + .seconds(VoiceRouter.unfinished(partial) ? 2 : 1))
   }
 
   /// They're talking to Claude, so the listening screen comes up.
@@ -428,6 +465,8 @@ extension AppModel {
 
   func cancelListening() {
     listenDeadline?.cancel()
+    sendClock?.cancel()
+    sendClock = nil
     cutOff = false
     calledByName = false
     bringBack?()
@@ -623,6 +662,8 @@ extension AppModel {
   /// Send, start over, add more or cancel: by voice or with a button.
   func draftCommand(_ c: DraftCommand) {
     guard let d = draft else { return }
+    sendClock?.cancel()
+    sendClock = nil
     switch c {
     case .cancel:
       listenDeadline?.cancel()

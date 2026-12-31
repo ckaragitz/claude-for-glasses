@@ -212,6 +212,10 @@ call a sentence over. So that they don't wait for nothing, a question for Chat a
 on the glasses yet. When they go on, that answer is dropped and the whole question goes out. Anything that does something, like a reminder or
 work for Claude Code, waits until it's sure. The log says how much of a head start an answer had.
 
+Pressing the button sends it sooner, but the glasses write a little later than people speak. So it goes once no new word has come for a second,
+after a second and a half at the latest, and the display says "Sending…" until then. Pressing again sends it right away. What has been sent is
+cut off from what's heard after that (`Spoken.more`), because the same sentence can go on with Claude's answer, or with the next "Claude, …".
+
 iOS pauses the app when the phone is locked or another app is open, even with the Bluetooth background modes Meta asks for. The glasses keep
 showing the last screen, but a press on it goes nowhere. So while the glasses are connected the app plays silence (`StayAwake`), mixed with
 other sound. It can only start while the app is open in front, so it also starts there without glasses, and goes on for ten minutes after

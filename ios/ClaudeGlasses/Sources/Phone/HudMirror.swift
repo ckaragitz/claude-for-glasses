@@ -218,7 +218,7 @@ struct HudMirror: View {
   private func dictating(_ d: Draft) -> some View {
     let said = [d.words, snap.partialTranscript].filter { !$0.isEmpty }.joined(separator: " ")
     return VStack(alignment: .leading, spacing: 12) {
-      header("Listening · take your time", active: true)
+      header(snap.goesOut ? "Sending…" : "Listening · take your time", active: true)
       ScrollView(showsIndicators: false) {
         SwiftUI.Text(said.isEmpty ? d.intent.prompt : said).font(said.count > 90 ? .body : Theme.title(22)).frame(maxWidth: .infinity, alignment: .leading)
       }
@@ -258,7 +258,7 @@ struct HudMirror: View {
 
   private var oneThing: some View {
     VStack(alignment: .leading, spacing: 14) {
-      header("Listening", active: true, trailing: snap.mode == .code ? snap.code?.label : nil)
+      header(snap.goesOut ? "Sending…" : "Listening", active: true, trailing: snap.mode == .code ? snap.code?.label : nil)
       HStack(alignment: .top, spacing: 14) {
         if snap.listenIntent == .look, let photo = snap.photo {
           SwiftUI.Image(uiImage: photo).resizable().scaledToFill()
