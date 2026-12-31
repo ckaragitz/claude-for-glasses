@@ -345,7 +345,7 @@ extension GlassesScreens {
     case .review: "Ready for review"
     case .working: t.steps.isEmpty ? "Working" : "\(t.stepsDone) of \(t.steps.count) steps done"
     case .landing: "Landing"
-    case .finished: "Finished, nothing to do"
+    case .finished: "Finished"
     case .resting, .idle, .done: t.status(now: s.now)
     }
     return FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
@@ -370,6 +370,7 @@ extension GlassesScreens {
         if let word, t.state == .working {
           listed(small(Art(width: 64, height: 64, [.star(x: 32, y: 32, size: 60)])), word.text, "From \(b.name), \(at(word.at, s))") { act.show(.projects(.one(b.id))) }
         } else if let says { Text(head(says, steps.isEmpty || t.state != .working ? 190 : 90), style: .body, color: t.state == .working ? .secondary : .primary) }
+        else if t.state == .finished { Text("What it said is in the Claude app.", style: .body, color: .secondary) }
         else if steps.isEmpty { Text(head(t.note, 120), style: .body) }
       }
       for c in note(s.hint) { c }

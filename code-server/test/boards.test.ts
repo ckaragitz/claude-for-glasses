@@ -168,6 +168,8 @@ test("through the orchestrator, a thread that can't report shows up too", () => 
   assert.deepEqual([thread()!.state, thread()!.finished], ["review", undefined], "it waits for a go-ahead");
   lead.begins(activity("thread-activity", said("A", "They're on the site now."), "Update type: result"));
   assert.deepEqual([thread()!.state, thread()!.finished], ["review", true], "it only says what came of it");
+  lead.begins(activity("thread-activity", said("A", "Have a look: https://github.com/example/photo-book/pull/7"), "Update type: result"));
+  assert.deepEqual([thread()!.state, thread()!.finished], ["review", undefined], "nobody knows if that one still has to go in");
 });
 
 test("a thread that reports itself isn't counted twice, and knows best if it's still working", () => {
@@ -532,6 +534,23 @@ test("in auto mode, a connector's step can only get its yes in the Claude app", 
   assert.equal(await yes, true);
   void boards.permit({ session: "s-one", tool: "Bash", input: { command: "ls" }, auto: true }, gone, 60_000);
   assert.equal(thread()!.ask!.late, undefined, "a hook can say yes to a command");
+});
+
+test("a helper that waits in the Claude app still does while its thread goes on", async () => {
+  const { as, thread, boards, wait } = project();
+  const t = as("s-one"), ask = (helper?: string) => boards.permit({ session: "s-one", tool: "mcp__claude-artifacts__delete_artifact", input: { artifact_title: `By ${helper ?? "itself"}` }, auto: true, helper }, new AbortController().signal, 60_000);
+  t.begins(wake(message("Go")));
+  await ask("a1");
+  wait(20_000);
+  t.uses("post_message", { text: "Half of it is done.", update_type: "progress" });
+  t.stops();
+  assert.deepEqual([thread()!.state, thread()!.ask!.text], ["needs", "Delete the artifact “By a1”"]);
+  await ask("b2");
+  boards.report({ event: "FileChanged", session: "s-one", settled: { helper: "a1", ago: 0 } });
+  assert.equal(thread()!.ask!.text, "Delete the artifact “By b2”", "each of them has its own");
+  wait(11 * 60_000);
+  t.uses("post_message", { text: "And the rest.", update_type: "progress" });
+  assert.equal(thread()!.state, "working", "when the news of the answer got lost, it doesn't stay up for good");
 });
 
 test("a thread that never reports here doesn't look busy for hours", async () => {

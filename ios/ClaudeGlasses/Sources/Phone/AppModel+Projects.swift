@@ -158,8 +158,8 @@ extension AppModel {
 
   private func say(_ n: ProjectNews, aloud: Bool = true) {
     let spot = ProjectSpot(n.project, n.thread), key = "\(n.project)|\(n.thread)", ask = thread(spot)?.ask
-    // What it's about comes first, and then exactly what it would do.
-    let notice = n.kind == .approval ? "\(n.text)\n\(approvalNotice(ask?.detail))" : n.text
+    // What it's about comes first, and then exactly what it would do. A banner holds 400 letters, and the end of that must never be cut off.
+    let notice = n.kind == .approval ? "\(GlassesScreens.head(n.text, 150))\n\(approvalNotice(ask?.detail))" : n.text
     let category = switch n.kind {
     // Allow isn't on it when there's more to read than fits.
     case .approval: ask?.late == true || missing(ask?.detail) != nil || notice.hasSuffix("read the rest.") ? "done" : "approval"

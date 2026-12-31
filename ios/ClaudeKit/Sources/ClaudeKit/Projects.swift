@@ -123,7 +123,7 @@ public struct ProjectBoard: Sendable, Equatable, Identifiable {
   public var waiting: [ProjectThread] { (lead.state == .needs ? [lead] : []) + sorted.filter { $0.state == .needs } }
   /// All of its threads that are at work wait for the plan's limit.
   public var resting: ProjectThread? {
-    let on = threads.filter { ![.idle, .done].contains($0.state) }
+    let on = threads.filter { ![.finished, .idle, .done].contains($0.state) }
     return on.isEmpty || !on.allSatisfy { $0.state == .resting } ? nil : on.max { ($0.until ?? .distantPast) < ($1.until ?? .distantPast) }
   }
 }

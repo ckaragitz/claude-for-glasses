@@ -107,6 +107,8 @@ final class ProjectsTests: XCTestCase {
     XCTAssertEqual(b.status(now: now), "1 waits in the Claude app")
     b.threads = [thread("a", "A", .resting), thread("b", "B", .done)]
     XCTAssertNotNil(b.resting)
+    b.threads.append(thread("f", "F", .finished))
+    XCTAssertNotNil(b.resting, "one that's finished isn't at work")
     b.threads.append(thread("c", "C", .working))
     XCTAssertNil(b.resting, "one of them can still work")
   }

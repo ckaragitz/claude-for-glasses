@@ -23,6 +23,8 @@ export interface BoardAsk {
   detail?: string;
   /** It can only be answered in the Claude app: it waited too long here, or a yes from here doesn't count for it. */
   late?: boolean;
+  /** It was that way from the start, so it still waits while its thread goes on. */
+  there?: boolean;
   /** Which of the thread's own helpers wants it. The thread can carry on or stop meanwhile. */
   helper?: string;
 }
@@ -476,10 +478,12 @@ export class Boards {
     if (r.here) t.session = r.session; else if (seat.place) { t.away = true; delete t.session; }
     t.at = t.own = this.now();
     if (wake) this.began(p, t, wake);
+    // A helper's own request that only the Claude app can answer has nothing to do with what its thread does meanwhile.
+    const old = (a: BoardAsk) => a.late && !(a.helper && a.there && a.at > this.now() - HOUR / 6);
     // Its turn can't be over, or a new one begin, while it still waits for a yes. So that was given in the Claude app.
     if (/^(UserPromptSubmit|Stop|StopFailure|Interrupt|SessionEnd)$/.test(r.event)) {
       for (const a of t.permits) if (!a.helper) this.waiting.get(a.id)?.();
-      t.permits = t.permits.filter((a) => a.helper && !a.late);
+      t.permits = t.permits.filter((a) => a.helper && !old(a));
     }
     // It was answered in the Claude app. What it asked for next may be here already, so only what came in before then is meant.
     // The request can have been slower on its way than this news, so the plugin takes half a second off, and this a bit more.
@@ -491,7 +495,7 @@ export class Boards {
     }
     if (r.event === "PostToolUse" && r.tool) this.used(p, t, r.tool, r.input ?? {}, r.output);
     // It carries on, so whatever it waited for in the Claude app is over.
-    if (!/^(FileChanged|Notification|SessionEnd)$/.test(r.event)) { t.permits = t.permits.filter((a) => !a.late); delete t.stopped; delete t.rests; }
+    if (!/^(FileChanged|Notification|SessionEnd)$/.test(r.event)) { t.permits = t.permits.filter((a) => !old(a)); delete t.stopped; delete t.rests; }
     if (r.event === "PreToolUse" || r.event === "PostToolUse") t.running = true;
     // The plugin says where it is a moment after every prompt, so that's news too when the prompt itself got lost.
     if (r.event === "FileChanged" && r.place?.project && (t.turned ?? 0) < this.now() - 30_000) t.running = true;
@@ -521,12 +525,12 @@ export class Boards {
     // In auto mode Claude Code only asks about a connector's tool when a person has to say yes in the Claude app. A yes from a hook
     // doesn't count for those, and nothing says so. So this doesn't offer one.
     const there = !w.input || (w.auto && w.tool.startsWith("mcp__"));
-    const ask: BoardAsk = { id: `ok-${randomUUID()}`, text: cut(about || stepFor(w.tool, w.input), 300), options: [], tool: cut(w.tool, 80), at: this.now(), ...(detail ? { detail } : {}), ...(there ? { late: true } : {}), ...(w.helper ? { helper: cut(w.helper, 80) } : {}) };
+    const ask: BoardAsk = { id: `ok-${randomUUID()}`, text: cut(about || stepFor(w.tool, w.input), 300), options: [], tool: cut(w.tool, 80), at: this.now(), ...(detail ? { detail } : {}), ...(there ? { late: true, there } : {}), ...(w.helper ? { helper: cut(w.helper, 80) } : {}) };
     // It got to the next one, so the last one was answered in the Claude app. Unless it asks for several at once, which come in together.
     // Two commands in one step run one after the other, and there's no news until both are done.
     const over = t.permits.filter((a) => a.helper === ask.helper && a.at < ask.at - 1000 && (alone(a) || alone(ask)));
     for (const a of over) this.waiting.get(a.id)?.();
-    t.permits = [...t.permits.filter((a) => !over.includes(a) && (!a.late || a.at > ask.at - 5000)), ask].slice(-MOST.permits);
+    t.permits = [...t.permits.filter((a) => !over.includes(a) && (!a.late || a.at > ask.at - 5000 || (a.helper !== ask.helper && a.there))), ask].slice(-MOST.permits);
     t.at = t.own = this.now();
     this.changed(p);
     if (ask.late) return Promise.resolve(undefined);
@@ -780,7 +784,7 @@ export class Boards {
       ...(state === "resting" && t.rests?.until ? { until: t.rests.until } : {}), said: t.said.map(({ who, text, at }) => ({ who, text, at })), made: t.made,
       ...(pr ? { pr } : {}), ...(t.pull && t.pull.url === pr ? { pull: t.pull } : {}), ...(t.cloud ? { url: `https://claude.ai/code/${t.cloud.replace(/^cse_/, "session_")}` } : {}),
       ...(t.session ? { session: t.session } : {}), hears: !!(t.session || t.cloud || t.running),
-      ...(state === "review" && t.finished && pull !== "open" ? { finished: true } : {}), ...(silent ? { silent: true } : {}), since: t.since, at: t.at,
+      ...(state === "review" && t.finished && (!pr || over) ? { finished: true } : {}), ...(silent ? { silent: true } : {}), since: t.since, at: t.at,
     };
   }
 
