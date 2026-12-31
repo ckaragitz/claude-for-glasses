@@ -191,7 +191,6 @@ extension AppModel {
   private func up(_ s: GlassesScreen) {
     cardComes()
     cardSince = .now
-    hint = nil
     screen = s
   }
 

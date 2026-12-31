@@ -909,10 +909,12 @@ final class AppModel {
     if let left, screen == s { page = min(left, max(pageCount(of: s), 1) - 1) }
   }
 
-  /// Something comes up by itself, over what's there now.
+  /// Something comes up by itself, over what's there now. What was said about that isn't about this: "That one was settled" over a new Allow and Deny
+  /// reads as if this one were.
   func cardComes() {
     beforeCard = screen
     cardCame = true
+    hint = nil
   }
 
   /// Puts a card away for now, back to whatever it interrupted. It stays on the bell.
