@@ -74,8 +74,6 @@ export async function pack(address: string, folder = existsSync(join(homedir(), 
   const file = join(folder, "glasses-projects.zip"), all = mkdtempSync(join(tmpdir(), "glasses-projects-")), copy = join(all, "plugin"), zip = join(all, "plugin.zip");
   try {
     cpSync(fileURLToPath(new URL("../projects-plugin", import.meta.url)), copy, { recursive: true, filter: (f) => !f.endsWith(".DS_Store") });
-    const hooks = join(copy, "hooks/hooks.json");
-    writeFileSync(hooks, readFileSync(hooks, "utf8").replaceAll("https://glasses.invalid/hook", address));
     writeFileSync(join(copy, "scripts/address"), `url = "${address}"\n`);
     await promisify(execFile)("zip", ["-qrX", zip, "."], { cwd: copy });
     rmSync(file, { force: true });
@@ -108,20 +106,19 @@ export async function guide({ address, plugin, now, show, say, wait = (ms) => ne
   const upload = `On ${PLUGINS} choose Add, then Upload plugin, and pick
    ${plugin}
    If there's a glasses-projects already, remove that one first. Keep the file to yourself: it holds the key to this address.`;
-  const network = `The network that your threads run in may not let them reach this computer. In the Claude app, open the
-   project's settings, then Cloud environment. Pick or add one, and add this under Allowed domains:
+  const network = `A Project's threads can't reach this computer until you allow it. In the Claude app, open the
+   project's settings, then Environment. Under Cloud environment, pick or add one. Leave its network access at
+   Limited, with package managers allowed, and put this under Allowed domains:
    ${new URL(address).host}
-   New threads use it from then on.`;
-  if (heard) return say(`It works: a thread reported to this computer on ${new Date(heard).toLocaleString()}.\n\nTo add the plugin again: ${upload}\n\nIf newer threads don't report: ${network}\n`);
-  say(`1. The plugin. ${upload}\n\n2. Then start a new thread in one of your Projects. I'll say so here when it has reported. You can also close this window.\n`);
+   One environment does for all your Projects, but each of them has to use it.`;
+  if (heard) return say(`It works: a thread reported to this computer on ${new Date(heard).toLocaleString()}.\n\nTo add the plugin again: ${upload}\n\nFor a project that doesn't show up: ${network}\n`);
+  say(`1. The plugin. ${upload}\n\n2. The network. ${network}\n\n3. Then start a new thread there. I'll say so here when it has reported. You can also close this window.\n`);
   show(PLUGINS);
   if (!await until(Math.min(patience, 5 * 60_000))) {
-    say(`Nothing yet. If you've started a new thread since you added the plugin: ${network}\n`);
+    say("Nothing yet. Only a thread that started after both steps can report, and only in a project that uses that environment.\n");
     if (!await until(patience - 5 * 60_000)) return say("Nothing yet, so this stops waiting. The address stays open. Run this again to go on from here.");
   }
-  say(`It works: a thread has reported. It's on your iPhone and glasses now.\n
-Claude Code on this computer gets the plugin too, and has no use for it. To turn it off here:
-   claude plugin disable glasses-projects@synced\n`);
+  say("It works: a thread has reported. It's on your iPhone and glasses now.\n");
 }
 
 if (isMain(import.meta.url)) {

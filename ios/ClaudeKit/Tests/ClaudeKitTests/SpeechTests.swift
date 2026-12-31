@@ -131,6 +131,18 @@ final class SpokenWordsOutLoudTests: XCTestCase {
     XCTAssertEqual(Spoken.done("family-photos", "```\ncode\n```", .short), ["family photos is done."])
     XCTAssertEqual(Spoken.needsOK("Photo Book", "Run a command"), ["Photo Book needs your OK to run a command."])
     XCTAssertEqual(Spoken.needsOK("Fix the login bug on the…"), ["Fix the login bug on the needs your OK."])
+    XCTAssertEqual(Spoken.asksOK("Fix blurry photos", "Delete the artifact “Trip plan”?"), ["Fix blurry photos needs your OK.", "Delete the artifact “Trip plan”?"])
+    XCTAssertEqual(Spoken.asksOK("Fix blurry photos", "Run `git push --force origin main` now?", there: true), ["Fix blurry photos needs your OK.", "Run the code on your display now?", "That one is answered on your phone."])
+    XCTAssertEqual(Spoken.asksOK("Fix blurry photos", "Create the page “Yes, allow it”?"), ["Fix blurry photos needs your OK.", "It's on your display."], "the microphone hears this too")
+    func missed(_ kind: Notice.Kind, _ line: String?) -> [String] {
+      var b = NoticeBook()
+      b.take([Notice("a", kind, from: .thread(ProjectSpot("p", "t")), title: "Fix blurry photos", line: line)])
+      return Spoken.missed(b)
+    }
+    XCTAssertEqual(missed(.approval, "Create the page “Yes, allow it”?"), ["Fix blurry photos needs your OK.", "It's on your display."])
+    XCTAssertEqual(missed(.question, Array(repeating: "This goes on.", count: 40).joined(separator: " ")).count, 4, "nobody wants all of it read")
+    XCTAssertEqual(missed(.failed, "Stopped"), ["Fix blurry photos: stopped."])
+    XCTAssertEqual(Spoken.missed(NoticeBook()), ["Nothing new."])
     XCTAssertEqual(Spoken.question("Photo Book", "Which database should I use?", choices: true), ["Photo Book has a question.", "Which database should I use?", "The choices are on your display."])
     XCTAssertEqual(Spoken.reminder(Reminder(text: "call Sam", at: Date())), ["Reminder: call Sam."])
     XCTAssertEqual(Spoken.reminder(Reminder(text: "", at: Date(), timer: true)), ["Time's up."])

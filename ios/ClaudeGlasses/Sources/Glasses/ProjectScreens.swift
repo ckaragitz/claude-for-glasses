@@ -266,7 +266,7 @@ extension GlassesScreens {
   static func said(_ t: ProjectThread) -> String? { t.last.map { withoutLinks($0.text, pulls: t.pull == nil) }.flatMap { $0.isEmpty ? nil : $0 } }
 
   /// What it waits for, in a line.
-  static func wants(_ t: ProjectThread) -> String { withoutLinks(t.stopped ?? t.ask.map { $0.tool == nil ? $0.text : "Yes or no? \($0.text)" } ?? t.note, pulls: true) }
+  static func wants(_ t: ProjectThread) -> String { withoutLinks(t.stopped ?? (t.ask?.unsaid == true ? "It waits for you in the Claude app" : t.asks) ?? t.note, pulls: true) }
 
   /// What they'd do about it.
   static func verb(_ t: ProjectThread) -> String { t.state == .review ? "Look" : t.stopped != nil || t.ask == nil ? "Open" : t.ask?.tool != nil || t.ask?.late == true ? "See it" : "Answer" }
@@ -345,6 +345,7 @@ extension GlassesScreens {
     case .review: "Ready for review"
     case .working: t.steps.isEmpty ? "Working" : "\(t.stepsDone) of \(t.steps.count) steps done"
     case .landing: "Landing"
+    case .finished: "Finished"
     case .resting, .idle, .done: t.status(now: s.now)
     }
     return FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
@@ -364,11 +365,12 @@ extension GlassesScreens {
         line(.todo, "Then it merges")
       case .resting:
         Text("Your plan's limit. It goes on by itself\(t.until.map { " \(atClock($0, now: s.now))" } ?? " when your plan resets").", style: .body)
-      case .working, .idle, .done:
+      case .working, .finished, .idle, .done:
         for st in steps where t.state == .working { line(st.state, st.now ?? st.text) }
         if let word, t.state == .working {
           listed(small(Art(width: 64, height: 64, [.star(x: 32, y: 32, size: 60)])), word.text, "From \(b.name), \(at(word.at, s))") { act.show(.projects(.one(b.id))) }
         } else if let says { Text(head(says, steps.isEmpty || t.state != .working ? 190 : 90), style: .body, color: t.state == .working ? .secondary : .primary) }
+        else if t.state == .finished { Text("What it said is in the Claude app.", style: .body, color: .secondary) }
         else if steps.isEmpty { Text(head(t.note, 120), style: .body) }
       }
       for c in note(s.hint) { c }
@@ -385,7 +387,7 @@ extension GlassesScreens {
           press("Need me?", .needMe(spot), act, style: .primary).actionRole(.primary)
           press("Talk", .say(spot), act)
           if !s.fromBell { press("Stop", .stop(spot), act) }
-        case .landing, .resting, .idle, .done:
+        case .landing, .resting, .finished, .idle, .done:
           press("Talk", .say(spot), act, style: .primary, icon: .speechBubble).actionRole(.primary)
         }
         if s.fromBell { fromBell(t, act) } else { show("Threads", .threads(b.id), act) }
@@ -428,7 +430,7 @@ extension GlassesScreens {
         Text(pages.count > 1 ? "\(at + 1) of \(pages.count)" : s.nth ?? self.at(a.at, s), style: .meta, color: .secondary)
       }.alignSelf(.stretch)
       if let q = page.question { Text(q, style: a.text.count > 80 || pages.count > 1 && page.options.isEmpty ? .body : .heading) }
-      if a.late, last {
+      if a.unsaid { Text("Open it there to see what it needs.", style: .body, color: .secondary) } else if a.late, last {
         Text("It takes the answer in the Claude app now.", style: .body, color: .secondary)
       } else {
         for i in page.options {
@@ -462,7 +464,8 @@ extension GlassesScreens {
   @MainActor
   static func threadApproval(_ s: GlassesSnapshot, _ b: ProjectBoard, _ t: ProjectThread, _ a: ProjectThread.Ask, _ act: GlassesActions) -> FlexBox {
     let spot = ProjectSpot(b.id, t.id), lang = codeLang(tool: a.tool), pages = approvalPages(a.detail, lang: lang), at = min(s.page, max(pages.count - 1, 0)), last = at >= pages.count - 1
-    let look = ThreadLook(t), title = spot.isLead ? b.name : t.title
+    // What it wants is the biggest thing on the card, in plain words, and exactly what it would do comes below that.
+    let look = ThreadLook(t), wants = t.asks ?? "Allow this step?", who = "“\(spot.isLead ? b.name : t.title)” asks you"
     // The big circle makes room for something longer to read.
     let long = (pages.first?.count ?? 0) > 4
     return FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
@@ -470,18 +473,17 @@ extension GlassesScreens {
       if long {
         FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
           small(Art.icon(look))
-          Text(head(title, 32), style: .body).flexShrink(1)
+          Text(head(wants, 64), style: .body).flexShrink(1)
         }
       } else {
-        for p in art(Art.title(look, title, a.late ? "Waits for a yes or no in the Claude app" : "Wants a yes or no from you")) { p }
+        for p in art(Art.title(look, wants, who)) { p }
       }
       if pages.indices.contains(at) {
         codeCard(pages[at], label: toolName(a.tool), trailing: pages.count > 1 ? "\(at + 1) of \(pages.count)" : nil, shell: isShell(lang))
       }
       // What just happened doesn't take the place of what they should know about this one.
-      // A long one has no big title that says where it waits.
-      let place = a.late && long ? "Answer it in the Claude app." : nil
-      Text([s.hint, place, missing(a.detail) ?? head(plainInline(a.text), s.hint == nil && place == nil ? 90 : 60)].compactMap { $0 }.joined(separator: " "), style: .meta, color: .secondary)
+      let place = a.late ? "Answer this one in the Claude app on your phone." : nil
+      Text([s.hint, missing(a.detail), place ?? (s.hint != nil ? nil : long ? head(who, 60) : "It goes on as soon as you answer.")].compactMap { $0 }.joined(separator: " "), style: .meta, color: .secondary)
       ButtonGroup(alignment: .start) {
         if !last { Button(label: "More", iconName: .arrowRight) { Task { @MainActor in act.page(1) } }.actionRole(.primary) }
         else if a.late { Button(label: "OK", iconName: .checkmark) { Task { @MainActor in act.later() } }.actionRole(.primary) }
@@ -566,6 +568,8 @@ extension GlassesScreens {
     let moved = (answer.map { $0.new + $0.told } ?? []).prefix(4)
     let quote = "“\(head(told.text, moved.isEmpty ? 90 : 40))”"
     let waits = told.sending ? "On its way…" : told.later ? "It's in the middle of something, and gets this as soon as it stops for a moment." : told.answers ? "It has your answer." : spot.isLead ? "It's working out who does this." : "It has your message."
+    // One that never reports here can hear them, and only the Claude app has what it says.
+    let there = t.silent && !told.sending ? " Its answer comes in the Claude app." : ""
     return FlexBox(direction: .column, spacing: 10, padding: EdgeInsets(all: 24)) {
       header(spot.isLead ? head(name, 26) : "\(head(b.name, 16)) · \(head(name, 22))", trailing: at(told.at, s), image: mark(for: .code))
       if spot.isLead, !moved.isEmpty {
@@ -574,7 +578,7 @@ extension GlassesScreens {
         if let says { Text(head(says, 60), style: .meta, color: .secondary) }
       } else {
         for a in art(Art.title(ThreadLook(t), told.needMe ? (t.state == .needs ? "It needs you" : "Nothing right now") : says != nil ? "Its answer" : told.sending ? "Sending it" : told.later ? "It hears you soon" : spot.isLead ? "It's on it" : "It heard you", quote)) { a }
-        Text(head(says ?? (told.needMe && !told.sending ? "\(t.status(now: s.now)). \(told.later ? "Its own words come when it stops for a moment." : "Its own words come here.")" : waits), 240), style: .body, color: says == nil ? .secondary : .primary)
+        Text(head(says ?? (told.needMe && !told.sending ? "\(t.status(now: s.now)). \(t.silent ? "Its own words come in the Claude app." : told.later ? "Its own words come when it stops for a moment." : "Its own words come here.")" : waits + there), 240), style: .body, color: says == nil ? .secondary : .primary)
       }
       for c in note(s.hint) { c }
       ButtonGroup(alignment: .start) {

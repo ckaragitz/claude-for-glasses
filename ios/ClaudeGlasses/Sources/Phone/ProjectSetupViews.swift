@@ -20,7 +20,7 @@ struct ProjectSettingsView: View {
       }
       Section {
         Toggle(isOn: $model.settings.projectAlerts.needs) { two("A thread needs me or stops", "Then again after 10 minutes") }
-        Toggle("Something is ready for review", isOn: $model.settings.projectAlerts.review)
+        Toggle("Something is finished or ready for review", isOn: $model.settings.projectAlerts.review)
         Toggle("A project writes to me", isOn: $model.settings.projectAlerts.messages)
         Toggle("Any thread finishes a turn", isOn: $model.settings.projectAlerts.turns)
       } header: { SwiftUI.Text("Tell me when") } footer: {
@@ -62,11 +62,12 @@ struct CloudThreadsView: View {
         step(2, done: heard, "Add the Glasses plugin", "It makes your threads report what they're doing. The file is on your Mac, in Downloads, so it's easiest there. If you added one before, remove that first.") {
           Link("Open plugins", destination: Self.plugins).buttonStyle(.bordered)
         }
-        step(3, done: heard, "Start a new thread in a project", "If it doesn't report, its network may not allow this. In the Claude app, open the project's settings, then Cloud environment, and add your Mac under Allowed domains" + (help?.host == nil ? "." : ":")) {
+        step(3, done: heard, "Let its threads reach your Mac", "Their network blocks that by itself. In the Claude app, open the project's settings, then Environment. Under Cloud environment, pick or add one, leave its network access at Limited, and put your Mac under Allowed domains" + (help?.host == nil ? "." : ":")) {
           if let host = help?.host { SwiftUI.Text(host).font(.system(.subheadline, design: .monospaced)).textSelection(.enabled) }
         }
+        step(4, done: heard, "Start a new thread there", "Threads that already run don't report.") {}
       } header: { SwiftUI.Text("Once, and it stays") } footer: {
-        SwiftUI.Text("A thread that already runs may not have the plugin yet.")
+        SwiftUI.Text("For another project, only pick the same cloud environment in its settings.")
       }
       Section {
         HStack(spacing: 12) {
@@ -75,7 +76,7 @@ struct CloudThreadsView: View {
         }
       }
       Section {
-        sends("Titles, steps, messages and questions", true)
+        sends("Steps, messages, questions, and the name of its folder", true)
         sends("What it would do, when it needs your yes: a command, or the change to a file", true)
         sends("No other code or files", false)
       } header: { SwiftUI.Text("What a thread sends") } footer: {

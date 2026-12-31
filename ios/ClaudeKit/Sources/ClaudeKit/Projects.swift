@@ -6,7 +6,8 @@ import Foundation
 /// One thread, or the orchestrator itself.
 public struct ProjectThread: Sendable, Equatable, Identifiable {
   /// The groups of the Claude app's own Overview, what waits for you first. "Resting" waits for the plan's limit and goes on by itself.
-  public enum State: String, Sendable, CaseIterable { case needs, review, working, landing, resting, idle, done }
+  /// "Finished" is ready for review there too, but it only says what came of it, and asks for nothing.
+  public enum State: String, Sendable, CaseIterable { case needs, review, working, landing, resting, finished, idle, done }
 
   /// What it waits for. Without options it wants words, and with a tool a yes or a no.
   public struct Ask: Sendable, Equatable, Identifiable {
@@ -18,6 +19,8 @@ public struct ProjectThread: Sendable, Equatable, Identifiable {
     public var detail: String?
     /// It can only be answered in the Claude app now.
     public var late: Bool
+    /// The project's own list says that it waits, and nobody says for what.
+    public var unsaid: Bool { id.hasPrefix("blocked-") }
     public init(id: String, text: String, options: [String] = [], notes: [String] = [], best: Int? = nil, at: Date = Date(), tool: String? = nil, detail: String? = nil, late: Bool = false) {
       self.id = id; self.text = text; self.options = options; self.notes = notes; self.best = best; self.at = at; self.tool = tool; self.detail = detail; self.late = late
     }
@@ -65,6 +68,8 @@ public struct ProjectThread: Sendable, Equatable, Identifiable {
   public var session: String?
   /// Your words can reach it from here.
   public var hears = true
+  /// It has never reported here, so its answers are only in the Claude app.
+  public var silent = false
   public var since = Date(), at = Date()
 
   public init(id: String, title: String, state: State, note: String = "") { self.id = id; self.title = title; self.state = state; self.note = note }
@@ -118,7 +123,7 @@ public struct ProjectBoard: Sendable, Equatable, Identifiable {
   public var waiting: [ProjectThread] { (lead.state == .needs ? [lead] : []) + sorted.filter { $0.state == .needs } }
   /// All of its threads that are at work wait for the plan's limit.
   public var resting: ProjectThread? {
-    let on = threads.filter { ![.idle, .done].contains($0.state) }
+    let on = threads.filter { ![.finished, .idle, .done].contains($0.state) }
     return on.isEmpty || !on.allSatisfy { $0.state == .resting } ? nil : on.max { ($0.until ?? .distantPast) < ($1.until ?? .distantPast) }
   }
 }
@@ -167,6 +172,8 @@ extension ProjectThread {
     url = j["url"]?.string.flatMap(URL.init(string:))
     session = j["session"]?.string
     hears = j["hears"]?.bool ?? false
+    silent = j["silent"]?.bool ?? false
+    if state == .review, j["finished"]?.bool == true { state = .finished }
     since = date(j["since"]) ?? Date()
     at = date(j["at"]) ?? Date()
   }
@@ -231,6 +238,7 @@ extension ProjectThread.State {
     case .working: "Working"
     case .landing: "Landing"
     case .resting: "Resting"
+    case .finished: "Finished"
     case .idle: "Idle"
     case .done: "Resolved"
     }
@@ -260,19 +268,30 @@ extension ProjectThread {
     switch state {
     case .needs:
       if stopped != nil { return "Stopped · \(plainInline(stopped!))" }
-      if ask?.tool != nil { return "Waiting on you · \(ask!.late ? "Answer in the Claude app" : "Yes or no?")" }
-      return "Waiting on you · \(plainInline(ask?.text ?? note))"
+      if ask?.unsaid == true { return "Waits for you in the Claude app" }
+      return asks.map { "\(ask!.late ? "Asks in the Claude app" : "Asks you"): \($0)" } ?? "Waiting on you · \(plainInline(note))"
     case .review: return pull.map { p in "Ready for review · #\(p.number)" + (p.checks == .passed ? ", checks passed" : p.checks == .failed ? ", checks failed" : "") } ?? "Ready for review"
     case .working: return "Working" + (onTheMac ? " on your Mac" : "") + (steps.isEmpty ? "" : " · \(stepsDone) of \(steps.count) steps")
     case .landing: return "Landing · " + (pull?.checks == .failed ? "A check failed" : pull?.checks == .passed ? "Merging now" : "Merges when checks pass")
     case .resting: return until.map { "Resting until \(clock($0, now: now, zone: zone))" } ?? "Resting until your plan resets"
+    case .finished: return "Finished"
     case .idle: return pull?.state == .merged ? "Merged · #\(pull!.number)" : "Idle"
     case .done: return "Resolved"
     }
   }
 
+  /// What it wants to know or do, as a question to them: "Which day?", or "Delete the artifact “Trip plan”?"
+  public var asks: String? {
+    guard stopped == nil, let ask else { return nil }
+    let t = plainInline(ask.text).trimmingCharacters(in: .whitespacesAndNewlines)
+    return t.isEmpty ? nil : ask.tool == nil || t.hasSuffix("?") ? t : "\(t.hasSuffix(".") ? String(t.dropLast()) : t)?"
+  }
+
   /// What's going on with it, after its project's name: "has a question".
-  public var why: String { state == .review ? "ready for review" : stopped != nil ? "stopped" : ask?.tool != nil ? "wants a yes or no" : ask != nil ? "has a question" : "needs you" }
+  public var why: String {
+    guard state == .needs, stopped == nil, let ask else { return state == .review ? "ready for review" : state == .finished ? "finished" : stopped != nil ? "stopped" : "needs you" }
+    return ask.unsaid ? "waits in the Claude app" : ask.tool != nil ? "wants your OK" : "has a question"
+  }
 }
 
 extension ProjectBoard {
@@ -280,8 +299,10 @@ extension ProjectBoard {
   public func status(now: Date = Date(), zone: TimeZone = .current) -> String {
     let w = waiting
     if !w.isEmpty {
-      let stopped = w.filter { $0.stopped != nil }.count, yes = w.filter { $0.stopped == nil && $0.ask?.tool != nil }.count, asks = w.count - stopped - yes
-      let parts = [asks == 0 ? "" : asks == 1 ? "Has a question" : "\(asks) questions", yes == 0 ? "" : yes == 1 ? "Wants a yes or no" : "\(yes) want a yes or no", stopped == 0 ? "" : "\(stopped) stopped"].filter { !$0.isEmpty }
+      let stopped = w.filter { $0.stopped != nil }.count, yes = w.filter { $0.stopped == nil && $0.ask?.tool != nil }.count, there = w.filter { $0.stopped == nil && $0.ask?.unsaid == true }.count
+      let asks = w.count - stopped - yes - there
+      let parts = [asks == 0 ? "" : asks == 1 ? "Has a question" : "\(asks) questions", yes == 0 ? "" : yes == 1 ? "Wants your OK" : "\(yes) want your OK", stopped == 0 ? "" : "\(stopped) stopped",
+                   there == 0 ? "" : there == 1 ? "1 waits in the Claude app" : "\(there) wait in the Claude app"].filter { !$0.isEmpty }
       return ([parts[0]] + parts.dropFirst().map { $0.prefix(1).lowercased() + $0.dropFirst() }).joined(separator: ", ")
     }
     if let r = resting { return r.status(now: now, zone: zone) }
@@ -374,7 +395,12 @@ public enum ThreadTopic: String, Sendable, CaseIterable {
 
 /// Something in a project worth a word: on the glasses, or on the lock screen.
 public struct ProjectNews: Sendable, Equatable, Identifiable {
-  public enum Kind: String, Sendable, Codable { case question, approval, stopped, review, message, turn }
+  public enum Kind: String, Sendable, Codable {
+    case question, approval, stopped
+    /// It waits in the Claude app, and nobody says for what. Worth a word, but nothing they could do about it here.
+    case elsewhere
+    case review, finished, message, turn
+  }
   /// The same for as long as it's the same thing.
   public var id: String
   public var kind: Kind
@@ -392,9 +418,11 @@ public struct ProjectNews: Sendable, Equatable, Identifiable {
     let who = thread == ProjectBoard.lead ? projectName : title
     return switch kind {
     case .question: again ? "\(who) still needs you" : "\(who) needs you"
-    case .approval: again ? "\(who) still waits for a yes or no" : "\(who) wants a yes or no"
+    case .approval: again ? "\(who) still waits for your OK" : "\(who) wants your OK"
+    case .elsewhere: "\(who) waits for you in the Claude app"
     case .stopped: "\(who) stopped"
     case .review: "\(who) is ready for review"
+    case .finished: "\(who) is done"
     case .message: "\(projectName) wrote to you"
     case .turn: "\(who) finished a turn"
     }
@@ -434,12 +462,13 @@ public struct ProjectWatch: Sendable, Equatable, Codable {
       switch t.state {
       case .needs:
         // A session on their computer that waits for an OK says so itself.
-        if let a = t.ask { return [one(a.tool == nil ? .question : .approval, a.id, a.text, a.at)] }
+        if let a = t.ask { return [one(a.unsaid ? .elsewhere : a.tool == nil ? .question : .approval, a.id, t.asks ?? a.text, a.at)] }
         if let s = t.stopped { return [one(.stopped, String(Int((t.stoppedAt ?? t.at).timeIntervalSince1970)), s, t.stoppedAt ?? t.at)] }
         return []
       // The orchestrator only writes to them, also when its message is a result.
-      case .review where t.id == ProjectBoard.lead: return t.last.map { [one(.message, String(when), $0.text, $0.at)] } ?? []
+      case .review where t.id == ProjectBoard.lead, .finished where t.id == ProjectBoard.lead: return t.last.map { [one(.message, String(when), $0.text, $0.at)] } ?? []
       case .review: return [one(.review, t.pull.map { "#\($0.number)" } ?? String(when), t.last?.text ?? t.note, t.last?.at ?? t.at)]
+      case .finished: return [one(.finished, String(when), t.last?.text ?? t.note, t.last?.at ?? t.at)]
       case .idle:
         guard let l = t.last else { return [] }
         return [one(t.id == ProjectBoard.lead ? .message : .turn, String(when), l.text, l.at)]
@@ -455,7 +484,7 @@ public struct ProjectWatch: Sendable, Equatable, Codable {
     let all = boards.flatMap(Self.news)
     var say: [ProjectNews] = []
     for var n in all {
-      let wanted = switch n.kind { case .question, .approval, .stopped: wants.needs; case .review: wants.review; case .message: wants.messages; case .turn: wants.turns }
+      let wanted = switch n.kind { case .question, .approval, .stopped, .elsewhere: wants.needs; case .review, .finished: wants.review; case .message: wants.messages; case .turn: wants.turns }
       if let before = told[n.id] {
         guard n.waits, wanted, !before.again, n.project != looking, now.timeIntervalSince(before.at) >= Self.patience else { continue }
         told[n.id] = Told(at: now, again: true)

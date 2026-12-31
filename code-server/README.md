@@ -103,14 +103,11 @@ no tokens. Set it up once:
 2. On [claude.ai/customize/plugins](https://claude.ai/customize/plugins), remove **glasses-projects** if there's one from before. Then
    choose **Add**, then **Upload plugin**, and pick `glasses-projects.zip` in your Downloads folder. It was made for you and holds the key
    to your address, so don't pass it on.
-3. Start a new thread in one of your Projects, and Terminal says when it has reported. If nothing comes, the network that your threads
-   run in may not let them reach this computer. In the Claude app, open the project's settings, then **Cloud environment**, pick or add
-   one, and add your address under **Allowed domains**. Terminal shows it, like `your-mac.your-tailnet.ts.net`.
-4. The plugin also comes to Claude Code on this computer, where it has nothing to do and complains about that. Turn it off here:
-
-   ```bash
-   claude plugin disable glasses-projects@synced
-   ```
+3. Let your threads reach this computer. The network that a Project's threads run in doesn't allow that by itself. In the Claude app, open
+   the project's settings, then **Environment**. Under **Cloud environment**, pick or add one. Leave its **Network access** at **Limited**,
+   with **Allow package managers** checked, and put your address under **Allowed domains**. Terminal shows it, like
+   `your-mac.your-tailnet.ts.net`. One environment does for all your Projects, but each of them has to use it.
+4. Start a new thread there, and Terminal says when it has reported. Threads that already run don't change.
 
 If you run `npm run projects` again, it says how it stands and goes on with what's missing.
 
@@ -129,16 +126,22 @@ computer's own Tailscale address, port 8786, where [tunnel.ts](src/tunnel.ts) le
 can reach that, and the connection is encrypted for this computer's name from end to end. The app learns it by itself or from the code of
 `npm run pair`, so both have to be up to date.
 
-**What a thread sends.** Its title, checklist and messages, what you and the other threads said to it, questions, links to what it made,
-and exactly what a tool would do when it needs your yes. No other code, and no files. Claude Code adds things that aren't used and
-aren't kept, like the last message of a turn and the name of the thread's folder. The rest is kept in `~/.claude-glasses-boards.json`, which
-only your user can read, for two weeks after the last news.
+**What a thread sends.** Its checklist and messages, what you and the other threads said to it, questions, links to what it made, the name
+of its folder, and exactly what a tool would do when it needs your yes. No other code, and no files. Claude Code adds things that aren't
+used and aren't kept, like the last message of a turn. The rest is kept in `~/.claude-glasses-boards.json`, which only your user can read,
+for two weeks after the last news.
+
+**What things are called.** A thread doesn't say its title when it starts, so it's called after its checklist, and the project after its
+repository. The real names come from the project's own chat, once that reports too, or when Claude renames the thread.
 
 **What to expect:**
 
 - Your words reach a thread that's working as soon as it stops for a moment. One that has finished is woken up with
   `claude --cloud`, so this computer has to be awake and signed in to the same account.
 - A yes or no from the glasses works for almost ten minutes. After that the thread takes it in the Claude app.
+- Some steps insist on an answer in the Claude app, such as deleting an artifact. Threads run in auto mode, where that's what a connector's
+  request nearly always is, so the card says to answer it there. In another mode it can't tell, and a yes from the glasses to such a step
+  doesn't count.
 - When you answer in the Claude app first, the request leaves the glasses once that step is done. Until then, a no from the glasses comes
   too late to stop it.
 - While this computer sleeps, a thread waits a few seconds with each report, then goes on without it.

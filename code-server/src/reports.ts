@@ -23,11 +23,14 @@ const HOLD = 580_000;
 export function readHook(h: Record<string, unknown>, cloud?: string): Report | undefined {
   const s = (v: unknown, most: number) => (typeof v === "string" && v.length <= most ? v : undefined);
   const session = s(h.session_id, 120) ?? "", event = s(h.hook_event_name, 60), at = s(h.file_path, 1000);
+  // In the cloud, a repository is a folder in the home folder. The project is called after it until we know its name.
+  // Only where a turn begins counts, because a thread can go through other folders in between.
+  const cwd = event === "UserPromptSubmit" ? /^\/home\/[\w.-]+\/\w[\w.-]*/.exec(s(h.cwd, 1000) ?? "")?.[0] : undefined;
   if (!event || !/^[A-Za-z0-9][\w-]{5,119}$/.test(session)) return undefined;
   const place = (at && readPlace(at)) || (cloud && /^(?:cse|session)_[A-Za-z0-9]{1,80}$/.test(cloud) ? { cloud } : undefined), settled = at ? readSettled(at) : undefined;
   const prompt = s(h.prompt, MOST_BYTES), tool = s(h.tool_name, 200), kind = s(h.notification_type ?? h.error, 60), why = event === "StopFailure" ? s(h.last_assistant_message, 20_000) : undefined;
   return {
-    event, session, ...(prompt ? { prompt } : {}), ...(tool ? { tool } : {}), ...(place ? { place } : {}), ...(settled ? { settled } : {}), ...(kind ? { kind } : {}), ...(why ? { message: why } : {}),
+    event, session, ...(prompt ? { prompt } : {}), ...(tool ? { tool } : {}), ...(place ? { place } : {}), ...(settled ? { settled } : {}), ...(kind ? { kind } : {}), ...(why ? { message: why } : {}), ...(cwd ? { cwd } : {}),
     ...(h.tool_input && typeof h.tool_input === "object" && !Array.isArray(h.tool_input) ? { input: h.tool_input as Record<string, unknown> } : {}), ...(h.tool_response === undefined ? {} : { output: h.tool_response }),
   };
 }
@@ -69,8 +72,8 @@ const TOGETHER = 5000;
 interface Once { at: number; ways: Set<Way>; ask?: { answer: Promise<boolean | undefined>; gone: AbortController; waiting: number; over?: boolean } }
 
 /**
- * Takes in hooks. The plugin sends each one in two ways, because it depends on the thread's network which of them gets
- * through. When both do, the second one is the same hook again: it doesn't count twice, and only a yes or no goes to both.
+ * Takes in hooks. The plugin before version 3 sends each one in two ways. The second one is the same hook again: it
+ * doesn't count twice, and only a yes or no goes to both.
  */
 function hooks(boards: Boards, hold: number) {
   const seen = new Map<string, Once[]>(), early = new Map<string, { h: Record<string, unknown>; r: Report; way: Way }>(), noted = new Set<string>();
@@ -117,7 +120,7 @@ function hooks(boards: Boards, hold: number) {
     if (!it.ask) {
       const gone = new AbortController(), helper = typeof h.agent_id === "string" && h.agent_id.length <= 200 ? h.agent_id : undefined;
       if (r.place) boards.report({ event: "FileChanged", session: r.session, place: r.place });
-      const ask: Once["ask"] = { gone, waiting: 0, answer: boards.permit({ session: r.session, tool: r.tool ?? "", ...(r.input ? { input: r.input } : {}), ...(helper ? { helper } : {}) }, gone.signal, hold).finally(() => { ask!.over = true; }) };
+      const ask: Once["ask"] = { gone, waiting: 0, answer: boards.permit({ session: r.session, tool: r.tool ?? "", ...(r.input ? { input: r.input } : {}), ...(helper ? { helper } : {}), ...(h.permission_mode === "auto" ? { auto: true } : {}) }, gone.signal, hold).finally(() => { ask!.over = true; }) };
       it.ask = ask;
     }
     const ask = it.ask;

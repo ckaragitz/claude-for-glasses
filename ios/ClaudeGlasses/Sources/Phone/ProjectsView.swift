@@ -274,7 +274,7 @@ struct ProjectList: View {
       SwiftUI.Text(!mac ? "Talk to a Claude project from your glasses, see what each of its threads is doing, and hear when one needs you. Your Mac passes it all on, so connect that first."
         : help?.open == true ? "Every project shows up here as soon as one of its threads does something."
         : help == nil ? "Update the helper on your Mac first. Then connect your projects, and every thread tells you when it needs you."
-        : "It takes three steps, and only once. Then every thread, also in the cloud, tells you when it needs you.")
+        : "It takes a few steps, and only once. Then every thread, also in the cloud, tells you when it needs you.")
         .font(.subheadline).foregroundStyle(Theme.secondary).multilineTextAlignment(.center)
       if mac {
         NavigationLink(value: ProjectPlace.setup) { SwiftUI.Text(help?.open == true ? "How it's connected" : "Show me how").font(.headline).foregroundStyle(.black).frame(maxWidth: .infinity).padding(.vertical, 14)
@@ -416,9 +416,9 @@ struct ProjectPage: View {
   @ViewBuilder private func threads(_ b: ProjectBoard) -> some View {
     if b.threads.isEmpty { SwiftUI.Text("No threads yet. Say what you want done, and \(b.name) starts them.").font(.subheadline).foregroundStyle(Theme.secondary) }
     // Nothing folds away when that's all there is.
-    let quiet = b.threads.allSatisfy { $0.state == .idle || $0.state == .done }
+    let quiet = b.threads.allSatisfy { [.finished, .idle, .done].contains($0.state) }
     ForEach(ProjectThread.State.allCases, id: \.self) { state in
-      let all = b.sorted.filter { $0.state == state }, folds = !quiet && (state == .idle || state == .done), title = SwiftUI.Text("\(state.group.uppercased()) · \(all.count)").groupTitle()
+      let all = b.sorted.filter { $0.state == state }, folds = !quiet && [.finished, .idle, .done].contains(state), title = SwiftUI.Text("\(state.group.uppercased()) · \(all.count)").groupTitle()
       if !all.isEmpty {
         if folds {
           Button { withAnimation(.snappy) { if opened.contains(state) { opened.remove(state) } else { opened.insert(state) } } } label: {

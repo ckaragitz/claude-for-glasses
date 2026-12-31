@@ -1,7 +1,7 @@
 // Claude Projects: what the threads report, what the phone sees, and the one address that's open to the internet.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { execFile, execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +13,8 @@ process.env.CODE_SERVER_TOKEN = "test-token-1234567890";
 process.env.MOCK_SPEED = "50";
 process.env.REPORTS_KEY_FILE = join(mkdtempSync(join(tmpdir(), "key-")), "key");
 const { Boards, readPlace, readReset, readSettled, readSteps, readWake } = await import("../src/boards.ts");
-const { makeReports } = await import("../src/reports.ts");
+const { makeReports, readHook } = await import("../src/reports.ts");
+const { stepFor } = await import("../src/events.ts");
 const { demoBoards } = await import("../src/demo-boards.ts");
 const { makeServer, makeSessions } = await import("../src/server.ts");
 const { reportsKey, newReportsKey, bridgeKey } = await import("../src/secrets.ts");
@@ -164,7 +165,11 @@ test("through the orchestrator, a thread that can't report shows up too", () => 
   assert.deepEqual([thread()!.state, thread()!.said.at(-1)!.text], ["working", "Sharpen them"]);
   assert.equal(boards.list()[0]!.lead.said.length, 0, "you said that to the thread, not to the orchestrator");
   lead.begins(activity("thread-activity", said("A", "All sharp now."), "Update type: ready"));
-  assert.equal(thread()!.state, "review");
+  assert.deepEqual([thread()!.state, thread()!.finished], ["review", undefined], "it waits for a go-ahead");
+  lead.begins(activity("thread-activity", said("A", "They're on the site now."), "Update type: result"));
+  assert.deepEqual([thread()!.state, thread()!.finished], ["review", true], "it only says what came of it");
+  lead.begins(activity("thread-activity", said("A", "Have a look: https://github.com/example/photo-book/pull/7"), "Update type: result"));
+  assert.deepEqual([thread()!.state, thread()!.finished], ["review", undefined], "nobody knows if that one still has to go in");
 });
 
 test("a thread that reports itself isn't counted twice, and knows best if it's still working", () => {
@@ -192,6 +197,9 @@ test("the project's own list fills in what we missed", () => {
     {"last_activity_at":"${at(9000)}","session_id":"cse_01D","state":"stopped","thread_id":"cmsg_D","title":"Older one"}],"total":4}\n</child>`);
   assert.deepEqual(boards.list()[0]!.threads.map((t) => [t.title, t.state]).sort(), [["Fix blurry photos", "needs"], ["Share albums", "review"]]);
   assert.equal(thread()!.hears, true);
+  // The list doesn't say what for. It's no news to anyone that something is wanted, so that's all this says.
+  assert.deepEqual([thread()!.ask!.late, thread()!.ask!.text], [true, "It's waiting for you in the Claude app. It can't say here what for."]);
+  assert.equal(thread("cmsg_B")!.finished, true, "and it doesn't say that this one waits for a review");
   // What a thread says itself is newer than an old list.
   as("s-one").begins(wake(message("Go on")));
   lead.uses("list_threads", {}, `{"sessions":[{"last_activity_at":"${at(10)}","session_id":"cse_01A","state":"blocked","thread_id":"cmsg_A","title":"Fix blurry photos"}]}`);
@@ -386,6 +394,7 @@ test("a project keeps your name for it, and what it knows, after a restart", () 
 
 test("steps and places read as they're written", () => {
   assert.deepEqual(readSteps("Title only"), []);
+  assert.deepEqual(readSteps("**Bold title**\n\n* One").map((s) => [s.text, s.state]), [["One", "doing"]]);
   assert.deepEqual(readSteps("- ✅ One\n✳ Two\n☐ Three").map((s) => s.state), ["done", "doing", "todo"]);
   assert.deepEqual(readPlace("/tmp/claude-glasses/cse_01A/photo-book"), { cloud: "cse_01A", name: "photo-book" });
   assert.deepEqual(readPlace("/tmp/claude-glasses/session_01A/"), { cloud: "session_01A" });
@@ -493,6 +502,71 @@ test("a yes from the glasses goes to the thread that asked, once", async () => {
   assert.equal(thread()!.ask!.id, "cmsg_card", "its question is still open");
 });
 
+test("a request says what it's about in plain words", () => {
+  const says: [string, Record<string, unknown>, string][] = [
+    ["mcp__claude-artifacts__delete_artifact", { artifact_title: "Trip plan", slug: "0f3a" }, "Delete the artifact “Trip plan”"],
+    ["mcp__github__merge_pull_request", { owner: "example", repo: "photo-book", pullNumber: 12 }, "Merge pull request 12 in GitHub"],
+    ["mcp__github__create_issue", { title: "The cover\nis late", repo: "example/photo-book" }, "Create an issue “The cover is late” in GitHub"],
+    ["mcp__claude_ai_Gmail__send_message", { to: ["sam@example.com", "kim@example.com"], subject: "Dinner" }, "Send a message “Dinner” to sam@example.com and 1 more in Gmail"],
+    ["mcp__slack__slack_send_message", { channel: "#general", text: "Hi" }, "Send a message to #general in Slack"],
+    ["mcp__Google_Calendar__list_events", {}, "List events in Google Calendar"],
+    ["mcp__0f3a8b11-22__createCustomer", { name: "Sam" }, "Create a customer “Sam”"],
+    ["mcp__files__delete_file", { path: "/home/user/book/old.txt" }, "Delete the file “old.txt” in Files"],
+    ["mcp__till__refund", { order: 7 }, "Use Till: refund"],
+    ["Edit", { file_path: "/home/user/book/cart.ts" }, "Edit the file cart.ts"], ["Edit", {}, "Edit a file"],
+    ["WebFetch", { url: "https://www.example.com/a?b=c" }, "Open a page on example.com"], ["Bash", { command: "ls" }, "Run a command"], ["Skill", {}, "Use Skill"], ["", {}, "Use a tool"],
+  ];
+  for (const [tool, input, words] of says) assert.equal(stepFor(tool, input), words);
+  assert.ok(stepFor("mcp__x__delete_page", { title: "long ".repeat(100) }).length < 90);
+});
+
+test("in auto mode, a connector's step can only get its yes in the Claude app", async () => {
+  const { as, thread, boards } = project();
+  const t = as("s-one"), gone = new AbortController().signal, ask = { session: "s-one", tool: "mcp__claude-artifacts__delete_artifact", input: { artifact_title: "Trip plan" } };
+  t.begins(wake(message("Go")));
+  assert.equal(await boards.permit({ ...ask, auto: true }, gone, 60_000), undefined, "nobody waits here");
+  assert.deepEqual([thread()!.state, thread()!.ask!.late, thread()!.ask!.text], ["needs", true, "Delete the artifact “Trip plan”"]);
+  boards.report({ event: "FileChanged", session: "s-one", settled: { ago: 0 } });
+  assert.equal(thread()!.state, "working", "it was answered there");
+  const yes = boards.permit(ask, gone, 60_000);
+  assert.equal(thread()!.ask!.late, undefined);
+  boards.decide("chan_1", "cmsg_A", thread()!.ask!.id, true);
+  assert.equal(await yes, true);
+  void boards.permit({ session: "s-one", tool: "Bash", input: { command: "ls" }, auto: true }, gone, 60_000);
+  assert.equal(thread()!.ask!.late, undefined, "a hook can say yes to a command");
+});
+
+test("a helper that waits in the Claude app still does while its thread goes on", async () => {
+  const { as, thread, boards, wait } = project();
+  const t = as("s-one"), ask = (helper?: string) => boards.permit({ session: "s-one", tool: "mcp__claude-artifacts__delete_artifact", input: { artifact_title: `By ${helper ?? "itself"}` }, auto: true, helper }, new AbortController().signal, 60_000);
+  t.begins(wake(message("Go")));
+  await ask("a1");
+  wait(20_000);
+  t.uses("post_message", { text: "Half of it is done.", update_type: "progress" });
+  t.stops();
+  assert.deepEqual([thread()!.state, thread()!.ask!.text], ["needs", "Delete the artifact “By a1”"]);
+  await ask("b2");
+  boards.report({ event: "FileChanged", session: "s-one", settled: { helper: "a1", ago: 0 } });
+  assert.equal(thread()!.ask!.text, "Delete the artifact “By b2”", "each of them has its own");
+  wait(11 * 60_000);
+  t.uses("post_message", { text: "And the rest.", update_type: "progress" });
+  assert.equal(thread()!.state, "working", "when the news of the answer got lost, it doesn't stay up for good");
+});
+
+test("a thread that never reports here doesn't look busy for hours", async () => {
+  const { as, boards, thread, wait } = project({ send: async () => {} });
+  const t = as("s-one"), at = new Date(1_800_000_000_000).toISOString();
+  t.begins(wake(message("Go")));
+  t.uses("list_threads", {}, `{"sessions":[{"last_activity_at":"${at}","session_id":"cse_01B","state":"blocked","thread_id":"cmsg_B","title":"Share albums"}]}`);
+  assert.equal(thread("cmsg_B")!.silent, true);
+  await boards.say("chan_1", "cmsg_B", "Do you need anything from me?");
+  assert.equal(thread("cmsg_B")!.state, "working");
+  wait(16 * 60_000);
+  assert.deepEqual([thread("cmsg_B")!.state, thread()!.state, thread()!.silent], ["idle", "working", undefined]);
+  as("s-lead").begins(wake(message("Where are we?"), null));
+  assert.equal(thread("cmsg_B")!.silent, undefined, "the orchestrator tells what it says");
+});
+
 test("an OK that waited too long says so, and is gone when the thread goes on", async () => {
   const { as, thread, boards } = project();
   const t = as("s-one"), gone = new AbortController();
@@ -564,15 +638,23 @@ test("GitHub's answer about a pull request, in our words", () => {
 
 // What comes in from the cloud ----------------------------------------------------
 
+/** The plugin's own news, next to a script that keeps what would go out. */
+function placed() {
+  const dir = mkdtempSync(join(tmpdir(), "place-")), sent = join(dir, "sent");
+  execFileSync("cp", [join(import.meta.dirname, "../projects-plugin/scripts/place.sh"), dir]);
+  writeFileSync(join(dir, "send.sh"), 'cd "$(dirname "$0")"; if [ -e lost ]; then cat > /dev/null; else cat >> sent; echo >> sent; echo "{}"; fi\n');
+  const run = (mode: string, input: Record<string, unknown> = {}, id = "cse_01A") => execFileSync("sh", [join(dir, "place.sh"), mode],
+    { input: JSON.stringify({ session_id: "s-one-1", ...input }), encoding: "utf8", env: { ...process.env, TMPDIR: dir, CLAUDE_CODE_REMOTE_SESSION_ID: id, CLAUDE_PROJECT_DIR: dir } });
+  const news = () => { try { return readFileSync(sent, "utf8").trim().split("\n").map((l) => readHook(JSON.parse(l))!); } catch { return []; } };
+  return { dir, run, news };
+}
+
 test("the plugin says which project and thread it's in, from the first prompt that does", () => {
   const where = (...prompts: string[]) => {
-    const dir = mkdtempSync(join(tmpdir(), "place-")), run = (mode: string, prompt?: string) => execFileSync("sh", [join(import.meta.dirname, "../projects-plugin/scripts/place.sh"), mode],
-      { input: JSON.stringify({ session_id: "s", prompt }), encoding: "utf8", env: { ...process.env, TMPDIR: dir, CLAUDE_CODE_REMOTE_SESSION_ID: "cse_01A", CLAUDE_PROJECT_DIR: dir } });
-    run("watch");
-    for (const p of prompts) run("touch", p);
-    const files = readdirSync(join(dir, "claude-glasses/cse_01A"));
-    assert.equal(files.length, 1);
-    return readPlace(join("/tmp/claude-glasses/cse_01A", files[0]!));
+    const { run, news } = placed();
+    for (const p of prompts) assert.equal(run("began", { prompt: `"session_id":"no" ${p}` }), "", "Claude isn't told anything");
+    assert.deepEqual([news().length, news()[0]!.session, news()[0]!.event], [prompts.length, "s-one-1", "FileChanged"]);
+    return news().at(-1)!.place;
   };
   const at = (thread?: string) => ({ cloud: "cse_01A", name: "project", ...(thread ? { project: "chan_1", thread } : {}) });
   assert.deepEqual(where("Hi"), at());
@@ -595,11 +677,9 @@ test("the plugin says which project and thread it's in, from the first prompt th
 });
 
 test("the plugin says when a request was answered in the Claude app, and nothing else about it", () => {
-  const dir = mkdtempSync(join(tmpdir(), "place-")), at = join(dir, "claude-glasses/cse_01A");
-  const run = (mode: string, more: Record<string, unknown> = {}, id = "cse_01A") => execFileSync("sh", [join(import.meta.dirname, "../projects-plugin/scripts/place.sh"), mode],
-    { input: JSON.stringify({ session_id: "s", ...more, tool_name: "Bash", tool_input: { command: "echo secret", agent_id: "a-9" }, tool_response: "x".repeat(300_000) }), encoding: "utf8", env: { ...process.env, TMPDIR: dir, CLAUDE_CODE_REMOTE_SESSION_ID: id, CLAUDE_PROJECT_DIR: dir } });
-  const said = () => readdirSync(`${at}.asks/done`).sort().map((f) => readSettled(`${at}.asks/done/${f}`)?.helper ?? "self");
-  assert.deepEqual(JSON.parse(run("watch")).hookSpecificOutput.watchPaths, [at, `${at}.asks/done`]);
+  const { dir, run: hook, news } = placed();
+  const run = (mode: string, more: Record<string, unknown> = {}, id?: string) => hook(mode, { ...more, tool_name: "Bash", tool_input: { command: "echo secret", agent_id: "a-9" }, tool_response: "x".repeat(300_000) }, id);
+  const said = () => news().map((r) => r.settled?.helper ?? "self");
   run("settled");
   assert.deepEqual(said(), [], "a step without a request is no news");
   for (const who of [{}, { agent_id: "a-1" }, { agent_id: "a-2" }]) run("asked", who);
@@ -608,14 +688,27 @@ test("the plugin says when a request was answered in the Claude app, and nothing
   assert.deepEqual(said(), ["a-1"], "once, and only the one that's done");
   run("settled");
   assert.deepEqual(said(), ["a-1", "self"]);
-  assert.equal(run("watch", {}, ""), "", "outside the cloud it does nothing");
+  run("asked", {}, "");
+  run("settled", {}, "");
+  assert.equal(said().length, 2, "outside the cloud it does nothing");
   // On some systems, 5 milliseconds past the second is "5" and not "005".
   writeFileSync(join(dir, "date"), `#!/bin/sh\ncase "$1" in *3N) echo 17985251075 ;; *) echo 1798525107 ;; esac\n`, { mode: 0o755 });
   const path = process.env.PATH;
   run("asked", { agent_id: "a-3" });
   try { process.env.PATH = `${dir}:${path}`; run("settled", { agent_id: "a-3" }); } finally { process.env.PATH = path; }
-  assert.deepEqual(said(), ["a-1", "a-3", "self"], "and a clock that's off doesn't matter");
-  assert.throws(() => execFileSync("grep", ["-r", "secret", dir]), "nothing of the command is kept");
+  assert.deepEqual(said(), ["a-1", "self", "a-3"], "and a clock that's off doesn't matter");
+  writeFileSync(join(dir, "lost"), "");
+  run("asked");
+  run("settled");
+  rmSync(join(dir, "lost"));
+  run("settled");
+  run("settled");
+  assert.deepEqual(said().slice(3), ["self"], "what got lost is said again, once");
+  run("asked");
+  run("began", { prompt: "Go on" });
+  run("settled");
+  assert.deepEqual(news().slice(4).map((r) => [!!r.place, !!r.settled]), [[true, false]], "a new turn is past what was asked before");
+  assert.throws(() => execFileSync("grep", ["-r", "secret", join(dir, "sent"), join(dir, "claude-glasses")]), "nothing of the command is kept");
   assert.deepEqual(readSettled("/tmp/claude-glasses/cse_01A.asks/done/helper-a-1.2500.77"), { helper: "a-1", ago: 2500 });
   assert.equal(readSettled("/tmp/claude-glasses/cse_01A/self.2500.77"), undefined);
 });
@@ -758,6 +851,30 @@ test("the same hook sent both ways counts once, and your answer goes to both", a
   assert.equal(thread().ask, undefined);
 });
 
+test("a new thread is called after its checklist, and its project after the folder", async () => {
+  const { boards, report } = await door();
+  // What a new thread really reports first. The message with its title and the project's name starts no turn, so no hook gets it.
+  const cwd = "/home/claude/photo-book", names = () => [boards.list()[0]!.name, boards.list()[0]!.threads[0]!.title];
+  await report({ cwd, hook_event_name: "UserPromptSubmit", prompt: '<wake reason="thread-computer-status" current-time="x">\n  <project id="chan_1" type="project">\n    <thread ts="cmsg_A"></thread>\n  </project>\n  <system-note>Begin the work in the message above.</system-note>\n</wake>\n' });
+  assert.deepEqual(names(), ["Photo book", "New thread"]);
+  const list = (text: string) => report({ cwd: `${cwd}/src`, hook_event_name: "PostToolUse", tool_name: "mcp__hearthbot__update_progress_checklist", tool_input: { text } });
+  await list("✱ Look at one\n○ Fix it");
+  assert.equal(names()[1], "New thread", "a list without a header says nothing");
+  await list("**Fix the photos that are blurry on old phones**\n\n✱ Look at one\n○ Fix it");
+  assert.equal(names()[1], "Fix the photos that are blurry on old phones");
+  await list("Almost there\n\n✓ Look at one\n✱ Fix it");
+  assert.equal(names()[1], "Fix the photos that are blurry on old phones", "it keeps the first one");
+  await report({ cwd, hook_event_name: "PostToolUse", tool_name: "mcp__hearthbot__rename_thread", tool_input: { title: "Fix blurry photos" } });
+  await report({ cwd, hook_event_name: "FileChanged", file_path: "/tmp/claude-glasses/cse_01A/photo-book-app" });
+  assert.deepEqual(names(), ["Photo book app", "Fix blurry photos"]);
+  // With several repositories, a thread works in the folder above them.
+  const two = { session_id: "s-two-two", prompt: wake(message("Go"), "cmsg_B", "chan_2") };
+  await report({ ...two, cwd: "/home/claude", hook_event_name: "UserPromptSubmit" });
+  await report({ ...two, cwd: "/home/claude/old-photos", hook_event_name: "Stop" });
+  await report({ ...two, cwd: "/home/claude/.cache/x", hook_event_name: "UserPromptSubmit" });
+  assert.equal(boards.list().find((b) => b.id === "chan_2")!.name, "Project");
+});
+
 test("a thread whose first report got lost is known from any later one", async () => {
   const { boards, report } = await door();
   await report({ hook_event_name: "Stop" });
@@ -793,7 +910,7 @@ test("a request for an OK waits until you answer, and gets that back like a hook
   boards.decide("chan_1", "cmsg_A", (await waits()).id, false);
   assert.equal((await no).hookSpecificOutput.decision.behavior, "deny");
   const other = ask({ order: 1234, dollars: 500 }, "mcp__till__refund"), card = await waits();
-  assert.deepEqual([card.text, card.detail], ["Use till: refund", "dollars: 500\norder: 1234"], "a yes is never for something you can't see");
+  assert.deepEqual([card.text, card.detail], ["Use Till: refund", "dollars: 500\norder: 1234"], "a yes is never for something you can't see");
   boards.decide("chan_1", "cmsg_A", card.id, false);
   await other;
   assert.deepEqual(await ask("too long to pass on", "mcp__till__refund"), {}, "so without that, it's for the Claude app");
@@ -845,9 +962,14 @@ test("the plugin's script sends a hook, and stops trying when it can't get throu
   answer = [200, '{"yes":1}'];
   assert.deepEqual([await run("cse_01A", {}, "590"), marks("cse_01A")], ['{"yes":1}\n', []], "but one that needs your answer always goes out");
   writeFileSync(join(dir, "address"), 'url = "https://glasses.invalid/key/hook"\n');
-  assert.equal(await run("cse_01B", { HTTPS_PROXY: guard }), "");
-  assert.equal(await run("cse_01B", { HTTPS_PROXY: guard }, "590"), "");
-  assert.deepEqual([got.length, marks("cse_01B")], [9, ["cse_01B.shut"]]);
+  const shut = { HTTPS_PROXY: guard };
+  assert.deepEqual([await run("cse_01B", shut), await run("cse_01B", shut), got.length, marks("cse_01B")], ["", "", 9, ["cse_01B.shut"]], "a network that says no isn't asked all the time");
+  assert.deepEqual([await run("cse_01B", shut, "590"), got.length], ["", 10]);
+  writeFileSync(join(dir, "address"), `url = "${mac}/key/hook"\n`);
+  assert.deepEqual([await run("cse_01B", {}, "9"), marks("cse_01B")], ['{"yes":1}\n', []], "and it can change its mind");
+  answer = [0, ""];
+  await Promise.all([run("cse_01C"), run("cse_01C")]);
+  assert.deepEqual(marks("cse_01C"), ["cse_01C.missed"], "two at the same time are one miss");
 });
 
 test("a turn that's over waits for no OK, except its helpers'", async () => {
@@ -1008,13 +1130,13 @@ test("the setup says what's left, and when it worked", async () => {
   const works = 1_800_000_000_000, plugins = "https://claude.ai/customize/plugins";
   const all = await run(0, 0, works);
   assert.deepEqual([all.pages, all.said.length], [[plugins], 2]);
-  assert.match(all.said[0]!, /^1\. The plugin[\s\S]*remove that one first[\s\S]*new thread/);
+  assert.match(all.said[0]!, /^1\. The plugin[\s\S]*remove that one first[\s\S]*2\. The network[\s\S]*Allowed domains:\n   mac\.example\.ts\.net\n[\s\S]*new thread/);
   assert.match(all.said[1]!, /^It works/);
   const done = await run(works);
   assert.deepEqual([done.pages, done.said.length], [[], 1]);
-  assert.match(done.said[0]!, /^It works[\s\S]*glasses-projects\.zip/);
+  assert.match(done.said[0]!, /^It works[\s\S]*glasses-projects\.zip[\s\S]*Allowed domains/);
   const never = await run(0);
-  assert.match(never.said[1]!, /Allowed domains:\n   mac\.example\.ts\.net\n/, "what may be in the way");
+  assert.match(never.said[1]!, /^Nothing yet[\s\S]*uses that environment/, "what may be in the way");
   assert.match(never.said.at(-1)!, /Run this again/);
 });
 
@@ -1161,9 +1283,7 @@ test("the plugin is packed the way claude.ai takes it", async () => {
   const names = execFileSync("unzip", ["-Z1", file], { encoding: "utf8" }).split("\n"), inside = (f: string) => execFileSync("unzip", ["-p", file, f], { encoding: "utf8" });
   for (const f of [".claude-plugin/plugin.json", "hooks/hooks.json", "scripts/place.sh", "scripts/send.sh"]) assert.ok(names.includes(f), f);
   assert.equal(inside("scripts/address"), `url = "${address}"\n`);
-  const hooks = (Object.values(JSON.parse(inside("hooks/hooks.json")).hooks).flat() as { hooks: { type: string; url?: string; command?: string }[] }[]).flatMap((g) => g.hooks);
-  assert.deepEqual([...new Set(hooks.flatMap((h) => h.url ?? []))], [address]);
-  assert.equal(hooks.filter((h) => h.type === "http").length, hooks.filter((h) => h.command?.includes("send.sh")).length, "each goes both ways");
+  assert.ok(!inside("hooks/hooks.json").includes("http"), "only the scripts send, so it's quiet outside the cloud");
   assert.equal(statSync(file).mode & 0o077, 0, "it holds the key");
   assert.equal(names.filter((n) => n.endsWith("plugin.json")).length, 1);
 });

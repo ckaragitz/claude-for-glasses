@@ -1,33 +1,11 @@
 {
   "description": "Tells your own computer what a Project's threads say, ask and plan, and brings back your answers. Costs no tokens.",
   "hooks": {
-    "SessionStart": [{ "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/place.sh\" watch", "timeout": 5 }] }],
     "UserPromptSubmit": [
       {
         "hooks": [
-          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/place.sh\" touch", "timeout": 5 },
           { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/send.sh\" 4", "timeout": 5 },
-          {
-            "type": "http",
-            "url": "https://glasses.invalid/hook",
-            "headers": { "x-glasses-cloud": "$CLAUDE_CODE_REMOTE_SESSION_ID" },
-            "allowedEnvVars": ["CLAUDE_CODE_REMOTE_SESSION_ID"],
-            "timeout": 4
-          }
-        ]
-      }
-    ],
-    "FileChanged": [
-      {
-        "hooks": [
-          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/send.sh\" 4", "timeout": 5 },
-          {
-            "type": "http",
-            "url": "https://glasses.invalid/hook",
-            "headers": { "x-glasses-cloud": "$CLAUDE_CODE_REMOTE_SESSION_ID" },
-            "allowedEnvVars": ["CLAUDE_CODE_REMOTE_SESSION_ID"],
-            "timeout": 4
-          }
+          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/place.sh\" began", "timeout": 10 }
         ]
       }
     ],
@@ -35,89 +13,29 @@
       {
         "matcher": "mcp__hearthbot__(?!no_reply_needed|react|unreact|read_|show_).*",
         "hooks": [
-          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/send.sh\" 4", "timeout": 5 },
-          {
-            "type": "http",
-            "url": "https://glasses.invalid/hook",
-            "headers": { "x-glasses-cloud": "$CLAUDE_CODE_REMOTE_SESSION_ID" },
-            "allowedEnvVars": ["CLAUDE_CODE_REMOTE_SESSION_ID"],
-            "timeout": 4
-          }
+          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/send.sh\" 4", "timeout": 5 }
         ]
       }
     ],
-    "Stop": [
-      {
-        "hooks": [
-          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/send.sh\" 9", "timeout": 10 },
-          {
-            "type": "http",
-            "url": "https://glasses.invalid/hook",
-            "headers": { "x-glasses-cloud": "$CLAUDE_CODE_REMOTE_SESSION_ID" },
-            "allowedEnvVars": ["CLAUDE_CODE_REMOTE_SESSION_ID"],
-            "timeout": 9
-          }
-        ]
-      }
-    ],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/send.sh\" 9", "timeout": 10 }] }],
     "PermissionRequest": [
       {
         "matcher": "^(?!AskUserQuestion$|ExitPlanMode$).+",
         "hooks": [
-          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/place.sh\" asked", "timeout": 5 },
-          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/send.sh\" 590", "timeout": 591 },
-          {
-            "type": "http",
-            "url": "https://glasses.invalid/hook",
-            "headers": { "x-glasses-cloud": "$CLAUDE_CODE_REMOTE_SESSION_ID" },
-            "allowedEnvVars": ["CLAUDE_CODE_REMOTE_SESSION_ID"],
-            "timeout": 590
-          }
+          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/place.sh\" asked", "timeout": 10 },
+          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/send.sh\" 590", "timeout": 591 }
         ]
       }
     ],
-    "PostToolBatch": [{ "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/place.sh\" settled", "timeout": 5 }] }],
-    "SubagentStop": [{ "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/place.sh\" settled", "timeout": 5 }] }],
-    "StopFailure": [
-      {
-        "hooks": [
-          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/send.sh\" 4", "timeout": 5 },
-          {
-            "type": "http",
-            "url": "https://glasses.invalid/hook",
-            "headers": { "x-glasses-cloud": "$CLAUDE_CODE_REMOTE_SESSION_ID" },
-            "allowedEnvVars": ["CLAUDE_CODE_REMOTE_SESSION_ID"],
-            "timeout": 4
-          }
-        ]
-      }
-    ],
-    "Interrupt": [
-      {
-        "hooks": [
-          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/send.sh\" 4", "timeout": 5 },
-          {
-            "type": "http",
-            "url": "https://glasses.invalid/hook",
-            "headers": { "x-glasses-cloud": "$CLAUDE_CODE_REMOTE_SESSION_ID" },
-            "allowedEnvVars": ["CLAUDE_CODE_REMOTE_SESSION_ID"],
-            "timeout": 4
-          }
-        ]
-      }
-    ],
+    "PostToolBatch": [{ "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/place.sh\" settled", "timeout": 10 }] }],
+    "SubagentStop": [{ "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/place.sh\" settled", "timeout": 10 }] }],
+    "StopFailure": [{ "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/send.sh\" 4", "timeout": 5 }] }],
+    "Interrupt": [{ "hooks": [{ "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/send.sh\" 4", "timeout": 5 }] }],
     "Notification": [
       {
         "matcher": "quota_auto_resume_fired|quota_auto_resume_stale|quota_auto_resume_disabled",
         "hooks": [
-          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/send.sh\" 4", "timeout": 5 },
-          {
-            "type": "http",
-            "url": "https://glasses.invalid/hook",
-            "headers": { "x-glasses-cloud": "$CLAUDE_CODE_REMOTE_SESSION_ID" },
-            "allowedEnvVars": ["CLAUDE_CODE_REMOTE_SESSION_ID"],
-            "timeout": 4
-          }
+          { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/send.sh\" 4", "timeout": 5 }
         ]
       }
     ]

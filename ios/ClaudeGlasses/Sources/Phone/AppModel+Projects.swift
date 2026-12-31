@@ -112,7 +112,7 @@ extension AppModel {
     let now = boards
     if var told = toldProject, let from = toldFrom, let b = now.first(where: { $0.id == told.spot.project }) {
       // It has stopped since, so it has what they said, also when it said nothing new.
-      if told.later, let t = b.thread(told.spot.thread), [.idle, .review, .landing, .done].contains(t.state) { told.later = false; toldProject = told }
+      if told.later, let t = b.thread(told.spot.thread), [.idle, .review, .finished, .landing, .done].contains(t.state) { told.later = false; toldProject = told }
       let new = ProjectAnswer(from: from, to: b, for: told.spot.thread)
       if new != told.answer, new.says != nil || new.headline != nil {
         let first = told.answer?.says == nil && new.says != nil
@@ -158,14 +158,15 @@ extension AppModel {
 
   private func say(_ n: ProjectNews, aloud: Bool = true) {
     let spot = ProjectSpot(n.project, n.thread), key = "\(n.project)|\(n.thread)", ask = thread(spot)?.ask
-    let notice = n.kind == .approval ? approvalNotice(ask?.detail) : n.text
+    // What it's about comes first, and then exactly what it would do. A banner holds 400 letters, and the end of that must never be cut off.
+    let notice = n.kind == .approval ? "\(GlassesScreens.head(n.text, 150))\n\(approvalNotice(ask?.detail))" : n.text
     let category = switch n.kind {
     // Allow isn't on it when there's more to read than fits.
     case .approval: ask?.late == true || missing(ask?.detail) != nil || notice.hasSuffix("read the rest.") ? "done" : "approval"
     case .question: ask?.late == true ? "done" : "question"
     default: "done"
     }
-    if n.waits { projectRung.insert(key) }
+    if n.waits || n.kind == .elsewhere { projectRung.insert(key) }
     if notices.isDismissed(n.id) { return }
     // Still waiting after ten minutes, so an answer never got there.
     if n.again { onBell { $0.reopen { $0.id == n.id } } }
@@ -175,11 +176,11 @@ extension AppModel {
     notifier.post(kind: "project", id: key, request: ask?.id ?? "", category: category, urgent: n.waits, banner: n.waits && (deaf || !free), title: n.headline, subtitle: spot.isLead ? "" : n.projectName, body: notice)
     let name = spot.isLead ? n.projectName : n.title
     switch n.kind {
-    case .approval: announce(Spoken.needsOK(name)) { [weak self] in self?.thread(spot)?.ask?.id == ask?.id }
+    case .approval: announce(Spoken.asksOK(name, n.text, there: ask?.late == true)) { [weak self] in self?.thread(spot)?.ask?.id == ask?.id }
     case .question where !aloud: break
     case .question: announce(Spoken.question(name, n.text, choices: ask?.options.isEmpty == false)) { [weak self] in self?.thread(spot)?.ask?.id == ask?.id }
     case .stopped: announce(["\(name) stopped, and needs you."]) { [weak self] in self?.thread(spot)?.stopped != nil }
-    case .review, .message, .turn: break
+    case .elsewhere, .review, .finished, .message, .turn: break
     }
     guard n.waits else { return }
     raised = nil

@@ -69,7 +69,8 @@ extension GlassesScreens {
       FlexBox(direction: .column, spacing: 0) {
         // On one line each, or the page gets too high and loses its top.
         Text(head(n.title, n.fresh ? 27 : 32), style: .body)
-        Text("\(head(n.says, 24)) · \(at(n.at, s))", style: .meta, color: .secondary)
+        // What it's about says more than when that was.
+        Text(n.says.count > 24 && n.needsYou ? head(n.says, n.fresh ? 36 : 42) : "\(head(n.says, 24)) · \(at(n.at, s))", style: .meta, color: .secondary)
       }.flexGrow(1).flexShrink(1)
       if n.fresh { Text("New", style: .meta) }
     }
