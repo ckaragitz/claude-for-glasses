@@ -451,6 +451,7 @@ extension AppModel {
   /// so quick steps share one, and words that keep coming in don't draw anything by themselves.
   func draw(_ e: HudEvent, of model: RunModel) {
     guard shows(e, of: model) else { return }
+    if GlassesScreens.isList(screen) { return drawNews() }
     guard model.detailed, model.feed.isBusy, !model.feed.needsYou else { return scheduleRender() }
     let left = .seconds(1.5) - (ContinuousClock.now - newsDrawn)
     guard left > .zero else {
@@ -468,7 +469,7 @@ extension AppModel {
 
   private func shows(_ e: HudEvent, of model: RunModel) -> Bool {
     guard model.detailed else { return true }
-    let on = screen.runId == model.id, listed = [.home, .more, .code, .agents].contains(screen)
+    let on = screen.runId == model.id, listed = GlassesScreens.isList(screen)
     switch e {
     case .approval, .question, .resolved: return true
     case .text, .thinking, .heard, .said, .spent:

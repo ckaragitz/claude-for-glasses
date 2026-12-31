@@ -427,7 +427,8 @@ enum GlassesScreens {
       for m in modes(s, tight: true, act) { m }
       ButtonGroup(alignment: .start) {
         talk("Talk to Claude", nil, act).actionRole(.primary)
-        if let place = s.place { Button(label: place, style: .outline, iconName: .twoArrowsClockwise) { Task { @MainActor in act.nextPlace() } } }
+        // Outlined, it was only its icon until it had the focus.
+        if let place = s.place { Button(label: place, style: .secondary, iconName: .twoArrowsClockwise) { Task { @MainActor in act.nextPlace() } } }
         back(.home, act)
       }
     }
@@ -832,7 +833,7 @@ enum GlassesScreens {
   /// easy to find: the same arrow and the same word, and the last button wherever they can go on. One step up is where it leads.
   @MainActor
   static func back(_ screen: GlassesScreen, _ act: GlassesActions, called: String = "Back") -> Button {
-    Button(label: called, style: .secondary, iconName: .arrowLeft) { Task { @MainActor in act.show(screen) } }
+    Button(label: called, style: .secondary, iconName: .arrowLeft) { Task { @MainActor in act.backTo(screen) } }
   }
 
   /// Where the lists of jobs and sessions are. With Claude Projects, Home is for those, and the rest is behind "More".
@@ -896,7 +897,8 @@ enum GlassesScreens {
       CodeRow(id: r.id, title: r.title, detail: label(r), state: r.feed.needsYou ? .needs : r.feed.isBusy ? .working : .done, cut: cutShort(r.feed), queued: r.waits)
     }
     // Opened here, one that's waiting at the computer still counts as needing them.
-    let there = s.code?.sessions ?? []
+    // The computer puts the last change first. With two at work they'd swap places all the time, so those stand still.
+    let sent = s.code?.sessions ?? [], there = sent.filter { $0.state == .working }.sorted { $0.id < $1.id } + sent.filter { $0.state != .working }
     let all = mine.map { m in there.first { $0.id == m.id && $0.state == .needs && m.state == .done } ?? m } + there.filter { t in !mine.contains { $0.id == t.id } }
     return CodeSession.State.allCases.flatMap { state in all.filter { row in row.state == state && s.code?.only.map { $0.contains(row.id) } != false } }
   }
@@ -1001,7 +1003,7 @@ enum GlassesScreens {
       }
       for c in note(s.hint ?? (s.handsFree ? "Or say “Claude, switch to…”" : nil)) { c }
       ButtonGroup(alignment: .start) {
-        Button(label: "Back", style: .secondary) { Task { @MainActor in act.show(.code) } }.actionRole(.primary)
+        back(.code, act).actionRole(.primary)
       }
     }
   }

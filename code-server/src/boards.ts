@@ -60,6 +60,8 @@ export interface BoardThread {
   finished?: boolean;
   /** It has never reported here itself, so what it says can only be read in the Claude app. */
   silent?: boolean;
+  /** For "working": since when, this time. Its last report changes every few seconds, and this doesn't. */
+  began?: number;
   since: number;
   at: number;
 }
@@ -98,6 +100,9 @@ interface Thread {
   /** Claude gave it this title, so a guess doesn't replace it. */
   named: boolean;
   running: boolean;
+  /** Since when it's at work, this time, and its last report as far as that knows. */
+  began?: number;
+  seen?: number;
   resolved: boolean;
   /** When it had something for you to look at. */
   ready?: number;
@@ -338,7 +343,7 @@ export class Boards {
           // Whoever was waiting for a yes has lost its connection to us.
           t.permits = (t.permits ?? []).map((a) => ({ ...a, late: true }));
           // One on this computer may be gone with whatever stopped us. It's back as soon as it does something.
-          if (t.session) { delete t.session; t.running = false; }
+          if (t.session) { delete t.session; delete t.began; t.running = false; }
         }
       }
       // What's old goes, also when nothing reports anymore.
@@ -770,8 +775,7 @@ export class Boards {
   }
 
   private show(t: Thread, deaf: boolean): BoardThread {
-    // One that never says when it's done isn't at work for hours.
-    const silent = deaf && !t.own, working = t.running && t.at > this.now() - (silent ? HOUR / 4 : QUIET), here = t.session ? this.look?.(t.session) : undefined;
+    const silent = deaf && !t.own, working = t.running && t.at > this.now() - quiet(t, deaf), here = t.session ? this.look?.(t.session) : undefined;
     // A yes comes first: it's quick, and nothing happens in that thread before it.
     const ask = t.permits.find((a) => !a.late) ?? t.permits[0] ?? t.ask, pull = t.pull?.state, over = pull === "merged" || pull === "closed";
     const resting = t.rests && (t.rests.until ?? t.rests.at + 5 * HOUR) > this.now() - HOUR / 2;
@@ -784,7 +788,7 @@ export class Boards {
       ...(state === "resting" && t.rests?.until ? { until: t.rests.until } : {}), said: t.said.map(({ who, text, at }) => ({ who, text, at })), made: t.made,
       ...(pr ? { pr } : {}), ...(t.pull && t.pull.url === pr ? { pull: t.pull } : {}), ...(t.cloud ? { url: `https://claude.ai/code/${t.cloud.replace(/^cse_/, "session_")}` } : {}),
       ...(t.session ? { session: t.session } : {}), hears: !!(t.session || t.cloud || t.running),
-      ...(state === "review" && t.finished && (!pr || over) ? { finished: true } : {}), ...(silent ? { silent: true } : {}), since: t.since, at: t.at,
+      ...(state === "review" && t.finished && (!pr || over) ? { finished: true } : {}), ...(silent ? { silent: true } : {}), ...(state === "working" && t.began ? { began: t.began } : {}), since: t.since, at: t.at,
     };
   }
 
@@ -817,6 +821,13 @@ export class Boards {
   }
 
   private changed(p: Project) {
+    // One that was forgotten has only its id left.
+    for (const t of p.threads ? [p.lead, ...Object.values(p.threads)] : []) {
+      // After a long silence nobody took it for working anymore, so this is new work.
+      if (!t.running || t.at - (t.seen ?? t.at) > quiet(t, !p.lead.own)) delete t.began;
+      if (t.running) t.began ??= this.now();
+      t.seen = t.at;
+    }
     this.tidy();
     for (const w of this.watchers) w({ type: "board", id: p.id });
     if (!this.file || this.saving) return;
@@ -856,6 +867,8 @@ export class Boards {
 }
 
 const UNNAMED = "New thread";
+/** How long it can say nothing and still be at work. One that never says when it's done isn't at work for hours. */
+const quiet = (t: Thread, deaf: boolean) => deaf && !t.own ? HOUR / 4 : QUIET;
 const fresh = (id: string, title: string, at: number): Thread => ({ id, title, named: id === LEAD, running: false, resolved: false, closed: [], permits: [], made: [], steps: [], said: [], next: [], since: at, at });
 
 /** "resets 3:45pm" or "resets Mon 12:00am", as a moment. In the cloud that's in UTC, unless it says otherwise. */

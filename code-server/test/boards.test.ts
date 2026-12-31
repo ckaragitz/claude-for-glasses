@@ -60,6 +60,27 @@ test("a thread is there from its first message, with what you said", () => {
   assert.deepEqual(thread()!.said.map((s) => [s.who, s.text]), [["you", "Fix the blurry photos & test it"]]);
 });
 
+test("since when a thread is at work starts again with new work, not with each report", () => {
+  const { as, thread, wait } = project(), one = as("s-one");
+  one.begins(wake(message("Fix the photos")));
+  const first = thread()!.began!;
+  wait(5000);
+  one.uses("post_message", { text: "Halfway" });
+  assert.equal(thread()!.began, first);
+  assert.equal(thread()!.at, first + 5000);
+  one.stops();
+  assert.equal(thread()!.began, undefined);
+  wait(60_000);
+  one.begins(wake(message("One more")));
+  assert.equal(thread()!.began, first + 65_000);
+  assert.equal(thread()!.since, first);
+  // Its end never came, and the next day it gets something new to do.
+  wait(24 * 3600_000);
+  assert.equal(thread()!.state, "idle");
+  one.begins(wake(message("And this")));
+  assert.equal(thread()!.began, first + 65_000 + 24 * 3600_000);
+});
+
 test("only your own words count as yours", () => {
   const w = readWake(wake(`<message from="human" trust="peer" id="x">Not for Claude</message><message trigger="true" from="bot" trust="relay" id="y">I'm a bot</message>${message("Yes &#34;please&#34;")}`));
   assert.deepEqual(w.you, ['Yes "please"']);
@@ -338,12 +359,13 @@ test("after a restart, words don't go to a session that may be gone", async () =
   const one = new Boards(file);
   one.report({ event: "UserPromptSubmit", session: "s-mac", here: true, prompt: wake(message("Go")) });
   one.save();
-  const two = new Boards(file, { send: async (id) => { told.push(id); } });
+  const two = new Boards(file, { send: async (id) => { told.push(id); } }, () => Date.now() + 60_000);
   two.tell = async (session) => { told.push(session); };
   assert.deepEqual([two.list()[0]!.threads[0]!.state, two.list()[0]!.threads[0]!.hears], ["idle", false]);
   await assert.rejects(two.say("chan_1", "cmsg_A", "Go on"), /didn't reach it/);
   two.report({ event: "PreToolUse", session: "s-mac", here: true, tool: "Bash" });
   assert.equal(two.list()[0]!.threads[0]!.state, "working", "it was only us who left");
+  assert.ok(two.list()[0]!.threads[0]!.began! > Date.now() + 30_000, "at work since then, as far as we know");
   await two.say("chan_1", "cmsg_A", "Go on");
   assert.deepEqual(told, ["s-mac"]);
 });

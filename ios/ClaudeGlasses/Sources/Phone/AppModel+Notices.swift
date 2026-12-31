@@ -351,7 +351,7 @@ extension AppModel {
   func laterFromBell(byItself: Bool) {
     guard let r = round else { return }
     if byItself { return goOnFromBell("That one was settled.") }
-    guard r.all else { return show(.notices) }
+    guard r.all else { return goBack(to: .notices) }
     round?.had = notices.passed(r.had, r.source)
     goOnFromBell()
   }
