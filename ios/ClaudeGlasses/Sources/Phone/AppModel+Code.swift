@@ -447,25 +447,37 @@ extension AppModel {
     return s
   }
 
-  /// Draws what's new about a job. Every new picture makes the buttons blink and takes the focus back to the first one,
-  /// so quick steps share one, and words that keep coming in don't draw anything by themselves.
+  /// Draws what's new about a job, when it's worth a new picture. Words that keep coming in aren't.
   func draw(_ e: HudEvent, of model: RunModel) {
     guard shows(e, of: model) else { return }
-    if GlassesScreens.isList(screen) { return drawNews() }
-    guard model.detailed, model.feed.isBusy, !model.feed.needsYou else { return scheduleRender() }
-    let left = .seconds(1.5) - (ContinuousClock.now - newsDrawn)
-    guard left > .zero else {
-      newsDrawn = .now
-      return scheduleRender()
+    guard holdsStill else { return scheduleRender() }
+    drawNews()
+    // A session that's opened, or back after a break, tells all of its past at once: more than a few seconds of it since the last picture. The first
+    // of that may be up now, so where it is today has to follow.
+    guard screen.runId == model.id, let lag = model.feed.lag else { return }
+    let most = max(model.mostLag ?? lag, lag)
+    model.mostLag = most
+    guard most - lag > 5 else { return }
+    pastWaiting?.cancel()
+    pastWaiting = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .milliseconds(500))
+      if !Task.isCancelled { self?.drawSoon() }
     }
+  }
+
+  /// News that comes in quick succession shares a picture, like a first step that's over right away.
+  func drawSoon() {
+    let left = .seconds(1.5) - (ContinuousClock.now - newsDrawn)
+    guard left > .zero else { return scheduleRender() }
     guard newsWaiting == nil else { return }
     newsWaiting = Task { @MainActor [weak self] in
       try? await Task.sleep(for: left)
-      self?.newsWaiting = nil
-      self?.newsDrawn = .now
-      self?.scheduleRender()
+      if !Task.isCancelled { self?.scheduleRender() }
     }
   }
+
+  /// There's news here all the time, and a button they want to get to.
+  var holdsStill: Bool { GlassesScreens.isList(screen) || GlassesScreens.atWork(snapshot) != nil }
 
   private func shows(_ e: HudEvent, of model: RunModel) -> Bool {
     guard model.detailed else { return true }
@@ -480,7 +492,8 @@ extension AppModel {
     }
   }
 
-  /// The clocks move every ten seconds on a job's own screen, and every minute on Home. More often would get in the way of the buttons.
+  /// The clocks move every ten seconds on a job's own screen, and its steps with them, and every minute on Home. More often would get in the way
+  /// of the buttons.
   func updateClock() {
     let every: Double? = switch screen {
     case .run(let id), .desktop(let id): runs.first { $0.id == id }.flatMap { $0.detailed && $0.feed.isBusy && !$0.feed.needsYou ? 10 : nil }
@@ -495,9 +508,12 @@ extension AppModel {
     guard let every else { return }
     clock = Task { @MainActor [weak self] in
       while !Task.isCancelled {
-        try? await Task.sleep(for: .seconds(every))
-        guard !Task.isCancelled else { return }
-        self?.scheduleRender()
+        // Any other picture has the time and the steps right too, so it counts from the last one.
+        guard let drawn = self?.newsDrawn else { return }
+        let left = .seconds(every) - (ContinuousClock.now - drawn)
+        try? await Task.sleep(for: max(left, .seconds(1)))
+        guard let self, !Task.isCancelled else { return }
+        if ContinuousClock.now - self.newsDrawn >= .seconds(every) { self.scheduleRender() }
       }
     }
   }

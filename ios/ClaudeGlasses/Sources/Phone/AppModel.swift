@@ -155,6 +155,8 @@ final class RunModel: Identifiable {
   var patient = false
   /// How it looked when it was last drawn.
   @ObservationIgnored var drawn: JobState?
+  /// How far behind its news was since then, at most.
+  @ObservationIgnored var mostLag: TimeInterval?
   /// When its suggestions came in. A pinch right after that was meant for something else.
   @ObservationIgnored var ideasAt = ContinuousClock.now
   /// It was still going when the app closed, so its ending is news.
@@ -319,9 +321,10 @@ final class AppModel {
   /// Keeps the clocks on the glasses going.
   @ObservationIgnored var clock: Task<Void, Never>?
   @ObservationIgnored var clockEvery: Double?
-  /// When a job's news was last drawn, and the drawing that's waiting its turn.
+  /// When the last picture was drawn, the drawing of a job's news that's waiting its turn, and the one of where it is after it told its past.
   @ObservationIgnored var newsDrawn = ContinuousClock.now
   @ObservationIgnored var newsWaiting: Task<Void, Never>?
+  @ObservationIgnored var pastWaiting: Task<Void, Never>?
   /// What's on the display that can change by itself, and what everything there is doing, as they were last drawn. And the drawing of the next steps.
   @ObservationIgnored var visibleDrawn: [String] = []
   @ObservationIgnored var stepsDrawn: [String] = []
@@ -521,7 +524,7 @@ final class AppModel {
   let notifier = Notifier()
 
   /// Sessions from your own Claude Code that the glasses can pick up.
-  var codeSessions: [CodeSession] = [] { didSet { if GlassesScreens.isList(screen) { drawNews() } else { scheduleRender() } } }
+  var codeSessions: [CodeSession] = [] { didSet { holdsStill ? drawNews() : scheduleRender() } }
   /// They asked for Claude by voice, so it listens as soon as it's on the glasses.
   private var opening: ContinuousClock.Instant?
   /// The folders Claude Code can work in on their computer.
@@ -1064,10 +1067,18 @@ final class AppModel {
     glasses.show(now, actions)
     visibleDrawn = GlassesScreens.visible(now)
     stepsDrawn = GlassesScreens.steps(now)
+    newsDrawn = .now
     // The next steps count from this picture.
     stepsWaiting?.cancel()
     stepsWaiting = nil
-    for r in now.runs where r.detailed { runs.first { $0.id == r.id }?.drawn = r.state(at: now.now) }
+    newsWaiting?.cancel()
+    newsWaiting = nil
+    pastWaiting?.cancel()
+    for r in now.runs where r.detailed {
+      guard let model = runs.first(where: { $0.id == r.id }) else { continue }
+      model.drawn = r.state(at: now.now)
+      model.mostLag = r.feed.lag
+    }
     updateTicker()
     updateClock()
   }

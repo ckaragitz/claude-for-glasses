@@ -188,7 +188,8 @@ Every picture that's sent replaces the whole screen, and the focus goes back to 
 seconds, and then nothing but that button can be pressed. So a new picture needs a reason: `GlassesScreens.visible` has what's on Home, the
 lists and the screens of Projects, and only when that changes it's drawn right away. What everything is doing at the moment is in `steps`, and
 waits up to 20 seconds, or 10 on a thread's own page. When you put something new on one of those screens, add it to one of the two. Rows
-that are at work must not trade places either.
+that are at work must not trade places either. A job's own page is in `visible` while it works, and its steps come with its clock,
+every 10 seconds, so that Stop can be reached.
 
 A button with an icon shows its word only while it has the focus, at least in Meta's simulated glasses. So only the button that starts with
 the focus has one, and the others are just a word. `GlassesSim` draws it that way too.
