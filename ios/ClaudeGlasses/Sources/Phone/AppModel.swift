@@ -1802,8 +1802,9 @@ final class AppModel {
   /// Brings up what a run needs, if it still needs it a moment later (an older session replays
   /// approvals that were settled long ago).
   func raise(_ model: RunModel) {
+    // Which one, before anything else is taken in: with the past of a session come requests that were settled, right behind each other.
+    let asked = model.feed.approval?.id ?? model.feed.question?.id
     Task { @MainActor in
-      let asked = model.feed.approval?.id ?? model.feed.question?.id
       try? await Task.sleep(for: .milliseconds(350))
       guard asked != nil, asked == model.feed.approval?.id ?? model.feed.question?.id, runs.contains(where: { $0.id == model.id }) else { return }
       // Answered from the notification before it had loaded.
