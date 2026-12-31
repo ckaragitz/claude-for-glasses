@@ -11,6 +11,8 @@ enum Mode: String, Equatable, Sendable, CaseIterable {
 
 enum GlassesScreen: Equatable, Sendable {
   case home
+  /// With Claude Projects, Home is for those. This has everything else.
+  case more
   case listening
   case chat
   case assistant
@@ -79,6 +81,7 @@ extension GlassesScreen {
   var called: String {
     switch self {
     case .home: "Home"
+    case .more: "The rest of Home"
     case .listening: "Listening"
     case .chat: "An answer in Chat"
     case .assistant: "Assistant"
@@ -392,6 +395,8 @@ struct GlassesSnapshot: Sendable {
   var fromBell = false
   /// "2 of 3", while they go through what needs them.
   var nth: String? = nil
+  /// And there's another one after this.
+  var goesOn = false
   var failed: FailedJob? = nil
   /// The first look of the day: "Good morning, Sam", and what's first.
   var greeting: String? = nil
@@ -413,7 +418,7 @@ struct GlassesSnapshot: Sendable {
 
   var mode: Mode {
     switch screen {
-    case .home, .chat, .help, .reminder, .quiet, .feedback, .notices: .chat
+    case .home, .more, .chat, .help, .reminder, .quiet, .feedback, .notices: .chat
     case .failed: failed?.mode ?? .agents
     case .listening: draft != nil ? .code : listenIntent.planned.flatMap(run)?.mode ?? (listenIntent == .command && assistant != nil ? .assistant : listenIntent.mode)
     case .assistant, .wrapUp, .headsUp: .assistant

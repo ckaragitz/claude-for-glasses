@@ -246,7 +246,7 @@ extension AppModel {
       if let s = next.spot { openThread(s) } else { openSession(next.id) }
       return
     }
-    show(spot == nil ? .code : .projects(.all))
+    show(spot.map { .projects(.one($0.project)) } ?? .code)
     hint = needing.isEmpty ? "Nothing needs you right now." : "That's the only one that needs you."
   }
 
@@ -468,7 +468,7 @@ extension AppModel {
 
   private func shows(_ e: HudEvent, of model: RunModel) -> Bool {
     guard model.detailed else { return true }
-    let on = screen.runId == model.id, listed = [.home, .code, .agents].contains(screen)
+    let on = screen.runId == model.id, listed = [.home, .more, .code, .agents].contains(screen)
     switch e {
     case .approval, .question, .resolved: return true
     case .text, .thinking, .heard, .said, .spent:
@@ -645,10 +645,10 @@ extension AppModel {
       case .finished: []
       }
       announce(words) { [weak self] in self?.alerts.contains { $0.id == x.id } == true }
-      if free { beforeCard = screen; screen = .alert }
+      if free { cardComes(); screen = .alert }
       updateNotices(new: news ? [self.notice(of: item)] : [])
       // They tapped its notification before it had loaded.
-      if news, let early = pendingReplies.removeValue(forKey: x.id), Date().timeIntervalSince(early.at) < 120 { openNotice(self.notice(of: item).id, onPhone: true) }
+      if news, let early = pendingReplies.removeValue(forKey: x.id), Date().timeIntervalSince(early.at) < 120 { openNotice(self.notice(of: item).id, elsewhere: true) }
     }
   }
 
@@ -730,7 +730,7 @@ extension AppModel {
       case "alert":
         if let item = self.alerts.first(where: { $0.id == id }) { self.reply(reply, to: item) }
         // One that finished is only on the bell.
-        else if let n = self.notices.all.first(where: { $0.id == "alert/\(id)" }), !n.needsYou { self.openNotice(n.id, onPhone: true) }
+        else if let n = self.notices.all.first(where: { $0.id == "alert/\(id)" }), !n.needsYou { self.openNotice(n.id, elsewhere: true) }
         else { await self.hold(reply, for: id) }
       case "run":
         guard let run = self.runs.first(where: { $0.id == id }) else { return }

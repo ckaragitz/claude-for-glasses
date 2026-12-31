@@ -12,6 +12,7 @@ struct Held {
   var page: Int
   var before: GlassesScreen
   var beforeCard: GlassesScreen
+  var cardCame: Bool
   var draft: Draft?
   var ringing: Reminder?
   /// Assistant stopped listening for this.
@@ -132,8 +133,8 @@ extension AppModel {
     }
     // In the middle of a longer message, the part that's there is kept. With nothing said yet, there's only what was up before.
     let message = draft.flatMap { $0.words.isEmpty ? nil : $0 }
-    var now = Held(screen: screen == .listening || screen == .check ? message == nil ? before : .check : screen, page: page, before: before, beforeCard: beforeCard,
-                   draft: message, ringing: ringing, words: words, spoken: spoken)
+    var now = Held(screen: screen == .listening || screen == .check ? message == nil ? before : .check : screen, page: page, before: before,
+                   beforeCard: beforeCard, cardCame: cardCame, draft: message, ringing: ringing, words: words, spoken: spoken)
     listenDeadline?.cancel()
     if assisting != nil, assistant?.checkingIn == false, assistant?.writing != true {
       checkIn(.asked)
@@ -201,6 +202,7 @@ extension AppModel {
     // They were going through what needs them, and this was one of those.
     if to == .notices, round?.all == true { return goOnFromBell() }
     beforeCard = h.beforeCard
+    cardCame = h.cardCame
     ringing = to == .reminder ? h.ringing : ringing
     if to == .check, let d = h.draft {
       before = h.before

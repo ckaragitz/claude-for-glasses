@@ -312,7 +312,7 @@ extension AppModel {
           !items.contains(where: { !$0.allDay && $0.start <= now && $0.end > now.addingTimeInterval(60) }) else { return }
     library.toldAbout = (library.toldAbout + [h.id]).suffix(40)
     library.save()
-    beforeCard = screen
+    cardComes()
     headsUp = h
     offer = Offer(text: "Take notes?", yes: "Take notes")
     offered = { [weak self] in self?.startAssistant(about: "\(h.title), with \(h.with)") }

@@ -390,15 +390,16 @@ When it isn't clear which project or session you mean, Claude looks at their nam
 
 <table>
 <tr>
-<td width="50%"><img src="docs/simulation/native/112-project.glass.png" alt="A project as a star, with a line to each of its threads: one asks, one is ready for review, one is working"></td>
+<td width="50%"><img src="docs/simulation/native/112-project.glass.png" alt="A project and its threads, a line for each: one asks which day the cover should show, one is finished, one runs the tests, and five more are done"></td>
 <td>
 
-A [Claude Project](https://code.claude.com/docs/en/claude-projects) is one Claude you talk to, and the threads it hands work to. Here it's a
-star with its threads around it, each with its own circle:
+A [Claude Project](https://code.claude.com/docs/en/claude-projects) is one Claude you talk to, and the threads it hands work to. Home has your
+projects, a project has its threads, and each says in a few words what it's doing:
 
 - **Orange needs you.** The glasses say so right away, and once more after ten minutes.
 - **Green is finished**, or ready for review when it says so. Blue is working, with a ring that fills up as its steps get done.
-- **Pinch a circle** to see what it's doing, answer it, allow or deny, or steer it. Pinch the star's **Talk** to tell the project itself.
+- **Pinch a thread** to see more, answer it, allow or deny, or steer it. The white button always says who hears you: Claude, the project or
+  this thread. **Back** goes up one step.
 - They tell each other what they decide, and you can read along.
 
 </td>
@@ -406,7 +407,7 @@ star with its threads around it, each with its own circle:
 </table>
 
 *"Claude, tell Photo Book to add page numbers." "What needs me?" "Does Print preview need me?" "Start all of them."* The iPhone has
-a **Projects** tab with the same picture, moving, and the whole conversation. New Projects are made in the Claude app.
+a **Projects** tab with each project as a star, its threads around it, and the whole conversation. New Projects are made in the Claude app.
 [How to connect them](INSTALL.md#7-add-your-projects-from-the-claude-app), and [what a thread sends](code-server/README.md#projects-in-the-claude-app).
 
 ### 🔔 It finds you
@@ -545,8 +546,8 @@ about $75 a month.
 You don't need both. With both, **Settings → Local or Remote** shows where Chat, Look, Assistant and documents go.
 They start out Local, and the other place fills in when the first can't answer. **Time Local and Remote** there times
 plain questions, web questions and photos from your iPhone, and makes the quicker place the default for each. To put everything in one place, press the
-**Defaults** button on the glasses until it says **Local** or **Remote**, or say "Claude, switch to Remote". The
-conversation carries over. Chat on your Mac can only answer and search the web: it can't open your files or run anything.
+**Defaults** button on the glasses until it says **Local** or **Remote**, or say "Claude, switch to Remote". It's on Home, or behind **More**
+when your Projects are there. The conversation carries over. Chat on your Mac can only answer and search the web: it can't open your files or run anything.
 It can also read your Gmail, if you [turn that on](code-server/README.md#your-email): *"Claude, any new emails from Sam?"*
 
 Work you send to your own Mac doesn't touch these credits. It runs in Claude Code and Cowork, signed in as
@@ -741,9 +742,9 @@ on a Mac. The newest parts haven't been on the glasses yet, so here's what has b
 
 | | Works | Not tried yet |
 | --- | --- | --- |
-| **On real glasses** | Connecting and leaving, moving between buttons and pinching them, spoken questions, Look, switching between Local and Remote, finding the right project by name, asking about new email | Assistant, plans, the job list and progress screens, long requests, Claude's voice, reporting a bug by voice, your Projects, the bell and its list, staying closed when the iPhone app restarts, the action and capture buttons, "Hey Meta" |
+| **On real glasses** | Connecting and leaving, moving between buttons and pinching them, spoken questions, Look, switching between Local and Remote, finding the right project by name, asking about new email, the bell when something needs you | Assistant, plans, the job list and progress screens, long requests, Claude's voice, reporting a bug by voice, the screens of your Projects, the list behind the bell, staying closed when the iPhone app restarts, the action and capture buttons, "Hey Meta" |
 | **In the iPhone simulator, with Meta's simulated glasses** | The job list. A job from the first question to the plan, the yes and the result, and one that waited in the queue. Claude's side was scripted. | |
-| **With real Claude** | Chat and Look, on a Mac and with an API key. An open terminal, approvals, questions, alerts and the list of sessions. Questions and plans for a task | An agent's job in the cloud, such as a deck from start to finish. Cowork in the Claude app, messages to background sessions, Claude Code cloud sessions, sharing memory with the Claude app, writing a bug report, a real Project with its threads |
+| **With real Claude** | Chat and Look, on a Mac and with an API key. An open terminal, approvals, questions, alerts and the list of sessions. Questions and plans for a task. A real Project whose threads report to the Mac, with a question and a yes | An agent's job in the cloud, such as a deck from start to finish. Cowork in the Claude app, messages to background sessions, Claude Code cloud sessions, sharing memory with the Claude app, writing a bug report, saying something to a whole Project |
 | **With other services** | Reading Gmail, from the Mac | Google Drive, ElevenLabs, logging a report on GitHub, and the agent's files in Microsoft Office itself |
 
 The tests use stand-ins for Claude, Google, GitHub and ElevenLabs, and run on [every pull request](#changing-it). The design kit's sample files were

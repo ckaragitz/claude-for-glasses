@@ -87,7 +87,7 @@ extension GlassesScreens {
       .padding(14).background(.card).alignSelf(.stretch)
       for c in note(s.hint ?? (asks ? nil : "You can leave this screen. The plan comes up when it's ready.")) { c }
       ButtonGroup(alignment: .start) {
-        back("Home", .home, act).actionRole(.primary)
+        back(.home, act).actionRole(.primary)
         if asks { Button(label: "Skip questions", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.plan(t.id, .skip) } } }
         Button(label: "Cancel", style: .outline, iconName: .x) { Task { @MainActor in act.plan(t.id, .drop) } }
       }
@@ -277,7 +277,7 @@ extension GlassesScreens {
       if let problem = t.problem { Text(head(problem, 100), style: .meta, color: .secondary) }
       for c in note(s.hint ?? "Keep the Claude app open on your iPhone, or open it once your Mac is on.") { c }
       ButtonGroup(alignment: .start) {
-        back("Home", .home, act).actionRole(.primary)
+        back(.home, act).actionRole(.primary)
         if !parked, let cloud = p.spots.first(where: { $0.kind == .cloud }) { go(cloud, t, act, alone: false) }
         if !parked { change(t, act) }
         Button(label: "Remove", style: .outline) { Task { @MainActor in act.plan(t.id, .drop) } }
