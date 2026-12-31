@@ -258,12 +258,17 @@ public enum Spoken {
   /// The glasses' microphone hears their own speakers. This is what the wearer said, out of what was heard while `said`
   /// was being spoken. Nil when it was only Claude. `afterwards` when it had been silent for a while by then.
   public static func wearer(_ heard: String, over said: String, projects: [String] = [], learned: [String] = [], afterwards: Bool = false) -> String? {
+    wearer(heard, over: said, projects: projects, learned: learned, afterwards: afterwards, names: [])
+  }
+
+  /// `names` are the wearer's own words for the name, when one of them was written as "cloud" here.
+  private static func wearer(_ heard: String, over said: String, projects: [String], learned: [String], afterwards: Bool, names: [String]) -> String? {
     // Just the name is them calling, also when Claude's answer was about Claude.
     if afterwards, VoiceRouter.soundsLikeName(VoiceRouter.withName(heard, learned)) { return heard }
     // Their own word for the name counts wherever they came in.
     let named = VoiceRouter.withName(heard, learned, over: said)
-    if named != heard, let mine = wearer(named, over: said, projects: projects), VoiceRouter.addressed(mine, projects: projects) != nil || VoiceRouter.soundsLikeName(mine) { return mine }
-    let own = words(said)
+    if named != heard, let mine = wearer(named, over: said, projects: projects, learned: [], afterwards: false, names: learned), VoiceRouter.addressed(mine, projects: projects) != nil || VoiceRouter.soundsLikeName(mine) { return mine }
+    let inOrder = list(said), own = Set(inOrder)
     /// How much of it is in what Claude's saying.
     func echo(_ s: String) -> Bool {
       let w = words(s)
@@ -274,9 +279,14 @@ public enum Spoken {
       guard let rest = VoiceRouter.addressed(s, projects: projects) ?? (VoiceRouter.soundsLikeName(s) ? "" : nil) else { return false }
       if own.contains(name) { return !echo(rest) && !rest.isEmpty }
       if rest.isEmpty || VoiceRouter.name(in: s) == .first || !echo(rest) { return true }
-      // "Wash the clothes. Add soda" can be heard as "cloth add soda". Without a word like that, it's them: after "say undo that", "cloud undo that".
+      // "Wash the clothes. Add soda" can be heard as "cloth add soda": Claude says those words right after one that sounds like the name.
+      // It doesn't in "Say undo that to put it back". So "cloud undo that" is them, doing what it said.
       guard let called = VoiceRouter.plain(s).split(separator: " ").first(where: { VoiceRouter.soundsLikeName(String($0)) }) else { return false }
-      return !own.contains { $0.count > 2 && ($0.prefix(3) == called.prefix(3) || $0.suffix(3) == called.suffix(3)) }
+      let sounds = ([String(called)] + names).map(consonants), after = list(rest)
+      return !inOrder.indices.contains { i in
+        let sound = consonants(inOrder[i]), next = inOrder[(i + 1)...].prefix(after.count + 2)
+        return sounds.contains { near($0, sound) } && Double(after.filter { next.contains($0) }.count) >= 0.6 * Double(after.count)
+      }
     }
     if meant(heard) { return heard }
     // They talked over it, so its words come first: "…sunny with a high of Claude, stop".
@@ -290,7 +300,21 @@ public enum Spoken {
   }
 
   private static let name = "claude"
-  private static func words(_ s: String) -> Set<String> {
-    Set(VoiceRouter.plain(s).split(separator: " ").map { VoiceRouter.soundsLikeName(String($0)) ? name : String($0) })
+  private static func words(_ s: String) -> Set<String> { Set(list(s)) }
+  private static func list(_ s: String) -> [String] {
+    VoiceRouter.plain(s).split(separator: " ").map { VoiceRouter.soundsLikeName(String($0)) ? name : String($0) }
+  }
+
+  /// Roughly how a word sounds: "cloud", "crowd" and "called" are all "klt".
+  static func consonants(_ word: String) -> [Character] {
+    let like: [Character: Character] = ["c": "k", "g": "k", "q": "k", "x": "k", "r": "l", "d": "t", "z": "s", "m": "n", "v": "f", "b": "p"]
+    return word.lowercased().filter { $0.isLetter && !"aeiouwyh".contains($0) }.map { like[$0] ?? $0 }.reduce(into: []) { if $0.last != $1 { $0.append($1) } }
+  }
+
+  /// At most one of them is another, or missing.
+  static func near(_ a: [Character], _ b: [Character]) -> Bool {
+    guard abs(a.count - b.count) <= 1 else { return false }
+    let front = zip(a, b).prefix { $0 == $1 }.count, back = zip(a.reversed(), b.reversed()).prefix { $0 == $1 }.count
+    return front + back >= max(a.count, b.count) - 1
   }
 }

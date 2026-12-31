@@ -79,9 +79,8 @@ final class Speaker {
   }
 
   /// Claude stopped talking a few seconds ago, so a new sentence isn't its own.
-  var silentAgain: Bool { !speaking && ContinuousClock.now - stoppedAt > .seconds(3) }
-  /// The same for a sentence that began at `t`. The microphone hears Claude's last words well within a second.
-  func wasSilent(by t: ContinuousClock.Instant) -> Bool { !speaking && t - stoppedAt > .seconds(1) }
+  var silentAgain: Bool { wasSilent(by: .now) }
+  func wasSilent(by t: ContinuousClock.Instant) -> Bool { !speaking && t - stoppedAt > .seconds(3) }
   @ObservationIgnored private var stoppedAt = ContinuousClock.now
 
   /// They may have cut in halfway through what the microphone was hearing, and gone on for a while.

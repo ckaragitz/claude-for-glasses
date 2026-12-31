@@ -85,7 +85,11 @@ final class SpokenWordsTests: XCTestCase {
     XCTAssertEqual(Spoken.wearer("sunny with a high of cloth stop", over: "It's sunny with a high of 75."), "cloth stop")
     XCTAssertNil(Spoken.wearer("wash the cloth add a cup of soda", over: "Wash the clothes. Add a cup of soda and wait."))
     XCTAssertNil(Spoken.wearer("cloth add a cup of soda", over: "Wash the clothes. Add a cup of soda and wait."))
-    XCTAssertNil(Spoken.wearer("cloud stop the music", over: "Is it too loud? Stop the music first."))
+    for word in ["loud", "a crowd", "what they called", "allowed"] {
+      XCTAssertNil(Spoken.wearer("cloud stop the music", over: "It was \(word). Stop the music first."), word)
+    }
+    XCTAssertNil(Spoken.wearer("quote stop the music", over: "Here are the quotes. Stop the music first.", learned: ["quote"]))
+    XCTAssertEqual(Spoken.wearer("quote stop the music", over: "Say “stop the music” when it's enough.", learned: ["quote"]), "cloud stop the music")
     // They say what Claude just told them to, or ask about what it said.
     let hint = "Forgotten: the shed key hangs by the door. Say “undo that” to put it back."
     for name in ["cloud", "Cloth", "hey cloud", "Claude,"] { XCTAssertEqual(Spoken.wearer("\(name) undo that", over: hint), "\(name) undo that") }
