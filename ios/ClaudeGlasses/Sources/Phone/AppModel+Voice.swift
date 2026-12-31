@@ -80,6 +80,7 @@ extension AppModel {
     // When it was only the name, the next sentence is the request, and doesn't need the name.
     if screen == .listening, calledByName, partial.isEmpty { if namePause.alone || onlyCalled { calledByName = false } else { cancelListening() } }
     sentence = nil
+    settledAt = nil
     onlyCalled = false
     namePause = NamePause()
     nameClock?.cancel()
@@ -195,16 +196,21 @@ extension AppModel {
     updateMicrophone()
     if !already {
       speaker.forgetEcho(soon: true)
-      // What it's in the middle of hearing may still have Claude's own words in it.
-      glasses.listenAfresh(now: over || heardItself)
+      // What it's in the middle of hearing may still have Claude's own words in it, or be what they've just closed or sent.
+      let ending = settledAt.map { Date().timeIntervalSince($0) < 4 } == true
+      glasses.listenAfresh(now: over || heardItself || ending)
     }
     if draft != nil { armDraftDeadline() } else { armListenDeadline(seconds: 12) }
   }
 
   func armListenDeadline(seconds: Double) {
     listenDeadline?.cancel()
+    let early = min(seconds, HeadStart.pause)
     listenDeadline = Task { @MainActor [weak self] in
-      try? await Task.sleep(for: .seconds(seconds))
+      try? await Task.sleep(for: .seconds(early))
+      guard !Task.isCancelled else { return }
+      self?.startAhead()
+      try? await Task.sleep(for: .seconds(seconds - early))
       guard let self, !Task.isCancelled, self.screen == .listening else { return }
       if !self.partial.isEmpty || self.listenIntent == .look {
         // Taken before the recognizer called it final, so its final version must not run again.
@@ -396,10 +402,71 @@ extension AppModel {
   func finishListening(_ text: String) {
     let intent = listenIntent, over = cutOff
     if !text.isEmpty { bringBack = nil }
+    // Closing the listening screen drops it, and this is what it was for.
+    let head = ahead
+    ahead = nil
     cancelListening()
     cutOff = over
+    ahead = head
     asSpoken(true) { submit(text, intent: intent) }
+    // It wasn't a question for Chat after all.
+    dropAhead()
     cutOff = false
+  }
+
+  // MARK: A head start
+
+  /// A question that has gone out before it's sure that they're done, and what it was told about the sessions on their computer.
+  struct Ahead {
+    let start: HeadStart
+    let at: ContinuousClock.Instant
+    /// Which engine is answering it.
+    let madeWith: String
+    let listed: [CodeSession]
+    let mayPass: Bool
+  }
+
+  /// They've been quiet for a moment. A question for Chat goes out already, and nothing on the glasses changes until it's sure that they're done.
+  private func startAhead() {
+    guard screen == .listening, ahead == nil, draft == nil, isForChat(partial) else { return }
+    let engine = chatEngine, question = partial, known = context(for: partial)
+    ahead = Ahead(
+      start: HeadStart(question, spent: { [weak self] d in Task { @MainActor [weak self] in self?.spent(d) } }) { sure in
+        await (engine as? MacChat)?.setPlanOnly(false)
+        return engine.ask(question, photo: nil, context: known.isEmpty ? nil : known, sure: sure)
+      },
+      at: .now, madeWith: chatMadeWith, listed: pointable, mayPass: canHandOver)
+  }
+
+  /// Only a question, because dropping one does no harm. Everything the app does by itself waits until they're done.
+  private func isForChat(_ said: String) -> Bool {
+    guard isSetUp, !said.isEmpty, !VoiceRouter.unfinished(said), assisting == nil, !chat.isBusy, waitingQuestion == nil, overToday == nil,
+      choosing == nil, before.planId == nil, before.feedbackId == nil, before.failedId == nil else { return false }
+    if listenIntent == .ask { return true }
+    guard listenIntent == .command, case .ask = VoiceRouter.route(said, voiceContext) else { return false }
+    return true
+  }
+
+  /// The answer that's on its way to this, if there is one.
+  func takeAhead(_ text: String) -> Ahead? {
+    guard let a = ahead, a.start.fits(text), a.madeWith == chatMadeWith else { return nil }
+    ahead = nil
+    a.start.take()
+    return a
+  }
+
+  func dropAhead() {
+    guard let a = ahead else { return }
+    ahead = nil
+    a.start.drop()
+    glasses.log.notice("A head start was dropped after \(GlassesController.seconds(since: a.at), format: .fixed(precision: 1)) s. Still listening: \(self.screen == .listening)")
+    let engine = chatEngine, more = screen == .listening
+    Task {
+      // Once it has really stopped. What it used until then counts for the day, and Claude Code on their computer gets ready for the rest.
+      try? await Task.sleep(for: .milliseconds(300))
+      spent(await engine.takeOwed())
+      if more { await (engine as? MacChat)?.prepare() }
+    }
   }
 
   /// What went wrong takes more than one breath, so it ends once they've been quiet for a moment.

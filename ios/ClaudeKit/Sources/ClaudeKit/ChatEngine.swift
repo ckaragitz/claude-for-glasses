@@ -29,14 +29,21 @@ public protocol ChatAnswering: Sendable {
   /// `photo` is an optional JPEG the wearer chose to share for this one question.
   /// `context` is what the app already knows that bears on it: a live conversation, or memory.
   func ask(_ text: String, photo: Data?, context: String?) -> AsyncStream<HudEvent>
+  /// One that may still be taken back. It's only part of the conversation once `sure` says that it counts.
+  func ask(_ text: String, photo: Data?, context: String?, sure: @escaping @Sendable () async -> Bool) -> AsyncStream<HudEvent>
   /// One sentence about a photo, to remember it by. Stays out of the conversation.
   func describe(_ photo: Data, about: String) async throws -> (text: String, cost: Double)
   func reset() async
+  /// What questions that were stopped halfway have cost, once.
+  func takeOwed() async -> Double
 }
 
 extension ChatAnswering {
+  public func takeOwed() async -> Double { 0 }
   public func ask(_ text: String) -> AsyncStream<HudEvent> { ask(text, photo: nil, context: nil) }
   public func ask(_ text: String, photo: Data?) -> AsyncStream<HudEvent> { ask(text, photo: photo, context: nil) }
+  /// For one that doesn't remember anything.
+  public func ask(_ text: String, photo: Data?, context: String?, sure: @escaping @Sendable () async -> Bool) -> AsyncStream<HudEvent> { ask(text, photo: photo, context: context) }
 }
 
 /// Chat with Claude over the Messages API, straight from the phone.
@@ -62,6 +69,11 @@ public actor ChatEngine: ChatAnswering {
     chapter += 1
   }
 
+  public func takeOwed() -> Double {
+    defer { owed = 0 }
+    return owed
+  }
+
   public func describe(_ photo: Data, about: String) async throws -> (text: String, cost: Double) {
     let reply = try await http.send(
       "POST", "/v1/messages",
@@ -80,10 +92,12 @@ public actor ChatEngine: ChatAnswering {
     return (text, Spend.cost(of: reply["usage"], model: reply["model"]?.string ?? http.config.model))
   }
 
-  public nonisolated func ask(_ text: String, photo: Data?, context: String?) -> AsyncStream<HudEvent> {
+  public nonisolated func ask(_ text: String, photo: Data?, context: String?) -> AsyncStream<HudEvent> { ask(text, photo: photo, context: context, sure: { true }) }
+
+  public nonisolated func ask(_ text: String, photo: Data?, context: String?, sure: @escaping @Sendable () async -> Bool) -> AsyncStream<HudEvent> {
     AsyncStream { continuation in
       let task = Task {
-        await self.run(text, photo: photo, context: context, emit: { continuation.yield($0) })
+        await self.run(text, photo: photo, context: context, sure: sure, emit: { continuation.yield($0) })
         continuation.finish()
       }
       continuation.onTermination = { _ in task.cancel() }
@@ -93,7 +107,7 @@ public actor ChatEngine: ChatAnswering {
   /// Exposed for tests: the conversation as it will be sent next time.
   public var messages: [JSON] { history }
 
-  private func run(_ text: String, photo: Data?, context: String?, emit: @escaping @Sendable (HudEvent) -> Void) async {
+  private func run(_ text: String, photo: Data?, context: String?, sure: @Sendable () async -> Bool, emit: @escaping @Sendable (HudEvent) -> Void) async {
     let started = Date()
     // A fresh conversation after a long pause, so old context does not leak in.
     if Date().timeIntervalSince(lastAsk) > idleReset { history = [] }
@@ -193,7 +207,7 @@ public actor ChatEngine: ChatAnswering {
     // A blank screen isn't an answer, and it isn't something to build on.
     if !wrote, stopReason != "refusal" { return emit(.error("No answer came back. Try again.", retryable: true)) }
     // A declined question stays out of the conversation, or it could get the next one declined too.
-    if stopReason != "refusal", mine == chapter { history = messages }
+    if stopReason != "refusal", await sure(), mine == chapter { history = messages }
     if stopReason == "max_tokens" || stopReason == "model_context_window_exceeded" { emit(.text("\n\nThat's as much as fits. Ask for the rest.")) }
     emit(.phase(.done, "Done"))
     emit(.done(stopReason: stopReason, elapsedMs: Int(Date().timeIntervalSince(started) * 1000)))
