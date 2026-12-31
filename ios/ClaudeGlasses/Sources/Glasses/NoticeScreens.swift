@@ -55,7 +55,7 @@ extension GlassesScreens {
       ButtonGroup(alignment: .start) {
         if none { talk("Talk to Claude", nil, act).actionRole(.primary) }
         else { Button(label: "Catch up", iconName: .checkmark) { Task { @MainActor in act.notice(.catchUp) } }.actionRole(.primary) }
-        if at < pages.count - 1 { Button(label: "More", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.page(1) } } }
+        if at < pages.count - 1 { Button(label: "More", style: .secondary) { Task { @MainActor in act.page(1) } } }
         else if at > 0 { Button(label: "First page", style: .secondary) { Task { @MainActor in act.page(-at) } } }
         back(s.assistant == nil ? .home : .assistant, act)
       }
@@ -94,10 +94,10 @@ extension GlassesScreens {
         if f.canRetry { again.actionRole(.primary) }
         if s.fromBell {
           // Here they came to deal with it, so there's a way to be done with it.
-          let done = Button(label: "Dismiss", style: f.canRetry ? .outline : .primary, iconName: f.canRetry ? .x : .checkmark) { Task { @MainActor in act.notice(.dismiss(f.id)) } }
+          let done = Button(label: "Dismiss", style: f.canRetry ? .outline : .primary, iconName: f.canRetry ? nil : .checkmark) { Task { @MainActor in act.notice(.dismiss(f.id)) } }
           if f.canRetry { done } else { done.actionRole(.primary) }
         } else if f.hasJob, f.hears {
-          let say = Button(label: "Say it", style: f.canRetry ? .secondary : .primary, iconName: .speechBubble) { Task { @MainActor in act.notice(.say(f.id)) } }
+          let say = Button(label: "Say it", style: f.canRetry ? .secondary : .primary, iconName: f.canRetry ? nil : .speechBubble) { Task { @MainActor in act.notice(.say(f.id)) } }
           if f.canRetry { say } else { say.actionRole(.primary) }
         }
         if !f.canRetry, !(f.hasJob && f.hears), !s.fromBell { later.actionRole(.primary) } else { later }

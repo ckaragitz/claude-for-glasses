@@ -37,7 +37,9 @@ public struct Button: Sendable, ViewComponent {
   public func actionRole(_ role: ActionRole) -> Button { var b = self; b.primary = true; return b }
   public func flexGrow(_ value: Float) -> Button { self }
   public var html: String {
-    "<div class='btn \(style) \(primary ? "focus" : "")'>\(icon.map { picture($0, .filled) } ?? "")\(esc(label))</div>"
+    // Meta's display hides the word of a button with an icon until it has the focus.
+    if let icon, !primary { return "<div class='btn \(style) bare'>\(picture(icon, .filled))</div>" }
+    return "<div class='btn \(style) \(primary ? "focus" : "")'>\(icon.map { picture($0, .filled) } ?? "")\(esc(label))</div>"
   }
 }
 @resultBuilder public enum ButtonGroupBuilder {

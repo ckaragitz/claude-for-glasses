@@ -251,7 +251,7 @@ extension GlassesScreens {
   /// Who hears them, on the white button. It's always the first one, and has the focus.
   @MainActor
   static func talk(_ to: String, _ p: ProjectPress? = nil, _ act: GlassesActions, first: Bool = true) -> Button {
-    Button(label: to, style: first ? .primary : .secondary, iconName: .speechBubble) { Task { @MainActor in if let p { act.project(p) } else { act.listen(.command) } } }
+    Button(label: to, style: first ? .primary : .secondary, iconName: first ? .speechBubble : nil) { Task { @MainActor in if let p { act.project(p) } else { act.listen(.command) } } }
   }
   /// By its name, where that fits. The buttons have to stay on one line, or the screen loses its top.
   @MainActor
@@ -334,7 +334,7 @@ extension GlassesScreens {
       for b in p.boards.dropFirst(at * 4).prefix(4) { project(b, s, act) }
       ButtonGroup(alignment: .start) {
         talk("Talk to Claude", nil, act).actionRole(.primary)
-        if at < pages - 1 { Button(label: "More", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.page(1) } } }
+        if at < pages - 1 { Button(label: "More", style: .secondary) { Task { @MainActor in act.page(1) } } }
         back(above(.all, s), act)
       }
     }
@@ -477,8 +477,8 @@ extension GlassesScreens {
   @MainActor
   static func leave(_ s: GlassesSnapshot, _ to: GlassesScreen?, _ act: GlassesActions) -> Button {
     if let to { return back(to, act) }
-    return s.goesOn ? Button(label: "Next", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.later() } }
-      : Button(label: "Back", style: .secondary, iconName: .arrowLeft) { Task { @MainActor in act.later() } }
+    return s.goesOn ? Button(label: "Next", style: .secondary) { Task { @MainActor in act.later() } }
+      : Button(label: "Back", style: .secondary) { Task { @MainActor in act.later() } }
   }
 
   /// "Pull request 48: 4 files, checks passed".
@@ -566,7 +566,7 @@ extension GlassesScreens {
       ButtonGroup(alignment: .start) {
         if !last { Button(label: "More", iconName: .arrowRight) { Task { @MainActor in act.page(1) } }.actionRole(.primary) }
         else if !a.late { press("Allow", .decide(spot, ask: a.id, allow: true), act, style: .primary, icon: .checkmark).actionRole(.primary) }
-        if !a.late { press("Deny", .decide(spot, ask: a.id, allow: false), act, style: .outline, icon: .x) }
+        if !a.late { press("Deny", .decide(spot, ask: a.id, allow: false), act, style: .outline) }
         if last, a.late { leave(s, nil, act).actionRole(.primary) } else { leave(s, nil, act) }
       }
     }

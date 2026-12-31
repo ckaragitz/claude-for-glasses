@@ -347,10 +347,10 @@ enum GlassesScreens {
       ButtonGroup(alignment: .start) {
         talk("Talk to Claude", nil, act).actionRole(.primary)
         if s.visionEnabled {
-          Button(label: "Look", style: .secondary, iconName: .eye) { Task { @MainActor in act.look() } }
+          Button(label: "Look", style: .secondary) { Task { @MainActor in act.look() } }
         }
         if let place = s.place {
-          Button(label: place, style: .outline, iconName: .twoArrowsClockwise) { Task { @MainActor in act.nextPlace() } }
+          Button(label: place, style: .outline) { Task { @MainActor in act.nextPlace() } }
         }
       }
     }
@@ -411,7 +411,7 @@ enum GlassesScreens {
       listed(mark(computer), "More", s.assistant != nil ? "Assistant is on" : rest.prefix(1).uppercased() + rest.dropFirst()) { act.show(.more) }
       ButtonGroup(alignment: .start) {
         talk("Talk to Claude", nil, act).actionRole(.primary)
-        if s.visionEnabled { Button(label: "Look", style: .secondary, iconName: .eye) { Task { @MainActor in act.look() } } }
+        if s.visionEnabled { Button(label: "Look", style: .secondary) { Task { @MainActor in act.look() } } }
       }
     }
   }
@@ -427,8 +427,7 @@ enum GlassesScreens {
       for m in modes(s, tight: true, act) { m }
       ButtonGroup(alignment: .start) {
         talk("Talk to Claude", nil, act).actionRole(.primary)
-        // Outlined, it was only its icon until it had the focus.
-        if let place = s.place { Button(label: place, style: .secondary, iconName: .twoArrowsClockwise) { Task { @MainActor in act.nextPlace() } } }
+        if let place = s.place { Button(label: place, style: .secondary) { Task { @MainActor in act.nextPlace() } } }
         back(.home, act)
       }
     }
@@ -531,7 +530,7 @@ enum GlassesScreens {
       ButtonGroup(alignment: .start) {
         Button(label: "Wrap up", iconName: .checkmark) { Task { @MainActor in act.askToWrapUp() } }.actionRole(.primary)
         if s.visionEnabled {
-          Button(label: "Capture", style: .secondary, iconName: .eye) { Task { @MainActor in act.capture() } }
+          Button(label: "Capture", style: .secondary) { Task { @MainActor in act.capture() } }
         }
       }
     }
@@ -546,7 +545,7 @@ enum GlassesScreens {
       Text("I'll stop listening and write your notes.", style: .body)
       ButtonGroup(alignment: .start) {
         Button(label: "Keep going") { Task { @MainActor in act.keepGoing() } }.actionRole(.primary)
-        Button(label: "Wrap up", style: .secondary, iconName: .checkmark) { Task { @MainActor in act.wrapUp(nil) } }
+        Button(label: "Wrap up", style: .secondary) { Task { @MainActor in act.wrapUp(nil) } }
       }
     }
   }
@@ -577,7 +576,7 @@ enum GlassesScreens {
       }
       ButtonGroup(alignment: .start) {
         Button(label: "Got it", iconName: .checkmark) { Task { @MainActor in act.back() } }.actionRole(.primary)
-        if let o = s.offer { Button(label: o.yes, style: .secondary, iconName: .pencil) { Task { @MainActor in act.offer(true) } } }
+        if let o = s.offer { Button(label: o.yes, style: .secondary) { Task { @MainActor in act.offer(true) } } }
       }
     }
   }
@@ -685,7 +684,7 @@ enum GlassesScreens {
           ButtonGroup(alignment: .start) {
             Button(label: "Done", iconName: .checkmark) { Task { @MainActor in act.show(.home) } }.actionRole(.primary)
             for h in p.handoffs.prefix(2) {
-              Button(label: name(h), style: .secondary, iconName: h == .agent ? .magicWand : .pencil) { Task { @MainActor in act.wrapUp(h) } }
+              Button(label: name(h), style: .secondary) { Task { @MainActor in act.wrapUp(h) } }
             }
           }
         }
@@ -791,7 +790,7 @@ enum GlassesScreens {
       for c in note(s.hint ?? "The full answer is \(pages) pages. It's on your iPhone too.") { c }
       ButtonGroup(alignment: .start) {
         Button(label: "Full answer", iconName: .arrowRight) { Task { @MainActor in act.show(.full(nil)) } }.actionRole(.primary)
-        Button(label: "Ask more", style: .secondary, iconName: .speechBubble) { Task { @MainActor in act.listen(.command) } }
+        Button(label: "Ask more", style: .secondary) { Task { @MainActor in act.listen(.command) } }
         back(s.assistant == nil ? .home : .assistant, act)
       }
     }
@@ -826,14 +825,14 @@ enum GlassesScreens {
 
   @MainActor
   static func askMore(_ r: RunSummary?, _ act: GlassesActions, first: Bool = true) -> Button {
-    Button(label: "Ask more", style: first ? .primary : .secondary, iconName: first ? nil : .speechBubble) { Task { @MainActor in act.listen(r.map { .followUp(runId: $0.id) } ?? .command) } }
+    Button(label: "Ask more", style: first ? .primary : .secondary, iconName: first ? .speechBubble : nil) { Task { @MainActor in act.listen(r.map { .followUp(runId: $0.id) } ?? .command) } }
   }
 
   /// The way back, on every screen but Home. The glasses keep their own back gesture for leaving the app, so this has to be
-  /// easy to find: the same arrow and the same word, and the last button wherever they can go on. One step up is where it leads.
+  /// easy to find: the same word everywhere, and the last button wherever they can go on. One step up is where it leads.
   @MainActor
   static func back(_ screen: GlassesScreen, _ act: GlassesActions, called: String = "Back") -> Button {
-    Button(label: called, style: .secondary, iconName: .arrowLeft) { Task { @MainActor in act.backTo(screen) } }
+    Button(label: called, style: .secondary) { Task { @MainActor in act.backTo(screen) } }
   }
 
   /// Where the lists of jobs and sessions are. With Claude Projects, Home is for those, and the rest is behind "More".
@@ -859,7 +858,7 @@ enum GlassesScreens {
       }
       ButtonGroup(alignment: .start) {
         Button(label: "New task", iconName: .magicWand) { Task { @MainActor in act.listen(.agentTask) } }.actionRole(.primary)
-        if !last { Button(label: "More", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.page(1) } } }
+        if !last { Button(label: "More", style: .secondary) { Task { @MainActor in act.page(1) } } }
         else if at > 0 { Button(label: "First page", style: .secondary) { Task { @MainActor in act.page(-at) } } }
         back(above(s), act)
       }
@@ -973,9 +972,9 @@ enum GlassesScreens {
         }
         if !(offline && targets > 1) {
           if !last {
-            Button(label: "More", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.page(1) } }
+            Button(label: "More", style: .secondary) { Task { @MainActor in act.page(1) } }
           } else if targets > 1 {
-            Button(label: "Switch", style: .secondary, iconName: .twoArrowsClockwise) { Task { @MainActor in act.show(.destinations) } }
+            Button(label: "Switch", style: .secondary) { Task { @MainActor in act.show(.destinations) } }
           }
         }
         back(above(s), act)
@@ -1031,8 +1030,8 @@ enum GlassesScreens {
       ButtonGroup(alignment: .start) {
         if a.kind == .approval {
           Button(label: "Allow", iconName: .checkmark) { Task { @MainActor in act.alert(a.id, true) } }.actionRole(.primary)
-          if !last { Button(label: "More", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.page(1) } } }
-          Button(label: "Deny", style: .outline, iconName: .x) { Task { @MainActor in act.alert(a.id, false) } }
+          if !last { Button(label: "More", style: .secondary) { Task { @MainActor in act.page(1) } } }
+          Button(label: "Deny", style: .outline) { Task { @MainActor in act.alert(a.id, false) } }
         } else {
           Button(label: a.kind == .finished ? "Follow up" : a.kind == .waiting ? "Open" : "Answer", iconName: .speechBubble) { Task { @MainActor in act.alert(a.id, nil) } }.actionRole(.primary)
         }
@@ -1072,7 +1071,7 @@ enum GlassesScreens {
       for c in note(first(s.hint, last ? feed.note : nil, last && over ? files(r) : nil)) { c }
       ButtonGroup(alignment: .start) {
         if feed.isBusy {
-          Button(label: "Stop", style: .outline, iconName: .x) { Task { @MainActor in act.stopRun(r.id) } }
+          Button(label: "Stop", style: .outline) { Task { @MainActor in act.stopRun(r.id) } }
         } else if !last {
           Button(label: "More", iconName: .arrowRight) { Task { @MainActor in act.page(1) } }.actionRole(.primary)
         } else {
@@ -1137,7 +1136,7 @@ enum GlassesScreens {
       Text("You can leave this screen. The result comes up here, or on your iPhone.", style: .meta, color: .secondary)
       ButtonGroup(alignment: .start) {
         back(.home, act).actionRole(.primary)
-        Button(label: "Stop", style: .outline, iconName: .x) { Task { @MainActor in stop() } }
+        Button(label: "Stop", style: .outline) { Task { @MainActor in stop() } }
       }
     }
   }
@@ -1219,15 +1218,15 @@ enum GlassesScreens {
 
   @MainActor
   static func stop(_ r: RunSummary, _ act: GlassesActions) -> Button {
-    Button(label: "Stop", style: .outline, iconName: .x) { Task { @MainActor in act.stopRun(r.id) } }
+    Button(label: "Stop", style: .outline) { Task { @MainActor in act.stopRun(r.id) } }
   }
 
   /// Desktop view, unless other sessions need them: then straight on to the next of those.
   @MainActor
   static func onward(_ s: GlassesSnapshot, _ r: RunSummary, _ act: GlassesActions) -> [Button] {
     let others = needing(s, but: r.id)
-    if others > 0 { return [Button(label: "Next (\(others))", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.nextSession() } }] }
-    return r.feed.log.isEmpty ? [] : [Button(label: "Desktop view", style: .secondary, iconName: .code) { Task { @MainActor in act.show(.desktop(r.id)) } }]
+    if others > 0 { return [Button(label: "Next (\(others))", style: .secondary) { Task { @MainActor in act.nextSession() } }] }
+    return r.feed.log.isEmpty ? [] : [Button(label: "Desktop view", style: .secondary) { Task { @MainActor in act.show(.desktop(r.id)) } }]
   }
 
   /// The same lines as on the computer.
@@ -1301,7 +1300,7 @@ enum GlassesScreens {
     let how = outcome(feed)
     // One from the list of jobs says which one it was.
     let title = waits ? "\(name(r)) · on \(theirs(s))" : "\(how) · \(r.isCode ? name(r) : head(asked(r), 28))"
-    let leave = list(r, s, act), say = Button(label: "Say it", style: ideas.isEmpty || waits ? .primary : .secondary, iconName: .speechBubble) { Task { @MainActor in act.listen(.followUp(runId: r.id)) } }
+    let leave = list(r, s, act), say = Button(label: "Say it", style: ideas.isEmpty || waits ? .primary : .secondary, iconName: ideas.isEmpty || waits ? .speechBubble : nil) { Task { @MainActor in act.listen(.followUp(runId: r.id)) } }
     return FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
       header(title, trailing: when, image: mark(for: r.mode), bell: bellBeside(s, act))
       if stopped {
@@ -1328,21 +1327,21 @@ enum GlassesScreens {
       }
       for c in note(first(s.hint, feed.note, files(r), can ? nil : row?.answerThere == true ? "Answer it on \(theirs(s))." : "It's open on \(theirs(s)), so you can only read it here.")) { c }
       ButtonGroup(alignment: .start) {
-        let read = Button(label: "Full answer", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.show(.full(r.id)) } }
+        let read = Button(label: "Full answer", style: .secondary) { Task { @MainActor in act.show(.full(r.id)) } }
         if !can {
           leave.actionRole(.primary)
           if more { read }
         } else if let idea = ideas.first, !waits {
           Button(label: "Do it", iconName: .checkmark) { Task { @MainActor in act.idea(r.id, idea) } }.actionRole(.primary)
           if more { read } else if ideas.count > 1 {
-            Button(label: "Other ideas", style: .secondary, iconName: .magicWand) { Task { @MainActor in act.show(.ideas(r.id)) } }
+            Button(label: "Other ideas", style: .secondary) { Task { @MainActor in act.show(.ideas(r.id)) } }
           } else { say }
         } else {
           say.actionRole(.primary)
           if more { read }
         }
         // Straight on to the next one that's waiting, without going through the board.
-        if others > 0 { Button(label: "Next (\(others))", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.nextSession() } } } else if can { leave }
+        if others > 0 { Button(label: "Next (\(others))", style: .secondary) { Task { @MainActor in act.nextSession() } } } else if can { leave }
       }
     }
   }
@@ -1393,8 +1392,8 @@ enum GlassesScreens {
           Button(label: "Cancel", style: .outline, iconName: .x) { Task { @MainActor in act.draft(.cancel) } }.actionRole(.primary)
         } else {
           Button(label: "Send", iconName: .checkmark) { Task { @MainActor in act.draft(.send) } }.actionRole(.primary)
-          Button(label: "Start over", style: .secondary, iconName: .twoArrowsClockwise) { Task { @MainActor in act.draft(.startOver) } }
-          Button(label: "Cancel", style: .outline, iconName: .x) { Task { @MainActor in act.draft(.cancel) } }
+          Button(label: "Start over", style: .secondary) { Task { @MainActor in act.draft(.startOver) } }
+          Button(label: "Cancel", style: .outline) { Task { @MainActor in act.draft(.cancel) } }
         }
       }
     }
@@ -1423,8 +1422,8 @@ enum GlassesScreens {
       for c in note(s.hint ?? (d.title != nil ? "Claude Code gets your exact words too." : d.reading ? "Making a short list of it…" : "It goes to \(d.intent.project == nil ? "Claude Code" : to ?? "the project") the way you said it.")) { c }
       ButtonGroup(alignment: .start) {
         Button(label: "Send", iconName: .checkmark) { Task { @MainActor in act.draft(.send) } }.actionRole(.primary)
-        Button(label: "Add more", style: .secondary, iconName: .speechBubble) { Task { @MainActor in act.draft(.more) } }
-        Button(label: "Cancel", style: .outline, iconName: .x) { Task { @MainActor in act.draft(.cancel) } }
+        Button(label: "Add more", style: .secondary) { Task { @MainActor in act.draft(.more) } }
+        Button(label: "Cancel", style: .outline) { Task { @MainActor in act.draft(.cancel) } }
       }
     }
   }
@@ -1469,8 +1468,8 @@ enum GlassesScreens {
       about(r.title, missing(a.code), s.hint)
       ButtonGroup(alignment: .start) {
         Button(label: "Allow", iconName: .checkmark) { Task { @MainActor in act.decide(r.id, a.id, true) } }.actionRole(.primary)
-        if !last { Button(label: "More", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.page(1) } } }
-        Button(label: "Deny", style: .outline, iconName: .x) { Task { @MainActor in act.decide(r.id, a.id, false) } }
+        if !last { Button(label: "More", style: .secondary) { Task { @MainActor in act.page(1) } } }
+        Button(label: "Deny", style: .outline) { Task { @MainActor in act.decide(r.id, a.id, false) } }
         Button(label: "Later", style: .secondary) { Task { @MainActor in act.later() } }
       }
     }

@@ -90,7 +90,7 @@ extension GlassesScreens {
       for c in note(s.hint ?? "Tell me in your own words. Where you were waits for you.") { c }
       ButtonGroup(alignment: .start) {
         Button(label: "Say it", iconName: .speechBubble) { Task { @MainActor in act.feedback(r.id, .say) } }.actionRole(.primary)
-        Button(label: "Cancel", style: .outline, iconName: .x) { Task { @MainActor in act.feedback(r.id, .drop) } }
+        Button(label: "Cancel", style: .outline) { Task { @MainActor in act.feedback(r.id, .drop) } }
       }
     }
   }
@@ -112,7 +112,7 @@ extension GlassesScreens {
       for c in note(s.hint) { c }
       ButtonGroup(alignment: .start) {
         Button(label: "Go on meanwhile", style: .secondary) { Task { @MainActor in act.feedback(r.id, .later) } }.actionRole(.primary)
-        Button(label: "Cancel", style: .outline, iconName: .x) { Task { @MainActor in act.feedback(r.id, .drop) } }
+        Button(label: "Cancel", style: .outline) { Task { @MainActor in act.feedback(r.id, .drop) } }
       }
     }
   }
@@ -135,7 +135,7 @@ extension GlassesScreens {
       for c in note(s.hint) { c }
       ButtonGroup(alignment: .start) {
         Button(label: "Say it", iconName: .speechBubble) { Task { @MainActor in act.feedback(r.id, .say) } }.actionRole(.primary)
-        Button(label: "Skip", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.feedback(r.id, .skip) } }
+        Button(label: "Skip", style: .secondary) { Task { @MainActor in act.feedback(r.id, .skip) } }
         Button(label: "Later", style: .outline) { Task { @MainActor in act.feedback(r.id, .later) } }
       }
     }

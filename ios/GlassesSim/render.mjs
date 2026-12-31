@@ -35,6 +35,7 @@ body > .fb { width: 600px; height: 600px; justify-content: flex-end !important; 
 .btn.primary { background: #fff; color: #000; }
 .btn.secondary { background: rgba(255,255,255,0.16); }
 .btn.outline { border: 2px solid rgba(255,255,255,0.55); }
+.btn.bare { width: 72px; padding: 0; justify-content: center; }
 .btn.focus { outline: 3px solid rgba(255,255,255,0.9); outline-offset: 3px; }
 `;
 const room = `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600"><defs>
