@@ -366,6 +366,8 @@ struct GlassesSnapshot: Sendable {
   /// The longer message they're saying or checking.
   var draft: Draft? = nil
   var sending: Sending? = nil
+  /// They've pressed the button to send it, and it goes as soon as their last words are there.
+  var goesOut = false
   /// Code mode, when it's set up.
   var code: CodePanel? = nil
   /// Assistant, while it's on or its notes are up.

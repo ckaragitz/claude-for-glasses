@@ -168,6 +168,8 @@ extension AppModel {
     hush()
     if talks { voice?.getReady() }
     calledByName = false
+    sendClock?.cancel()
+    sendClock = nil
     bringBack = nil
     greeting = nil
     listenIntent = intent
@@ -237,8 +239,15 @@ extension AppModel {
       if !namePause.alone { nameClock?.cancel(); nameClock = nil }
     }
     // What was sent or closed is done, also when the glasses go on with the same sentence.
-    if let sent = sentence?.sent, settledAt.map({ Date().timeIntervalSince($0) > 4 }) != false {
+    let recent = settledAt.map { Date().timeIntervalSince($0) <= 4 } == true
+    if settledAt != nil, isFinal || !recent { settledAt = nil }
+    if let sent = sentence?.sent {
       text = Spoken.more(text, after: sent)
+      // Just after that, it may also be all of it once more, written in another way.
+      if recent, text == sentence?.text {
+        if isFinal { speaker.forgetEcho() }
+        return
+      }
       if text.isEmpty {
         // There was more for a moment, and the glasses took it back.
         if calledByName, screen == .listening { cancelListening() }
@@ -248,7 +257,6 @@ extension AppModel {
         if isFinal {
           glasses.log.notice("Nothing more in that sentence")
           logTimes()
-          settledAt = nil
           speaker.forgetEcho()
         }
         return
@@ -289,10 +297,8 @@ extension AppModel {
       glasses.log.notice("Heard speech. Words: \(text.split(separator: " ").count), listening: \(self.screen == .listening), for Claude: \(called != nil), name: \(VoiceRouter.name(in: named).rawValue, privacy: .public)")
       logTimes()
     }
-    if let at = settledAt {
-      if isFinal || Date().timeIntervalSince(at) > 4 { settledAt = nil }
-      if Date().timeIntervalSince(at) <= 4 { return }
-    }
+    // Right behind what was sent, only the next "Claude" counts. Anything else may still be the end of it, and a new sentence the same words again.
+    if recent, sentence?.sent == nil || called == nil && !calledByName && !namePause.alone { return }
     if screen == .check {
       // Only what belongs to the list. Anything else wasn't for Claude.
       if isFinal, let c = VoiceRouter.draft(text), c.message.isEmpty { draftCommand(c.does) } else if isFinal { _ = aside(text) }
@@ -348,6 +354,7 @@ extension AppModel {
       unfinished = isFinal ? "" : text
       if isFinal { Task { await assisting.hear(text, toClaude: false) } }
     } else if namePause.alone, !namePause.counted, nameClock == nil {
+      let came = Spoken.cameIn(text, in: all)
       nameClock = Task { @MainActor [weak self] in
         try? await Task.sleep(for: .seconds(NamePause.sign))
         // Not when they've pressed Talk meanwhile, or gone on. And an answer that's being given isn't stopped for what may be another word.
@@ -357,7 +364,7 @@ extension AppModel {
         self.nameCounts("after a pause")
         self.calledByName = true
         // The rest of this sentence isn't Claude's own voice, also when it's about what Claude just said.
-        self.speaker.forgetEcho()
+        self.sentence?.theirs = came
         // Unless something newer came up meanwhile.
         self.bringBack = { [weak self] in
           guard let self else { return }
@@ -382,6 +389,50 @@ extension AppModel {
     sentence?.sent = all
     sentence?.theirs = nil
     namePause = NamePause()
+  }
+
+  /// They've pressed the button to send it. The glasses write a little later than people speak, so the last words may still be on their way.
+  /// It goes once no new word has come for a second, and after a second and a half at the latest. Pressing again sends it right away.
+  func sendOnceWritten() {
+    let latest = ContinuousClock.now + .seconds(1.5)
+    guard sendClock == nil, writtenBy(latest) > .now else { return sendNow() }
+    // If that was all, the answer is on its way already.
+    startAhead()
+    sendClock = Task { @MainActor [weak self] in
+      while let at = self?.writtenBy(latest), at > .now {
+        try? await Task.sleep(until: at, clock: .continuous)
+        if Task.isCancelled { return }
+      }
+      guard let self else { return }
+      self.sendClock = nil
+      guard self.screen == .listening else { return }
+      self.wentOut = .now
+      self.sendNow()
+    }
+  }
+
+  /// It may have turned into a longer message since they pressed, or ended with "start over".
+  private func sendNow() {
+    if draft != nil {
+      guard let c = VoiceRouter.draft(partial), c.does != .more else { return draftCommand(.send) }
+      settled()
+      return settle(c)
+    }
+    // The recognizer may still be in the middle of it, and its final version must not run again.
+    if sentence != nil, !partial.isEmpty { settled() }
+    finishListening(partial)
+  }
+
+  /// It went out by itself just now, so this press was still meant to send it, and not for what came up instead.
+  func pressedTooLate() -> Bool {
+    defer { wentOut = nil }
+    return wentOut.map { ContinuousClock.now - $0 < .seconds(0.7) } == true
+  }
+
+  /// When their last word is surely there. One that stops in the middle gets longer: "What's the weather in".
+  private func writtenBy(_ latest: ContinuousClock.Instant) -> ContinuousClock.Instant {
+    guard let s = sentence else { return .now }
+    return min(latest, s.changed + .seconds(VoiceRouter.unfinished(partial) ? 2 : 1))
   }
 
   /// They're talking to Claude, so the listening screen comes up.
@@ -428,6 +479,8 @@ extension AppModel {
 
   func cancelListening() {
     listenDeadline?.cancel()
+    sendClock?.cancel()
+    sendClock = nil
     cutOff = false
     calledByName = false
     bringBack?()
@@ -438,6 +491,7 @@ extension AppModel {
 
   func finishListening(_ text: String) {
     let intent = listenIntent, over = cutOff
+    if sendClock != nil { wentOut = .now }
     if !text.isEmpty { bringBack = nil }
     // Closing the listening screen drops it, and this is what it was for.
     let head = ahead
@@ -623,6 +677,9 @@ extension AppModel {
   /// Send, start over, add more or cancel: by voice or with a button.
   func draftCommand(_ c: DraftCommand) {
     guard let d = draft else { return }
+    if sendClock != nil { wentOut = .now }
+    sendClock?.cancel()
+    sendClock = nil
     switch c {
     case .cancel:
       listenDeadline?.cancel()
@@ -637,6 +694,7 @@ extension AppModel {
       armDraftDeadline()
     case .more:
       guard screen == .check else { return }
+      settledAt = nil
       var again = Draft(intent: d.intent)
       again.words = d.words
       listenIntent = d.intent

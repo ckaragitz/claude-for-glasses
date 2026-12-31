@@ -451,7 +451,7 @@ enum GlassesScreens {
     } else if case .answerThread(let spot, _, let ask, _) = s.listenIntent, let a = s.projects?.boards.thread(spot)?.ask, a.id == ask { choices = a.options.map { head($0, 40) }.joined(separator: " · ")
     } else if s.listenIntent.feedback != nil, s.feedback?.report.stage == .asking { choices = (s.feedback?.report.question?.options ?? []).map { head($0, 40) }.joined(separator: " · ") }
     return FlexBox(direction: .column, spacing: 18, padding: EdgeInsets(all: 24)) {
-      header("Listening", trailing: s.code != nil && s.mode == .code ? s.code?.label : nil, image: mark(for: s.mode, s.tick))
+      header(s.goesOut ? "Sending…" : "Listening", trailing: s.code != nil && s.mode == .code ? s.code?.label : nil, image: mark(for: s.mode, s.tick))
       if s.listenIntent == .look, let photo = s.photo {
         // Their words get the full width, under the photo.
         Image(image: photo, sizePreset: .fill)
@@ -461,7 +461,7 @@ enum GlassesScreens {
         if !choices.isEmpty { Text(choices, style: .meta, color: .secondary) }
         Text(said, style: .heading)
       }
-      if let wave = (s.partialTranscript.isEmpty ? calmWave : liveWave)[s.tick % 24] { Image(image: wave, sizePreset: .fill) }
+      if let wave = (s.partialTranscript.isEmpty || s.goesOut ? calmWave : liveWave)[s.tick % 24] { Image(image: wave, sizePreset: .fill) }
       ButtonGroup(alignment: .start) {
         Button(label: "Cancel", style: .outline, iconName: .x) { Task { @MainActor in act.back() } }.actionRole(.primary)
       }
@@ -1382,10 +1382,10 @@ enum GlassesScreens {
     var to: String?
     if case .project(let spot, let name)? = s.draft?.intent { to = "\(spot.isLead ? "To" : "Only to") \(head(name, 26))" }
     return FlexBox(direction: .column, spacing: 16, padding: EdgeInsets(all: 24)) {
-      header(to ?? "Listening · take your time", trailing: to == nil ? nil : "Take your time", image: mark(for: .code, s.tick))
+      header(to ?? (s.goesOut ? "Sending…" : "Listening · take your time"), trailing: to == nil ? nil : s.goesOut ? "Sending…" : "Take your time", image: mark(for: .code, s.tick))
       Text("Pausing won't send it.", style: .meta, color: .secondary)
       if said.isEmpty { Text(about, style: .heading) } else { Text(tail(said, s.largeText ? 120 : 210), style: said.count > 90 && !s.largeText ? .body : .heading) }
-      if let wave = (s.partialTranscript.isEmpty ? calmWave : liveWave)[s.tick % 24] { Image(image: wave, sizePreset: .fill) }
+      if let wave = (s.partialTranscript.isEmpty || s.goesOut ? calmWave : liveWave)[s.tick % 24] { Image(image: wave, sizePreset: .fill) }
       Text("Say “send it”, or pinch Send.", style: .meta, color: .secondary)
       ButtonGroup(alignment: .start) {
         if said.isEmpty {

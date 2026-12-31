@@ -430,6 +430,10 @@ final class AppModel {
   var before: GlassesScreen = .home
   /// A phrase that was acted on before the recognizer finished with it, so it isn't acted on twice.
   var settledAt: Date?
+  /// They've pressed the button to send it, and their last words may still come.
+  var sendClock: Task<Void, Never>? { didSet { if (sendClock == nil) != (oldValue == nil) { scheduleRender() } } }
+  /// When that went out by itself.
+  @ObservationIgnored var wentOut: ContinuousClock.Instant?
   /// What they've asked, as far as they've said it, while it isn't sure yet that they're done.
   @ObservationIgnored var ahead: Ahead?
   /// A short explanation on the glasses, like why something needs a tap.
@@ -839,11 +843,11 @@ final class AppModel {
   func handle(_ input: GlassesInput) {
     touched = .now
     switch input {
+    case .action where pressedTooLate(): break
     case .action where screen == .check: draftCommand(.more)
-    case .action where screen == .listening && draft != nil: draftCommand(.send)
     // The listening screen came up by itself, just as they pressed the button for it.
     case .action where screen == .listening && bringBack != nil && partial.isEmpty: listen(.command)
-    case .action: screen == .listening ? finishListening(partial) : listen(.command)
+    case .action: screen == .listening ? sendOnceWritten() : listen(.command)
     case .capture where assistant?.result == nil && assistant != nil: capture()
     case .capture where !settings.lookEnabled: tell(nil, Self.lookIsOff)
     case .capture: look()
@@ -971,7 +975,9 @@ final class AppModel {
       offer: { [weak self] in self?.settleOffer($0) },
       draft: { [weak self] in
         self?.glasses.log.notice("Pressed \(String(describing: $0), privacy: .public) on a longer message")
-        self?.draftCommand($0)
+        guard let self else { return }
+        if $0 == .send, self.pressedTooLate() { return }
+        if $0 == .send, self.screen == .listening { self.sendOnceWritten() } else { self.draftCommand($0) }
       },
       idea: { [weak self] run, idea in self?.doIdea(run, idea) },
       keepWaiting: { [weak self] in self?.keepWaiting($0) },
@@ -1003,6 +1009,7 @@ final class AppModel {
       visionEnabled: settings.lookEnabled, demo: isDemo, tick: tick, code: codePanel)
     s.draft = draft
     s.sending = sending
+    s.goesOut = sendClock != nil && !(partial.isEmpty && draft?.words.isEmpty != false)
     s.notSetUp = !isSetUp && !isDemo
     s.place = isSetUp ? placeForAll?.name ?? "Defaults" : nil
     s.agentsOff = agentsOff
