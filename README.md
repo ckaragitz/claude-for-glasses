@@ -397,7 +397,7 @@ A [Claude Project](https://code.claude.com/docs/en/claude-projects) is one Claud
 star with its threads around it, each with its own circle:
 
 - **Orange needs you.** The glasses say so right away, and once more after ten minutes.
-- **Green is ready for review**, blue is working, with a ring that fills up as its steps get done.
+- **Green is finished**, or ready for review when it says so. Blue is working, with a ring that fills up as its steps get done.
 - **Pinch a circle** to see what it's doing, answer it, allow or deny, or steer it. Pinch the star's **Talk** to tell the project itself.
 - They tell each other what they decide, and you can read along.
 

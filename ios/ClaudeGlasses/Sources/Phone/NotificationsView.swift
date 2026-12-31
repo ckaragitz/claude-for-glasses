@@ -163,7 +163,7 @@ private struct NoticeCard: View {
   }
 
   @ViewBuilder private func thread(_ spot: ProjectSpot, _ t: ProjectThread, _ a: ProjectThread.Ask) -> some View {
-    asked(a.text)
+    asked(t.asks ?? a.text)
     if a.tool != nil {
       if a.late { ExactApproval(text: a.detail ?? "", tool: a.tool).id(a.id) }
       else { ExactApproval(text: a.detail ?? "", tool: a.tool, waits: model.deciding.contains(a.id)) { model.decideThread(spot, ask: a.id, allow: $0, quietly: true) }.id(a.id) }
@@ -175,7 +175,7 @@ private struct NoticeCard: View {
       AnswerField(key: "project/\(spot.project)/\(spot.thread)") { model.answerThread(spot, ask: a.id, with: $0, quietly: true) }
     }
     if a.late {
-      SwiftUI.Text("It takes the answer in the Claude app now.").font(.footnote).foregroundStyle(Theme.secondary)
+      if !a.unsaid { SwiftUI.Text(a.tool != nil ? "Only the Claude app can take your answer to this one." : "It takes the answer in the Claude app now.").font(.footnote).foregroundStyle(Theme.secondary) }
       OpenInClaude(url: t.url ?? model.board(spot.project)?.url, label: "Open in Claude").buttonStyle(.bordered)
     }
   }

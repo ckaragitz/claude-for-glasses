@@ -492,7 +492,7 @@ let stoppedOne = thread("share", "Share a book by link", .needs) { $0.stopped = 
 let doneOnes = (0..<5).map { thread("done\($0)", ["Fix the title font", "Photo captions", "Add dark mode", "Test on old phones", "Rename the album page"][$0], .done) }
 let book = photoBook([cover, upload, preview] + doneOnes)
 let shopKey = thread("keys", "Move sign-in to passkeys", .needs) {
-  $0.ask = .init(id: "p1", text: "Adds a column for passkeys. Only on the test server.", at: Date() - 240, tool: "Bash", detail: "npm run db:migrate -- --env test")
+  $0.ask = .init(id: "p1", text: "Add a column for passkeys, only on the test server", at: Date() - 240, tool: "Bash", detail: "npm run db:migrate -- --env test")
 }
 var shop = ProjectBoard(id: "shop", name: "Shop Checkout", threads: [shopKey, thread("cards", "Save cards for later", .working)])
 shop.at = Date() - 240
@@ -535,6 +535,14 @@ write("115g-thread-asks-wordy-end", "and the last of them has its own", asking(2
 write("115h-thread-asks-address", "An address in a question is short, and still there", asking(0, wordy))
 write("116-thread-approval", "A yes or no", projects(.ask(ProjectSpot("shop", "keys"))))
 write("116b-thread-approval-long", "All of it has to be read", projects(.ask(ProjectSpot("shop", "keys")), [ProjectBoard(id: "shop", name: "Shop Checkout", threads: [thread("keys", "Move sign-in to passkeys", .needs) { $0.ask = .init(id: "p1", text: "Write server/passkeys.ts", tool: "Write", detail: (["server/passkeys.ts"] + (1...14).map { "export const step\($0) = \"does part \($0) of the work\"" }).joined(separator: "\n")) }])]))
+let delete = ProjectThread.Ask(id: "p2", text: "Delete the artifact “Trip plan”", at: Date() - 60, tool: "mcp__claude-artifacts__delete_artifact", detail: "slug: 0f3a8b11\nartifact_title: Trip plan")
+@MainActor func wanting(_ a: ProjectThread.Ask, late: Bool = false) -> GlassesSnapshot { projects(.ask(ProjectSpot("book", "trip")), [photoBook([thread("trip", "Clean up old pages", .needs) { $0.ask = a; $0.ask?.late = late }])]) }
+write("116c-thread-approval-tool", "What it wants, in plain words", wanting(delete))
+write("116d-thread-approval-late", "Only the Claude app can take this yes", wanting(delete, late: true))
+write("116e-thread-blocked", "It waits, and nobody says for what", wanting(.init(id: "blocked-trip", text: "It's waiting for you in the Claude app. It can't say here what for."), late: true))
+let captioned = thread("captions", "Photo captions", .finished) { $0.said = [.init(you: false, text: "Every photo has its caption now, also the old ones.")] }
+write("113b-threads-finished", "Finished ones ask for nothing", projects(.threads("book"), [photoBook([cover, captioned, thread("font", "Fix the title font", .finished), preview])]))
+write("117c-thread-finished", "Finished, with nothing to do", projects(.thread(ProjectSpot("book", "captions")), [photoBook([captioned])]))
 write("117-thread-review", "Ready for review", projects(.thread(ProjectSpot("book", "upload"))) { $0.merging = true })
 write("118-thread-merge", "Merging asks once more", projects(.merge(ProjectSpot("book", "upload"))))
 write("119-thread-landing", "After the yes", projects(.thread(ProjectSpot("book", "share")), [photoBook([thread("share", "Share a book by link", .landing) { $0.pull = .init(url: "", number: 49, checks: .running) }])]))
@@ -556,6 +564,7 @@ let words = "Put a photo on the back cover too, and make the page numbers bigger
 write("124-told", "What the project made of it", projects(.told(ProjectSpot("book")), [after]) { $0.told = ToldPanel(spot: ProjectSpot("book"), text: words, at: since, sending: false, answer: ProjectAnswer(from: book, to: after)) })
 write("124b-told-sending", "On its way", projects(.told(ProjectSpot("book"))) { $0.told = ToldPanel(spot: ProjectSpot("book"), text: words) })
 write("124c-told-thread", "A thread that's in the middle of something", projects(.told(ProjectSpot("book", "preview"))) { $0.told = ToldPanel(spot: ProjectSpot("book", "preview"), text: "Show two pages side by side, like an open book.", sending: false, later: true) })
+write("124d-told-silent", "Its answer can't come here", projects(.told(ProjectSpot("book", "font")), [photoBook([thread("font", "Fix the title font", .working) { $0.silent = true }])]) { $0.told = ToldPanel(spot: ProjectSpot("book", "font"), text: "Do the back cover too.", sending: false) })
 write("125-need-me", "Need me?", projects(.told(ProjectSpot("book", "preview"))) { $0.told = ToldPanel(spot: ProjectSpot("book", "preview"), text: "Do you need anything from me?", sending: false, later: true, needMe: true) })
 write("126-which", "More than one has that name", projects(.which) { $0.choices = [ProjectSpot("book"), ProjectSpot("book", "preview"), ProjectSpot("book", "upload")] })
 var saying = projects(.one("book"))
@@ -567,7 +576,7 @@ write("127b-tell-thread", "To one thread", saying)
 // The bell: a number for what needs them, a dot for other news, and one list of it all.
 let noon = Date(timeIntervalSince1970: Double(Int(Date().timeIntervalSince1970) / 86400) * 86400 + 72840)
 @MainActor func notice(_ id: String, _ kind: Notice.Kind, _ title: String, _ minutes: Double, line: String? = nil) -> Notice { Notice(id, kind, from: .run(id), title: title, line: line, at: noon - minutes * 60) }
-let keysNotice = notice("keys", .approval, "Move sign-in to passkeys", 0), coverNotice = notice("cover", .question, "Cover shows the wrong day", 3), packing = notice("packing", .failed, "Packing list for Lisbon", 22)
+let keysNotice = notice("keys", .approval, "Move sign-in to passkeys", 0, line: "Add a column for passkeys, only on the test server?"), coverNotice = notice("cover", .question, "Cover shows the wrong day", 3, line: "Which day should the cover show?"), packing = notice("packing", .failed, "Packing list for Lisbon", 22)
 let slidesNotice = notice("slides", .done, "Slides for the trip", 42, line: "Done, 1 file"), trailsNotice = notice("trails", .review, "Shorter trail names", 94), callSam = notice("sam", .reminder, "Call Sam", 194)
 @MainActor func bell(_ all: [Notice], seen: [String] = [], on s: GlassesSnapshot, page: Int = 0) -> GlassesSnapshot {
   var s = s, b = NoticeBook()
@@ -580,6 +589,7 @@ let slidesNotice = notice("slides", .done, "Slides for the trip", 42, line: "Don
 }
 let bellful = [keysNotice, coverNotice, packing, slidesNotice, trailsNotice, callSam]
 write("130-bell-home", "The bell counts what needs you", bell(bellful, on: home))
+write("130a-bell-home-one", "One alone says what it wants", bell([keysNotice], on: home))
 write("130b-bell-home-news", "Only news is a dot, and no number", bell([slidesNotice], on: home))
 write("130c-bell-home-seen", "Nothing new, and the way to the list stays", bell([slidesNotice], seen: ["slides"], on: home))
 var busyHome = home

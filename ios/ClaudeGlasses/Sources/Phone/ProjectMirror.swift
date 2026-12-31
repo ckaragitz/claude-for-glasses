@@ -127,12 +127,12 @@ extension HudMirror {
         who(b, t, t.id == ProjectBoard.lead ? t.why : "\(b.name) \(t.why)")
         ScrollView(showsIndicators: false) {
           VStack(alignment: .leading, spacing: 8) {
-            SwiftUI.Text(plainInline(a.text)).font(a.tool == nil ? .headline : .footnote)
+            SwiftUI.Text(t.asks ?? plainInline(a.text)).font(.headline)
             if a.tool != nil {
               CodeText(code: a.detail ?? "", lang: codeLang(tool: a.tool), size: 13)
               if let gap = missing(a.detail) { SwiftUI.Text(gap).font(.footnote).foregroundStyle(.orange) }
             }
-            if a.late { SwiftUI.Text("It takes the answer in the Claude app now.").font(.footnote).foregroundStyle(Theme.secondary) } else if a.tool == nil {
+            if a.late { SwiftUI.Text(a.unsaid ? "Open it there to see what it needs." : a.tool != nil ? "Answer this one in the Claude app on your phone." : "It takes the answer in the Claude app now.").font(.footnote).foregroundStyle(Theme.secondary) } else if a.tool == nil {
               ForEach(Array(a.options.enumerated()), id: \.offset) { i, o in
                 Button { act.project(.answer(spot, ask: a.id, o)) } label: {
                   VStack(alignment: .leading, spacing: 1) {

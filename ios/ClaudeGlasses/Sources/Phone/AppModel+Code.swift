@@ -639,7 +639,7 @@ extension AppModel {
       // One that only finished was started somewhere else, so it's shown and not said.
       let name = x.project.isEmpty ? x.title : x.project
       let words: [String] = switch x.kind {
-      case .approval: Spoken.needsOK(name)
+      case .approval: Spoken.needsOK(name, approvalAction((x.tool ?? "bash").lowercased()))
       case .question: Spoken.question(name, x.text, choices: false)
       case .waiting: Spoken.waiting(name)
       case .finished: []

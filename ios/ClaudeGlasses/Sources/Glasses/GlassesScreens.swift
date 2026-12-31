@@ -330,7 +330,7 @@ enum GlassesScreens {
         } else {
           FlexBox(direction: .column, spacing: 2) {
             Text(title, style: .heading)
-            Text(head(line, s.greeting == nil || s.hint != nil ? 90 : 60), style: s.greeting == nil || s.hint != nil ? .meta : .body, color: .secondary)
+            Text(head(line, bell && s.hint == nil ? 60 : s.greeting == nil || s.hint != nil ? 90 : 60), style: s.greeting == nil || s.hint != nil ? .meta : .body, color: .secondary)
           }.flexGrow(1).flexShrink(1)
         }
         if bell { bellButton(s.bell, tight: full, act) }
