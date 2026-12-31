@@ -140,8 +140,8 @@ final class RunModel: Identifiable {
     return !feed.phaseLabel.contains("Cowork")
   }
   let started: Date
-  /// Since when it's followed from here. One from before the app was opened began earlier.
-  let followed = Date()
+  /// Since when it's heard from here. A computer that's asleep can take a while to answer.
+  @ObservationIgnored var followed: Date?
   /// When the work that's going on now began, as seen from here.
   @ObservationIgnored var working: Date?
   /// The same by its computer's clock.
@@ -1722,6 +1722,7 @@ final class AppModel {
         }
         let waited = model.feed.needsYou
         model.feed.contact = Date()
+        if model.followed == nil { model.followed = model.feed.contact }
         switch e {
         case .step:
           model.works()
@@ -1770,8 +1771,8 @@ final class AppModel {
           self.suggest(model)
           // Opening an older session, or the computer starting again, replays the past all at once. That isn't news.
           let seen = model.working.map { Date().timeIntervalSince($0) } ?? 0, there = model.workingThere.map { at.timeIntervalSince($0) } ?? 0
-          let last = !all.dropFirst(n + 1).contains(.began)
-          let live = Feed.endedLive(seen: seen, there: there, later: later, followed: Date().timeIntervalSince(model.followed), last: last)
+          let last = !all.dropFirst(n + 1).contains { if case .done = $0 { true } else { $0 == .began } }
+          let live = Feed.endedLive(seen: seen, there: there, later: later, followed: model.followed.map { Date().timeIntervalSince($0) } ?? 0, last: last)
           model.working = nil
           model.workingThere = nil
           let news = model.resumed || missed || live || reason == "not_sent"

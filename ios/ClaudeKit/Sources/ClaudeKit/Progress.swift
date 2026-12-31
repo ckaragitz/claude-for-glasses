@@ -46,7 +46,7 @@ extension Feed {
   /// long it took, and so does a turn that went on while the iPhone slept. But a past is told right when its session is opened.
   ///
   /// `seen` and `there` are how long the turn took by the clock here and by its computer's, `later` that it ended after the last one that's known,
-  /// `followed` how long its session has been open here, and `last` that nothing newer came in with it.
+  /// `followed` how long ago the first word of its session got here, and `last` that nothing newer came in with it.
   public static func endedLive(seen: TimeInterval, there: TimeInterval, later: Bool, followed: TimeInterval, last: Bool) -> Bool {
     seen > 1 || there > 1 && later && followed > 5 && last
   }
