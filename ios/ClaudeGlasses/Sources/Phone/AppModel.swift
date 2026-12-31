@@ -530,6 +530,10 @@ final class AppModel {
   @ObservationIgnored var moving: Set<String> = []
   @ObservationIgnored var projectClock: Task<Void, Never>?
   @ObservationIgnored var projectsAsked = ContinuousClock.now
+  /// The number of the last look, the one that each computer's list is from, and the ones that single projects are from.
+  @ObservationIgnored var projectLooks = 0
+  @ObservationIgnored var projectsLooked: [String: Int] = [:]
+  @ObservationIgnored var projectLooked: [String: [String: Int]] = [:]
   /// Notifications about something that waits for them.
   @ObservationIgnored var projectRung: Set<String> = []
   /// They're typing on the iPhone, so the app stays on the tab it's on.

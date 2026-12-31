@@ -30,10 +30,9 @@ extension ProjectBoard {
   /// The threads behind that last row.
   public var quiet: [ProjectThread] { rows.lazy.compactMap { if case .quiet(let q) = $0 { q } else { nil } }.first ?? [] }
 
-  /// All of a computer's projects, as it sent them. What changed since it was `asked` is newer than its answer, like one they just gave a yes.
-  public static func latest(_ all: [ProjectBoard], asked before: [ProjectBoard], now: [ProjectBoard]) -> [ProjectBoard] {
-    let newer = now.filter { !before.contains($0) }, gone = Set(before.map(\.id)).subtracting(now.map(\.id)), sent = Set(all.map(\.id))
-    return all.filter { !gone.contains($0.id) }.map { a in newer.first { $0.id == a.id } ?? a } + newer.filter { !sent.contains($0.id) }
+  /// All of a computer's projects, as it sent them, except the ones with `newer` news: those stay as they are `now`, or stay away.
+  public static func latest(_ all: [ProjectBoard], keeping newer: Set<String>, of now: [ProjectBoard]) -> [ProjectBoard] {
+    all.filter { !newer.contains($0.id) } + now.filter { newer.contains($0.id) }
   }
 
   /// "1 needs you, 1 working", under its name on Home.

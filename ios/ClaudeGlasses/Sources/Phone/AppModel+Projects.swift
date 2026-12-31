@@ -80,12 +80,17 @@ extension AppModel {
     if target == nil { projectsAsked = .now }
     return settings.code.targets.filter { $0.backend == .server && (target == nil || $0.id == target) }.compactMap { t in
       guard let client = client(for: t) else { return nil }
-      let before = boardsOn[t.id] ?? []
+      let asked = nextLook()
       return Task { @MainActor in
         // An older helper doesn't know about projects. That's no reason to say anything.
         guard let (all, setup) = try? await client.boards(), settings.code.targets.contains(where: { $0.id == t.id }) else { return }
+        // One that was asked later came in first.
+        guard asked > projectsLooked[t.id] ?? 0 else { return }
+        projectsLooked[t.id] = asked
         projectSetup[t.id] = setup
-        take(ProjectBoard.latest(all, asked: before, now: boardsOn[t.id] ?? []), from: t.id)
+        // What they answered meanwhile is newer than this.
+        let newer = Set((projectLooked[t.id] ?? [:]).filter { $0.value > asked }.keys)
+        take(ProjectBoard.latest(all, keeping: newer, of: boardsOn[t.id] ?? []), from: t.id)
         // An answer from a notification waits for the projects, and not for this.
         if setup.address != nil || setup.tunnel != nil { Task { await move(t.id, to: setup.address ?? t.serverURL, through: setup.tunnel ?? t.tunnel) } }
       }
@@ -98,16 +103,29 @@ extension AppModel {
     projectLoads["\(target)/\(project)"] = Task { @MainActor [weak self] in
       try? await Task.sleep(for: .milliseconds(300))
       guard let self, !Task.isCancelled, let t = self.settings.code.targets.first(where: { $0.id == target }), let client = self.client(for: t) else { return }
+      let asked = self.nextLook()
       do {
         let b = try await client.board(project)
         guard !Task.isCancelled else { return }
+        self.looked(at: project, on: target, asked)
         self.take((self.boardsOn[target] ?? []).filter { $0.id != project } + [b], from: target)
       } catch let e as CodeModeError where e.status == 404 {
+        self.looked(at: project, on: target, asked)
         self.take((self.boardsOn[target] ?? []).filter { $0.id != project }, from: target)
       } catch {}
       // The first word from the cloud also ends the setup.
       if self.projectSetup[target]?.heard == nil { self.loadProjects(target) }
     }
+  }
+
+  /// Answers can come in another order than they were asked for, so each look at a computer's projects has a number.
+  private func nextLook() -> Int {
+    projectLooks += 1
+    return projectLooks
+  }
+
+  private func looked(at project: String, on target: String, _ look: Int) {
+    projectLooked[target, default: [:]][project] = max(look, projectLooked[target]?[project] ?? 0)
   }
 
   private func take(_ all: [ProjectBoard], from target: String) {
@@ -312,6 +330,7 @@ extension AppModel {
 
   /// What the helper just sent back is newer than what's here.
   private func replace(_ b: ProjectBoard, on target: String) {
+    looked(at: b.id, on: target, nextLook())
     take((boardsOn[target] ?? []).map { $0.id == b.id ? b : $0 }, from: target)
   }
 
@@ -526,7 +545,10 @@ extension AppModel {
     Task { @MainActor in
       do {
         try await client.forget(id)
-        for (t, all) in boardsOn { take(all.filter { $0.id != id }, from: t) }
+        for (t, all) in boardsOn {
+          looked(at: id, on: t, nextLook())
+          take(all.filter { $0.id != id }, from: t)
+        }
         forgetNews(of: id)
         if screen.projectView?.spot?.project == id { show(.projects(.all)) }
       } catch { projectProblem = (ProjectSpot(id), Self.why(error, "Couldn't take it off")) }
