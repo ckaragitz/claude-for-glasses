@@ -450,7 +450,15 @@ extension AppModel {
   /// Draws what's new about a job, when it's worth a new picture. Words that keep coming in aren't.
   func draw(_ e: HudEvent, of model: RunModel) {
     guard shows(e, of: model) else { return }
-    holdsStill ? drawNews() : scheduleRender()
+    guard holdsStill else { return scheduleRender() }
+    drawNews()
+    // A session that's opened, or back after a break, tells all of its past at once. The first of it is up now, so where it is today has to follow.
+    guard screen.runId == model.id, let at = model.feed.heard, Date().timeIntervalSince(at) > 5 else { return }
+    pastWaiting?.cancel()
+    pastWaiting = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .milliseconds(500))
+      if !Task.isCancelled { self?.scheduleRender() }
+    }
   }
 
   /// There's news here all the time, and a button they want to get to.

@@ -137,8 +137,8 @@ extension GlassesScreens {
   private static func page(of r: RunSummary, _ s: GlassesSnapshot) -> [String] {
     let feed = r.feed, state = r.state(at: s.now)
     switch s.screen {
-    case .full: return [feed.answer]
-    case .ideas: return feed.ideas
+    case .full: return [r.id, feed.answer]
+    case .ideas: return [r.id] + feed.ideas
     default:
       return [r.id, r.title, [.starting, .quiet, .lost].contains(state) ? "\(state)" : "", feed.note ?? "",
               "\(feed.steps.isEmpty)\(feed.history.isEmpty)\(feed.plan.isEmpty)\(feed.log.isEmpty)", "\(needing(s, but: r.id))\(row(r, s)?.watchOnly == true)"]
