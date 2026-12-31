@@ -219,7 +219,6 @@ extension AppModel {
   /// A thread that needs them comes up: the picture first, then the words.
   func moment(_ spot: ProjectSpot) {
     cardComes()
-    hint = nil
     let up = GlassesScreen.projects(.moment(spot))
     screen = up
     Task { @MainActor [weak self] in
