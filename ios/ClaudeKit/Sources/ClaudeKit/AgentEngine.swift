@@ -91,7 +91,7 @@ public struct AgentSetup: Sendable, Equatable, Codable {
 extension AsyncStream where Element: Sendable {
   /// Everything that has come in since the last time, together. One by one, the main actor takes a turn for each, and the iPhone's screen is worked out
   /// again after every turn: a session that has been at it for a while tells hundreds of things when it's opened, and that took eight seconds.
-  public func together() -> AsyncMapSequence<AsyncStream<Void>, [Element]> {
+  public func together() -> AsyncCompactMapSequence<AsyncStream<Void>, [Element]> {
     let (bells, bell) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1)), pile = Pile<Element>()
     let pump = Task {
       for await e in self {
@@ -101,7 +101,11 @@ extension AsyncStream where Element: Sendable {
       bell.finish()
     }
     bell.onTermination = { _ in pump.cancel() }
-    return bells.map { pile.take() }
+    // It may ring once more for what was taken already.
+    return bells.compactMap {
+      let all = pile.take()
+      return all.isEmpty ? nil : all
+    }
   }
 }
 

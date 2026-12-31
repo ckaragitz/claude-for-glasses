@@ -142,6 +142,14 @@ final class RunModel: Identifiable {
   let started: Date
   /// When the work that's going on now began, as seen from here.
   @ObservationIgnored var working: Date?
+  /// The same by its computer's clock.
+  @ObservationIgnored var workingThere: Date?
+  /// The first sign of work in a turn.
+  func works() {
+    guard working == nil else { return }
+    working = Date()
+    workingThere = feed.heard
+  }
   /// Where it runs, to find it again after the app closes. Nil until that's known.
   var place: RunRecord.Place?
   /// What they said to it last, in a few words, and when. Nil for one that was only opened.
@@ -1714,12 +1722,12 @@ final class AppModel {
         model.feed.contact = Date()
         switch e {
         case .step:
-          model.working = model.working ?? Date()
+          model.works()
           model.patient = false
-        case .text, .thinking: model.working = model.working ?? Date()
+        case .text, .thinking: model.works()
         case .next: model.ideasAt = .now
         case .phase(let p, _) where p != .done:
-          model.working = model.working ?? Date()
+          model.works()
           // It got more to do, here or at the computer. How it ended before doesn't matter any more.
           if p == .thinking || p == .working, let at = model.feed.heard, let over = model.over, at > over { model.reason = nil }
         default: break
@@ -1759,9 +1767,9 @@ final class AppModel {
           if [.approval(model.id), .question(model.id), .desktop(model.id)].contains(self.screen) { self.screen = .run(model.id) }
           self.suggest(model)
           // Opening an older session, or the computer starting again, replays the past all at once. That isn't news.
-          let took = model.working.map { Date().timeIntervalSince($0) } ?? 0
+          let live = Feed.endedLive(seen: model.working.map { Date().timeIntervalSince($0) } ?? 0, there: model.workingThere.map { at.timeIntervalSince($0) } ?? 0, at: at, later: later, opened: model.started)
           model.working = nil
-          let news = model.resumed || missed || took > 1 || reason == "not_sent"
+          let news = model.resumed || missed || live || reason == "not_sent"
           let watched = self.screen == .run(model.id) && self.glassesStatus == .connected
           if watched { self.touched = .now }
           if news, !watched, model.ours || model.handed, !GlassesScreens.stopped(model.feed) { model.fresh = true }
@@ -1771,7 +1779,7 @@ final class AppModel {
             Self.haptic(.success)
             self.notifier.post(kind: "run", id: model.id, category: "done", title: "Done", subtitle: model.title, body: model.detailed ? model.feed.answer : model.feed.text)
             // One that ended a while ago, like while the app was closed, is in the list. Hearing about it out of the blue would only confuse.
-            if model.ours, took > 1, Date().timeIntervalSince(at) < 120 { self.announce(Spoken.done(self.spokenName(model), model.feed.answer, self.settings.speech)) { model.feed.done } }
+            if model.ours, live, Date().timeIntervalSince(at) < 120 { self.announce(Spoken.done(self.spokenName(model), model.feed.answer, self.settings.speech)) { model.feed.done } }
             // It never takes the display: a dot on the bell says that it's there. Only on its own screen there's something to celebrate.
             if self.screen == .run(model.id) { self.playMoment(.done) } else if model.ours, self.screen.runId != nil {
               self.hint = "“\(splitTitle(model.title).project ?? titleFor(model.title))” is done."

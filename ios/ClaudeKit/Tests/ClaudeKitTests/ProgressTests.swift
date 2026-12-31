@@ -180,6 +180,18 @@ final class ProgressTests: XCTestCase {
     XCTAssertNil(Feed(phase: .thinking, phaseLabel: "Opening it").lag)
   }
 
+  func testOnlyATurnTheyWereWithIsNews() {
+    func live(_ seen: Double, _ there: Double, at end: Double, later: Bool = true, opened: Double = 0) -> Bool { Feed.endedLive(seen: seen, there: there, at: at(end), later: later, opened: at(opened)) }
+    XCTAssertTrue(live(40, 40, at: 100))
+    XCTAssertTrue(live(40, 0, at: 100), "its computer doesn't say when")
+    // It went on while the iPhone slept, and came in all at once.
+    XCTAssertTrue(live(0.1, 600, at: 700))
+    // An older session is opened, the same end is told again, or it only says once more how it stands.
+    XCTAssertFalse(live(0.1, 600, at: 700, opened: 800))
+    XCTAssertFalse(live(0.1, 600, at: 700, later: false))
+    XCTAssertFalse(live(0, 0, at: 700))
+  }
+
   func testAskingForAnotherView() {
     var c = VoiceContext()
     c.codeReady = true

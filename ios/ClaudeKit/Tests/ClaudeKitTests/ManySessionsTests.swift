@@ -98,6 +98,7 @@ final class ManySessionsTests: XCTestCase {
     for n in 0..<400 { out.yield(n) }
     var got: [Int] = [], turns = 0
     for await all in events.together() {
+      XCTAssertFalse(all.isEmpty)
       got += all
       turns += 1
       // More comes in while the screen is worked out. Then it ends, and nothing gets lost on the way.
