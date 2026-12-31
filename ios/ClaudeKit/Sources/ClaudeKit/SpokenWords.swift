@@ -283,11 +283,19 @@ public enum Spoken {
   /// Then they write Claude's answer behind it, or the next thing that's said. All of it when it isn't the same sentence after all.
   public static func more(_ heard: String, after sent: String) -> String {
     func each(_ s: String) -> [String] { s.split(whereSeparator: \.isWhitespace).map { VoiceRouter.soundsLikeName(String($0)) ? name : VoiceRouter.plain(String($0)) } }
-    let old = each(sent), now = each(heard), start = Set(now.prefix(old.count + 2))
-    guard let last = old.last, 2 * old.filter(start.contains).count >= old.count else { return heard }
-    // The glasses may have changed a word or two of it since.
-    let end = now.indices.filter { now[$0] == last && abs($0 - old.count + 1) <= 2 }.min { abs($0 - old.count + 1) < abs($1 - old.count + 1) } ?? old.count - 1
-    return heard.split(whereSeparator: \.isWhitespace).dropFirst(end + 1).joined(separator: " ")
+    let old = each(sent), now = Array(each(heard).prefix(2 * old.count + 4))
+    // The glasses may have changed some of it since: "seven thirty" is "7:30" by now. So it ends where the fewest words differ.
+    var differ = Array(0...now.count)
+    for (i, word) in old.enumerated() {
+      var next = [i + 1]
+      for (j, other) in now.enumerated() { next.append(min(differ[j] + (word == other ? 0 : 1), differ[j + 1] + 1, next[j] + 1)) }
+      differ = next
+    }
+    // Never past the next "Claude".
+    let names = old.count { $0 == name }
+    let ends = differ.indices.filter { now[..<$0].count { $0 == name } <= names }
+    guard let end = ends.min(by: { (differ[$0], -$0) < (differ[$1], -$1) }), 2 * differ[end] <= old.count else { return heard }
+    return heard.split(whereSeparator: \.isWhitespace).dropFirst(end).joined(separator: " ")
   }
 
   /// How many words came before theirs.

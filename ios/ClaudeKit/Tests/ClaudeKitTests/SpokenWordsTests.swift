@@ -151,6 +151,9 @@ final class SpokenWordsTests: XCTestCase {
     XCTAssertEqual(Spoken.more("Claude, when is the tide in the harbor high?", after: asked), "")
     XCTAssertEqual(Spoken.more("cloth when's the tide in the harbor high \(echo)", after: asked), echo)
     XCTAssertEqual(Spoken.more("cloud when is the high tide in the harbor high \(echo)", after: asked), echo)
+    XCTAssertEqual(Spoken.more("Claude wake me up at 7:30 Claude stop", after: "cloud wake me up at seven thirty"), "Claude stop")
+    XCTAssertEqual(Spoken.more("Claude, movefile to the cloud Claude stop", after: "cloud move file to the cloud"), "Claude stop")
+    XCTAssertEqual(Spoken.more("cloud what is on the list for the day tomorrow \(echo)", after: "cloud what's on the list for today tomorrow"), echo)
     // They go on in the same sentence.
     XCTAssertEqual(Spoken.wearer(Spoken.more("\(asked) the tide in the harbor cloud stop", after: asked), over: answer), "cloud stop")
     XCTAssertEqual(Spoken.more("Claude, stop. Claude, what's the time", after: "cloth stop"), "Claude, what's the time")

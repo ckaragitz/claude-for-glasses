@@ -240,8 +240,13 @@ extension AppModel {
     if let sent = sentence?.sent, settledAt.map({ Date().timeIntervalSince($0) > 4 }) != false {
       text = Spoken.more(text, after: sent)
       if text.isEmpty {
+        // There was more for a moment, and the glasses took it back.
+        if calledByName, screen == .listening { cancelListening() }
+        onlyCalled = false
+        unfinished = ""
         if isFinal {
           glasses.log.notice("Nothing more in that sentence")
+          logTimes()
           settledAt = nil
           speaker.forgetEcho()
         }
@@ -281,7 +286,7 @@ extension AppModel {
     onlyCalled = called == ""
     if isFinal {
       glasses.log.notice("Heard speech. Words: \(text.split(separator: " ").count), listening: \(self.screen == .listening), for Claude: \(called != nil), name: \(VoiceRouter.name(in: named).rawValue, privacy: .public)")
-      if let s = sentence { glasses.log.notice("It took \(GlassesController.seconds(since: s.began), format: .fixed(precision: 2)) s, and the last new word came \(GlassesController.seconds(since: s.changed), format: .fixed(precision: 2)) s ago") }
+      logTimes()
     }
     if let at = settledAt {
       if isFinal || Date().timeIntervalSince(at) > 4 { settledAt = nil }
@@ -363,6 +368,10 @@ extension AppModel {
       }
     }
     // Everything else wasn't for Claude, so it's dropped right here.
+  }
+
+  private func logTimes() {
+    if let s = sentence { glasses.log.notice("It took \(GlassesController.seconds(since: s.began), format: .fixed(precision: 2)) s, and the last new word came \(GlassesController.seconds(since: s.changed), format: .fixed(precision: 2)) s ago") }
   }
 
   /// What they've said so far is sent or closed before the recognizer calls it final, so none of it may run again.
