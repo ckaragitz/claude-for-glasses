@@ -1776,7 +1776,8 @@ final class AppModel {
           // Opening an older session, or the computer starting again, replays the past all at once. That isn't news.
           let seen = model.working.map { Date().timeIntervalSince($0) } ?? 0, there = model.workingThere.map { at.timeIntervalSince($0) } ?? 0
           let last = !all.dropFirst(n + 1).contains { if case .done = $0 { true } else { $0 == .began } }
-          let live = Feed.endedLive(seen: seen, there: there, ago: Date().timeIntervalSince(at), later: later, followed: model.followed.map { Date().timeIntervalSince($0) } ?? 0, last: last)
+          let live = Feed.endedLive(seen: seen, there: there, ago: Date().timeIntervalSince(at), later: later, followed: model.followed.map { Date().timeIntervalSince($0) } ?? 0,
+                                    sent: model.sent.map { Date().timeIntervalSince($0) }, last: last)
           model.working = nil
           model.workingThere = nil
           let news = model.resumed || missed || live || reason == "not_sent"
@@ -1832,7 +1833,7 @@ final class AppModel {
       // They answered, and it asks the same again: that never got there.
       let again = asked.map { notices.isAnswered("run/\(model.id)/\($0)") } == true
       // They heard of it before they opened its session, so it only has to come up.
-      let known = asked.map { model.told.remove($0) != nil } == true && !again && screen == .run(model.id)
+      let known = asked.map { model.told.contains($0) } == true && !again && screen.runId == model.id
       raised = model.id
       approvalsRaised += 1
       if !known { Self.haptic(.warning) }

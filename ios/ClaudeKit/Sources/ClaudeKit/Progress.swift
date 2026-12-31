@@ -46,10 +46,12 @@ extension Feed {
   /// long it took, and so does a turn that went on while the iPhone slept. But a past is told right when its session is opened.
   ///
   /// `seen` and `there` are how long the turn took by the clock here and by its computer's, `ago` how long ago it ended, `later` that it ended after the
-  /// last one that's known, `followed` how long ago the first word of its session got here, and `last` that nothing newer came in with it.
-  public static func endedLive(seen: TimeInterval, there: TimeInterval, ago: TimeInterval, later: Bool, followed: TimeInterval, last: Bool) -> Bool {
-    // It was over before anything of its session got here, so it's the past, however slowly that comes in. The two clocks can be a little apart.
-    guard ago < followed + 3 else { return false }
+  /// last one that's known, `followed` how long ago the first word of its session got here, `sent` how long ago they asked it for something, if they
+  /// did, and `last` that nothing newer came in with it.
+  public static func endedLive(seen: TimeInterval, there: TimeInterval, ago: TimeInterval, later: Bool, followed: TimeInterval, sent: TimeInterval?, last: Bool) -> Bool {
+    // It was over before anything of its session got here, so it's the past, however slowly that comes in. The two clocks can be a little apart. What
+    // they asked for themselves is never missed for that.
+    guard ago < followed + 3 || sent.map({ ago < $0 + 30 }) == true else { return false }
     return seen > 1 || there > 1 && later && followed > 5 && last
   }
 

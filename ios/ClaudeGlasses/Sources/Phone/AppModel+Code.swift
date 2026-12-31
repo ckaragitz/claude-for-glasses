@@ -706,6 +706,7 @@ extension AppModel {
       m.ours = text != nil
       m.asked = text.map(Self.brief)
       m.words = text
+      m.sent = text == nil ? nil : Date()
       if allow == nil, text == nil { m.told = Set(([item] + alerts.filter { $0.attention.sessionId == a.sessionId }).compactMap(\.attention.requestId)) }
       m.feed.phaseLabel = "Opening it"
       if !runs.contains(where: { $0.id == m.id }) {
