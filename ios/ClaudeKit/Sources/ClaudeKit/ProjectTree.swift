@@ -16,6 +16,29 @@ extension ProjectBoard {
     return all.prefix(most - 1).map(Branch.thread) + [.rest(Array(all.dropFirst(most - 1)))]
   }
 
+  /// One row of its screen on the glasses: a thread, what it suggests, or all the threads where there's nothing to do.
+  public enum Row: Sendable, Equatable {
+    case thread(ProjectThread), ideas([Idea]), quiet([ProjectThread])
+  }
+
+  /// What needs them first, and what doesn't last. The project itself is only on it while it asks something.
+  public var rows: [Row] {
+    let off: [ProjectThread.State] = [.finished, .idle, .done], quiet = sorted.filter { off.contains($0.state) }
+    return waiting.map(Row.thread) + sorted.filter { $0.state != .needs && !off.contains($0.state) }.map(Row.thread) + (ideas.isEmpty ? [] : [.ideas(ideas)])
+      + (quiet.count > 1 ? [.quiet(quiet)] : quiet.map(Row.thread))
+  }
+  /// The threads behind that last row.
+  public var quiet: [ProjectThread] { rows.lazy.compactMap { if case .quiet(let q) = $0 { q } else { nil } }.first ?? [] }
+
+  /// "1 needs you, 1 working", under its name on Home.
+  public func inShort(now: Date = Date(), zone: TimeZone = .current) -> String {
+    if waiting.isEmpty, let r = resting { return r.status(now: now, zone: zone) }
+    func count(_ s: ProjectThread.State) -> Int { threads.filter { $0.state == s }.count }
+    let w = waiting.count, on = count(.working)
+    let parts = [w == 0 ? "" : "\(w) need\(w == 1 ? "s" : "") you", count(.review) == 0 ? "" : "\(count(.review)) ready for review", on > 0 ? "\(on) working" : lead.state == .working ? "Working" : ""].filter { !$0.isEmpty }
+    return parts.isEmpty ? (threads.isEmpty ? "No threads yet" : "Nothing needs you") : parts.prefix(2).joined(separator: ", ")
+  }
+
   /// "1 needs you", "2 to review", "3 working".
   public var tally: String? {
     let w = waiting.count, r = threads.filter { $0.state == .review }.count, on = threads.filter { $0.state == .working }.count
@@ -60,6 +83,16 @@ extension ProjectThread.Ask {
   public struct Page: Sendable, Equatable {
     public var question: String?, options: Range<Int>, notes: Bool
     init(question: String? = nil, options: Range<Int> = 0..<0, notes: Bool = false) { self.question = question; self.options = options; self.notes = notes }
+  }
+
+  /// With its choices it's short enough to leave room for the thread's big picture above it.
+  public var isShort: Bool {
+    guard !late, tool == nil, pages.count == 1, pages[0].options.count == options.count else { return false }
+    let notes = pages[0].notes ? self.notes : []
+    let rows = options.indices.reduce(0) { sum, i in
+      sum + 34 + 36 * Self.rows(options[i], best == i ? 23 : 31).count + (notes.indices.contains(i) && !notes[i].isEmpty ? 28 * Self.rows(notes[i], 38).count : 0)
+    }
+    return 36 * Self.rows(withoutLinks(text, pulls: true), 36).count + rows <= 250
   }
 
   /// Nothing of a question is cut off, because they can't answer what they can't read. Its choices come on a page of their own when

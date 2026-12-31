@@ -314,6 +314,8 @@ final class AppModel {
   /// When a job's news was last drawn, and the drawing that's waiting its turn.
   @ObservationIgnored var newsDrawn = ContinuousClock.now
   @ObservationIgnored var newsWaiting: Task<Void, Never>?
+  /// The same for the steps of a project's threads.
+  @ObservationIgnored var stepsWaiting: Task<Void, Never>?
   var partial = "" {
     didSet {
       // They went on, or it's written another way now.
@@ -857,7 +859,8 @@ final class AppModel {
     case .feedback(let id): putReportAway(id)
     case .assistant where assistant?.confirmingWrap == true: assistant?.confirmingWrap = false
     case .wrapUp where assisting != nil: if assistant?.writing != true { assistant?.problem = nil; screen = .assistant }
-    case .chat, .run, .agents, .code: show(assistant?.result == nil && assistant != nil ? .assistant : .home)
+    case .chat, .run: show(assistant?.result == nil && assistant != nil ? .assistant : .home)
+    case .agents, .code: show(assistant?.result == nil && assistant != nil ? .assistant : GlassesScreens.above(snapshot))
     case .destinations: show(.code)
     case .projects(let v): backInProjects(v)
     case .reminder: settleReminder(again: false)
@@ -870,7 +873,8 @@ final class AppModel {
     if round != nil { return laterFromBell(byItself: byItself) }
     // "Later" is about everything that's waiting, or one card would only make room for the next.
     if !byItself, screen != .headsUp { onBell { $0.putOff() } }
-    let back = beforeCard
+    // A thread's own screen turns into its question when it asks something, so nothing was interrupted.
+    let back: GlassesScreen = if case .projects(.thread(let s)) = screen { .projects(.one(s.project)) } else { beforeCard }
     beforeCard = .home
     // A project they were looking at, but not one more card.
     if assisting == nil, let v = back.projectView, !v.isCard {
@@ -1110,7 +1114,7 @@ final class AppModel {
     case .run, .full: return true
     case .plan(let id): return task(id)?.stage == .ready
     case .feedback(let id): return report(id)?.stage == .ready
-    case .projects(let v): return requestInView != nil || askInView != nil && pageCount(of: screen) > 1 || [.all, .catchUp].contains(v) || { if case .threads = v { true } else { false } }()
+    case .projects(let v): return requestInView != nil || askInView != nil && pageCount(of: screen) > 1 || { switch v { case .all, .catchUp, .one, .threads: true; default: false } }()
     default: return [.chat, .wrapUp, .alert, .code, .agents, .notices].contains(screen) || requestInView != nil
     }
   }
@@ -1146,7 +1150,8 @@ final class AppModel {
     case .projects(let v):
       switch v {
       case .all: projectsPanel.map(GlassesScreens.projectPages) ?? 1
-      case .threads(let p): board(p).map(GlassesScreens.threadPages) ?? 1
+      case .one(let p): board(p).map { max(1, GlassesScreens.rowPages($0).count) } ?? 1
+      case .threads(let p): board(p).map(GlassesScreens.quietPages) ?? 1
       case .catchUp: max(1, boards.catchUp.count)
       case .ask(let s), .thread(let s): thread(s)?.ask.map { a in a.tool.map { max(1, approvalPages(a.detail, lang: codeLang(tool: $0)).count) } ?? a.pages.count } ?? 1
       default: 1

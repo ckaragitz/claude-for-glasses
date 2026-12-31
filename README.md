@@ -390,15 +390,16 @@ When it isn't clear which project or session you mean, Claude looks at their nam
 
 <table>
 <tr>
-<td width="50%"><img src="docs/simulation/native/112-project.glass.png" alt="A project as a star, with a line to each of its threads: one asks, one is ready for review, one is working"></td>
+<td width="50%"><img src="docs/simulation/native/112-project.glass.png" alt="A project and its threads, a line for each: one asks which day the cover should show, one is finished, one runs the tests, and five more are done"></td>
 <td>
 
-A [Claude Project](https://code.claude.com/docs/en/claude-projects) is one Claude you talk to, and the threads it hands work to. Here it's a
-star with its threads around it, each with its own circle:
+A [Claude Project](https://code.claude.com/docs/en/claude-projects) is one Claude you talk to, and the threads it hands work to. Home has your
+projects, a project has its threads, and each says in a few words what it's doing:
 
 - **Orange needs you.** The glasses say so right away, and once more after ten minutes.
 - **Green is finished**, or ready for review when it says so. Blue is working, with a ring that fills up as its steps get done.
-- **Pinch a circle** to see what it's doing, answer it, allow or deny, or steer it. Pinch the star's **Talk** to tell the project itself.
+- **Pinch a thread** to see more, answer it, allow or deny, or steer it. The white button always says who hears you: Claude, the project or
+  this thread. **Back** goes up one step.
 - They tell each other what they decide, and you can read along.
 
 </td>
@@ -406,7 +407,7 @@ star with its threads around it, each with its own circle:
 </table>
 
 *"Claude, tell Photo Book to add page numbers." "What needs me?" "Does Print preview need me?" "Start all of them."* The iPhone has
-a **Projects** tab with the same picture, moving, and the whole conversation. New Projects are made in the Claude app.
+a **Projects** tab with each project as a star, its threads around it, and the whole conversation. New Projects are made in the Claude app.
 [How to connect them](INSTALL.md#7-add-your-projects-from-the-claude-app), and [what a thread sends](code-server/README.md#projects-in-the-claude-app).
 
 ### 🔔 It finds you

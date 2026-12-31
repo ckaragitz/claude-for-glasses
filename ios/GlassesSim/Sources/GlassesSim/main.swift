@@ -138,6 +138,9 @@ var asleep = panel
 asleep.offline = true
 asleep.sessions = []
 write("17-home-code", "Home with Code mode on", snap(.home, code: panel))
+var placed = snap(.home, code: panel)
+placed.place = "Defaults"
+write("17b-home-place", "With an API key and a Mac, there's a switch", placed)
 write("18-code-board", "Every session at once, what needs you first", snap(.code, code: panel))
 write("18a-code-board-2", "The rest, a swipe away", snap(.code, page: 1, code: panel))
 var which = snap(.code, code: panel)
@@ -499,7 +502,7 @@ shop.at = Date() - 240
 var trail = ProjectBoard(id: "trail", name: "Trail Map", threads: [thread("a", "Offline maps", .working), thread("b", "Search for trails", .working)])
 trail.at = Date() - 3600
 @MainActor func projects(_ v: ProjectView, _ boards: [ProjectBoard] = [book, shop, trail], page: Int = 0, _ change: (inout ProjectsPanel) -> Void = { _ in }) -> GlassesSnapshot {
-  var s = snap(.projects(v), page: page, code: panel), p = ProjectsPanel(boards: boards, others: "3 on your Mac")
+  var s = snap(.projects(v), page: page, code: panel), p = ProjectsPanel(boards: boards)
   change(&p)
   s.projects = p
   return s
@@ -507,9 +510,21 @@ trail.at = Date() - 3600
 var home = projects(.all)
 home.screen = .home
 write("110-projects-home", "Home, with projects that need them", home)
+var moreHome = home
+moreHome.screen = .more
+moreHome.place = "Defaults"
+write("110b-more", "Everything that isn't a project", moreHome)
+let many = (1...6).map { ProjectBoard(id: "p\($0)", name: ["Photo Book", "Shop Checkout", "Trail Map", "Kitchen Timer", "Garden Planner", "Choir Songs"][$0 - 1], threads: [thread("t\($0)", "Louder alarm", .working)]) }
+var manyHome = moreHome
+manyHome.projects?.boards = many
+write("110d-more-many", "And the projects that don't fit on Home", manyHome)
+var asleepHome = home
+asleepHome.projects?.offline = true
+asleepHome.code?.offline = true
+write("110c-projects-home-asleep", "While the computer sleeps", asleepHome)
 write("111-projects", "Every project, with a dot for each thread", projects(.all))
-write("111b-projects-none", "Before any of them reported in", projects(.all, []) { $0.others = nil })
-write("112-project", "A project: its star, and its threads to press", projects(.one("book")))
+write("111b-projects-none", "Before any of them reported in", projects(.all, []))
+write("112-project", "A project: what each of its threads is doing", projects(.one("book")))
 write("112b-project-two", "With two threads", projects(.one("shop")))
 write("112c-project-one", "With one, and nothing it needs", projects(.one("solo"), [ProjectBoard(id: "solo", name: "Kitchen Timer", threads: [thread("s", "Louder alarm", .landing) { $0.pull = .init(url: "", number: 7, checks: .running) }])]))
 write("112d-project-ideas", "It suggests threads", projects(.one("book"), [photoBook([upload, preview]) { $0.ideas = [.init(title: "Page numbers in the index", note: "Small, about one file"), .init(title: "Fonts for the back cover", note: "Needs the new font files"), .init(title: "Test with 200 photos", note: "Finds out where it gets slow")] }]))
@@ -517,7 +532,12 @@ write("112e-project-resting", "Waiting for the plan's limit", projects(.one("boo
 write("112f-project-empty", "Without threads", projects(.one("book"), [photoBook([], says: "Hi! What should we build?")]))
 write("112g-project-lead-asks", "The orchestrator asks something", projects(.one("book"), [photoBook([upload, preview]) { $0.lead.state = .needs; $0.lead.ask = .init(id: "l", text: "Should I start with the cover or the index?") }]))
 write("112h-project-more", "Six threads, and three of them wait", projects(.one("book"), [photoBook([cover, thread("a", "Move sign-in to passkeys", .needs) { $0.ask = shopKey.ask }, stoppedOne, upload, preview, thread("b", "Rest", .resting)])]))
-write("113-threads", "The same as a list", projects(.threads("book")))
+var longName = photoBook([cover, upload, preview, thread("a", "Move sign-in to passkeys", .needs) { $0.ask = shopKey.ask }, stoppedOne])
+longName.name = "Family Photo Albums"
+write("112i-project-long-name", "A long name has the line to itself", projects(.one("book"), [longName]))
+longName.threads.removeLast(2)
+write("112j-project-long-name-short", "And its button too, where there's room", projects(.one("book"), [longName]))
+write("113-threads", "The ones with nothing to do", projects(.threads("book"), [photoBook([cover, preview, captioned, thread("font", "Fix the title font", .finished), thread("index", "Page numbers in the index", .done) { $0.pull = .init(url: "", number: 46, state: .merged) }])]))
 write("114-thread", "A thread at work", projects(.thread(ProjectSpot("book", "preview")), [photoBook([cover, upload, preview]) { $0.told = [.init(from: ProjectBoard.lead, to: "preview", text: "Pages are 8 by 10 inches now.")] }]))
 write("114b-thread-steps", "The same without news from the orchestrator", projects(.thread(ProjectSpot("book", "preview"))))
 write("115-thread-asks", "A question", projects(.ask(ProjectSpot("book", "cover"))))

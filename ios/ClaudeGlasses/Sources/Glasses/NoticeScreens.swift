@@ -9,7 +9,7 @@ extension GlassesScreens {
   static func visible(_ screen: GlassesScreen, _ b: NoticeBook, page: Int = 0) -> [String] {
     let bell = ["\(b.count)", "\(b.dot)"]
     switch screen {
-    case .home: return bell + ["\(b.isEmpty)", b.headline ?? ""]
+    case .home: return bell + ["\(b.isEmpty)", b.headline ?? "", b.needs.first.map { "\($0.id)\($0.title)\($0.says)" } ?? ""]
     case .notices:
       let all = b.pages, on = min(page, max(all.count - 1, 0))
       return ["\(b.count)", "\(all.count)"] + (all.indices.contains(on) ? (all[on].needs + all[on].news).flatMap { [$0.id, $0.title, $0.says, "\($0.at)", "\($0.fresh)"] } : [])
@@ -53,11 +53,11 @@ extension GlassesScreens {
         for n in pages[at].news { noticeRow(n, s, act) }
       }
       ButtonGroup(alignment: .start) {
-        if none { Button(label: "Talk", iconName: .speechBubble) { Task { @MainActor in act.listen(.command) } }.actionRole(.primary) }
+        if none { talk("Talk to Claude", nil, act).actionRole(.primary) }
         else { Button(label: "Catch up", iconName: .checkmark) { Task { @MainActor in act.notice(.catchUp) } }.actionRole(.primary) }
-        back(s.assistant == nil ? "Home" : "Back", s.assistant == nil ? .home : .assistant, act)
         if at < pages.count - 1 { Button(label: "More", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.page(1) } } }
         else if at > 0 { Button(label: "First page", style: .secondary) { Task { @MainActor in act.page(-at) } } }
+        back(s.assistant == nil ? .home : .assistant, act)
       }
     }
   }

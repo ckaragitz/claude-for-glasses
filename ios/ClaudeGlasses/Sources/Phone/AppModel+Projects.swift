@@ -58,14 +58,19 @@ extension AppModel {
     let servers = settings.code.targets.filter { $0.backend == .server }
     var p = ProjectsPanel(boards: all, told: toldProject, choices: projectChoices, merging: settings.mergeFromGlasses)
     p.offline = !servers.isEmpty && servers.allSatisfy { online[$0.id] == false }
-    if codeReady, let on = settings.code.active { p.others = onCodeBoard.map { "\($0) on \(on.name)" } ?? "On \(on.name)" }
     return p
   }
 
-  /// "2 running", without going through the glasses' own snapshot again.
-  private var onCodeBoard: String? {
-    let own = Set(everyBoard.flatMap { $0.threads.compactMap(\.session) }), n = codeSessions.filter { $0.inPlay && !own.contains($0.id) }.count
-    return n == 0 ? nil : "\(n) open"
+  /// Every new picture takes the focus back to the first button, so what the threads of a project are at is drawn three times a minute at most.
+  private func drawSteps() {
+    guard stepsWaiting == nil else { return }
+    let on = screen
+    stepsWaiting = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(20))
+      guard let self else { return }
+      self.stepsWaiting = nil
+      if self.screen == on { self.scheduleRender() }
+    }
   }
 
   // MARK: News
@@ -107,7 +112,7 @@ extension AppModel {
     let old = boards, asked = askInView
     var says: (spot: ProjectSpot, text: String)?
     guard boardsOn[target] != all else { return }
-    let seen = GlassesScreens.visible(screen, old), answer = toldProject?.answer
+    let seen = GlassesScreens.visible(screen, old), steps = GlassesScreens.steps(screen, old), answer = toldProject?.answer
     boardsOn[target] = all
     let now = boards
     if var told = toldProject, let from = toldFrom, let b = now.first(where: { $0.id == told.spot.project }) {
@@ -129,7 +134,7 @@ extension AppModel {
     }
     // Only what they can see is a reason to draw: every new picture takes the focus away from what they're about to press.
     let answered = toldProject.map { screen == .projects(.told($0.spot)) && $0.answer != answer } ?? false
-    if answered || GlassesScreens.visible(screen, now) != seen { scheduleRender() }
+    if answered || GlassesScreens.visible(screen, now) != seen { scheduleRender() } else if GlassesScreens.steps(screen, now) != steps { drawSteps() }
     projectNews(answer: says)
     updateNotices()
   }
@@ -221,13 +226,8 @@ extension AppModel {
 
   func backInProjects(_ v: ProjectView) {
     switch v {
-    case .all: show(.home)
-    case .one, .catchUp, .which: show(.projects(.all))
-    case .threads(let p), .ideas(let p): show(.projects(.one(p)))
-    case .thread(let s): show(.projects(thread(s)?.ask != nil ? .one(s.project) : .threads(s.project)))
-    case .merge(let s): show(.projects(.thread(s)))
-    case .told(let s): show(.projects(s.isLead ? .one(s.project) : .thread(s)))
     case .ask, .moment: later()
+    default: show(GlassesScreens.above(v, snapshot))
     }
   }
 
@@ -249,7 +249,7 @@ extension AppModel {
     case .start(let project, let idea): tellProject(ProjectSpot(project), "Start the thread you suggested: “\(idea)”.")
     case .startAll(let project): startAll(project)
     case .catchUp:
-      show(.projects(boards.catchUp.isEmpty ? .all : .catchUp))
+      show(boards.catchUp.isEmpty ? .home : .projects(.catchUp))
       if boards.catchUp.isEmpty { hint = "Nothing needs you right now." }
     }
   }
@@ -446,7 +446,7 @@ extension AppModel {
     screen = before
     switch c {
     case .list: show(.projects(.all)); loadProjects()
-    case .threads: if let p = before.projectView?.spot?.project { show(.projects(.threads(p))) }
+    case .threads: if let p = before.projectView?.spot?.project { show(.projects(.one(p))) }
     case .open(let s): openThread(s)
     case .tell(let s, let text): tellProject(s, text)
     case .stop(let s): stopThread(s)

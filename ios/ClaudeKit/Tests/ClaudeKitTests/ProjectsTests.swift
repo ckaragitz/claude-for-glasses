@@ -79,12 +79,20 @@ final class ProjectsTests: XCTestCase {
     XCTAssertEqual(thread("a", "A", .finished).status(now: now), "Finished")
     var t = thread("a", "A", .review)
     t.pull = .init(url: "https://github.com/a/b/pull/48", number: 48, checks: .passed)
-    XCTAssertEqual(t.status(now: now), "Ready for review · #48, checks passed")
+    XCTAssertEqual(t.status(now: now), "Finished, pull request 48 can go in")
+    t.pull?.checks = .failed
+    XCTAssertEqual(t.status(now: now), "Finished, but a check failed")
     t.state = .landing; t.pull?.checks = .running
-    XCTAssertEqual(t.status(now: now), "Landing · Merges when checks pass")
+    XCTAssertEqual(t.status(now: now), "Merging when the checks pass")
     t = thread("a", "A", .working)
     t.steps = [PlanItem("x", .done), PlanItem("y", .doing)]; t.session = "s"
-    XCTAssertEqual(t.status(now: now), "Working on your Mac · 1 of 2 steps")
+    XCTAssertEqual(t.status(now: now), "Working: y")
+    t.steps = [PlanItem("x", .done), PlanItem("Run all the tests", now: "Running all the tests", .doing)]
+    XCTAssertEqual(t.status(now: now), "Working: running all the tests")
+    t.steps = [PlanItem("x", .done), PlanItem("CI is green", .doing)]
+    XCTAssertEqual(t.status(now: now), "Working: CI is green")
+    t.steps = [PlanItem("x", .done), PlanItem("y", .todo)]
+    XCTAssertEqual(t.status(now: now), "Working, 1 of 2 steps done")
     t = thread("a", "A", .resting)
     t.until = now + 3600   // 2027-01-15, 9:00 in UTC
     XCTAssertEqual(t.status(now: now, zone: utc), "Resting until 9 AM")
@@ -92,7 +100,7 @@ final class ProjectsTests: XCTestCase {
     XCTAssertEqual(t.status(now: now, zone: utc), "Resting until Mon 8:15 AM")
     t = thread("a", "A", .needs)
     t.stopped = "No access"
-    XCTAssertEqual(t.status(now: now), "Stopped · No access")
+    XCTAssertEqual(t.status(now: now), "Stopped: No access")
 
     XCTAssertEqual(book.status(now: now), "Has a question")
     XCTAssertEqual(shop.status(now: now), "1 working")
@@ -111,6 +119,35 @@ final class ProjectsTests: XCTestCase {
     XCTAssertNotNil(b.resting, "one that's finished isn't at work")
     b.threads.append(thread("c", "C", .working))
     XCTAssertNil(b.resting, "one of them can still work")
+  }
+
+  func testAProjectIsAListWithWhatNeedsThemFirst() {
+    func shown(_ b: ProjectBoard) -> [String] {
+      b.rows.map { switch $0 { case .thread(let t): t.title; case .ideas(let i): "\(i.count) ideas"; case .quiet(let q): "\(q.count) quiet" } }
+    }
+    var b = book
+    XCTAssertEqual(shown(b), ["Cover shows the wrong day", "Faster photo upload", "Print preview"])
+    XCTAssertEqual(b.inShort(now: now), "1 needs you, 1 ready for review")
+    b.threads.append(thread("d", "Fix the title font", .done))
+    XCTAssertEqual(shown(b).last, "Fix the title font", "one alone has its own row")
+    XCTAssertTrue(b.quiet.isEmpty)
+    b.threads += [thread("e", "Photo captions", .finished), thread("f", "Dark mode", .idle)]
+    b.ideas = [.init(title: "Page numbers")]
+    XCTAssertEqual(shown(b), ["Cover shows the wrong day", "Faster photo upload", "Print preview", "1 ideas", "3 quiet"])
+    XCTAssertEqual(b.quiet.map(\.title), ["Photo captions", "Dark mode", "Fix the title font"])
+    b.lead = thread(ProjectBoard.lead, "Orchestrator", .needs, ask: question("l"))
+    XCTAssertEqual(shown(b).first, "Orchestrator")
+    XCTAssertEqual(shop.inShort(now: now), "1 working")
+    XCTAssertEqual(ProjectBoard(id: "x", name: "X").inShort(now: now), "No threads yet")
+    XCTAssertEqual(ProjectBoard(id: "x", name: "X", threads: [thread("a", "A", .finished)]).inShort(now: now), "Nothing needs you")
+  }
+
+  func testAShortQuestionLeavesRoomForItsPicture() {
+    XCTAssertTrue(question().isShort)
+    XCTAssertTrue(ProjectThread.Ask(id: "a", text: "What should it be called?").isShort)
+    XCTAssertFalse(ProjectThread.Ask(id: "a", text: "Which one?", options: ["One", "Two", "Three", "Four"]).isShort)
+    XCTAssertFalse(ProjectThread.Ask(id: "a", text: String(repeating: "A long one. ", count: 30)).isShort)
+    XCTAssertFalse(question(tool: "Bash").isShort)
   }
 
   func testEveryThreadGetsAnIconThatFits() {

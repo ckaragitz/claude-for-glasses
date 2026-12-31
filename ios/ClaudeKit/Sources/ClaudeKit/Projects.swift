@@ -236,7 +236,7 @@ extension ProjectThread.State {
     case .needs: "Waiting on you"
     case .review: "Ready for review"
     case .working: "Working"
-    case .landing: "Landing"
+    case .landing: "Merging"
     case .resting: "Resting"
     case .finished: "Finished"
     case .idle: "Idle"
@@ -267,18 +267,25 @@ extension ProjectThread {
   public func status(now: Date = Date(), zone: TimeZone = .current) -> String {
     switch state {
     case .needs:
-      if stopped != nil { return "Stopped · \(plainInline(stopped!))" }
+      if stopped != nil { return "Stopped: \(plainInline(stopped!))" }
       if ask?.unsaid == true { return "Waits for you in the Claude app" }
       return asks.map { "\(ask!.late ? "Asks in the Claude app" : "Asks you"): \($0)" } ?? "Waiting on you · \(plainInline(note))"
-    case .review: return pull.map { p in "Ready for review · #\(p.number)" + (p.checks == .passed ? ", checks passed" : p.checks == .failed ? ", checks failed" : "") } ?? "Ready for review"
-    case .working: return "Working" + (onTheMac ? " on your Mac" : "") + (steps.isEmpty ? "" : " · \(stepsDone) of \(steps.count) steps")
-    case .landing: return "Landing · " + (pull?.checks == .failed ? "A check failed" : pull?.checks == .passed ? "Merging now" : "Merges when checks pass")
+    case .review:
+      guard let p = pull else { return "Ready for review" }
+      return "Finished, " + (p.checks == .failed ? "but a check failed" : p.checks == .running ? "checks are running" : p.draft ? "pull request \(p.number) is a draft" : "pull request \(p.number) can go in")
+    case .working:
+      if let s = steps.first(where: { $0.state == .doing }) { return "Working: \(Self.small(plainInline(s.now ?? s.text)))" }
+      return "Working" + (steps.isEmpty ? "" : ", \(stepsDone) of \(steps.count) steps done")
+    case .landing: return pull?.checks == .failed ? "Merging, but a check failed" : pull?.checks == .passed ? "Merging now" : "Merging when the checks pass"
     case .resting: return until.map { "Resting until \(clock($0, now: now, zone: zone))" } ?? "Resting until your plan resets"
     case .finished: return "Finished"
     case .idle: return pull?.state == .merged ? "Merged · #\(pull!.number)" : "Idle"
     case .done: return "Resolved"
     }
   }
+
+  /// "Running the tests" in the middle of a sentence. A name at the start stays as it is.
+  static func small(_ s: String) -> String { s.prefix { $0.isLetter }.hasSuffix("ing") ? s.prefix(1).lowercased() + s.dropFirst() : s }
 
   /// What it wants to know or do, as a question to them: "Which day?", or "Delete the artifact “Trip plan”?"
   public var asks: String? {
@@ -312,7 +319,7 @@ extension ProjectBoard {
     if review > 0 { return review == 1 ? "1 ready for review" : "\(review) ready for review" }
     if count(.working) > 0 { return "\(count(.working)) working" }
     if working > 0 { return "Working" }
-    if landing > 0 { return "\(landing) landing" }
+    if landing > 0 { return "\(landing) merging" }
     return threads.isEmpty ? "No threads yet" : "Nothing needs you"
   }
   /// The same where there's only room for a few words.

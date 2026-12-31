@@ -40,6 +40,7 @@ enum GlassesScreens {
   static func view(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
     switch s.screen {
     case .home: home(s, act)
+    case .more: more(s, act)
     case .listening: listening(s, act)
     case .chat: chat(s, act)
     case .assistant: assistant(s, act)
@@ -283,43 +284,46 @@ enum GlassesScreens {
 
   /// A mode on the home screen: its mark, its name, and what it's for.
   @MainActor
-  static func tile(_ mode: Mode, _ name: String, _ detail: String, _ tick: Int, _ go: @escaping @Sendable @MainActor () -> Void) -> any ViewComponent {
+  static func tile(tight: Bool = false, _ mode: Mode, _ name: String, _ detail: String, _ tick: Int, _ go: @escaping @Sendable @MainActor () -> Void) -> any ViewComponent {
     FlexBox(direction: .row, spacing: 14, crossAlignment: .center) {
       mark(mark(for: mode, tick))
-      FlexBox(direction: .column, spacing: 2) {
+      FlexBox(direction: .column, spacing: tight ? 0 : 2) {
         Text(name, style: .body)
         Text(detail, style: .meta, color: .secondary)
       }.flexShrink(1)
     }
-    .padding(14).background(.card).alignSelf(.stretch)
+    .padding(tight ? 8 : 14).background(.card).alignSelf(.stretch)
     .onTap { Task { @MainActor in go() } }
   }
 
   /// One that can't be used yet, and why. Nothing happens on a press, so it doesn't take the focus.
   @MainActor
-  static func off(_ mode: Mode, _ name: String, _ why: String) -> any ViewComponent {
+  static func off(tight: Bool = false, _ mode: Mode, _ name: String, _ why: String) -> any ViewComponent {
     FlexBox(direction: .row, spacing: 14, crossAlignment: .center) {
       mark(mark(for: mode, 0))
-      FlexBox(direction: .column, spacing: 2) {
+      FlexBox(direction: .column, spacing: tight ? 0 : 2) {
         Text(name, style: .body, color: .secondary)
         Text(why, style: .meta, color: .secondary)
       }.flexShrink(1)
     }
-    .padding(14).alignSelf(.stretch)
+    .padding(tight ? 8 : 14).alignSelf(.stretch)
   }
+
+  /// The job that's on right now, or else the one that waits for its turn.
+  static func going(_ s: GlassesSnapshot) -> RunSummary? { s.runs.first { $0.feed.isBusy && !$0.feed.needsYou && !$0.waits } ?? s.runs.first(where: \.waits) }
 
   @MainActor
   static func home(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
+    if s.projects?.boards.isEmpty == false { return homeWithProjects(s, act) }
     let working = s.runs.filter { $0.feed.isBusy && $0.planned == nil }.count
     let title = s.greeting ?? (s.handsFree ? "“Claude, …”" : "Hi, I'm Claude")
     let line = s.hint ?? s.greetingLine ?? (s.demo ? "Demo mode · these are samples"
       : s.notSetUp ? "Not set up yet · open Claude on your iPhone"
       : s.bell.headline ?? (s.handsFree ? "Just say it, or press the action button" : "Press the action button to talk"))
     // What needs them and what's done is on the bell. This is what's going on.
-    let top = s.runs.first { $0.feed.isBusy && !$0.feed.needsYou && !$0.waits } ?? s.runs.first(where: \.waits)
+    let top = going(s)
     // With a job up there and three tiles, there's no room for a big title: the display cuts off what doesn't fit, from the top.
-    let projects = s.projects.flatMap { $0.boards.isEmpty ? nil : $0 }
-    let full = top != nil && (s.code != nil || projects != nil), bell = !s.bell.isEmpty
+    let full = top != nil && s.code != nil, bell = !s.bell.isEmpty
     return FlexBox(direction: .column, spacing: full ? 8 : 12, padding: EdgeInsets(all: 24)) {
       FlexBox(direction: .row, spacing: 14, crossAlignment: .center) {
         mark(starburst)
@@ -335,44 +339,97 @@ enum GlassesScreens {
         }
         if bell { bellButton(s.bell, tight: full, act) }
       }.alignSelf(.stretch)
-      if let r = top {
-        FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
-          status(r)
-          FlexBox(direction: .column, spacing: 2) {
-            if r.detailed {
-              Text([head(r.isCode ? name(r) : r.title, 28), clock(r, s)].compactMap { $0 }.joined(separator: " · "), style: .body)
-              Text(head(r.state(at: s.now) == .lost ? "Can't reach \(theirs(s))" : r.feed.doing, 34) + (working > 1 ? " · \(working) running" : ""), style: .meta, color: .secondary)
-            } else {
-              Text(head(r.title, 34), style: .body)
-              Text((r.starting == nil ? label(r) : inShort(r, s)) + (working > (r.planned == nil ? 1 : 0) ? " · \(working) running" : ""), style: .meta, color: .secondary)
-            }
-          }.flexShrink(1)
-        }
-        .padding(14).background(.card).alignSelf(.stretch)
-        .onTap { Task { @MainActor in open(r, act) } }
-      }
-      if let projects { projectsTile(projects, s, act) }
-      tile(.assistant, s.assistant == nil ? "Assistant" : "Assistant is on", s.assistant == nil ? "Think out loud, or bring me to a meeting" : "Back to your board", s.tick) {
-        if s.assistant == nil { act.startAssistant() } else { act.show(.assistant) }
-      }
-      if s.agentsOff, let jobs = tally(s.agentRuns) {
-        tile(.agents, "Jobs", jobs, s.tick) { act.show(.agents) }
-      } else if s.agentsOff {
-        off(.agents, "Agents", "Needs Remote: an API key")
-      } else {
-        tile(.agents, "Agents", tally(s.agentRuns) ?? (s.agentNames.isEmpty ? "Hand off a job" : head(s.agentNames.prefix(3).joined(separator: " · "), 42)), s.tick) { act.show(.agents) }
-      }
-      if projects == nil, let code = s.code {
+      if let r = top { goingRow(r, s, act) }
+      for m in modes(s, act) { m }
+      if let code = s.code {
         tile(.code, "Code", code.offline ? "\(code.label) is asleep" : tally(board(s)) ?? "On \(code.label)", s.tick) { act.show(.code) }
       }
       ButtonGroup(alignment: .start) {
-        Button(label: "Talk", iconName: .speechBubble) { Task { @MainActor in act.listen(.command) } }.actionRole(.primary)
+        talk("Talk to Claude", nil, act).actionRole(.primary)
         if s.visionEnabled {
           Button(label: "Look", style: .secondary, iconName: .eye) { Task { @MainActor in act.look() } }
         }
         if let place = s.place {
           Button(label: place, style: .outline, iconName: .twoArrowsClockwise) { Task { @MainActor in act.nextPlace() } }
         }
+      }
+    }
+  }
+
+  @MainActor
+  static func goingRow(_ r: RunSummary, _ s: GlassesSnapshot, tight: Bool = false, _ act: GlassesActions) -> any ViewComponent {
+    let working = s.runs.filter { $0.feed.isBusy && $0.planned == nil }.count
+    return FlexBox(direction: .row, spacing: 12, crossAlignment: .center) {
+      status(r)
+      FlexBox(direction: .column, spacing: tight ? 0 : 2) {
+        if r.detailed {
+          Text([head(r.isCode ? name(r) : r.title, 28), clock(r, s)].compactMap { $0 }.joined(separator: " · "), style: .body)
+          Text(head(r.state(at: s.now) == .lost ? "Can't reach \(theirs(s))" : r.feed.doing, 34) + (working > 1 ? " · \(working) running" : ""), style: .meta, color: .secondary)
+        } else {
+          Text(head(r.title, 34), style: .body)
+          Text((r.starting == nil ? label(r) : inShort(r, s)) + (working > (r.planned == nil ? 1 : 0) ? " · \(working) running" : ""), style: .meta, color: .secondary)
+        }
+      }.flexShrink(1)
+    }
+    .padding(tight ? 8 : 14).background(.card).alignSelf(.stretch)
+    .onTap { Task { @MainActor in open(r, act) } }
+  }
+
+  /// Assistant and agents, on Home or behind "More".
+  @MainActor
+  static func modes(_ s: GlassesSnapshot, tight: Bool = false, _ act: GlassesActions) -> [any ViewComponent] {
+    let assistant = tile(tight: tight, .assistant, s.assistant == nil ? "Assistant" : "Assistant is on", s.assistant == nil ? "Think out loud, or bring me to a meeting" : "Back to your board", s.tick) {
+      if s.assistant == nil { act.startAssistant() } else { act.show(.assistant) }
+    }
+    if s.agentsOff { return [assistant, tally(s.agentRuns).map { tile(tight: tight, .agents, "Jobs", $0, s.tick) { act.show(.agents) } } ?? off(tight: tight, .agents, "Agents", "Needs Remote: an API key")] }
+    return [assistant, tile(tight: tight, .agents, "Agents", tally(s.agentRuns) ?? (s.agentNames.isEmpty ? "Hand off a job" : head(s.agentNames.prefix(3).joined(separator: " · "), 42)), s.tick) { act.show(.agents) }]
+  }
+
+  // MARK: Home, for someone with Claude Projects
+
+  /// Four rows fit: what needs them, the job that's on, their projects, and "More".
+  static func homeRows(_ s: GlassesSnapshot) -> (needs: Notice?, job: RunSummary?, boards: [ProjectBoard]) {
+    let needs = s.bell.needs.first, job = going(s)
+    return (needs, job, Array((s.projects?.boards ?? []).prefix(3 - (needs == nil ? 0 : 1) - (job == nil ? 0 : 1))))
+  }
+
+  @MainActor
+  static func homeWithProjects(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
+    let rows = homeRows(s), rest = [s.code == nil ? nil : "on your Mac", "assistant", "agents"].compactMap { $0 }.joined(separator: ", ")
+    var greeted = s
+    if s.hint == nil, let hi = s.greeting { greeted.hint = [hi, s.greetingLine].compactMap { $0 }.joined(separator: " · ") }
+    return FlexBox(direction: .column, spacing: 8, padding: EdgeInsets(all: 24)) {
+      place(mark(starburst), "Home", greeted, trailing: s.demo ? "Demo mode" : s.handsFree ? "“Claude, …”" : "", bell: !s.bell.isEmpty, act)
+      // What needs them is on top, and opens right there.
+      if let n = rows.needs {
+        listed(small(Art.icon(n.look)), n.title, n.line != nil && [.approval, .question].contains(n.kind) ? "Asks you: \(n.says)" : n.says, needs: true) {
+          // Back from there leads here, and not to the bell's list.
+          if case .thread(let spot) = n.source { act.project(.open(spot)) } else { act.notice(.open(n.id)) }
+        }
+      }
+      if let r = rows.job { goingRow(r, s, tight: true, act) }
+      for b in rows.boards { project(b, s, act) }
+      listed(mark(computer), "More", s.assistant != nil ? "Assistant is on" : rest.prefix(1).uppercased() + rest.dropFirst()) { act.show(.more) }
+      ButtonGroup(alignment: .start) {
+        talk("Talk to Claude", nil, act).actionRole(.primary)
+        if s.visionEnabled { Button(label: "Look", style: .secondary, iconName: .eye) { Task { @MainActor in act.look() } } }
+      }
+    }
+  }
+
+  /// Everything that isn't a project.
+  @MainActor
+  static func more(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
+    let all = s.projects?.boards.count ?? 0, shown = homeRows(s).boards.count
+    return FlexBox(direction: .column, spacing: 8, padding: EdgeInsets(all: 24)) {
+      place(mark(starburst), "More", s, act)
+      if all > shown { listed(mark(mark(for: .code)), "All projects", "\(all) of them") { act.show(.projects(.all)) } }
+      if let code = s.code { listed(mark(computer), "On \(theirs(s))", code.offline ? "It's asleep" : tally(board(s)) ?? "Claude Code, without a project") { act.show(.code) } }
+      for m in modes(s, tight: true, act) { m }
+      ButtonGroup(alignment: .start) {
+        talk("Talk to Claude", nil, act).actionRole(.primary)
+        if let place = s.place { Button(label: place, style: .outline, iconName: .twoArrowsClockwise) { Task { @MainActor in act.nextPlace() } } }
+        back(.home, act)
       }
     }
   }
@@ -562,8 +619,8 @@ enum GlassesScreens {
         }
       }
       ButtonGroup(alignment: .start) {
-        Button(label: "Talk", iconName: .speechBubble) { Task { @MainActor in act.listen(.command) } }.actionRole(.primary)
-        back("Home", .home, act)
+        talk("Talk to Claude", nil, act).actionRole(.primary)
+        back(.home, act)
       }
     }
   }
@@ -708,7 +765,7 @@ enum GlassesScreens {
           } else {
             Button(label: "Ask more", iconName: .speechBubble) { Task { @MainActor in act.listen(.command) } }.actionRole(.primary)
           }
-          back(s.assistant == nil ? "Home" : "Back", s.assistant == nil ? .home : .assistant, act)
+          back(s.assistant == nil ? .home : .assistant, act)
         }
       } else if feed.isBusy {
         ButtonGroup(alignment: .start) {
@@ -735,7 +792,7 @@ enum GlassesScreens {
       ButtonGroup(alignment: .start) {
         Button(label: "Full answer", iconName: .arrowRight) { Task { @MainActor in act.show(.full(nil)) } }.actionRole(.primary)
         Button(label: "Ask more", style: .secondary, iconName: .speechBubble) { Task { @MainActor in act.listen(.command) } }
-        back(s.assistant == nil ? "Home" : "Back", s.assistant == nil ? .home : .assistant, act)
+        back(s.assistant == nil ? .home : .assistant, act)
       }
     }
   }
@@ -758,11 +815,11 @@ enum GlassesScreens {
         if !last { Button(label: "Next", iconName: .arrowRight) { Task { @MainActor in act.page(1) } }.actionRole(.primary) }
         else if let r, ask, !r.feed.ideas.isEmpty { Button(label: "What next?") { Task { @MainActor in act.show(.ideas(r.id)) } }.actionRole(.primary) }
         else if ask { askMore(r, act).actionRole(.primary) }
-        let short = back("Short version", r.map { .run($0.id) } ?? .chat, act)
+        let short = back(r.map { .run($0.id) } ?? .chat, act, called: "Short version")
         if last, !ask { short.actionRole(.primary) } else { short }
         if !last, ask { askMore(r, act, first: false) }
         // Three wide ones don't fit next to each other. The short version leads back too.
-        if last, r?.feed.ideas.isEmpty != false { if let r { list(r, s, act) } else { back("Home", .home, act) } }
+        if last, r?.feed.ideas.isEmpty != false { if let r { list(r, s, act) } else { back(.home, act) } }
       }
     }
   }
@@ -773,11 +830,14 @@ enum GlassesScreens {
   }
 
   /// The way back, on every screen but Home. The glasses keep their own back gesture for leaving the app, so this has to be
-  /// easy to find: the same arrow, right after the first button.
+  /// easy to find: the same arrow and the same word, and the last button wherever they can go on. One step up is where it leads.
   @MainActor
-  static func back(_ to: String, _ screen: GlassesScreen, _ act: GlassesActions) -> Button {
-    Button(label: to, style: .secondary, iconName: .arrowLeft) { Task { @MainActor in act.show(screen) } }
+  static func back(_ screen: GlassesScreen, _ act: GlassesActions, called: String = "Back") -> Button {
+    Button(label: called, style: .secondary, iconName: .arrowLeft) { Task { @MainActor in act.show(screen) } }
   }
+
+  /// Where the lists of jobs and sessions are. With Claude Projects, Home is for those, and the rest is behind "More".
+  static func above(_ s: GlassesSnapshot) -> GlassesScreen { s.projects?.boards.isEmpty == false ? .more : .home }
 
   @MainActor
   static func agents(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
@@ -799,9 +859,9 @@ enum GlassesScreens {
       }
       ButtonGroup(alignment: .start) {
         Button(label: "New task", iconName: .magicWand) { Task { @MainActor in act.listen(.agentTask) } }.actionRole(.primary)
-        back("Home", .home, act)
         if !last { Button(label: "More", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.page(1) } } }
         else if at > 0 { Button(label: "First page", style: .secondary) { Task { @MainActor in act.page(-at) } } }
+        back(above(s), act)
       }
     }
   }
@@ -910,7 +970,6 @@ enum GlassesScreens {
         } else {
           Button(label: "New task", iconName: .code) { Task { @MainActor in act.listen(.codeTask) } }.actionRole(.primary)
         }
-        back("Home", .home, act)
         if !(offline && targets > 1) {
           if !last {
             Button(label: "More", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.page(1) } }
@@ -918,6 +977,7 @@ enum GlassesScreens {
             Button(label: "Switch", style: .secondary, iconName: .twoArrowsClockwise) { Task { @MainActor in act.show(.destinations) } }
           }
         }
+        back(above(s), act)
       }
     }
   }
@@ -989,7 +1049,7 @@ enum GlassesScreens {
     let pages = report(feed.text, large: large), at = min(s.page, max(pages.count - 1, 0)), last = at >= pages.count - 1
     let took = feed.elapsedMs.flatMap { $0 >= 60_000 ? "\($0 / 60_000) min" : $0 >= 1000 ? "\($0 / 1000)s" : nil }
     // Something always has the focus, or a pinch does nothing.
-    let leaveFirst = !feed.needsYou && feed.isBusy, leave = s.fromBell ? back("Notifications", .notices, act) : back("Agents", .agents, act)
+    let leaveFirst = !feed.needsYou && feed.isBusy, leave = s.fromBell ? back(.notices, act) : back(.agents, act)
     return FlexBox(direction: .column, spacing: 12, padding: EdgeInsets(all: 24)) {
       header(feed.phaseLabel, trailing: pages.count > 1 ? "\(at + 1)/\(pages.count)" : took, image: mark(for: r.mode, feed.isBusy ? s.tick : 0), bell: over ? bellBeside(s, act) : [])
       if over, !pages.isEmpty { Text(head(r.title, 60), style: .meta, color: .secondary) }
@@ -1034,7 +1094,7 @@ enum GlassesScreens {
   /// Back to the list it's on, or to the bell's when they came from there.
   @MainActor
   static func list(_ r: RunSummary?, _ s: GlassesSnapshot, _ act: GlassesActions) -> Button {
-    s.fromBell ? back("Notifications", .notices, act) : r?.isCode == false || r?.handed == true ? back("Agents", .agents, act) : back("Sessions", .code, act)
+    s.fromBell ? back(.notices, act) : r?.isCode == false || r?.handed == true ? back(.agents, act) : back(.code, act)
   }
   static func clock(_ r: RunSummary, _ s: GlassesSnapshot) -> String? { r.feed.lasted(until: s.now).map(stopwatch) }
   static func row(_ r: RunSummary, _ s: GlassesSnapshot) -> CodeRow? { s.code?.sessions.first { $0.id == r.id } }
@@ -1075,7 +1135,7 @@ enum GlassesScreens {
       .padding(14).background(.card).alignSelf(.stretch)
       Text("You can leave this screen. The result comes up here, or on your iPhone.", style: .meta, color: .secondary)
       ButtonGroup(alignment: .start) {
-        back("Home", .home, act).actionRole(.primary)
+        back(.home, act).actionRole(.primary)
         Button(label: "Stop", style: .outline, iconName: .x) { Task { @MainActor in stop() } }
       }
     }
@@ -1119,7 +1179,7 @@ enum GlassesScreens {
           Button(label: "Answer", iconName: .exclamationTriangle) { Task { @MainActor in act.show(screen(for: r)) } }.actionRole(.primary)
           list(r, s, act)
         } else {
-          (watching || s.fromBell ? list(r, s, act) : back("Home", .home, act)).actionRole(.primary)
+          (watching || s.fromBell ? list(r, s, act) : back(.home, act)).actionRole(.primary)
           for b in onward(s, r, act) { b }
           if !watching, state != .done { stop(r, act) }
         }
@@ -1183,7 +1243,7 @@ enum GlassesScreens {
       }
       for c in note(s.hint) { c }
       ButtonGroup(alignment: .start) {
-        back("Steps", .run(r.id), act).actionRole(.primary)
+        back(.run(r.id), act, called: "Steps").actionRole(.primary)
         if r.feed.isBusy, !watching { stop(r, act) }
       }
     }
@@ -1223,7 +1283,7 @@ enum GlassesScreens {
       for c in note(s.hint ?? "Last seen: \(head(doing.prefix(1).lowercased() + doing.dropFirst(), 50))") { c }
       ButtonGroup(alignment: .start) {
         Button(label: "Try again", iconName: .twoArrowsClockwise) { Task { @MainActor in act.reach(r.id) } }.actionRole(.primary)
-        back("Home", .home, act)
+        back(.home, act)
       }
     }
   }
@@ -1305,7 +1365,7 @@ enum GlassesScreens {
       for c in note(s.hint ?? (r.feed.ideas.isEmpty ? nil : "Swipe to one and pinch, or say something else.")) { c }
       ButtonGroup(alignment: .start) {
         Button(label: "Say it", iconName: .speechBubble) { Task { @MainActor in act.listen(.followUp(runId: r.id)) } }.actionRole(.primary)
-        back("Result", .run(r.id), act)
+        back(.run(r.id), act, called: "Result")
       }
     }
   }

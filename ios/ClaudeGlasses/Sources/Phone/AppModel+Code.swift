@@ -246,7 +246,7 @@ extension AppModel {
       if let s = next.spot { openThread(s) } else { openSession(next.id) }
       return
     }
-    show(spot == nil ? .code : .projects(.all))
+    show(spot.map { .projects(.one($0.project)) } ?? .code)
     hint = needing.isEmpty ? "Nothing needs you right now." : "That's the only one that needs you."
   }
 
@@ -468,7 +468,7 @@ extension AppModel {
 
   private func shows(_ e: HudEvent, of model: RunModel) -> Bool {
     guard model.detailed else { return true }
-    let on = screen.runId == model.id, listed = [.home, .code, .agents].contains(screen)
+    let on = screen.runId == model.id, listed = [.home, .more, .code, .agents].contains(screen)
     switch e {
     case .approval, .question, .resolved: return true
     case .text, .thinking, .heard, .said, .spent:
@@ -485,7 +485,7 @@ extension AppModel {
     case .run(let id), .desktop(let id): runs.first { $0.id == id }.flatMap { $0.detailed && $0.feed.isBusy && !$0.feed.needsYou ? 10 : nil }
     case .starting: 10
     case .plan(let id): task(id)?.isThinking == true ? 10 : nil
-    case .home, .agents: runs.contains { $0.detailed && $0.feed.isBusy && !$0.feed.needsYou } ? 60 : nil
+    case .home, .more, .agents: runs.contains { $0.detailed && $0.feed.isBusy && !$0.feed.needsYou } ? 60 : nil
     default: nil
     }
     guard every != clockEvery else { return }
