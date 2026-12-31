@@ -1003,7 +1003,7 @@ enum GlassesScreens {
       }
       for c in note(s.hint ?? (s.handsFree ? "Or say “Claude, switch to…”" : nil)) { c }
       ButtonGroup(alignment: .start) {
-        Button(label: "Back", style: .secondary) { Task { @MainActor in act.show(.code) } }.actionRole(.primary)
+        back(.code, act).actionRole(.primary)
       }
     }
   }

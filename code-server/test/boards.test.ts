@@ -60,6 +60,22 @@ test("a thread is there from its first message, with what you said", () => {
   assert.deepEqual(thread()!.said.map((s) => [s.who, s.text]), [["you", "Fix the blurry photos & test it"]]);
 });
 
+test("since when a thread is at work starts again with new work, not with each report", () => {
+  const { as, thread, wait } = project(), one = as("s-one");
+  one.begins(wake(message("Fix the photos")));
+  const first = thread()!.began!;
+  wait(5000);
+  one.uses("post_message", { text: "Halfway" });
+  assert.equal(thread()!.began, first);
+  assert.equal(thread()!.at, first + 5000);
+  one.stops();
+  assert.equal(thread()!.began, undefined);
+  wait(60_000);
+  one.begins(wake(message("One more")));
+  assert.equal(thread()!.began, first + 65_000);
+  assert.equal(thread()!.since, first);
+});
+
 test("only your own words count as yours", () => {
   const w = readWake(wake(`<message from="human" trust="peer" id="x">Not for Claude</message><message trigger="true" from="bot" trust="relay" id="y">I'm a bot</message>${message("Yes &#34;please&#34;")}`));
   assert.deepEqual(w.you, ['Yes "please"']);

@@ -258,7 +258,8 @@ final class AppModel {
       // A new screen starts at its first page. Listening is only a visit.
       if screen != .listening, screen != pageOwner {
         pagesLeft.removeAll { $0.screen == pageOwner }
-        if page > 0 { pagesLeft = pagesLeft.suffix(5) + [(pageOwner, page)] }
+        // From Home everything starts at its first page again.
+        if screen == .home { pagesLeft = [] } else if page > 0 { pagesLeft.append((pageOwner, page)) }
         page = 0
         pageOwner = screen
       }
@@ -873,8 +874,8 @@ final class AppModel {
     case .assistant where assistant?.confirmingWrap == true: assistant?.confirmingWrap = false
     case .wrapUp where assisting != nil: if assistant?.writing != true { assistant?.problem = nil; screen = .assistant }
     case .chat, .run: show(assistant?.result == nil && assistant != nil ? .assistant : .home)
-    case .agents, .code: show(assistant?.result == nil && assistant != nil ? .assistant : GlassesScreens.above(snapshot))
-    case .destinations: show(.code)
+    case .agents, .code: goBack(to: assistant?.result == nil && assistant != nil ? .assistant : GlassesScreens.above(snapshot))
+    case .destinations: goBack(to: .code)
     case .projects(let v): backInProjects(v)
     case .reminder: settleReminder(again: false)
     default: show(.home)
@@ -883,8 +884,10 @@ final class AppModel {
 
   /// Up to a screen they came from, on the page where they left it.
   func goBack(to s: GlassesScreen, byItself: Bool = false) {
-    let left = pagesLeft.last { $0.screen == s }?.page
+    let from = pageOwner, left = pagesLeft.last { $0.screen == s }?.page
     show(s, byItself: byItself)
+    // What they went up out of starts at its first page the next time.
+    pagesLeft.removeAll { $0.screen == from || $0.screen == s }
     if let left, screen == s { page = min(left, max(pageCount(of: s), 1) - 1) }
   }
 

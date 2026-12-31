@@ -60,6 +60,8 @@ export interface BoardThread {
   finished?: boolean;
   /** It has never reported here itself, so what it says can only be read in the Claude app. */
   silent?: boolean;
+  /** For "working": since when, this time. Its last report changes every few seconds, and this doesn't. */
+  began?: number;
   since: number;
   at: number;
 }
@@ -98,6 +100,8 @@ interface Thread {
   /** Claude gave it this title, so a guess doesn't replace it. */
   named: boolean;
   running: boolean;
+  /** Since when it's at work, this time. */
+  began?: number;
   resolved: boolean;
   /** When it had something for you to look at. */
   ready?: number;
@@ -784,7 +788,7 @@ export class Boards {
       ...(state === "resting" && t.rests?.until ? { until: t.rests.until } : {}), said: t.said.map(({ who, text, at }) => ({ who, text, at })), made: t.made,
       ...(pr ? { pr } : {}), ...(t.pull && t.pull.url === pr ? { pull: t.pull } : {}), ...(t.cloud ? { url: `https://claude.ai/code/${t.cloud.replace(/^cse_/, "session_")}` } : {}),
       ...(t.session ? { session: t.session } : {}), hears: !!(t.session || t.cloud || t.running),
-      ...(state === "review" && t.finished && (!pr || over) ? { finished: true } : {}), ...(silent ? { silent: true } : {}), since: t.since, at: t.at,
+      ...(state === "review" && t.finished && (!pr || over) ? { finished: true } : {}), ...(silent ? { silent: true } : {}), ...(state === "working" && t.began ? { began: t.began } : {}), since: t.since, at: t.at,
     };
   }
 
@@ -817,6 +821,8 @@ export class Boards {
   }
 
   private changed(p: Project) {
+    // One that was forgotten has only its id left.
+    for (const t of p.threads ? [p.lead, ...Object.values(p.threads)] : []) if (t.running) t.began ??= this.now(); else delete t.began;
     this.tidy();
     for (const w of this.watchers) w({ type: "board", id: p.id });
     if (!this.file || this.saving) return;

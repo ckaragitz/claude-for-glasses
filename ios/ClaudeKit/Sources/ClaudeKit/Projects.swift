@@ -70,10 +70,9 @@ public struct ProjectThread: Sendable, Equatable, Identifiable {
   public var hears = true
   /// It has never reported here, so its answers are only in the Claude app.
   public var silent = false
+  /// Since when it's at work, this time. An older helper doesn't say.
+  public var began: Date?
   public var since = Date(), at = Date()
-
-  /// It goes on by itself, now or in a while.
-  public var isAtWork: Bool { [.working, .landing, .resting].contains(state) }
 
   public init(id: String, title: String, state: State, note: String = "") { self.id = id; self.title = title; self.state = state; self.note = note }
 
@@ -114,12 +113,12 @@ public struct ProjectBoard: Sendable, Equatable, Identifiable {
 
   public func thread(_ id: String) -> ProjectThread? { id == Self.lead ? lead : threads.first { $0.id == id } }
 
-  /// What needs you first, then by group, and the newest first in each. Those at work report every few seconds, so they stand in the order they
-  /// were started, or they'd keep swapping places.
+  /// What needs you first, then by group, and the newest first in each. Those at work report every few seconds, so what counts there is who
+  /// started last, or they'd keep trading places.
   public var sorted: [ProjectThread] {
     let order = ProjectThread.State.allCases
     return threads.sorted { a, b in
-      let x = order.firstIndex(of: a.state)!, y = order.firstIndex(of: b.state)!, p = a.isAtWork ? a.since : a.at, q = b.isAtWork ? b.since : b.at
+      let x = order.firstIndex(of: a.state)!, y = order.firstIndex(of: b.state)!, p = a.state == .working ? a.began ?? a.since : a.at, q = b.state == .working ? b.began ?? b.since : b.at
       return x != y ? x < y : p != q ? p > q : a.id < b.id
     }
   }
@@ -178,6 +177,7 @@ extension ProjectThread {
     hears = j["hears"]?.bool ?? false
     silent = j["silent"]?.bool ?? false
     if state == .review, j["finished"]?.bool == true { state = .finished }
+    began = date(j["began"])
     since = date(j["since"]) ?? Date()
     at = date(j["at"]) ?? Date()
   }
