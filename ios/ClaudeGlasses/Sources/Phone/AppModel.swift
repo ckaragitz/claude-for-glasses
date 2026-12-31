@@ -155,6 +155,7 @@ final class RunModel: Identifiable {
   var patient = false
   /// How it looked when it was last drawn.
   @ObservationIgnored var drawn: JobState?
+  @ObservationIgnored var drawnLag: TimeInterval?
   /// When its suggestions came in. A pinch right after that was meant for something else.
   @ObservationIgnored var ideasAt = ContinuousClock.now
   /// It was still going when the app closed, so its ending is news.
@@ -1068,7 +1069,11 @@ final class AppModel {
     stepsWaiting?.cancel()
     stepsWaiting = nil
     pastWaiting?.cancel()
-    for r in now.runs where r.detailed { runs.first { $0.id == r.id }?.drawn = r.state(at: now.now) }
+    for r in now.runs where r.detailed {
+      guard let model = runs.first(where: { $0.id == r.id }) else { continue }
+      model.drawn = r.state(at: now.now)
+      model.drawnLag = r.feed.lag
+    }
     updateTicker()
     updateClock()
   }

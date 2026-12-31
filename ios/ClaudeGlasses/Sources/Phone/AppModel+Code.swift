@@ -452,8 +452,9 @@ extension AppModel {
     guard shows(e, of: model) else { return }
     guard holdsStill else { return scheduleRender() }
     drawNews()
-    // A session that's opened, or back after a break, tells all of its past at once. The first of it is up now, so where it is today has to follow.
-    guard screen.runId == model.id, let at = model.feed.heard, Date().timeIntervalSince(at) > 5 else { return }
+    // A session that's opened, or back after a break, tells all of its past at once: more than a few seconds of it since the last picture. The first
+    // of that may be up now, so where it is today has to follow.
+    guard screen.runId == model.id, let then = model.drawnLag, let lag = model.feed.lag, then - lag > 5 else { return }
     pastWaiting?.cancel()
     pastWaiting = Task { @MainActor [weak self] in
       try? await Task.sleep(for: .milliseconds(500))

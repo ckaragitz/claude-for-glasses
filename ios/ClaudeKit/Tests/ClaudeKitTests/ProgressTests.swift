@@ -163,6 +163,23 @@ final class ProgressTests: XCTestCase {
     XCTAssertEqual(VoiceRouter.draft("add more")?.does, .more)
   }
 
+  /// On its page, a note is a new picture that takes the focus away, so only one they should see gets it.
+  func testAutoModeIsNoNews() {
+    XCTAssertNil(feed([(0, began), (1, ["type": "note", "text": "Auto mode allowed: npm test"])]).worthSaying)
+    XCTAssertEqual(feed([(0, began), (1, ["type": "note", "text": "Waiting at your computer: Which day?"])]).worthSaying, "Waiting at your computer: Which day?")
+    XCTAssertNil(feed([(0, began)]).worthSaying)
+  }
+
+  /// Its past comes in all at once, so it catches up with the clock here. That holds with a computer whose clock is slow, too.
+  func testTellingItsPastIsCatchingUp() {
+    let events: [(Double, JSON)] = [(0, began), (10, step("a", "file", now: "Reading a.md", past: "Read a.md")), (600, end("a"))]
+    func lag(_ n: Int, seen: Double) -> TimeInterval { var f = feed(Array(events.prefix(n))); f.contact = at(seen); return f.lag ?? .nan }
+    XCTAssertEqual(lag(2, seen: 610) - lag(3, seen: 610), 590, accuracy: 0.01)
+    // As it happened, 8 seconds of which are only the clock.
+    XCTAssertEqual(lag(2, seen: 18) - lag(3, seen: 608), 0, accuracy: 0.01)
+    XCTAssertNil(Feed(phase: .thinking, phaseLabel: "Opening it").lag)
+  }
+
   func testAskingForAnotherView() {
     var c = VoiceContext()
     c.codeReady = true

@@ -139,8 +139,9 @@ extension GlassesScreens {
     switch s.screen {
     case .full: return [r.id, feed.answer]
     case .ideas: return [r.id] + feed.ideas
+    case .desktop: return [r.id, r.title, "\(feed.log.isEmpty)\(row(r, s)?.watchOnly == true)"]
     default:
-      return [r.id, r.title, [.starting, .quiet, .lost].contains(state) ? "\(state)" : "", feed.note ?? "",
+      return [r.id, r.title, [.starting, .quiet, .lost].contains(state) ? "\(state)" : "", feed.worthSaying ?? "",
               "\(feed.steps.isEmpty)\(feed.history.isEmpty)\(feed.plan.isEmpty)\(feed.log.isEmpty)", "\(needing(s, but: r.id))\(row(r, s)?.watchOnly == true)"]
     }
   }
