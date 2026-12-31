@@ -152,6 +152,10 @@ final class SpokenWordsTests: XCTestCase {
     XCTAssertEqual(Spoken.more("cloth when's the tide in the harbor high \(echo)", after: asked), echo)
     XCTAssertEqual(Spoken.more("cloud when is the high tide in the harbor high \(echo)", after: asked), echo)
     XCTAssertEqual(Spoken.more("Claude wake me up at 7:30 Claude stop", after: "cloud wake me up at seven thirty"), "Claude stop")
+    XCTAssertEqual(Spoken.more("wake me up at 7:35 Claude stop", after: "wake me up at seven thirty five"), "Claude stop")
+    // The name was written as a word that only this wearer uses.
+    XCTAssertEqual(Spoken.more("Claude, what's the weather?", after: "clock what's the weather"), "")
+    XCTAssertEqual(Spoken.more("Claude stop", after: "clock stop"), "")
     XCTAssertEqual(Spoken.more("Claude, movefile to the cloud Claude stop", after: "cloud move file to the cloud"), "Claude stop")
     XCTAssertEqual(Spoken.more("cloud what is on the list for the day tomorrow \(echo)", after: "cloud what's on the list for today tomorrow"), echo)
     // They go on in the same sentence.

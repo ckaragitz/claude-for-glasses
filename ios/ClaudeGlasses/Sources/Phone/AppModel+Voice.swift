@@ -242,6 +242,7 @@ extension AppModel {
       if text.isEmpty {
         // There was more for a moment, and the glasses took it back.
         if calledByName, screen == .listening { cancelListening() }
+        namePause = NamePause()
         onlyCalled = false
         unfinished = ""
         if isFinal {

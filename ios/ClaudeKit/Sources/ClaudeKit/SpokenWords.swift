@@ -291,11 +291,10 @@ public enum Spoken {
       for (j, other) in now.enumerated() { next.append(min(differ[j] + (word == other ? 0 : 1), differ[j + 1] + 1, next[j] + 1)) }
       differ = next
     }
-    // Never past the next "Claude".
-    let names = old.count { $0 == name }
-    let ends = differ.indices.filter { now[..<$0].count { $0 == name } <= names }
-    guard let end = ends.min(by: { (differ[$0], -$0) < (differ[$1], -$1) }), 2 * differ[end] <= old.count else { return heard }
-    return heard.split(whereSeparator: \.isWhitespace).dropFirst(end).joined(separator: " ")
+    // When it can end in several places, then rather before the next "Claude" than after it.
+    let ends = differ.indices.map { (at: $0, off: differ[$0], after: now.indices.contains($0) && now[$0] == name ? 0 : 1) }
+    guard let end = ends.min(by: { ($0.off, $0.after, -$0.at) < ($1.off, $1.after, -$1.at) }), 2 * end.off <= old.count else { return heard }
+    return heard.split(whereSeparator: \.isWhitespace).dropFirst(end.at).joined(separator: " ")
   }
 
   /// How many words came before theirs.
