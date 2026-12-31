@@ -141,9 +141,18 @@ extension GlassesScreens {
     case .ideas: return [r.id] + feed.ideas
     case .desktop: return [r.id, r.title, "\(feed.log.isEmpty)\(row(r, s)?.watchOnly == true)"]
     default:
-      return [r.id, r.title, [.starting, .quiet, .lost].contains(state) ? "\(state)" : "", feed.worthSaying ?? "",
+      // The note comes last, for `hasNews`.
+      return [r.id, r.title, [.starting, .quiet, .lost].contains(state) ? "\(state)" : "",
               "\(feed.steps.isEmpty)\(feed.history.isEmpty)\(feed.plan.isEmpty)\(feed.log.isEmpty)", "\(needing(s, but: r.id))\(row(r, s)?.watchOnly == true)"]
+        + (feed.worthSaying.map { [$0] } ?? [])
     }
+  }
+
+  /// Whether what's `visible` is worth a new picture. A note that's over isn't: it goes with the next one, and until then they can read it.
+  static func hasNews(_ s: GlassesSnapshot, since drawn: [String]) -> Bool {
+    let now = visible(s)
+    if case .run = s.screen, atWork(s) != nil, drawn.count == now.count + 1, drawn.starts(with: now) { return false }
+    return now != drawn
   }
 
   /// What a list shows of the jobs and sessions, without what they're doing right now.

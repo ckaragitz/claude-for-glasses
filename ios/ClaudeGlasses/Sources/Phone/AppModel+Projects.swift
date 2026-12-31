@@ -63,7 +63,7 @@ extension AppModel {
   /// times: that's what they're there for.
   func drawNews() {
     let here = snapshot
-    if GlassesScreens.visible(here) != visibleDrawn { return scheduleRender() }
+    if GlassesScreens.hasNews(here, since: visibleDrawn) { return scheduleRender() }
     guard stepsWaiting == nil, GlassesScreens.steps(here) != stepsDrawn else { return }
     let wait: Duration = switch screen { case .projects(.thread), .projects(.told): .seconds(10); default: .seconds(20) }
     stepsWaiting = Task { @MainActor [weak self] in

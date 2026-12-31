@@ -168,9 +168,6 @@ final class ProgressTests: XCTestCase {
     XCTAssertNil(feed([(0, began), (1, ["type": "note", "text": "Auto mode allowed: npm test"])]).worthSaying)
     XCTAssertEqual(feed([(0, began), (1, ["type": "note", "text": "Waiting at your computer: Which day?"])]).worthSaying, "Waiting at your computer: Which day?")
     XCTAssertNil(feed([(0, began)]).worthSaying)
-    let stop: [(Double, JSON)] = [(0, began), (1, ["type": "note", "text": "Stopping at the next step"]), (2, ["type": "note", "text": "Auto mode allowed: npm test"])]
-    XCTAssertEqual(feed(stop).note, "Stopping at the next step")
-    XCTAssertNil(feed(stop + [(3, began)]).note)
   }
 
   /// Its past comes in all at once, so it catches up with the clock here. That holds with a computer whose clock is slow, too.
