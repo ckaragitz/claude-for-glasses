@@ -42,11 +42,13 @@ extension Feed {
   /// How long what it said last was on its way, by two clocks that may not agree. When this gets shorter, it's telling its past.
   public var lag: TimeInterval? { contact.flatMap { c in heard.map { c.timeIntervalSince($0) } } }
 
-  /// Whether a turn ended while they were with it, or is only part of a past that's being told. All of that comes in within a second, however long it
-  /// took. So does a turn that went on while the iPhone slept, and then its computer's clock decides. `seen` and `there` are how long the turn was here
-  /// and there, `later` that it ended after the last one that's known, and `opened` when they opened it.
-  public static func endedLive(seen: TimeInterval, there: TimeInterval, at: Date, later: Bool, opened: Date) -> Bool {
-    seen > 1 || there > 1 && later && at > opened
+  /// Whether a turn ended while this iPhone was following along, or is only part of a past that's being told. That comes in within a second, however
+  /// long it took, and so does a turn that went on while the iPhone slept. But a past is told right when its session is opened.
+  ///
+  /// `seen` and `there` are how long the turn took by the clock here and by its computer's, `later` that it ended after the last one that's known,
+  /// `followed` how long its session has been open here, and `last` that nothing newer came in with it.
+  public static func endedLive(seen: TimeInterval, there: TimeInterval, later: Bool, followed: TimeInterval, last: Bool) -> Bool {
+    seen > 1 || there > 1 && later && followed > 5 && last
   }
 
   /// "Running the tests", or what it's up to between steps.

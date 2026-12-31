@@ -140,6 +140,8 @@ final class RunModel: Identifiable {
     return !feed.phaseLabel.contains("Cowork")
   }
   let started: Date
+  /// Since when it's followed from here. One from before the app was opened began earlier.
+  let followed = Date()
   /// When the work that's going on now began, as seen from here.
   @ObservationIgnored var working: Date?
   /// The same by its computer's clock.
@@ -1694,7 +1696,7 @@ final class AppModel {
     // The computer may have got another address while this one began.
     findComputer(model)
     Task { @MainActor [weak self] in
-      for await all in model.run.events.together() { for e in all {
+      for await all in model.run.events.together() { for (n, e) in all.enumerated() {
         // Its session was opened again, and that one is being followed now.
         guard let self else { return }
         guard self.runs.contains(where: { $0 === model }) else {
@@ -1767,8 +1769,11 @@ final class AppModel {
           if [.approval(model.id), .question(model.id), .desktop(model.id)].contains(self.screen) { self.screen = .run(model.id) }
           self.suggest(model)
           // Opening an older session, or the computer starting again, replays the past all at once. That isn't news.
-          let live = Feed.endedLive(seen: model.working.map { Date().timeIntervalSince($0) } ?? 0, there: model.workingThere.map { at.timeIntervalSince($0) } ?? 0, at: at, later: later, opened: model.started)
+          let seen = model.working.map { Date().timeIntervalSince($0) } ?? 0, there = model.workingThere.map { at.timeIntervalSince($0) } ?? 0
+          let last = !all.dropFirst(n + 1).contains(.began)
+          let live = Feed.endedLive(seen: seen, there: there, later: later, followed: Date().timeIntervalSince(model.followed), last: last)
           model.working = nil
+          model.workingThere = nil
           let news = model.resumed || missed || live || reason == "not_sent"
           let watched = self.screen == .run(model.id) && self.glassesStatus == .connected
           if watched { self.touched = .now }

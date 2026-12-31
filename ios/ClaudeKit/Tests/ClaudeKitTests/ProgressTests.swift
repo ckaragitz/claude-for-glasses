@@ -180,16 +180,17 @@ final class ProgressTests: XCTestCase {
     XCTAssertNil(Feed(phase: .thinking, phaseLabel: "Opening it").lag)
   }
 
-  func testOnlyATurnTheyWereWithIsNews() {
-    func live(_ seen: Double, _ there: Double, at end: Double, later: Bool = true, opened: Double = 0) -> Bool { Feed.endedLive(seen: seen, there: there, at: at(end), later: later, opened: at(opened)) }
-    XCTAssertTrue(live(40, 40, at: 100))
-    XCTAssertTrue(live(40, 0, at: 100), "its computer doesn't say when")
-    // It went on while the iPhone slept, and came in all at once.
-    XCTAssertTrue(live(0.1, 600, at: 700))
+  func testOnlyATurnThatWasFollowedIsNews() {
+    func live(_ seen: Double, _ there: Double, later: Bool = true, followed: Double = 700, last: Bool = true) -> Bool { Feed.endedLive(seen: seen, there: there, later: later, followed: followed, last: last) }
+    XCTAssertTrue(live(40, 40))
+    XCTAssertTrue(live(40, 0, followed: 2), "its computer doesn't say when")
+    // It went on while the iPhone slept, and came in all at once. Of a few in a row, only the last one is news.
+    XCTAssertTrue(live(0.1, 600))
+    XCTAssertFalse(live(0.1, 600, last: false))
     // An older session is opened, the same end is told again, or it only says once more how it stands.
-    XCTAssertFalse(live(0.1, 600, at: 700, opened: 800))
-    XCTAssertFalse(live(0.1, 600, at: 700, later: false))
-    XCTAssertFalse(live(0, 0, at: 700))
+    XCTAssertFalse(live(0.1, 600, followed: 0.5))
+    XCTAssertFalse(live(0.1, 600, later: false))
+    XCTAssertFalse(live(0, 0))
   }
 
   func testAskingForAnotherView() {
