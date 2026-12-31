@@ -50,8 +50,8 @@ extension Feed {
   /// did, and `last` that nothing newer came in with it.
   public static func endedLive(seen: TimeInterval, there: TimeInterval, ago: TimeInterval, later: Bool, followed: TimeInterval, sent: TimeInterval?, last: Bool) -> Bool {
     // It was over before anything of its session got here, so it's the past, however slowly that comes in. The two clocks can be a little apart, so
-    // what they asked for themselves gets more time. And one that took as long here as it did there was followed, whatever those clocks say.
-    guard ago < followed + 3 || sent.map({ ago < $0 + 30 }) == true || seen > 5 && seen > there * 0.8 else { return false }
+    // what they asked for themselves gets more time. After half a minute all of the past is in, and then those clocks don't matter.
+    guard followed > 30 || ago < followed + 3 || sent.map({ ago < $0 + 30 }) == true else { return false }
     return seen > 1 || there > 1 && later && followed > 5 && last
   }
 

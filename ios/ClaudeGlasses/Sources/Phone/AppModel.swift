@@ -1832,12 +1832,13 @@ final class AppModel {
       }
       // They answered, and it asks the same again: that never got there.
       let again = asked.map { notices.isAnswered("run/\(model.id)/\($0)") } == true
-      // They heard of it before they opened its session, so it only has to come up.
-      let known = asked.map { model.told.contains($0) } == true && !again && screen.runId == model.id
+      // They heard of it before they opened its session, so it only has to come up. When it can't, it buzzes like any other.
+      let free = self.free || screen == .run(model.id), up = free || [.approval(model.id), .question(model.id)].contains(screen)
+      let known = asked.map { model.told.contains($0) } == true && !again && up
       raised = model.id
       approvalsRaised += 1
       if !known { Self.haptic(.warning) }
-      let free = self.free || screen == .run(model.id), banner = !known && (unseen || deaf && !free)
+      let banner = !known && (unseen || deaf && !free)
       if free { cardComes() }
       if again {
         unsettled(.run(model.id), model.feed.note ?? "That didn't get through.")
