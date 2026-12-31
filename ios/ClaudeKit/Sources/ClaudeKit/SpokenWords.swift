@@ -273,8 +273,10 @@ public enum Spoken {
     func meant(_ s: String) -> Bool {
       guard let rest = VoiceRouter.addressed(s, projects: projects) ?? (VoiceRouter.soundsLikeName(s) ? "" : nil) else { return false }
       if own.contains(name) { return !echo(rest) && !rest.isEmpty }
-      // "Wash the clothes. Add soda" can be heard as "cloth add soda".
-      return rest.isEmpty || VoiceRouter.name(in: s) == .first || !echo(rest)
+      if rest.isEmpty || VoiceRouter.name(in: s) == .first || !echo(rest) { return true }
+      // "Wash the clothes. Add soda" can be heard as "cloth add soda". Without a word like that, it's them: after "say undo that", "cloud undo that".
+      guard let called = VoiceRouter.plain(s).split(separator: " ").first(where: { VoiceRouter.soundsLikeName(String($0)) }) else { return false }
+      return !own.contains { $0.count > 2 && ($0.prefix(3) == called.prefix(3) || $0.suffix(3) == called.suffix(3)) }
     }
     if meant(heard) { return heard }
     // They talked over it, so its words come first: "…sunny with a high of Claude, stop".

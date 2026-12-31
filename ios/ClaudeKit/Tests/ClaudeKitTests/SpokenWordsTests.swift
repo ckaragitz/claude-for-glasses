@@ -84,6 +84,14 @@ final class SpokenWordsTests: XCTestCase {
     // Claude talked over, with its name written as another word.
     XCTAssertEqual(Spoken.wearer("sunny with a high of cloth stop", over: "It's sunny with a high of 75."), "cloth stop")
     XCTAssertNil(Spoken.wearer("wash the cloth add a cup of soda", over: "Wash the clothes. Add a cup of soda and wait."))
+    XCTAssertNil(Spoken.wearer("cloth add a cup of soda", over: "Wash the clothes. Add a cup of soda and wait."))
+    XCTAssertNil(Spoken.wearer("cloud stop the music", over: "Is it too loud? Stop the music first."))
+    // They say what Claude just told them to, or ask about what it said.
+    let hint = "Forgotten: the shed key hangs by the door. Say “undo that” to put it back."
+    for name in ["cloud", "Cloth", "hey cloud", "Claude,"] { XCTAssertEqual(Spoken.wearer("\(name) undo that", over: hint), "\(name) undo that") }
+    XCTAssertEqual(Spoken.wearer("say undo that to put it cloud undo that", over: hint), "cloud undo that")
+    XCTAssertEqual(Spoken.wearer("cloud where's the shed key", over: hint), "cloud where's the shed key")
+    XCTAssertNil(Spoken.wearer("undo that to put it back", over: hint))
     XCTAssertEqual(Spoken.wearer("sunny with a high of cloud in photo book add a page", over: "It's sunny with a high of 75.", projects: ["PhotoBook"]), "cloud in photo book add a page")
     XCTAssertEqual(Spoken.wearer("the cloud can be cheap Claude, explain the cloud please", over: "The cloud can be cheap if you keep it in one region."), "Claude, explain the cloud please")
   }

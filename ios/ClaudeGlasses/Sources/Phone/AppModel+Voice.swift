@@ -228,6 +228,8 @@ extension AppModel {
       }
       if !namePause.alone { nameClock?.cancel(); nameClock = nil }
     }
+    // What they say after Claude is theirs, also when it's in Claude's words: "Say “Claude, take notes”."
+    if let s = sentence, speaker.wasSilent(by: s.began) { speaker.forgetEcho() }
     // The microphone hears Claude too. Only what they said over it counts.
     if let own = speaker.echo {
       let mine = Spoken.wearer(text, over: own, projects: projectNames, learned: settings.learnedNames, afterwards: speaker.silentAgain)
