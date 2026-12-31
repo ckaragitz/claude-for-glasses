@@ -178,6 +178,11 @@ final class ProgressTests: XCTestCase {
     // As it happened, 8 seconds of which are only the clock.
     XCTAssertEqual(lag(2, seen: 18) - lag(3, seen: 608), 0, accuracy: 0.01)
     XCTAssertNil(Feed(phase: .thinking, phaseLabel: "Opening it").lag)
+    func current(_ late: Double) -> Bool { var f = Feed(); f.heard = at(100); f.contact = at(100 + late); return f.isCurrent }
+    XCTAssertTrue(current(0.2))
+    XCTAssertFalse(current(40), "from its past, or that clock is behind")
+    XCTAssertFalse(current(-40), "that clock is ahead")
+    XCTAssertFalse(Feed().isCurrent)
   }
 
   func testOnlyATurnThatWasFollowedIsNews() {
