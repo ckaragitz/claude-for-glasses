@@ -251,7 +251,7 @@ extension AppModel {
     approvalsRaised += 1
     Self.haptic(.warning)
     let shown = (screen == .listening ? before : screen) == .plan(t.id), free = shown || self.free
-    if free, !shown { beforeCard = screen; screen = .plan(t.id) }
+    if free, !shown { cardComes(); screen = .plan(t.id) }
     if free { cardSince = .now }
     let q = t.question?.asked, name = t.project ?? t.title
     if !free || glassesStatus != .connected {

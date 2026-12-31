@@ -645,7 +645,7 @@ extension AppModel {
       case .finished: []
       }
       announce(words) { [weak self] in self?.alerts.contains { $0.id == x.id } == true }
-      if free { beforeCard = screen; screen = .alert }
+      if free { cardComes(); screen = .alert }
       updateNotices(new: news ? [self.notice(of: item)] : [])
       // They tapped its notification before it had loaded.
       if news, let early = pendingReplies.removeValue(forKey: x.id), Date().timeIntervalSince(early.at) < 120 { openNotice(self.notice(of: item).id, elsewhere: true) }

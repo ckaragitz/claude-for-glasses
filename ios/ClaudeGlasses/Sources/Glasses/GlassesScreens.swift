@@ -60,7 +60,7 @@ enum GlassesScreens {
     case .question(let id): s.run(id).map { question(s, $0, act) } ?? agents(s, act)
     case .plan(let id): s.run(id).flatMap { r in r.planned.map { plan(s, r, $0, act) } } ?? agents(s, act)
     case .feedback: s.feedback.map { feedback(s, $0, act) } ?? home(s, act)
-    case .projects(let v): projects(s, v, act)
+    case .projects: projects(s, act)
     case .alert: alert(s, act)
     case .notices: notices(s, act)
     case .failed: s.failed.map { failed(s, $0, act) } ?? notices(s, act)

@@ -80,11 +80,12 @@ extension AppModel {
     if target == nil { projectsAsked = .now }
     return settings.code.targets.filter { $0.backend == .server && (target == nil || $0.id == target) }.compactMap { t in
       guard let client = client(for: t) else { return nil }
+      let before = boardsOn[t.id] ?? []
       return Task { @MainActor in
         // An older helper doesn't know about projects. That's no reason to say anything.
         guard let (all, setup) = try? await client.boards(), settings.code.targets.contains(where: { $0.id == t.id }) else { return }
         projectSetup[t.id] = setup
-        take(all, from: t.id)
+        take(ProjectBoard.latest(all, asked: before, now: boardsOn[t.id] ?? []), from: t.id)
         // An answer from a notification waits for the projects, and not for this.
         if setup.address != nil || setup.tunnel != nil { Task { await move(t.id, to: setup.address ?? t.serverURL, through: setup.tunnel ?? t.tunnel) } }
       }
@@ -200,7 +201,7 @@ extension AppModel {
 
   /// A thread that needs them comes up: the picture first, then the words.
   func moment(_ spot: ProjectSpot) {
-    beforeCard = screen
+    cardComes()
     hint = nil
     let up = GlassesScreen.projects(.moment(spot))
     screen = up
@@ -219,9 +220,11 @@ extension AppModel {
     if t.ask != nil {
       // Where Later goes. A card that came up by itself has that already.
       let from = screen == .listening ? before : screen
-      if !byItself, from != .projects(.moment(spot)) { beforeCard = from; openedCard = .projects(.ask(spot)) }
+      let came = from == .projects(.moment(spot)) && cardCame
+      if !byItself, !came { beforeCard = from }
       cardSince = .now
       show(.projects(.ask(spot)), byItself: byItself)
+      if came { cardCame = true }
     } else { show(.projects(spot.isLead ? .one(spot.project) : .thread(spot)), byItself: byItself) }
   }
 

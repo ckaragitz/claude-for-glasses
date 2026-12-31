@@ -586,4 +586,14 @@ final class ThreadArtTests: XCTestCase {
     XCTAssertEqual(before.map { ago(now.addingTimeInterval(-$0), now: now, zone: zone) }, ["now", "4 min", "2 h", "yesterday", "Sat", "May 31"])
     XCTAssertEqual(ago(now + 5, now: now, zone: zone), "now")
   }
+
+  func testAnOldAnswerDoesntReplaceWhatChangedSince() {
+    func b(_ id: String, _ says: String) -> ProjectBoard { var b = ProjectBoard(id: id, name: id, threads: []); b.lead.said = [.init(you: false, text: says, at: Date(timeIntervalSince1970: 0))]; return b }
+    let before = [b("a", "1"), b("b", "1"), b("c", "1")]
+    // Meanwhile "a" has news, "c" was taken off the list and "d" is new.
+    let got = ProjectBoard.latest([b("a", "1"), b("b", "2"), b("c", "1"), b("e", "1")], asked: before, now: [b("a", "3"), b("b", "1"), b("d", "1")])
+    XCTAssertEqual(got.map { "\($0.id)\($0.lead.last?.text ?? "")" }, ["a3", "b2", "e1", "d1"])
+    // Nothing changed, so it's all of what the computer has, and nothing else.
+    XCTAssertEqual(ProjectBoard.latest([b("a", "2")], asked: before, now: before).map(\.id), ["a"])
+  }
 }

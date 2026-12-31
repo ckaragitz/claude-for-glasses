@@ -104,6 +104,23 @@ enum ProjectPress: Equatable, Sendable {
 }
 
 extension GlassesScreens {
+  /// The one that's really up. What's gone, or has nothing on it anymore, makes room for the one it belongs to.
+  static func onScreen(_ s: GlassesSnapshot) -> ProjectView? {
+    guard let v = s.screen.projectView else { return nil }
+    let p = s.projects ?? ProjectsPanel()
+    guard let spot = v.spot else { return v == .catchUp && p.boards.catchUp.isEmpty ? .all : v }
+    guard let b = p.board(spot.project), let t = b.thread(spot.thread) else { return .all }
+    let plain: ProjectView = spot.isLead ? .one(b.id) : .thread(spot)
+    return switch v {
+    case .threads: b.quiet.isEmpty ? plain : v
+    case .ideas: b.ideas.isEmpty ? plain : v
+    case .ask: t.ask == nil ? plain : v
+    case .thread: t.state == .needs && t.ask != nil ? .ask(spot) : plain
+    case .told: p.told?.spot == spot ? v : plain
+    case .one, .merge, .moment, .all, .catchUp, .which: v
+    }
+  }
+
   /// What a screen shows of the projects. Nothing is drawn again while this stays the same: a new picture takes the focus away from what
   /// they're about to press, so what's on another page, or not on this screen at all, isn't in it.
   static func visible(_ s: GlassesSnapshot) -> [String] {
@@ -115,20 +132,23 @@ extension GlassesScreens {
     // The step it's on is in `steps`.
     func row(_ t: ProjectThread) -> String { "\(t.id)\(t.title)\(t.state)" + (t.state == .working ? "" : t.status()) }
     func row(_ b: ProjectBoard) -> String { "\(b.id)\(b.name)\(b.inShort())\(b.dots(3))" }
-    guard let v = s.screen.projectView else { return s.screen == .home ? ["\(boards.isEmpty)"] + homeRows(s).boards.map(row) : s.screen == .more ? ["\(boards.count)"] : [] }
+    guard let v = onScreen(s) else { return s.screen == .home ? ["\(boards.isEmpty)"] + homeRows(s).boards.map(row) : s.screen == .more ? ["\(boards.count)"] : [] }
     guard let spot = v.spot, let b = boards.first(where: { $0.id == spot.project }) else {
       switch v {
-      case .catchUp: return boards.catchUp.flatMap { all($0.thread) }
+      case .catchUp:
+        let waits = boards.catchUp, n = min(s.page, waits.count - 1), next = waits.dropFirst(n + 1).first
+        return ["\(waits.count)", waits[n].board.name, "\(next?.board.name ?? "")\(next?.thread.title ?? "")"] + all(waits[n].thread)
       case .which: return (s.projects?.choices ?? []).compactMap { c in boards.first { $0.id == c.project }.map { b in c.isLead ? row(b) : b.thread(c.thread)?.title ?? "" } }
       default: return ["\(boards.count)"] + boards.dropFirst(min(s.page, (boards.count - 1) / 4) * 4).prefix(4).map(row)
       }
     }
     let told = s.projects?.told.flatMap { $0.spot == spot ? $0 : nil }
     switch v {
-    case .ideas where !b.ideas.isEmpty: return [b.name, "\(b.ideas)"]
-    case .threads where !b.quiet.isEmpty: return [b.name, "\(quietPages(b))"] + b.quiet.dropFirst(min(s.page, quietPages(b) - 1) * 4).prefix(4).map(row)
-    case .one, .ideas, .threads:
-      return [b.name, b.tally ?? "", "\(String(describing: b.resting?.until))", words(b, now: s.now) ?? "", "\(rowPages(b).count)"] + rows(b, s.page).map {
+    case .ideas: return [b.name, "\(b.ideas)"]
+    case .threads: return [b.name, "\(quietPages(b))"] + b.quiet.dropFirst(min(s.page, quietPages(b) - 1) * 4).prefix(4).map(row)
+    case .one:
+      let pages = rowPages(b).count
+      return [b.name, pages > 1 ? "\(pages)" : "\(b.tally ?? "")\(String(describing: b.resting?.until))", words(b, now: s.now) ?? ""] + rows(b, s.page).map {
         switch $0 { case .thread(let t): row(t); case .ideas(let i): "\(i)"; case .quiet(let q): quietly(q) }
       }
     case .told where told?.answer != nil: return [b.name, told?.answer?.says ?? "", told?.answer?.headline ?? ""] + (told?.moved.map(row) ?? []) + (told?.moved.isEmpty == true ? all(b.thread(spot.thread)) : [])
@@ -138,18 +158,17 @@ extension GlassesScreens {
 
   /// The step each thread in the rows on this screen is on. With a few at work there's a new one every few seconds, so these wait for each other.
   static func steps(_ s: GlassesSnapshot) -> [String] {
-    let shown: [ProjectThread] = switch s.screen.projectView {
+    let shown: [ProjectThread] = switch onScreen(s) {
     case .one(let p): s.projects?.board(p).map { b in rows(b, s.page).compactMap { if case .thread(let t) = $0 { t } else { nil } } } ?? []
-    case .told(let spot): s.projects?.told.flatMap { $0.spot == spot ? $0.moved : nil } ?? []
+    case .told: s.projects?.told?.moved ?? []
     default: []
     }
     return shown.filter { $0.state == .working }.map { $0.status() }
   }
 
   @MainActor
-  static func projects(_ s: GlassesSnapshot, _ v: ProjectView, _ act: GlassesActions) -> FlexBox {
-    let p = s.projects ?? ProjectsPanel()
-    // One that's gone leaves the list.
+  static func projects(_ s: GlassesSnapshot, _ act: GlassesActions) -> FlexBox {
+    let p = s.projects ?? ProjectsPanel(), v = onScreen(s) ?? .all
     guard let spot = v.spot else {
       switch v {
       case .catchUp: return catchUp(s, p, act)
@@ -160,13 +179,13 @@ extension GlassesScreens {
     guard let b = p.board(spot.project), let t = b.thread(spot.thread) else { return projectList(s, p, act) }
     switch v {
     case .one: return project(s, b, act)
-    case .threads: return b.quiet.isEmpty ? project(s, b, act) : quiet(s, b, act)
-    case .thread where t.state == .needs && t.ask != nil, .ask where t.ask != nil: return threadAsk(s, b, t, act)
+    case .threads: return quiet(s, b, act)
+    case .ask: return threadAsk(s, b, t, act)
     case .merge: return merge(s, b, t, act)
-    case .ideas: return b.ideas.isEmpty ? project(s, b, act) : suggested(s, b, act)
+    case .ideas: return suggested(s, b, act)
     case .moment: return moment(s, b, t, act)
-    case .told: return p.told.flatMap { $0.spot == spot ? toldIt(s, b, t, $0, act) : nil } ?? (spot.isLead ? project(s, b, act) : thread(s, p, b, t, act))
-    default: return spot.isLead ? project(s, b, act) : thread(s, p, b, t, act)
+    case .told: return p.told.map { toldIt(s, b, t, $0, act) } ?? project(s, b, act)
+    default: return thread(s, p, b, t, act)
     }
   }
 

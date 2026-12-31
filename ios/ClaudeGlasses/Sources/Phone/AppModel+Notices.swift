@@ -189,7 +189,7 @@ extension AppModel {
   }
 
   private func up(_ s: GlassesScreen) {
-    beforeCard = screen
+    cardComes()
     cardSince = .now
     hint = nil
     screen = s
@@ -274,7 +274,7 @@ extension AppModel {
       show(.failed(id))
     }
     beforeCard = from
-    openedCard = screen
+    cardCame = false
     // The pinch that opened it isn't a yes to what's there.
     cardSince = .now
   }

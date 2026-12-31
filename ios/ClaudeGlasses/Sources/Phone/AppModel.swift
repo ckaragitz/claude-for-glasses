@@ -263,7 +263,6 @@ final class AppModel {
       if ![.check, .listening].contains(screen) { draft = nil }
       if screen != oldValue {
         screenSince = .now
-        if screen != .listening, screen != openedCard { openedCard = nil }
         leftTheBell()
         if oldValue == .listening { dropAhead() }
       }
@@ -350,8 +349,8 @@ final class AppModel {
   var rung: [String: Reminder] = [:]
   /// Where a card found them, to go back to.
   var beforeCard: GlassesScreen = .home
-  /// The card they opened by themselves, from Home, a list or a project.
-  @ObservationIgnored var openedCard: GlassesScreen?
+  /// The one that's up came by itself. They didn't open it.
+  @ObservationIgnored var cardCame = false
   /// When the card on the display appeared or turned a page. A pinch meant for the screen before it doesn't count.
   var cardSince = ContinuousClock.now - .seconds(5)
   var offer: Offer? { didSet { scheduleRender() } }
@@ -870,13 +869,18 @@ final class AppModel {
     }
   }
 
+  /// Something comes up by itself, over what's there now.
+  func cardComes() {
+    beforeCard = screen
+    cardCame = true
+  }
+
   /// Puts a card away for now, back to whatever it interrupted. It stays on the bell.
   func later(byItself: Bool = false) {
     if round != nil { return laterFromBell(byItself: byItself) }
     // Leaving a card that came up is about everything that's waiting, or it would only make room for the next. One they opened is only itself.
-    let theirs = openedCard == screen || { if case .projects(.thread) = screen { true } else { false } }()
-    openedCard = nil
-    if !byItself, !theirs, screen != .headsUp { onBell { $0.putOff() } }
+    if !byItself, cardCame, screen != .headsUp { onBell { $0.putOff() } }
+    cardCame = false
     // A thread's own screen turns into its question when it asks something, so nothing was interrupted.
     let back: GlassesScreen = if case .projects(.thread(let s)) = screen { .projects(.one(s.project)) } else { beforeCard }
     beforeCard = .home
@@ -1088,6 +1092,7 @@ final class AppModel {
     // Going to a result, or on from it, takes a press. So they've seen it.
     for id in [screen.runId, s.runId] { if let id { saw(id) } }
     if !byItself {
+      cardCame = false
       touched = .now
       opened(on: screen)
       opened(on: s)
@@ -1760,7 +1765,7 @@ final class AppModel {
       approvalsRaised += 1
       Self.haptic(.warning)
       let free = self.free || screen == .run(model.id), banner = unseen || deaf && !free
-      if free { beforeCard = screen }
+      if free { cardComes() }
       // They answered, and it asks the same again: that never got there.
       let again = asked.map { notices.isAnswered("run/\(model.id)/\($0)") } == true
       if again {
@@ -1843,7 +1848,13 @@ final class AppModel {
     hint = nil
     if assisting != nil { return show(.assistant) }
     if round != nil { return goOnFromBell(did) }
-    if let r = runs.first(where: { $0.id == runId }), r.feed.needsYou { return show(r.feed.approval != nil ? .approval(runId) : .question(runId)) }
+    if let r = runs.first(where: { $0.id == runId }), r.feed.needsYou {
+      // It asks the next thing, on the same card.
+      let came = cardCame
+      show(r.feed.approval != nil ? .approval(runId) : .question(runId))
+      cardCame = came
+      return
+    }
     let back = beforeCard
     beforeCard = .home
     // It came up over an answer they were reading.
