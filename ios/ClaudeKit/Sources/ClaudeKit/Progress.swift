@@ -41,6 +41,8 @@ extension Feed {
 
   /// How long what it said last was on its way, by two clocks that may not agree. When this gets shorter, it's telling its past.
   public var lag: TimeInterval? { contact.flatMap { c in heard.map { c.timeIntervalSince($0) } } }
+  /// What it said last is from now, and not from its past. Never so when the two clocks are further apart.
+  public var isCurrent: Bool { lag.map { abs($0) < 3 } == true }
 
   /// Whether a turn ended while this iPhone was following along, or is only part of a past that's being told. That comes in within a second, however
   /// long it took, and so does a turn that went on while the iPhone slept. But a past is told right when its session is opened.
