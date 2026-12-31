@@ -321,8 +321,9 @@ final class AppModel {
   /// Keeps the clocks on the glasses going.
   @ObservationIgnored var clock: Task<Void, Never>?
   @ObservationIgnored var clockEvery: Double?
-  /// When the last picture was drawn, and the drawing of where a job is after it told its past.
+  /// When the last picture was drawn, the drawing of a job's news that's waiting its turn, and the one of where it is after it told its past.
   @ObservationIgnored var newsDrawn = ContinuousClock.now
+  @ObservationIgnored var newsWaiting: Task<Void, Never>?
   @ObservationIgnored var pastWaiting: Task<Void, Never>?
   /// What's on the display that can change by itself, and what everything there is doing, as they were last drawn. And the drawing of the next steps.
   @ObservationIgnored var visibleDrawn: [String] = []
@@ -1069,6 +1070,8 @@ final class AppModel {
     // The next steps count from this picture.
     stepsWaiting?.cancel()
     stepsWaiting = nil
+    newsWaiting?.cancel()
+    newsWaiting = nil
     pastWaiting?.cancel()
     for r in now.runs where r.detailed {
       guard let model = runs.first(where: { $0.id == r.id }) else { continue }

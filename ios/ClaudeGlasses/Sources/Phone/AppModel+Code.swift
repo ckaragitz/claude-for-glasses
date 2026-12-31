@@ -461,6 +461,17 @@ extension AppModel {
     pastWaiting?.cancel()
     pastWaiting = Task { @MainActor [weak self] in
       try? await Task.sleep(for: .milliseconds(500))
+      if !Task.isCancelled { self?.drawSoon() }
+    }
+  }
+
+  /// News that comes in quick succession shares a picture, like a first step that's over right away.
+  func drawSoon() {
+    let left = .seconds(1.5) - (ContinuousClock.now - newsDrawn)
+    guard left > .zero else { return scheduleRender() }
+    guard newsWaiting == nil else { return }
+    newsWaiting = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: left)
       if !Task.isCancelled { self?.scheduleRender() }
     }
   }
@@ -497,10 +508,12 @@ extension AppModel {
     guard let every else { return }
     clock = Task { @MainActor [weak self] in
       while !Task.isCancelled {
-        try? await Task.sleep(for: .seconds(every))
+        // Any other picture has the time and the steps right too, so it counts from the last one.
+        guard let drawn = self?.newsDrawn else { return }
+        let left = .seconds(every) - (ContinuousClock.now - drawn)
+        try? await Task.sleep(for: max(left, .seconds(1)))
         guard let self, !Task.isCancelled else { return }
-        // One that's just come up has the time right.
-        if ContinuousClock.now - self.newsDrawn > .seconds(5) { self.scheduleRender() }
+        if ContinuousClock.now - self.newsDrawn >= .seconds(every) { self.scheduleRender() }
       }
     }
   }

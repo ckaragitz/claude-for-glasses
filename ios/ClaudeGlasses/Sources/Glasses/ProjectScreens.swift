@@ -137,9 +137,12 @@ extension GlassesScreens {
   private static func page(of r: RunSummary, _ s: GlassesSnapshot) -> [String] {
     let feed = r.feed, state = r.state(at: s.now)
     switch s.screen {
-    case .full: return [r.id, feed.answer]
+    case .full: return [r.id, feed.answer, "\(can(r, s))"]
     case .ideas: return [r.id] + feed.ideas
-    case .desktop: return [r.id, r.title, "\(feed.log.isEmpty)\(row(r, s)?.watchOnly == true)"]
+    case .desktop:
+      // One that's only watched has no Stop. With a single button there's no focus to lose, so its lines come as they are.
+      let watching = row(r, s)?.watchOnly == true
+      return [r.id, r.title, "\(watching)", watching ? "\(feed.log.count)" : "\(feed.log.isEmpty)"]
     default:
       // The note comes last, for `hasNews`.
       return [r.id, r.title, [.starting, .quiet, .lost].contains(state) ? "\(state)" : "",
