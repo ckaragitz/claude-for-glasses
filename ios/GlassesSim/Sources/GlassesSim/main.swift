@@ -624,6 +624,7 @@ write("131d-notices-empty", "Before there was anything", snap(.notices))
 var fromBell = projects(.ask(ProjectSpot("shop", "keys")))
 fromBell.fromBell = true
 fromBell.nth = "1 of 3"
+fromBell.goesOn = true
 write("132-catch-up-yes", "One after the other: a yes or no", bell(bellful, on: fromBell))
 fromBell.screen = .projects(.ask(ProjectSpot("book", "cover")))
 fromBell.nth = "2 of 3"

@@ -403,8 +403,7 @@ enum GlassesScreens {
       // What needs them is on top, and opens right there.
       if let n = rows.needs {
         listed(small(Art.icon(n.look)), n.title, n.line != nil && [.approval, .question].contains(n.kind) ? "Asks you: \(n.says)" : n.says, needs: true) {
-          // Back from there leads here, and not to the bell's list.
-          if case .thread(let spot) = n.source { act.project(.open(spot)) } else { act.notice(.open(n.id)) }
+          act.notice(.open(n.id))
         }
       }
       if let r = rows.job { goingRow(r, s, tight: true, act) }

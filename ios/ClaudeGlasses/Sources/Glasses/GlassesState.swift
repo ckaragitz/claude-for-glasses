@@ -395,6 +395,8 @@ struct GlassesSnapshot: Sendable {
   var fromBell = false
   /// "2 of 3", while they go through what needs them.
   var nth: String? = nil
+  /// And there's another one after this.
+  var goesOn = false
   var failed: FailedJob? = nil
   /// The first look of the day: "Good morning, Sam", and what's first.
   var greeting: String? = nil

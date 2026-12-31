@@ -146,7 +146,7 @@ extension HudMirror {
             hudButton("Allow", "checkmark", primary: true) { act.project(.decide(spot, ask: a.id, allow: true)) }
             hudButton("Deny", "xmark") { act.project(.decide(spot, ask: a.id, allow: false)) }
           } else if !a.late { hudButton("Say your answer", "waveform", primary: true) { act.project(.say(spot)) } }
-          if snap.nth != nil { hudButton("Next", "arrow.right") { act.later() } } else { hudButton("Back", "arrow.left", primary: a.late) { act.later() } }
+          if snap.goesOn { hudButton("Next", "arrow.right") { act.later() } } else { hudButton("Back", "arrow.left", primary: a.late) { act.later() } }
         }
       }
     }

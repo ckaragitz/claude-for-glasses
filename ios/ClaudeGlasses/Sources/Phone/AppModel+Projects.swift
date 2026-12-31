@@ -64,12 +64,12 @@ extension AppModel {
   /// Every new picture takes the focus back to the first button, so what the threads of a project are at is drawn three times a minute at most.
   private func drawSteps() {
     guard stepsWaiting == nil else { return }
-    let on = screen
     stepsWaiting = Task { @MainActor [weak self] in
       try? await Task.sleep(for: .seconds(20))
       guard let self else { return }
       self.stepsWaiting = nil
-      if self.screen == on { self.scheduleRender() }
+      // Another picture may have had them already, or they went to another project.
+      if GlassesScreens.steps(self.screen, self.boards) != self.stepsDrawn { self.scheduleRender() }
     }
   }
 
@@ -112,7 +112,7 @@ extension AppModel {
     let old = boards, asked = askInView
     var says: (spot: ProjectSpot, text: String)?
     guard boardsOn[target] != all else { return }
-    let seen = GlassesScreens.visible(screen, old), steps = GlassesScreens.steps(screen, old), answer = toldProject?.answer
+    let seen = GlassesScreens.visible(screen, old), answer = toldProject?.answer
     boardsOn[target] = all
     let now = boards
     if var told = toldProject, let from = toldFrom, let b = now.first(where: { $0.id == told.spot.project }) {
@@ -134,7 +134,7 @@ extension AppModel {
     }
     // Only what they can see is a reason to draw: every new picture takes the focus away from what they're about to press.
     let answered = toldProject.map { screen == .projects(.told($0.spot)) && $0.answer != answer } ?? false
-    if answered || GlassesScreens.visible(screen, now) != seen { scheduleRender() } else if GlassesScreens.steps(screen, now) != steps { drawSteps() }
+    if answered || GlassesScreens.visible(screen, now) != seen { scheduleRender() } else if GlassesScreens.steps(screen, now) != stepsDrawn { drawSteps() }
     projectNews(answer: says)
     updateNotices()
   }

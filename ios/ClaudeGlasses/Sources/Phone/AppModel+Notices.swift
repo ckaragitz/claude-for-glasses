@@ -219,7 +219,7 @@ extension AppModel {
     let early = ContinuousClock.now - cardSince < .seconds(1)
     switch p {
     case .catchUp: catchUp()
-    case .open(let id): openNotice(id)
+    case .open(let id): openNotice(id, elsewhere: screen == .home)
     case .retry(let id): if !early { retry(notice: id) }
     case .say(let id): if case .run(let r)? = notices[id]?.source { listen(.followUp(runId: r)) }
     case .job(let id): if case .run(let r)? = notices[id]?.source { show(.run(r)) }
@@ -234,43 +234,43 @@ extension AppModel {
     hint = "Nothing needs you right now."
   }
 
-  /// Opens one of them, wherever it's from. The way back leads to the list. `onPhone` when they picked it there.
-  func openNotice(_ id: String, all: Bool = false, after had: [String] = [], onPhone: Bool = false) {
+  /// Opens one of them, wherever it's from. The way back leads to the list. `elsewhere` when they picked it on Home, or on the iPhone.
+  func openNotice(_ id: String, all: Bool = false, after had: [String] = [], elsewhere: Bool = false) {
     guard let n = notices[id] else {
-      if !onPhone { show(.notices) }
+      if !elsewhere { show(.notices) }
       hint = "That one was settled."
       return
     }
     if screen == .listening { cancelListening() }
     // A report goes back to what was there before it, and that's the list.
-    if case .report = n.source, !onPhone { screen = .notices }
-    let from: GlassesScreen = onPhone ? .home : .notices
-    round = onPhone ? nil : Round(had: n.needsYou ? had + [id] : [], all: all, source: n.source)
+    if case .report = n.source, !elsewhere { screen = .notices }
+    let from: GlassesScreen = elsewhere ? .home : .notices
+    round = elsewhere ? nil : Round(had: n.needsYou ? had + [id] : [], all: all, source: n.source)
     onBell { $0.open { $0.id == id } }
     switch n.source {
     case .run(let r):
-      guard let job = runs.first(where: { $0.id == r }) else { return nothingThere(onPhone) }
+      guard let job = runs.first(where: { $0.id == r }) else { return nothingThere(elsewhere) }
       show(n.kind == .failed ? .failed(id) : GlassesScreens.screen(for: summary(of: job)))
       suggest(job)
     case .alert(let a, let session, let on):
       if !n.needsYou { notifier.clear(kind: "alert", id: a) }
-      if toFront(a) { show(.alert) } else { look(into: session, on: on, title: n.title, onPhone: onPhone) }
+      if toFront(a) { show(.alert) } else { look(into: session, on: on, title: n.title, elsewhere: elsewhere) }
     case .thread(let spot):
-      guard thread(spot) != nil else { return nothingThere(onPhone) }
+      guard thread(spot) != nil else { return nothingThere(elsewhere) }
       openThread(spot)
     case .plan(let p):
-      guard task(p) != nil else { return nothingThere(onPhone) }
+      guard task(p) != nil else { return nothingThere(elsewhere) }
       show(.plan(p))
     case .report(let r):
-      guard report(r) != nil else { return nothingThere(onPhone) }
+      guard report(r) != nil else { return nothingThere(elsewhere) }
       showOnGlasses(r)
     case .reminder(let r):
-      guard let rang = rung[r] else { return nothingThere(onPhone) }
+      guard let rang = rung[r] else { return nothingThere(elsewhere) }
       beforeReminder = from
       ringing = rang
       screen = .reminder
     case .unstarted(let u):
-      guard unstarted[u] != nil else { return nothingThere(onPhone) }
+      guard unstarted[u] != nil else { return nothingThere(elsewhere) }
       show(.failed(id))
     }
     beforeCard = from
@@ -286,7 +286,7 @@ extension AppModel {
     case .report: feedbackOpen = true
     // The list has already said why it didn't finish, so this is the job itself.
     case .run(let r) where n.kind == .failed: show(.run(r))
-    default: return openNotice(id, onPhone: true)
+    default: return openNotice(id, elsewhere: true)
     }
     onBell { $0.open { $0.id == id } }
   }
@@ -304,19 +304,19 @@ extension AppModel {
     }
   }
 
-  private func nothingThere(_ onPhone: Bool) {
+  private func nothingThere(_ elsewhere: Bool) {
     round = nil
-    if !onPhone { show(.notices) }
+    if !elsewhere { show(.notices) }
     hint = "There's nothing more to that one."
   }
 
   /// A session on their computer that isn't open here.
-  private func look(into session: String, on target: String, title: String, onPhone: Bool) {
+  private func look(into session: String, on target: String, title: String, elsewhere: Bool) {
     if let r = runs.first(where: { $0.id == session }) {
       show(GlassesScreens.screen(for: summary(of: r)))
       return suggest(r)
     }
-    guard let t = settings.code.targets.first(where: { $0.id == target }), let engine = engine(for: t) else { return nothingThere(onPhone) }
+    guard let t = settings.code.targets.first(where: { $0.id == target }), let engine = engine(for: t) else { return nothingThere(elsewhere) }
     show(.code)
     open(title, on: target) { try await engine.follow(session, title: title) }
   }

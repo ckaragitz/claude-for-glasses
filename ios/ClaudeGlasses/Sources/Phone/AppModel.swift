@@ -314,7 +314,8 @@ final class AppModel {
   /// When a job's news was last drawn, and the drawing that's waiting its turn.
   @ObservationIgnored var newsDrawn = ContinuousClock.now
   @ObservationIgnored var newsWaiting: Task<Void, Never>?
-  /// The same for the steps of a project's threads.
+  /// The steps of a project's threads as they were last drawn, and the drawing of the next ones.
+  @ObservationIgnored var stepsDrawn: [String] = []
   @ObservationIgnored var stepsWaiting: Task<Void, Never>?
   var partial = "" {
     didSet {
@@ -659,8 +660,8 @@ final class AppModel {
   var placeForAll: Place? { computers.isEmpty ? .remote : hasKey ? settings.places.all : .local }
 
   /// Everything in one place, or nil for each one's own.
-  func switchPlace(_ p: Place?) {
-    show(.home)
+  func switchPlace(_ p: Place?, on s: GlassesScreen = .home) {
+    show(s)
     if p != .local, !hasKey {
       hint = "Remote isn't set up. Add an API key on your iPhone, in Claude's Settings."
     } else if p != .remote, computers.isEmpty {
@@ -675,13 +676,10 @@ final class AppModel {
     }
   }
 
-  /// The button on the glasses goes round: defaults, all Local, all Remote.
+  /// The button on the glasses goes round: defaults, all Local, all Remote. It stays where it is, so they can press it again.
   func nextPlace() {
-    switch placeForAll {
-    case nil: switchPlace(.local)
-    case .local: switchPlace(.remote)
-    case .remote: switchPlace(computers.isEmpty ? .local : nil)
-    }
+    let next: Place? = switch placeForAll { case nil: .local; case .local: .remote; case .remote: computers.isEmpty ? .local : nil }
+    switchPlace(next, on: screen == .more ? .more : .home)
   }
 
   func rebuildEngines() {
@@ -985,6 +983,7 @@ final class AppModel {
     s.bell = notices
     s.fromBell = round != nil
     s.nth = round.flatMap { notices.place($0.had) }
+    s.goesOn = round.map { $0.all && notices.next(after: notices.passed($0.had, $0.source)) != nil } ?? false
     if case .failed(let id) = screen { s.failed = failedJob(id) }
     return s
   }
@@ -1026,6 +1025,7 @@ final class AppModel {
     if !somethingMoving, tick != 0 { tick = 0 }
     let now = snapshot
     glasses.show(now, actions)
+    stepsDrawn = GlassesScreens.steps(screen, now.projects?.boards ?? [])
     for r in now.runs where r.detailed { runs.first { $0.id == r.id }?.drawn = r.state(at: now.now) }
     updateTicker()
     updateClock()

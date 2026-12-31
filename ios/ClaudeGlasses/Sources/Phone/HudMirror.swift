@@ -156,7 +156,7 @@ struct HudMirror: View {
   private func places(_ p: ProjectsPanel) -> some View {
     ScrollView(showsIndicators: false) {
       VStack(spacing: 8) {
-        if let n = snap.bell.needs.first { row(Art.icon(n.look), n.title, n.says, needs: true) { if case .thread(let spot) = n.source { act.project(.open(spot)) } else { act.notice(.open(n.id)) } } }
+        if let n = snap.bell.needs.first { row(Art.icon(n.look), n.title, n.says, needs: true) { act.notice(.open(n.id)) } }
         ForEach(p.boards) { b in row(Art.tile(b), b.name, p.offline ? "\(snap.code?.label ?? "Your computer") is asleep" : b.inShort()) { act.show(.projects(.one(b.id))) } }
         row(Art.icon(ThreadLook(topic: .list, style: .idle)), "More", snap.assistant != nil ? "Assistant is on" : "Claude Code, assistant, agents") { act.show(.more) }
       }

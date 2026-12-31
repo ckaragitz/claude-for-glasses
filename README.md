@@ -546,8 +546,8 @@ about $75 a month.
 You don't need both. With both, **Settings → Local or Remote** shows where Chat, Look, Assistant and documents go.
 They start out Local, and the other place fills in when the first can't answer. **Time Local and Remote** there times
 plain questions, web questions and photos from your iPhone, and makes the quicker place the default for each. To put everything in one place, press the
-**Defaults** button on the glasses until it says **Local** or **Remote**, or say "Claude, switch to Remote". The
-conversation carries over. Chat on your Mac can only answer and search the web: it can't open your files or run anything.
+**Defaults** button on the glasses until it says **Local** or **Remote**, or say "Claude, switch to Remote". It's on Home, or behind **More**
+when your Projects are there. The conversation carries over. Chat on your Mac can only answer and search the web: it can't open your files or run anything.
 It can also read your Gmail, if you [turn that on](code-server/README.md#your-email): *"Claude, any new emails from Sam?"*
 
 Work you send to your own Mac doesn't touch these credits. It runs in Claude Code and Cowork, signed in as

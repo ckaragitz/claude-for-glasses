@@ -272,7 +272,12 @@ extension ProjectThread {
       return asks.map { "\(ask!.late ? "Asks in the Claude app" : "Asks you"): \($0)" } ?? "Waiting on you · \(plainInline(note))"
     case .review:
       guard let p = pull else { return "Ready for review" }
-      return "Finished, " + (p.checks == .failed ? "but a check failed" : p.checks == .running ? "checks are running" : p.draft ? "pull request \(p.number) is a draft" : "pull request \(p.number) can go in")
+      let how = switch p.state {
+      case .merged: "is merged"
+      case .closed: "is closed"
+      case .open, .landing: p.checks == .failed ? "but a check failed" : p.checks == .running ? "checks are running" : p.draft ? "is a draft" : p.checks == .passed ? "can go in" : "is open"
+      }
+      return "Finished, \(how.hasPrefix("but") || how.hasPrefix("checks") ? how : "pull request \(p.number) \(how)")"
     case .working:
       if let s = steps.first(where: { $0.state == .doing }) { return "Working: \(Self.small(plainInline(s.now ?? s.text)))" }
       return "Working" + (steps.isEmpty ? "" : ", \(stepsDone) of \(steps.count) steps done")

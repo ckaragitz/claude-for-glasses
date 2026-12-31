@@ -80,6 +80,12 @@ final class ProjectsTests: XCTestCase {
     var t = thread("a", "A", .review)
     t.pull = .init(url: "https://github.com/a/b/pull/48", number: 48, checks: .passed)
     XCTAssertEqual(t.status(now: now), "Finished, pull request 48 can go in")
+    // Nobody said how its checks are doing, or it's over.
+    t.pull?.checks = nil
+    XCTAssertEqual(t.status(now: now), "Finished, pull request 48 is open")
+    t.pull?.state = .closed
+    XCTAssertEqual(t.status(now: now), "Finished, pull request 48 is closed")
+    t.pull?.state = .open
     t.pull?.checks = .failed
     XCTAssertEqual(t.status(now: now), "Finished, but a check failed")
     t.state = .landing; t.pull?.checks = .running

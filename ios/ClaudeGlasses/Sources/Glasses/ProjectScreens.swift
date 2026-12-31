@@ -112,7 +112,7 @@ extension GlassesScreens {
       return screen == .home ? boards.flatMap { [$0.id, $0.name, $0.inShort()] + $0.dots(3).map(\.rawValue) } : screen == .more ? ["\(boards.count)"] : []
     }
     guard let spot = v.spot, let b = boards.first(where: { $0.id == spot.project }) else {
-      return boards.flatMap { b in [b.id, b.name, b.status()] + b.dots(3).map(\.rawValue) } + (v == .catchUp ? boards.catchUp.flatMap { all($0.thread) } : [])
+      return boards.flatMap { b in [b.id, b.name, b.inShort()] + b.dots(3).map(\.rawValue) } + (v == .catchUp ? boards.catchUp.flatMap { all($0.thread) } : [])
     }
     switch v {
     case .one, .ideas, .threads,
@@ -121,9 +121,9 @@ extension GlassesScreens {
     }
   }
 
-  /// The step each of a project's threads is on. With a few at work there's a new one every few seconds, so these wait for each other.
+  /// The step each thread in a project's rows is on. With a few at work there's a new one every few seconds, so these wait for each other.
   static func steps(_ screen: GlassesScreen, _ boards: [ProjectBoard]) -> [String] {
-    guard let v = screen.projectView, let spot = v.spot, spot.isLead, let b = boards.first(where: { $0.id == spot.project }) else { return [] }
+    guard case .projects(.one(let p)) = screen, let b = boards.first(where: { $0.id == p }) else { return [] }
     return b.sorted.filter { $0.state == .working }.map { $0.status() }
   }
 
@@ -398,11 +398,11 @@ extension GlassesScreens {
     }
   }
 
-  /// The last button. Nil is a card, which goes back to what it interrupted and waits on the bell. One after the other, that's the next one.
+  /// The last button. Nil is a card, which goes back to what it interrupted and waits on the bell. While they catch up, that's the next one.
   @MainActor
   static func leave(_ s: GlassesSnapshot, _ to: GlassesScreen?, _ act: GlassesActions) -> Button {
     if let to { return back(to, act) }
-    return s.nth != nil ? Button(label: "Next", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.later() } }
+    return s.goesOn ? Button(label: "Next", style: .secondary, iconName: .arrowRight) { Task { @MainActor in act.later() } }
       : Button(label: "Back", style: .secondary, iconName: .arrowLeft) { Task { @MainActor in act.later() } }
   }
 
