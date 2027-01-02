@@ -49,18 +49,20 @@ public enum Turn: Equatable, Sendable {
   static func stopsShort(_ said: String) -> Bool {
     guard VoiceRouter.unfinished(said) else { return false }
     let who = "(it|this|that|these|those|he|she|they|we|you|i|everyone)"
-    // "What is that", "what's going on", "what's it for", "who are they talking about".
-    let whole = #"(^| )(that|going on)$|^(what|who|which|where)('s|'re| is| are| am| was| were) \#(who) (for|about|\w+ing (for|about|in|on|at|with|to|of|by))$"#
+    // "What is that", "what's going on", "what's it for", "who are they talking about". And "I'm in": the glasses begin every sentence with a
+    // capital, so "Traffic" after it would look like the name of a place.
+    let whole = #"(^| )(that|going on)$|^i'm in$|^(what|who|which|where)('s|'re| is| are| am| was| were) \#(who) (for|about|\w+ing (for|about|in|on|at|with|to|of|by))$"#
     return VoiceRouter.plain(said).range(of: whole, options: .regularExpression) == nil
   }
 
   /// All of it, when the glasses called it over after `begun` and this came then.
-  public static func whole(_ begun: String, then more: String) -> String {
+  public static func whole(_ begun: String, then more: String, _ ctx: VoiceContext = VoiceContext()) -> String {
+    guard !begun.isEmpty else { return more }
     guard !more.isEmpty else { return begun }
-    // They've begun again, or don't want it any more.
-    if VoiceRouter.isStart(begun, of: more) || VoiceRouter.route(more) == .stop { return more }
+    // They've begun again, or want something else now.
+    if VoiceRouter.isStart(begun, of: more) || VoiceRouter.dropsIt(more, ctx) { return more }
     // The glasses end every sentence with a dot or a question mark, also this one.
-    return [begun.replacingOccurrences(of: #"[\s.,?!…]+$"#, with: "", options: .regularExpression), more].filter { !$0.isEmpty }.joined(separator: " ")
+    return begun.replacingOccurrences(of: #"[\s.,?!…]+$"#, with: "", options: .regularExpression) + " " + more
   }
 
   public static func of(_ said: String) -> Turn {

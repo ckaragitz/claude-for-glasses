@@ -276,6 +276,16 @@ public enum VoiceRouter {
     }
   }
 
+  /// Said after the beginning of something else, it's meant by itself: "never mind", "be quiet", a yes or no to what's up. Anything else may be
+  /// the rest: "how do I get", "home".
+  static func dropsIt(_ said: String, _ ctx: VoiceContext) -> Bool {
+    switch route(said, ctx) {
+    case .stop, .quiet, .approve, .confirmByTap, .readFirst: true
+    case .home: plain(said) == "close"
+    default: false
+    }
+  }
+
   public static func route(_ said: String, _ ctx: VoiceContext = VoiceContext(), now: Date = Date()) -> VoiceCommand {
     let text = said.trimmingCharacters(in: .whitespacesAndNewlines)
     let t = normalize(text)

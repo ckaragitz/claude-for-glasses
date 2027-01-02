@@ -323,12 +323,17 @@ extension AppModel {
       // Whatever was put aside is gone once there's a request.
       if !calledByName || called?.isEmpty == false { bringBack = nil }
       if calledByName, called == nil, !isFinal, partial.isEmpty, namePause.undecided(text) { return }
+      // They may be starting over. So far it's only the name, also when the glasses write "cloud".
+      if !told.isEmpty, !isFinal, namePause.alone {
+        partial = told
+        return armListenDeadline(seconds: Turn.rest)
+      }
       // They may say "Claude" out of habit after pressing the button.
       let before = partial
       // "Close" is a command here, also when it's how the glasses write their "Claude". After pressing the button nobody needs the name.
       let said = called == "" && !calledByName && named != text && VoiceRouter.isCommand(text) ? text : called ?? addressed(text) ?? text
       // The rest of what the glasses called over in the middle. With the name again, it's something new.
-      partial = called?.isEmpty == false ? said : Turn.whole(told, then: said)
+      partial = told.isEmpty || called?.isEmpty == false ? said : Turn.whole(told, then: said, voiceContext)
       if calledByName {
         if isFinal { calledByName = false }
         // "Claude said he'd send it" starts like a request. It was about Claude, not to Claude.
@@ -577,7 +582,8 @@ extension AppModel {
   /// What they've said goes out once the glasses call it over. They also do that in a longer pause, and then the rest comes as a sentence of its own.
   private func weigh(isFinal: Bool) {
     guard isFinal, !partial.isEmpty else { return waitForMore(partial) }
-    guard VoiceRouter.stopsShort(partial, voiceContext) else { return finishListening(partial) }
+    // In a meeting the next sentence may be anyone's. And where Claude gave them choices, each may be all they say: "Plan A".
+    guard assisting == nil, choosing == nil, before.planId == nil, before.feedbackId == nil, VoiceRouter.stopsShort(partial, voiceContext) else { return finishListening(partial) }
     glasses.log.notice("It stops in the middle, so the rest gets \(Turn.rest, format: .fixed(precision: 1)) s. Words: \(self.partial.split(separator: " ").count)")
     told = partial
     armListenDeadline(seconds: Turn.rest)

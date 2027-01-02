@@ -35,7 +35,7 @@ final class TurnTests: XCTestCase {
               "fix the login page and", "make a slide deck about", "what's the weather um", "um", "I found a bug in the"] {
       XCTAssertTrue(VoiceRouter.stopsShort(s), s)
     }
-    for s in ["", "what is that", "tell me about that", "what's the weather in Lisbon", "who wrote Moby Dick", "stop", "what's going on", "What's it for?", "what is this about", "who are they talking about", "what am I looking at", "what are you waiting for"] {
+    for s in ["", "what is that", "tell me about that", "what's the weather in Lisbon", "who wrote Moby Dick", "stop", "what's going on", "What's it for?", "what is this about", "who are they talking about", "what am I looking at", "what are you waiting for", "I'm in"] {
       XCTAssertFalse(VoiceRouter.stopsShort(s), s)
     }
   }
@@ -63,7 +63,13 @@ final class TurnTests: XCTestCase {
     // They've begun again, or don't want it any more.
     XCTAssertEqual(Turn.whole("What's the weather in", then: "what's the weather in Lisbon"), "what's the weather in Lisbon")
     XCTAssertEqual(Turn.whole("fix the login page and", then: "never mind"), "never mind")
-    XCTAssertEqual(Turn.whole("how do I get to", then: "the next stop"), "how do I get to the next stop")
+    for s in ["be quiet", "stop", "close", "cancel that"] { XCTAssertEqual(Turn.whole("what's the weather in", then: s), s) }
+    for s in ["the next stop", "home", "the cloud"] { XCTAssertEqual(Turn.whole("how do I get to", then: s), "how do I get to \(s)") }
+    // Only a yes or no while something waits for one.
+    var c = VoiceContext()
+    XCTAssertEqual(Turn.whole("is the", then: "no", c), "is the no")
+    c.approvalUp = true
+    for s in ["no", "allow"] { XCTAssertEqual(Turn.whole("what does it do to the", then: s, c), s) }
   }
 
   func testWhatComesAfterBelongsToIt() {
