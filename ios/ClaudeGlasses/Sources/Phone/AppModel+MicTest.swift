@@ -14,6 +14,8 @@ extension AppModel {
     micProblem = nil
     micTask = Task { @MainActor in
       if let no = await micRefused(way) { micProblem = no } else if !Task.isCancelled { await runMicTest(way, round) }
+      // The glasses need a moment to close one before the next can open. Not in this task, because a stopped one doesn't wait.
+      if Task.isCancelled { await Task { try? await Task.sleep(for: .seconds(2)) }.value }
       micTask = nil
       await writeMicTexts()
     }
@@ -175,10 +177,7 @@ extension AppModel {
 
   private func keep(_ r: MicTest.Result, _ take: SoundTake) {
     loadMicResults()
-    guard !r.simulated || !micResults.contains(where: { $0.way == r.way && $0.round == r.round && !$0.simulated }) else {
-      micProblem = "That worked, but it isn't kept. There's a result from your real glasses."
-      return
-    }
+    if let why = MicTest.keeps(MicTest.newest(micResults, r.way, r.round), over: r) { micProblem = why; return }
     // A round that's done again replaces the old one.
     for old in micResults where old.way == r.way && old.round == r.round { recording(of: old).map { try? FileManager.default.removeItem(at: $0) } }
     micResults.removeAll { $0.way == r.way && $0.round == r.round }
@@ -191,12 +190,16 @@ extension AppModel {
 
   /// The iPhone writes down what's in the recordings. It may not do that while it's locked, so this also runs when they come back to the page.
   func writeMicTexts() async {
-    guard !micWriting, micTest == nil else { return }
+    guard micTest == nil else { return }
+    guard !micWriting else { micWriteAgain = true; return }
     micWriting = true
     defer { micWriting = false }
     // Looked up each time, because another round may be done by then. That one is heard first, so this stops while it's going on.
     var tried: Set<String> = []
-    while micTest == nil, let r = micResults.first(where: { $0.text == nil && !tried.contains($0.id) }) {
+    while micTest == nil {
+      // They unlocked it meanwhile, so what didn't work before may work now.
+      if micWriteAgain { micWriteAgain = false; tried = [] }
+      guard let r = micResults.first(where: { $0.text == nil && !tried.contains($0.id) }) else { break }
       tried.insert(r.id)
       guard let file = recording(of: r), let text = await OnThisPhone.words(in: file), let i = micResults.firstIndex(where: { $0.id == r.id }) else { continue }
       micResults[i].text = text
@@ -242,13 +245,13 @@ enum OnThisPhone {
           let all = pieces.add(result.bestTranscription.formattedString)
           if result.isFinal { once.resume(.success(all)) }
         } else if let error {
-          // Its own number for "no speech".
-          once.resume(.success((error as NSError).code == 1110 ? "" : nil))
+          // Its own number for "no speech", which can also be about the rest. After anything else it's tried again later.
+          once.resume(.success((error as NSError).code == 1110 ? pieces.all : nil))
         }
       }
       Task {
         try? await Task.sleep(for: .seconds(30))
-        once.resume(.success(nil))
+        once.resume(.success(pieces.all.isEmpty ? nil : pieces.all))
       }
     }
   }
@@ -258,5 +261,6 @@ enum OnThisPhone {
     private let lock = NSLock()
     private var written = WrittenPieces()
     func add(_ text: String) -> String { lock.withLock { written.add(text); return written.all } }
+    var all: String { lock.withLock { written.all } }
   }
 }

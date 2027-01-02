@@ -158,6 +158,14 @@ public enum MicTest {
     }.joined(separator: "\n\n")
   }
 
+  /// Why a new try doesn't replace the one before. Nil when it does.
+  public static func keeps(_ old: Result?, over new: Result) -> String? {
+    guard let old, !old.simulated else { return nil }
+    if new.simulated { return "That worked, but it isn't kept. There's a result from your real glasses." }
+    if old.firstSound != nil, new.firstSound == nil { return "That one didn't work, so the result from before stays. \(new.problem ?? "No sound came")." }
+    return nil
+  }
+
   /// Which headset is the glasses, by its name. Otherwise it's the one that sound goes to, and if that isn't one either, the first.
   public static func glasses(among headsets: [String], playing: String?) -> Int? {
     headsets.firstIndex { h in ["ray-ban", "rayban", "meta", "oakley"].contains { h.lowercased().contains($0) } } ?? headsets.firstIndex { $0 == playing } ?? headsets.indices.first

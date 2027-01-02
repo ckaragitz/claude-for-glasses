@@ -83,6 +83,21 @@ final class MicTestTests: XCTestCase {
     XCTAssertEqual(take.missing, 7, accuracy: 0.001)
   }
 
+  func testAGoodResultIsNotReplacedByAWorseOne() {
+    var good = MicTest.Result(way: .call, round: .quiet), failed = good, simulated = good
+    good.firstSound = 1
+    failed.problem = "The glasses aren't there as a headset"
+    simulated.firstSound = 0.1
+    simulated.simulated = true
+    XCTAssertNil(MicTest.keeps(nil, over: failed))
+    XCTAssertNil(MicTest.keeps(good, over: good))
+    XCTAssertNil(MicTest.keeps(failed, over: good))
+    XCTAssertNil(MicTest.keeps(failed, over: failed))
+    XCTAssertNil(MicTest.keeps(simulated, over: failed))
+    XCTAssertEqual(MicTest.keeps(good, over: failed), "That one didn't work, so the result from before stays. The glasses aren't there as a headset.")
+    XCTAssertNotNil(MicTest.keeps(failed, over: simulated))
+  }
+
   func testTheGlassesAreFoundAmongOtherHeadsets() {
     XCTAssertEqual(MicTest.glasses(among: ["Earbuds", "Ray-Ban Display 01AB"], playing: "Earbuds"), 1)
     XCTAssertEqual(MicTest.glasses(among: ["Earbuds", "My glasses"], playing: "My glasses"), 1)

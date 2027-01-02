@@ -42,6 +42,8 @@ final class CallMicrophone: GlassesSound {
   private let anywhere: Bool
   private var engine: AVAudioEngine?
   private var watching: [any NSObjectProtocol] = []
+  /// Not before the change is done: an engine that starts in the middle of it can take the app down.
+  private var changed = false
   private(set) var device: String?
   private(set) var problem: String?
 
@@ -73,6 +75,7 @@ final class CallMicrophone: GlassesSound {
       try? Sound.forPlaying()
       throw CancellationError()
     }
+    changed = true
     listen()
   }
 
@@ -93,7 +96,7 @@ final class CallMicrophone: GlassesSound {
   }
 
   private func listen() {
-    guard Sound.calling else { return }
+    guard Sound.calling, changed else { return }
     let on = isOn
     log.hears(on)
     if on { problem = nil } else if log.firstAt != nil { problem = "The glasses dropped out as a headset" }
@@ -103,7 +106,7 @@ final class CallMicrophone: GlassesSound {
     let format = e.inputNode.outputFormat(forBus: 0)
     // Between two routes there's none. The next change brings it back here.
     guard format.sampleRate > 0, format.channelCount > 0 else { engine = nil; return }
-    Self.tap(e.inputNode, format, into: log)
+    Self.tap(e.inputNode, into: log)
     do {
       e.prepare()
       try e.start()
@@ -115,9 +118,10 @@ final class CallMicrophone: GlassesSound {
     }
   }
 
-  /// The sound comes in on a thread of its own, so this can't belong to the main one.
-  private nonisolated static func tap(_ node: AVAudioInputNode, _ format: AVAudioFormat, into log: SoundLog) {
-    node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in log.add(Samples.of(buffer), rate: buffer.format.sampleRate) }
+  /// The sound comes in on a thread of its own, so this can't belong to the main one. No format, because one that's just been replaced isn't an error
+  /// but a crash. Each piece says what it's in.
+  private nonisolated static func tap(_ node: AVAudioInputNode, into log: SoundLog) {
+    node.installTap(onBus: 0, bufferSize: 1024, format: nil) { buffer, _ in log.add(Samples.of(buffer), rate: buffer.format.sampleRate) }
   }
 
   func close() {

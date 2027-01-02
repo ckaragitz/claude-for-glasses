@@ -286,6 +286,8 @@ final class AppModel {
         pageOpened = if case .run(let id) = screen, oldValue.runId != id { id } else { nil }
         leftTheBell()
         if oldValue == .listening { dropAhead() }
+        // They opened something else, and nothing may record without saying so on the glasses.
+        if oldValue == .micTest, micTest != nil { stopMicTest() }
       }
       if screen != .listening, screen.feedbackId == nil {
         didStep(screen.seen)
@@ -371,6 +373,7 @@ final class AppModel {
   @ObservationIgnored var micOpen: (any GlassesSound)?
   @ObservationIgnored var micScreen = ScreenWatch()
   @ObservationIgnored var micWriting = false
+  @ObservationIgnored var micWriteAgain = false
   var prompt: String?
   var photo: UIImage? { didSet { photoOnGlasses = photo.map(Self.forGlasses) } }
   /// The same photo, drawn to fit the glasses.
