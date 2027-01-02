@@ -126,9 +126,7 @@ final class StayAwake {
   private func play() {
     guard wanted, player?.isPlaying != true else { return }
     do {
-      let session = AVAudioSession.sharedInstance()
-      try session.setCategory(.playback, options: .mixWithOthers)
-      try session.setActive(true)
+      try Sound.forPlaying()
       let p = try player ?? AVAudioPlayer(data: Self.silence)
       p.numberOfLoops = -1
       player = p

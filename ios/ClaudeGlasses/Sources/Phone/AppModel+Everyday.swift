@@ -185,8 +185,8 @@ extension AppModel {
     guard let next = library.reminders.min(by: { $0.at < $1.at }) else { return }
     reminderClock = Task { @MainActor [weak self] in
       try? await Task.sleep(for: .seconds(max(0, next.at.timeIntervalSinceNow)))
-      // Not over someone's sentence, or a card they're reading.
-      while let self, !Task.isCancelled, self.screen == .listening || self.requestInView != nil || self.ringing != nil && Date().timeIntervalSince(self.rangAt) < 90 || self.screen == .chat && self.chat.isBusy {
+      // Not over someone's sentence, a round of the microphone test, or a card they're reading.
+      while let self, !Task.isCancelled, self.screen == .listening || self.micTest != nil || self.requestInView != nil || self.ringing != nil && Date().timeIntervalSince(self.rangAt) < 90 || self.screen == .chat && self.chat.isBusy {
         try? await Task.sleep(for: .seconds(1))
       }
       guard let self, !Task.isCancelled else { return }
@@ -522,6 +522,7 @@ extension AppModel {
     epoch += 1
     chatTask?.cancel()
     if assisting != nil { discardAssistant() }
+    eraseMicTest()
     var items = library.cleanup + library.kept
     for m in runs {
       if let sid = await m.run.sessionId(), m.place == .agent || settings.code.targets.contains(where: { m.place == .target($0.id) && $0.backend == .agent }) {

@@ -114,6 +114,7 @@ Quick questions and Assistant's live board use Claude Sonnet 5.6. Agents, code a
 | Questions, answers, Look photos | iPhone → `api.anthropic.com` with your key. With a computer connected and awake, they go to Claude Code there first, over Tailscale, on your Claude account, and that account's privacy settings apply. **Local or Remote** in Settings changes that. |
 | API key | iPhone Keychain, this device only (`…AfterFirstUnlockThisDeviceOnly`), never iCloud. |
 | Voice | Transcribed by the DAT speech capability. Only the text reaches the app. With hands-free on, text that doesn't start with "Claude" is dropped on the phone, unless Assistant is on. A question for Chat goes out when you pause, before it's sure that you're done. If you go on, its answer is dropped. |
+| The microphone test (Settings) | Sound from the glasses, recorded only while a round runs, about 9 seconds each. It can have people near you in it. Kept on the iPhone in a protected folder that's excluded from backups, one recording for each round, and turned into text there (`requiresOnDeviceRecognition`). "Copy the results" has the numbers and none of the words. Deleted with its own button or with everything else. |
 | Claude's voice (optional) | What Claude says out loud goes iPhone → `api.elevenlabs.io` with your ElevenLabs key, which is kept in the Keychain like the API key. That's answers or their first line, what it asks and plans for a job, its question about a report, the report if you have it read out, heads-ups, what your Projects ask and answer, and the names of jobs, threads, reminders and meetings, never code or commands. ElevenLabs keeps the text and the sound under your account's settings there. |
 | Assistant | What it hears goes the same way as questions, to keep the board. The transcript lives in memory and is dropped at the end. |
 | Notes, memory, reminders, job list, notifications, spending | One protected file on the iPhone, excluded from backups. News goes from the notifications after three days. That something was dismissed is kept for 90, without its name, so it doesn't come back. For a project's thread the file only has which one it was and whether it was seen. Memory entries related to a question, or to a job for the built-in agent, are sent with it. A question about yourself takes up to 12,000 characters of them. |
@@ -122,7 +123,7 @@ Quick questions and Assistant's live board use Claude Sonnet 5.6. Agents, code a
 | Feedback you log | A public GitHub issue, from your own computer with the `gh` signed in there, or from GitHub's own page on the iPhone. Only the text you've read and said yes to. What you said goes to Claude to write it, stays in the protected file, and is deleted once the report is logged. The last few steps in it are only kinds of screens and requests, kept in memory. |
 | About you | Name, city and what you do, if filled in. Kept in the app's settings, which iPhone backups include. Sent with questions and jobs for the built-in agent. The city also goes to Anthropic's web search. |
 | Calendar | Off by default, read-only. The next week is sent with questions about your schedule. Assistant gets the current meeting's name and invitees. |
-| Camera | Closed unless Look is on *and* you ask for a photo. Opened as a small video stream for a few seconds, because that's how one photo comes through over Bluetooth, then closed. Only the photo is used. Camera permission is asked only when you turn Look on. |
+| Camera | Closed unless Look is on *and* you ask for a photo, or you run the camera half of the microphone test, which throws the pictures away. Opened as a small video stream for a few seconds, because that's how one photo comes through over Bluetooth, then closed. Only the photo is used. Camera permission is asked only when you turn Look on, or for that test. |
 | DAT analytics / crash reports | Opted out in `Info.plist` (`MWDAT > Analytics` and `MWDAT > CrashReporting`, `OptOut = YES`). |
 | Chat history | In memory only. Resets after 15 quiet minutes or "Start a fresh conversation". |
 | Agent sessions | Kept on your Anthropic account until dismissed. Dismissing deletes them by default, and retries later if it can't reach Anthropic. |
@@ -225,6 +226,17 @@ Pressing the button sends it sooner, but the glasses write a little later than p
 seconds, depending on how done it sounds, and after a second and a half at the latest. The display says "Sending…" until then. Pressing again
 sends it right away. What has been sent is cut off from what's heard after that (`Spoken.more`), because the same sentence can go on with
 Claude's answer, or with the next "Claude, …".
+
+The toolkit's speech gives words and never the sound. To know sooner when someone has finished, or who is talking, Talk would need the sound, and
+there are two ways to get it. **Settings → Microphone test** (`MicTest` in ClaudeKit, `Microphones.swift`) tries both on real glasses:
+
+- **Call microphone**: the glasses as a Bluetooth headset. It's aimed at the wearer, 8 or 16 kHz, and sound to the glasses drops to the quality of a
+  call meanwhile. iOS may refuse to start it from the lock screen.
+- **Camera sound**: comes with the camera's video and not without it. It hears everyone, and Claude's voice stays as it is. Meta calls it a beta.
+
+Each round checks how soon the first sound comes, whether the display stays, what of a fixed sentence arrives, and how Claude's voice sounds
+meanwhile. Nothing else uses this sound yet. The whole app shares one `AVAudioSession`, so set its category only through `Sound`: while the call microphone is on
+(`Sound.calling`), going back to `.playback` would end it.
 
 Every new picture on the display replaces its buttons, and a press on a button that was just replaced is lost. So while they talk, new words
 don't come up one by one. They come up when they pause, and every 3 seconds while they don't (`LiveWords`). The iPhone shows them right away.

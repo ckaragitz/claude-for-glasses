@@ -217,6 +217,10 @@ write("43-on-a-call", "Your phone rings, it stops listening", snap(.assistant, a
 var sure = AssistantPanel(board: DemoAssistant.boards[1]); sure.confirmingWrap = true; sure.minutes = 24
 write("44-wrap-sure", "One tap is never the end of a meeting", snap(.assistant, assistant: sure))
 write("45-quiet", "“Claude, go quiet”", snap(.quiet))
+var mic = snap(.micTest); mic.micTest = MicTest.Going(way: .call, round: .people)
+write("45-mic-starting", "The microphone test, while it starts", mic)
+mic.micTest?.stage = .say
+write("45-mic-say", "And when it hears them", mic)
 var failed = AssistantPanel(board: DemoAssistant.boards[1]); failed.problem = "Claude is busy right now."
 write("46-wrap-failed", "Nothing said is lost", snap(.wrapUp, assistant: failed))
 write("37-large", "Bigger text", bigger)

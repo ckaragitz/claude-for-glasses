@@ -15,6 +15,7 @@ extension AppModel {
   private var microphoneOff: String? {
     if !microphoneAllowed, !settings.simulatedGlasses { return "not allowed" }
     if onCall { return "on a call" }
+    if micTest != nil { return "trying out another one" }
     if glasses.takingPhoto { return "taking a photo" }
     if [.listening, .check].contains(screen) || mayGoOn != nil || handsFreeOn || nameTries != nil || assisting != nil && assistant?.checkingIn != true { return nil }
     return quiet ? "quiet" : settings.handsFree ? "not connected" : "hands-free is off"
@@ -122,6 +123,7 @@ extension AppModel {
     if on {
       guard !onCall else { return }
       onCall = true
+      stopMicTest()
       hush()
       // A longer message is kept, to look over after the call.
       if screen == .listening, draft != nil { gather() }
@@ -155,6 +157,7 @@ extension AppModel {
     // The button, while Claude waits to hear what went wrong.
     if intent == .command, !already, let r = screen.feedbackId.flatMap(report), r.stage == .telling { return listen(.feedback(r.id, asks: r.opening)) }
     glasses.log.notice("Talk. Connected: \(!self.deaf), microphone allowed: \(self.microphoneAllowed), on: \(self.glasses.isListening), quiet: \(self.quiet)")
+    stopMicTest()
     if quiet { quiet = false; screen = .home }
     // Nothing would hear them, so say so instead of looking like it's listening.
     guard !deaf else {
