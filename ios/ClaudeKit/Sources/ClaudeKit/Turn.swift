@@ -24,7 +24,9 @@ public enum Turn: Equatable, Sendable {
   }
 
   /// How long until Claude starts on it, unseen. An answer takes about a second, so it's there when the question counts.
-  /// Long enough that someone who's still talking doesn't set off one answer after another: a new word comes about every 0.3 seconds.
+  /// Long enough that someone who's still talking doesn't set off one answer after another. What the glasses heard comes every 0.18 seconds,
+  /// and two words are usually two of those apart. 0.2 was tried: the first words came 0.2 seconds sooner, but each question began about one
+  /// more answer for nothing, and a long one ran out of `EarlyStarts` and got slower. 0.3 begins as many.
   public var head: TimeInterval? {
     switch self {
     case .goesOn: nil

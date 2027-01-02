@@ -24,6 +24,9 @@ struct MicTestView: View {
           Label("Assistant is listening. Try this once it's finished", systemImage: "waveform").foregroundStyle(Theme.secondary)
         } else if model.deaf {
           Label(model.glassesStatus == .closed ? "Open Claude on your glasses first" : "Put your glasses on first", systemImage: "eyeglasses").foregroundStyle(Theme.secondary)
+        } else if model.micTask != nil {
+          // A stopped round is still on its way out, or iOS is asking for the microphone. Nothing can be started meanwhile.
+          Label("One moment…", systemImage: "mic").foregroundStyle(Theme.secondary)
         } else {
           Label(ready, systemImage: "mic")
         }
