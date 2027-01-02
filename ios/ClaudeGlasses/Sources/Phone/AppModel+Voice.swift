@@ -324,8 +324,10 @@ extension AppModel {
       if !calledByName || called?.isEmpty == false { bringBack = nil }
       if calledByName, called == nil, !isFinal, partial.isEmpty, namePause.undecided(text) { return }
       // They may be starting over. So far it's only the name, also when the glasses write "cloud".
-      if !told.isEmpty, !isFinal, namePause.alone {
+      if !told.isEmpty, namePause.alone, !isFinal || !VoiceRouter.isCommand(text) {
         partial = told
+        // The glasses called that over too, so what comes next is something new. What they'd begun only counts when nothing comes.
+        if isFinal { told = "" }
         return armListenDeadline(seconds: Turn.rest)
       }
       // They may say "Claude" out of habit after pressing the button.

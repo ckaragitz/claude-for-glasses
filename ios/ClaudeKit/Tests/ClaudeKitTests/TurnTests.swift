@@ -54,6 +54,12 @@ final class TurnTests: XCTestCase {
     XCTAssertFalse(VoiceRouter.stopsShort("no, hold on", c))
   }
 
+  /// Said alone after half a question, it means that they're starting over. "Close" closes, also for someone whose "Claude" comes out like that.
+  func testTheNameAloneIsntACommand() {
+    for s in ["Claude", "Claude.", "cloud", "Cloud?", "hey Claude", "clod", "clause", "clawed", "Claude Claude"] { XCTAssertFalse(VoiceRouter.isCommand(s), s) }
+    XCTAssertTrue(VoiceRouter.isCommand("close"))
+  }
+
   func testTheRestIsPutToIt() {
     XCTAssertEqual(Turn.whole("What's the weather in", then: "Lisbon"), "What's the weather in Lisbon")
     XCTAssertEqual(Turn.whole("What's the weather in.", then: "Lisbon?"), "What's the weather in Lisbon?")
