@@ -13,6 +13,8 @@ import OSLog
 enum Sound {
   /// The call microphone is on. Claude's voice then goes the same way, and nothing may switch the session back underneath it.
   static var calling = false
+  /// iOS is changing over to it, on another thread. That takes as long as the glasses need, and whatever sets the session meanwhile waits for it.
+  static var changing = false
 
   /// For Claude's voice, and the silence that keeps the app awake. Both use this, so neither one stops the other.
   static func forPlaying() throws {
@@ -66,13 +68,16 @@ final class CallMicrophone: GlassesSound {
         MainActor.assumeIsolated { self?.listen() }
       })
     }
+    Sound.changing = true
     do { device = try await Self.changeOver(anywhere: anywhere) } catch {
-      if !Sound.calling { try? Sound.forPlaying() }
+      Sound.changing = false
+      if !Sound.calling { Self.changeBack() }
       throw error
     }
+    Sound.changing = false
     // They stopped it meanwhile, and this changed over after all.
     guard Sound.calling else {
-      try? Sound.forPlaying()
+      Self.changeBack()
       throw CancellationError()
     }
     changed = true
@@ -132,8 +137,12 @@ final class CallMicrophone: GlassesSound {
     engine = nil
     guard Sound.calling else { return }
     Sound.calling = false
-    let s = AVAudioSession.sharedInstance()
-    try? s.setPreferredInput(nil)
+    // In the middle of changing over, the whole app would wait for that. `open` does it once that's done.
+    if !Sound.changing { Self.changeBack() }
+  }
+
+  private static func changeBack() {
+    try? AVAudioSession.sharedInstance().setPreferredInput(nil)
     // Never off, or the silence that keeps the app awake would end with it.
     try? Sound.forPlaying()
   }
