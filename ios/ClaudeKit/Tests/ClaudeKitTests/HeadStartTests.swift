@@ -100,15 +100,42 @@ final class HeadStartTests: XCTestCase {
     XCTAssertTrue(text.contains("search for the weather"), text)
   }
 
+  /// They went on right after it counted. By then it may have been answered.
+  func testOneThatsTakenBackIsForgotten() async throws {
+    let mac = MacChat(computers: [try XCTUnwrap(CodeServerClient(url: try CodeServer.url().absoluteString, token: CodeServer.token))], key: nil)
+    func heard(_ q: String) async -> String {
+      var text = ""
+      for await e in mac.ask(q, photo: nil, context: nil) { if case .text(let t) = e { text += t } }
+      return text
+    }
+    _ = await heard("capital of France")
+    _ = await heard("how many live there")
+    await mac.takeBack()
+    await mac.takeBack()
+    let text = await heard("how many live there in summer")
+    XCTAssertTrue(text.contains("Heard 1 before"), text)
+  }
+
   func testTheKeyForgetsADroppedOneToo() async throws {
     let engine = ChatEngine(config: ClaudeConfig(apiKey: "sk-test", baseURL: try FakeAPI.url()))
     for counts in [false, true] {
       var done = false
-      for await e in engine.ask("Will it rain?", photo: nil, context: nil, sure: { counts }) { if case .done = e { done = true } }
+      for await e in engine.ask("How tall is it?", photo: nil, context: nil, sure: { counts }) { if case .done = e { done = true } }
       XCTAssertTrue(done)
       let kept = await engine.messages
       XCTAssertEqual(kept.count, counts ? 2 : 0)
     }
+    // They went on after all, when it was answered already.
+    await engine.takeBack()
+    var kept = await engine.messages
+    XCTAssertEqual(kept.count, 0)
+    // Only that one. What came before it stays.
+    for _ in 0..<2 { for await _ in engine.ask("How tall is it?", photo: nil, context: nil) {} }
+    for _ in 0..<2 { await engine.takeBack() }
+    kept = await engine.messages
+    XCTAssertEqual(kept.count, 2)
+    // Claude's API can't hold a search, so what needs one isn't asked before it counts.
+    for await e in engine.ask("Will it rain?", photo: nil, context: nil, sure: { false }) { XCTFail("\(e)") }
     // Nothing is owed for whole answers: they've said what they cost.
     let owed = await engine.takeOwed()
     XCTAssertEqual(owed, 0)

@@ -113,7 +113,7 @@ Quick questions and Assistant's live board use Claude Sonnet 5.6. Agents, code a
 | --- | --- |
 | Questions, answers, Look photos | iPhone → `api.anthropic.com` with your key. With a computer connected and awake, they go to Claude Code there first, over Tailscale, on your Claude account, and that account's privacy settings apply. **Local or Remote** in Settings changes that. |
 | API key | iPhone Keychain, this device only (`…AfterFirstUnlockThisDeviceOnly`), never iCloud. |
-| Voice | Transcribed by the DAT speech capability. Only the text reaches the app. With hands-free on, text that doesn't start with "Claude" is dropped on the phone, unless Assistant is on. |
+| Voice | Transcribed by the DAT speech capability. Only the text reaches the app. With hands-free on, text that doesn't start with "Claude" is dropped on the phone, unless Assistant is on. A question for Chat goes out when you pause, before it's sure that you're done. If you go on, its answer is dropped. |
 | Claude's voice (optional) | What Claude says out loud goes iPhone → `api.elevenlabs.io` with your ElevenLabs key, which is kept in the Keychain like the API key. That's answers or their first line, what it asks and plans for a job, its question about a report, the report if you have it read out, heads-ups, what your Projects ask and answer, and the names of jobs, threads, reminders and meetings, never code or commands. ElevenLabs keeps the text and the sound under your account's settings there. |
 | Assistant | What it hears goes the same way as questions, to keep the board. The transcript lives in memory and is dropped at the end. |
 | Notes, memory, reminders, job list, notifications, spending | One protected file on the iPhone, excluded from backups. News goes from the notifications after three days. That something was dismissed is kept for 90, without its name, so it doesn't come back. For a project's thread the file only has which one it was and whether it was seen. Memory entries related to a question, or to a job for the built-in agent, are sent with it. A question about yourself takes up to 12,000 characters of them. |
@@ -213,15 +213,15 @@ new word. "What's the weather in" waits 8 seconds for the rest. Everything else 
 
 So that they don't wait for nothing either, a question for Chat already goes out while it isn't sure yet (`HeadStart`), after 0.4 seconds or 1,
 with nothing new on the glasses. When they go on, that answer is dropped and the whole question goes out. Claude doesn't search the web before
-the question counts: the computer holds the search until then, and with the API key a question that clearly needs one doesn't go out early.
+the question counts: the computer holds the search until then, and with the API key a question that clearly needs one waits on the phone.
 `EarlyStarts` limits how many go out for nothing. Anything that does something, like a reminder or work for Claude Code, waits until it's sure.
 
 They may still go on right after a question counted: "… in Lisbon", and then "on Friday". Until 2 seconds after the last word that takes the
-answer back, and it listens on as if the question had never counted (`MayGoOn`). Words that begin something new, like "Mike, did you call
-Steve?", don't (`Turn.isMore`). Work that Chat passes on to Claude Code waits until nothing can be taken back any more. The log says how much of a
+answer back, and it listens on as if the question had never counted (`MayGoOn`). Only words that can hardly begin a sentence do that
+(`Turn.isMore`), so "Mike, did you call Steve?" from the next table doesn't. Work that Chat passes on to Claude Code waits until nothing can be taken back any more. The log says how much of a
 head start an answer had, how long after the last word its first words came, and when one was taken back.
 
-Pressing the button sends it sooner, but the glasses write a little later than people speak. So it goes once no new word has come for 0.6 to 2
+Pressing the button sends it sooner, but the glasses write a little later than people speak. So it goes once no new word has come for 0.8 to 2
 seconds, depending on how done it sounds, and after a second and a half at the latest. The display says "Sending…" until then. Pressing again
 sends it right away. What has been sent is cut off from what's heard after that (`Spoken.more`), because the same sentence can go on with
 Claude's answer, or with the next "Claude, …".

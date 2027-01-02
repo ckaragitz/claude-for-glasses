@@ -38,7 +38,7 @@ public enum Turn: Equatable, Sendable {
     switch self {
     case .goesOn: 2
     case .open: 1
-    case .done: 0.6
+    case .done: 0.8
     }
   }
 
@@ -80,17 +80,20 @@ public enum Turn: Equatable, Sendable {
 
   // MARK: They went on
 
-  /// What came in after it counted belongs to the question: "on Friday", "I mean Porto". Not when it begins something new, because that's
-  /// more likely someone next to them: "Mike, did you call Steve".
+  /// What came in after it counted belongs to the question: "on Friday", "no, I mean Porto". It may just as well be someone next to them,
+  /// and then the answer has to stay. So only what can hardly begin a sentence of its own counts, and it has to be sure from the first words,
+  /// because they come in one by one.
   public static func isMore(_ words: String) -> Bool {
     let t = VoiceRouter.plain(words)
-    guard !t.isEmpty else { return false }
+    func has(_ pattern: String) -> Bool { t.range(of: #"^((no|oh|sorry|wait|um|uh|well) )*("# + pattern + #")(?![\w'])"#, options: .regularExpression) != nil }
+    // "On Friday", "in Porto", "for two people".
+    if has("on|in|at|for|from|to|with|without|near|around|by|before|after|during|until|till|under|over|between|of|within|than|per|versus|vs|through|along|inside|outside") { return true }
+    if has("today|tonight|tomorrow|yesterday|next|last|(mon|tues|wednes|thurs|fri|satur|sun)day|right now|this (morning|afternoon|evening|week|weekend|month|year|summer|winter|spring|fall|time)") { return true }
     // They're putting it right.
-    if t.range(of: #"^((no|oh|sorry|wait|um|well) )*(i mean|i meant|actually|rather|instead|make that|or|and|but|not)\b"#, options: .regularExpression) != nil { return true }
-    // A question of its own, with a name or a word in front of it or not. "When it rains" and "where I live" go on.
-    if t.range(of: #"^(\w+ ){0,2}(did|do|does|are|is|was|were|can|could|have|has|will|would|should|what's|who's|how's|don't|didn't) (you|we|i|he|she|they|it|that|this|the|your|my|there|anyone|anybody)\b"#, options: .regularExpression) != nil { return false }
-    // Something that's said to someone, or about themselves.
-    return t.range(of: #"^(hey|hi|hello|yeah|yep|yes|no|nope|okay|ok|sure|right(?! now)|sorry|thanks|thank you|bye|excuse me|i|i'm|i'll|i've|i'd|we|we're|we'll|he|he's|she|she's|they|they're|you|you're|it's|that's|there's|let's|what|who|why|how)\b"#, options: .regularExpression) == nil
+    if has("i mean|i meant|make (it|that)|rather|instead") { return true }
+    // "And in Madrid", not "and then he left". "When it rains", not "when are you coming".
+    let own = "i|i'm|i'll|i've|i'd|we|we're|you|you're|he|he's|she|she's|they|they're|it's|that's|there's|then|so|what|why|how|who|did|do|does|are|is|was|were|can|could|have|has|will|would|should"
+    return has(#"(and|or|but|not|actually) (?!(\#(own)|claude)(?![\w']))\w+"#) || has("(when|where|if|while|because|that) (i|i'm|we|we're|you|he|she|it|it's|they|the|my|our|there)")
   }
 }
 

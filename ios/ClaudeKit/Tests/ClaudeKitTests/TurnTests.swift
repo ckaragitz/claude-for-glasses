@@ -30,11 +30,18 @@ final class TurnTests: XCTestCase {
   }
 
   func testWhatComesAfterBelongsToIt() {
-    for more in ["on Friday", "tomorrow", "in Porto", "and in Madrid", "for two people", "no I mean Porto", "sorry, I meant Porto", "actually in Porto", "when it rains", "where I live", "with kids", "Portugal", "right now", "if you don't mind the cold", "or is it Porto", "this weekend", "please"] {
+    for more in ["on Friday", "tomorrow", "in Porto", "and in Madrid", "for two people", "no I mean Porto", "sorry, I meant Porto", "actually in Porto", "when it rains", "where I live", "with kids", "right now", "if you don't mind the cold", "or Porto", "this weekend",
+                 "next to the river", "Friday"] {
       XCTAssertTrue(Turn.isMore(more), more)
     }
-    for other in ["Mike, did you call Steve", "did you call Steve", "hey Sam", "I'll be right there", "yeah I know", "thanks", "what's that", "we should go", "are you coming", "Anna can you pass the salt", "it's over there", "", "um"] {
-      XCTAssertFalse(Turn.isMore(other), other)
+  }
+
+  /// Someone next to them, or something new. The glasses write it word by word, so the start of it has to be told apart too.
+  func testWhatSomeoneElseSaysDoesnt() {
+    for other in ["Mike, did you call Steve", "did you call Steve", "hey Sam are you hungry", "I'll be right there", "yeah I know", "thanks", "what's that", "we should go", "are you coming", "Anna can you pass the salt", "it's over there", "", "um", "please",
+                  "and then he left", "and I told her that", "but what about Steve", "when are you coming", "that's so funny", "this is great", "no I don't think so", "actually I think we're done", "right over there", "cloud stop", "Claude, what's the time", "and Claude stop"] {
+      let words = other.split(separator: " ")
+      for n in 0...words.count { XCTAssertFalse(Turn.isMore(words.prefix(n).joined(separator: " ")), words.prefix(n).joined(separator: " ")) }
     }
   }
 
@@ -66,12 +73,5 @@ final class TurnTests: XCTestCase {
     XCTAssertNil(live.change("", at: 16.1))
     XCTAssertNil(live.change("and", at: 16.2))
     XCTAssertEqual(live.change("and then", pause: LiveWords.longPause, at: 16.5), LiveWords.longPause)
-  }
-
-  func testClaudesOwnVoiceIsntMore() {
-    let own = "It's 21 degrees and sunny in Lisbon today."
-    for theirs in ["on Friday", "in Porto", "and sunny spells", ""] { XCTAssertEqual(Spoken.hasOwn(own, in: theirs), theirs == "and sunny spells", theirs) }
-    for claudes in ["it's", "it's 21 degrees", "on Friday it's 21 degrees and"] { XCTAssertTrue(Spoken.hasOwn(own, in: claudes), claudes) }
-    XCTAssertFalse(Spoken.hasOwn("", in: "in Porto"))
   }
 }

@@ -214,6 +214,19 @@ test("a question that's dropped leaves Claude Code ready for the whole one", asy
   chats.close();
 });
 
+test("one that's taken back after its answer keeps Claude Code ready too", async () => {
+  const f = fake(), url = await serve(new Chats({ start: f.start }));
+  const history = [{ q: "first", a: "one" }];
+  await post(url, ask({ history, question: "the weather in Rome" }));
+  // The phone hasn't got that one.
+  await post(url, ask({ history, question: "the weather in Rome on Friday" }));
+  assert.equal(f.started.length, 1);
+  assert.match(JSON.stringify(f.started[0]!.said[1]), /took back/);
+  await post(url, ask({ history: [...history, { q: "the weather in Rome on Friday", a: "x" }], question: "and tomorrow" }));
+  assert.equal(f.started.length, 1);
+  assert.doesNotMatch(JSON.stringify(f.started[0]!.said[2]), /took back/);
+});
+
 test("of three questions right after each other, the last one is answered", async () => {
   const f = stoppable(), chats = new Chats({ start: f.start }), url = await serve(chats);
   const [one, two, three] = await Promise.all(["the…", "the weather…", "the weather in Rome"].map(async (question, i) => {
@@ -259,6 +272,9 @@ test("a question that may still go on holds its web search until it counts", asy
   await counts("b");
   assert.equal(text((await later).events), "Sunny");
   assert.deepEqual(searched, ["weather in Oslo"]);
+  // The phone sends both at almost the same time, so this may get here first.
+  await counts("c");
+  assert.equal(text((await post(url, ask({ question: "Oslo or Rome", early: "c", history: [{ q: "weather in Oslo", a: "Sunny" }] }))).events), "Sunny");
   // One that counts from the start doesn't wait, and neither does one from an older app.
   assert.equal(text((await post(url, ask({ question: "Rome again", history: [{ q: "weather in Oslo", a: "Sunny" }] }))).events), "Sunny");
   chats.close();

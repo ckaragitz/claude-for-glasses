@@ -1,6 +1,7 @@
 import ClaudeKit
 import Foundation
 import OSLog
+import UIKit
 
 // Talking to Claude: "Claude, …" hands-free, the action button, or a tap.
 extension AppModel {
@@ -433,7 +434,8 @@ extension AppModel {
   private func countsNow(unless until: ContinuousClock.Instant, pressed: Bool) {
     let may = sentence.flatMap { s in
       until > .now && isForChat(partial)
-        ? MayGoOn(until: until, pressed: pressed, intent: listenIntent, before: before, byName: calledByName, sent: s.sent, theirs: s.theirs, prompt: prompt, photo: photo, chat: chat, turns: turns)
+        ? MayGoOn(until: until, pressed: pressed, intent: listenIntent, before: before, byName: calledByName, cutOff: cutOff, sent: s.sent, theirs: s.theirs, namePause: namePause, spoken: speaker.trace,
+                  prompt: prompt, photo: photo, chat: chat, turns: turns, again: again)
         : nil
     }
     // The recognizer may still be in the middle of it, and its final version must not run again.
@@ -454,34 +456,43 @@ extension AppModel {
 
   /// A question that counted before it was sure that they were done, and how things were until then.
   struct MayGoOn {
+    let at = ContinuousClock.now
     let until: ContinuousClock.Instant
     /// They sent it themselves, and only their last words are still missing.
     let pressed: Bool
     let intent: ListenIntent
     let before: GlassesScreen
     let byName: Bool
+    let cutOff: Bool
     let sent: String?
     let theirs: Int?
+    let namePause: NamePause
+    let spoken: (spoken: [(text: String, until: ContinuousClock.Instant)], stoppedAt: ContinuousClock.Instant)
     let prompt: String?
     let photo: UIImage?
     let chat: Feed
     let turns: [ChatTurn]
+    let again: (() -> Void)?
   }
 
   /// They did go on: "what's the weather in Lisbon", and then "on Friday". It listens again as if the question had never counted.
   private func goOn(with more: String, isFinal: Bool) -> Bool {
     guard let q = mayGoOn, q.until > .now, screen == .chat, let all = sentence?.text, Turn.isMore(more) else { return false }
-    // Once Claude has been talking for a moment, it may be Claude.
-    if let own = speaker.echo, Spoken.hasOwn(own, in: more) || speaker.audible.map({ ContinuousClock.now - $0 > .seconds(0.5) }) == true { return false }
+    // Once Claude has been saying the answer for a moment, it may be Claude.
+    if let since = speaker.audible, since > q.at, ContinuousClock.now - since > .seconds(0.5) { return false }
     glasses.log.notice("They went on after it counted, so that answer is taken back")
     chatTask?.cancel()
-    (prompt, photo, chat, turns) = (q.prompt, q.photo, q.chat, q.turns)
+    // It may have been answered already.
+    let engine = chatEngine
+    Task { await engine.takeBack() }
+    (prompt, photo, chat, turns, again) = (q.prompt, q.photo, q.chat, q.turns, q.again)
     listen(q.intent, already: true)
     guard screen == .listening else { return true }
     before = q.before
     calledByName = q.byName
-    cutOff = false
-    speaker.forgetEcho()
+    cutOff = q.cutOff
+    namePause = q.namePause
+    speaker.trace = q.spoken
     settledAt = nil
     sentence?.sent = q.sent
     sentence?.theirs = q.theirs
@@ -548,7 +559,7 @@ extension AppModel {
   /// Whether they sound done. Only a question for Chat gets the short wait, because its answer can still be taken back.
   private func turn(_ said: String) -> Turn {
     let t = Turn.of(said)
-    return t == .done && !isForChat(said) ? .open : t
+    return t == .done && (draft != nil || !isForChat(said)) ? .open : t
   }
 
   /// They've said this much. It counts when nothing more comes.
@@ -601,8 +612,6 @@ extension AppModel {
   /// They've been quiet for a moment. A question for Chat goes out already, and nothing on the glasses changes until it's sure that they're done.
   private func startAhead() {
     guard screen == .listening, ahead == nil, draft == nil, isForChat(partial) else { return }
-    // What clearly needs the web waits until it counts. Their computer holds its search until then, and Claude's API can't.
-    guard Work.of(partial, photo: false, web: settings.chatWebSearch) != .web || order(for: .web).first == .local else { return }
     guard earlyStarts.start(at: ProcessInfo.processInfo.systemUptime) else { return }
     let engine = chatEngine, question = partial, known = context(for: partial)
     ahead = Ahead(

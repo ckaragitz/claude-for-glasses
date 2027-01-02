@@ -27,6 +27,11 @@ final class Speaker {
   /// When the sound that's there so far runs out.
   @ObservationIgnored private var endsAt = ContinuousClock.now
   @ObservationIgnored private var spoken: [(text: String, until: ContinuousClock.Instant)] = []
+  /// What the microphone may still be hearing of Claude, to go back to that after Claude has said something that doesn't count.
+  var trace: (spoken: [(text: String, until: ContinuousClock.Instant)], stoppedAt: ContinuousClock.Instant) {
+    get { (spoken, stoppedAt) }
+    set { (spoken, stoppedAt) = newValue }
+  }
   private let log = Logger(subsystem: "ClaudeGlasses", category: "voice")
 
   private static let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: ElevenLabs.rate, channels: 1, interleaved: false)!
@@ -60,7 +65,6 @@ final class Speaker {
     guard work == nil else { return }
     self.anywhere = anywhere
     speaking = true
-    audible = nil
     go += 1
     let mine = go
     work = Task { await run(mine, voice, client) }
@@ -79,7 +83,7 @@ final class Speaker {
     return recent.isEmpty ? nil : recent.map(\.text).joined(separator: " ")
   }
 
-  /// Since when they hear what it's saying now, or said last. Nil until the first sound of it is there.
+  /// Since when they hear what it's saying now, or since when they heard what it said last.
   @ObservationIgnored private(set) var audible: ContinuousClock.Instant?
 
   /// Claude stopped talking a few seconds ago, so a new sentence isn't its own.

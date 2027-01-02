@@ -215,6 +215,8 @@ export class Chats implements Chatting {
   private box?: Promise<Mailbox | string>;
   /** The questions that may still be taken back. */
   private early = new Map<string, () => void>();
+  /** The ones that counted before they got here. The phone sends both at almost the same time. */
+  private counted = new Set<string>();
 
   /** `mail` lets it read Gmail. */
   constructor(private opts: { model?: string; idleMs?: number; start?: Start; mail?: boolean } = {}) {
@@ -254,6 +256,8 @@ export class Chats implements Chatting {
   /** The one that's waiting for this conversation, if it has heard exactly what the phone has. */
   private waiting(a: Conversation): Live | undefined {
     const old = this.kept.get(a.chat);
+    // The phone hasn't got the last one any more: they took it back, or its answer never arrived.
+    if (old && !old.busy && old.heard.length === a.history.length + 1) { old.heard.pop(); old.dropped = true; }
     const same = old?.heard.length === a.history.length && a.history.every((t, i) => t.q.trim() === old!.heard[i]);
     if (old && !old.busy && !old.closed && old.key === keyOf(a) && same) return old;
     // Otherwise start over and tell it.
@@ -280,10 +284,16 @@ export class Chats implements Chatting {
     this.rest(a.chat, live);
   }
 
-  counts(early: string) { this.early.get(early)?.(); }
+  counts(early: string) {
+    const waiting = this.early.get(early);
+    if (waiting) return waiting();
+    this.counted.add(early);
+    for (const e of this.counted) { if (this.counted.size > 50) this.counted.delete(e); }
+  }
 
   /** Whether a question that went out early counts. */
   private sure(early: string, signal: AbortSignal): Promise<boolean> {
+    if (this.counted.delete(early)) return Promise.resolve(true);
     return new Promise((r) => {
       const end = (yes: boolean) => { clearTimeout(late); this.early.delete(early); r(yes); };
       const late = setTimeout(() => end(true), SURE_WITHIN).unref();
@@ -504,10 +514,11 @@ export class MockChats implements Chatting {
   close() {}
   warm() {}
   private early = new Map<string, () => void>();
-  counts(early: string) { this.early.get(early)?.(); }
+  private counted = new Set<string>();
+  counts(early: string) { this.counted.add(early); this.early.get(early)?.(); }
   async ask(a: Ask, emit: (e: ChatWire) => void, signal?: AbortSignal): Promise<void> {
     // One that would need a search waits until it counts.
-    if (a.early && /search for/.test(a.question)) {
+    if (a.early && !this.counted.has(a.early) && /search for/.test(a.question)) {
       await new Promise<void>((r) => { this.early.set(a.early!, r); signal?.addEventListener("abort", () => r(), { once: true }); });
       this.early.delete(a.early);
     }

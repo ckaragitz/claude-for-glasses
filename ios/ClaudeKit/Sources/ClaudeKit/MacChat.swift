@@ -14,6 +14,8 @@ public actor MacChat: ChatAnswering {
   private var said: [Said] = []
   /// How many of those the key's engine was part of, or has been told about.
   private var keyKnows = 0
+  /// Who answered the last question, once that's part of the conversation.
+  private var answeredBy: Place?
   private var keyAsked = Date.distantPast
   private var lastAsk = Date.distantPast
   private var chat = UUID().uuidString
@@ -48,9 +50,18 @@ public actor MacChat: ChatAnswering {
     await key?.reset()
   }
 
+  public func takeBack() async {
+    guard let by = answeredBy else { return }
+    answeredBy = nil
+    said.removeLast()
+    keyKnows = min(keyKnows, said.count)
+    if by == .remote { await key?.takeBack() }
+  }
+
   private func forget() {
     said = []
     keyKnows = 0
+    answeredBy = nil
     chat = UUID().uuidString
   }
 
@@ -95,6 +106,7 @@ public actor MacChat: ChatAnswering {
     let started = Date()
     if Date().timeIntervalSince(lastAsk) > idleReset { forget() }
     lastAsk = Date()
+    answeredBy = nil
     let mine = chat
     emit(.phase(.thinking, photo == nil ? "Thinking" : "Looking"))
 
@@ -139,7 +151,10 @@ public actor MacChat: ChatAnswering {
       case .answered(let a, let stop, let mail):
         lastGood = i
         // A declined question stays out of the conversation, as it does with the key.
-        if stop != "refusal", await sure(), mine == chat { said.append(Said(q: text, a: a, mail: mail)) }
+        if stop != "refusal", await sure(), !Task.isCancelled, mine == chat {
+          said.append(Said(q: text, a: a, mail: mail))
+          answeredBy = .local
+        }
         emit(.note("Answered on your Claude plan"))
         emit(.phase(.done, "Done"))
         emit(.done(stopReason: stop, elapsedMs: Int(Date().timeIntervalSince(started) * 1000)))
@@ -168,9 +183,10 @@ public actor MacChat: ChatAnswering {
       if elseTry, answer.isEmpty, case .error(let why, _) = e { return why }
       emit(e)
       if case .text(let t) = e { answer += t }
-      if case .done(let stop, _) = e, stop != "refusal", await sure(), mine == chat {
+      if case .done(let stop, _) = e, stop != "refusal", await sure(), !Task.isCancelled, mine == chat {
         said.append(Said(q: text, a: answer, mail: false))
         keyKnows = said.count
+        answeredBy = .remote
       }
     }
     return nil

@@ -34,12 +34,15 @@ public protocol ChatAnswering: Sendable {
   /// One sentence about a photo, to remember it by. Stays out of the conversation.
   func describe(_ photo: Data, about: String) async throws -> (text: String, cost: Double)
   func reset() async
+  /// The last question doesn't count after all, also when it has been answered by now.
+  func takeBack() async
   /// What questions that were stopped halfway have cost, once.
   func takeOwed() async -> Double
 }
 
 extension ChatAnswering {
   public func takeOwed() async -> Double { 0 }
+  public func takeBack() async {}
   public func ask(_ text: String) -> AsyncStream<HudEvent> { ask(text, photo: nil, context: nil) }
   public func ask(_ text: String, photo: Data?) -> AsyncStream<HudEvent> { ask(text, photo: photo, context: nil) }
   /// For one that doesn't remember anything.
@@ -51,6 +54,8 @@ extension ChatAnswering {
 public actor ChatEngine: ChatAnswering {
   private let http: ClaudeHTTP
   private var history: [JSON] = []
+  /// What it was before the last question, once that's part of it.
+  private var without: [JSON]?
   private var owed = 0.0
   /// Goes up when the conversation is cleared, so an answer still on its way can't bring it back.
   private var chapter = 0
@@ -64,8 +69,14 @@ public actor ChatEngine: ChatAnswering {
     self.idleReset = idleReset
   }
 
+  public func takeBack() async {
+    if let without { history = without }
+    without = nil
+  }
+
   public func reset() {
     history = []
+    without = nil
     chapter += 1
   }
 
@@ -113,6 +124,9 @@ public actor ChatEngine: ChatAnswering {
     if Date().timeIntervalSince(lastAsk) > idleReset { history = [] }
     lastAsk = Date()
     let mine = chapter
+    without = nil
+    // A search here can't be held, so what clearly needs one waits until it counts.
+    if http.config.webSearch, Work.of(text, photo: photo != nil, web: true) == .web, !(await sure()) { return }
 
     // Context rides with the question, so earlier turns never change and stay cached.
     var parts: [JSON] = []
@@ -207,7 +221,7 @@ public actor ChatEngine: ChatAnswering {
     // A blank screen isn't an answer, and it isn't something to build on.
     if !wrote, stopReason != "refusal" { return emit(.error("No answer came back. Try again.", retryable: true)) }
     // A declined question stays out of the conversation, or it could get the next one declined too.
-    if stopReason != "refusal", await sure(), mine == chapter { history = messages }
+    if stopReason != "refusal", await sure(), !Task.isCancelled, mine == chapter { (without, history) = (history, messages) }
     if stopReason == "max_tokens" || stopReason == "model_context_window_exceeded" { emit(.text("\n\nThat's as much as fits. Ask for the rest.")) }
     emit(.phase(.done, "Done"))
     emit(.done(stopReason: stopReason, elapsedMs: Int(Date().timeIntervalSince(started) * 1000)))
