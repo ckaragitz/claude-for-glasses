@@ -463,7 +463,13 @@ enum GlassesScreens {
       }
       if let wave = (s.partialTranscript.isEmpty || s.goesOut ? calmWave : liveWave)[s.tick % 24] { Image(image: wave, sizePreset: .fill) }
       ButtonGroup(alignment: .start) {
-        Button(label: "Cancel", style: .outline, iconName: .x) { Task { @MainActor in act.back() } }.actionRole(.primary)
+        // With other people talking it may never be quiet, so they can say themselves that this was it.
+        if s.partialTranscript.isEmpty {
+          Button(label: "Cancel", style: .outline, iconName: .x) { Task { @MainActor in act.back() } }.actionRole(.primary)
+        } else {
+          Button(label: "Send", iconName: .checkmark) { Task { @MainActor in act.draft(.send) } }.actionRole(.primary)
+          Button(label: "Cancel", style: .outline) { Task { @MainActor in act.back() } }
+        }
       }
     }
   }

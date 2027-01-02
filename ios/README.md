@@ -207,14 +207,27 @@ word was said, `NamePause` brings up the listening screen after half a second, b
 goes away again if what follows isn't for Claude. For a voice that comes out as yet
 another word, Settings shows what the glasses write, and the wearer can say that it was "Claude" (`LearnedName.swift`).
 
-A request counts 2 seconds after the last word. Sooner would cut people off when they pause, and the glasses themselves take about as long to
-call a sentence over. So that they don't wait for nothing, a question for Chat already goes out after 1 second (`HeadStart`), with nothing new
-on the glasses yet. When they go on, that answer is dropped and the whole question goes out. Anything that does something, like a reminder or
-work for Claude Code, waits until it's sure. The log says how much of a head start an answer had.
+Nobody presses Enter when they speak, and the glasses only say that a sentence is over about 2 seconds after the last word. So the app judges
+it from the words (`Turn`). A question for Chat that's plainly whole, like "What's the weather in Lisbon?", counts after 1.2 seconds without a
+new word. "What's the weather in" waits 8 seconds for the rest. Everything else waits 2, because a shorter wait cuts people off when they pause.
 
-Pressing the button sends it sooner, but the glasses write a little later than people speak. So it goes once no new word has come for a second,
-after a second and a half at the latest, and the display says "Sending…" until then. Pressing again sends it right away. What has been sent is
-cut off from what's heard after that (`Spoken.more`), because the same sentence can go on with Claude's answer, or with the next "Claude, …".
+So that they don't wait for nothing either, a question for Chat already goes out while it isn't sure yet (`HeadStart`), after 0.4 seconds or 1,
+with nothing new on the glasses. When they go on, that answer is dropped and the whole question goes out. Claude doesn't search the web before
+the question counts: the computer holds the search until then, and with the API key a question that clearly needs one doesn't go out early.
+`EarlyStarts` limits how many go out for nothing. Anything that does something, like a reminder or work for Claude Code, waits until it's sure.
+
+They may still go on right after a question counted: "… in Lisbon", and then "on Friday". Until 2 seconds after the last word that takes the
+answer back, and it listens on as if the question had never counted (`MayGoOn`). Words that begin something new, like "Mike, did you call
+Steve?", don't (`Turn.isMore`). Work that Chat passes on to Claude Code waits until nothing can be taken back any more. The log says how much of a
+head start an answer had, how long after the last word its first words came, and when one was taken back.
+
+Pressing the button sends it sooner, but the glasses write a little later than people speak. So it goes once no new word has come for 0.6 to 2
+seconds, depending on how done it sounds, and after a second and a half at the latest. The display says "Sending…" until then. Pressing again
+sends it right away. What has been sent is cut off from what's heard after that (`Spoken.more`), because the same sentence can go on with
+Claude's answer, or with the next "Claude, …".
+
+Every new picture on the display replaces its buttons, and a press on a button that was just replaced is lost. So while they talk, new words
+don't come up one by one. They come up when they pause, and every 3 seconds while they don't (`LiveWords`). The iPhone shows them right away.
 
 iOS pauses the app when the phone is locked or another app is open, even with the Bluetooth background modes Meta asks for. The glasses keep
 showing the last screen, but a press on it goes nowhere. So while the glasses are connected the app plays silence (`StayAwake`), mixed with

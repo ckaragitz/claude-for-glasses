@@ -60,6 +60,7 @@ final class Speaker {
     guard work == nil else { return }
     self.anywhere = anywhere
     speaking = true
+    audible = nil
     go += 1
     let mine = go
     work = Task { await run(mine, voice, client) }
@@ -77,6 +78,9 @@ final class Speaker {
     let recent = spoken.filter { ContinuousClock.now - $0.until < Self.lingers }
     return recent.isEmpty ? nil : recent.map(\.text).joined(separator: " ")
   }
+
+  /// Since when they hear what it's saying now, or said last. Nil until the first sound of it is there.
+  @ObservationIgnored private(set) var audible: ContinuousClock.Instant?
 
   /// Claude stopped talking a few seconds ago, so a new sentence isn't its own.
   var silentAgain: Bool { wasSilent(by: .now) }
@@ -149,6 +153,7 @@ final class Speaker {
   private func started(_ asked: ContinuousClock.Instant) {
     let took = GlassesController.seconds(since: asked) + Self.session.outputLatency
     last = (took, Self.outputs.first?.portName ?? "this iPhone")
+    audible = .now + .seconds(Self.session.outputLatency)
     problem = nil
     log.notice("Talking after \(took, format: .fixed(precision: 2)) s, through \(Self.outputs.first?.portType.rawValue ?? "nothing", privacy: .public)")
   }

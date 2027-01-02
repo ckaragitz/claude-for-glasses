@@ -316,6 +316,7 @@ All calls need `Authorization: Bearer <CODE_SERVER_TOKEN>`.
 | `POST /v1/sessions` `{prompt, project?, said?, auto?, where?}` | Start a session. Without a `project` it goes to the one that's named in `said`, or in the prompt. `where` is `cowork` for the Claude app, `cloud` for a cloud session, or `desk` (with a `title`) for work that isn't about a project. |
 | `GET /v1/sessions/:id/files/:name` | A file that a `desk` session made |
 | `POST /v1/chat`, `POST /v1/chat/warm` | One answer (SSE), and getting ready for one while you're still talking. When the phone hangs up, or asks something else in the same conversation, that answer stops and the same Claude Code takes the next question |
+| `POST /v1/chat/counts` `{early}` | A question that was sent before you were surely done talking counts now. It was sent with the same `early`, and until then Claude Code there holds its web searches |
 | `POST /v1/plan` `{system, question, schema, project}` | A plan for a task (SSE), made by looking at that project. Claude Code only gets tools that read, only inside that folder, and not files that hold keys. |
 | `POST /v1/feedback` `{id, kind, title, body}` | Log a bug or an idea on GitHub. 409 when only you can fix what's in the way, such as signing in to `gh`. |
 | `POST /v1/sessions/:id/messages` `{text, auto?}` | Follow up, or pick up an earlier session. 409 if it's open somewhere it can't be reached. |

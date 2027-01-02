@@ -1,0 +1,145 @@
+import Foundation
+
+/// Whether they're done talking, going by the words so far. The glasses don't say, and nobody presses Enter when they speak.
+///
+/// Getting it wrong isn't equally bad both ways. Waiting too long costs a second. Not waiting long enough cuts someone off in the middle,
+/// so only a question that's plainly whole gets the short wait.
+public enum Turn: Equatable, Sendable {
+  /// More is coming: "what's the weather in", or nothing yet.
+  case goesOn
+  /// It may be all of it.
+  case open
+  /// A whole question: "what's the weather in Lisbon".
+  case done
+
+  /// How long no new word has to come before it counts, in seconds.
+  /// The glasses themselves call a sentence over after about 2.1 seconds. Much less than that for everything would send the first half of
+  /// one with a pause in it.
+  public var wait: TimeInterval {
+    switch self {
+    case .goesOn: 8
+    case .open: 2
+    case .done: 1.2
+    }
+  }
+
+  /// How long until Claude starts on it, unseen. An answer takes about a second, so it's there when the question counts.
+  /// Long enough that someone who's still talking doesn't set off one answer after another: a new word comes about every 0.3 seconds.
+  public var head: TimeInterval? {
+    switch self {
+    case .goesOn: nil
+    case .open: 1
+    case .done: 0.4
+    }
+  }
+
+  /// How long their last word may still be on its way after they've pressed the button. The glasses write a little later than people speak.
+  public var tail: TimeInterval {
+    switch self {
+    case .goesOn: 2
+    case .open: 1
+    case .done: 0.6
+    }
+  }
+
+  public static func of(_ said: String) -> Turn {
+    guard !said.isEmpty, !VoiceRouter.unfinished(said) else { return .goesOn }
+    return isWhole(said) ? .done : .open
+  }
+
+  private static func isWhole(_ said: String) -> Bool {
+    let all = VoiceRouter.plain(said).replacingOccurrences(of: #"^((hey|hi|okay|ok|so|well|and|oh|please|claude) )+"#, with: "", options: .regularExpression)
+    // A question for Claude. What's asked of Claude, like "can you fix the login", may turn into work, and that waits.
+    guard all.range(of: #"^((what|who|where|when|why|how|which|whose)('s|'re|'d|'ll)?|is|isn't|are|aren't|was|were|do|does|don't|doesn't|did|didn't|has|have|will|should|(can|could|would)(?! (you|we)\b)|tell me|explain)\b"#, options: .regularExpression) != nil
+    else { return false }
+    let words = all.split(separator: " ").map(String.init)
+    guard let last = words.last, !goingOn.contains(last), !last.hasSuffix("'s"), !last.hasSuffix("'re") else { return false }
+    guard !said.trimmingCharacters(in: .whitespaces).hasSuffix(",") else { return false }
+    // "What's" is two words. Three are too few to be sure of: "how old is…", "who won the…".
+    let count = words.count + (words[0].contains("'") ? 1 : 0)
+    return count >= 4 || count == 3 && said.contains("?")
+  }
+
+  /// A question hardly ever ends on one of these.
+  private static let goingOn: Set<String> = Set("""
+    from into onto near between than like as per versus vs around during after before since until without under over through against toward towards inside outside \
+    behind above below across along beside within
+    if because when while so but then which who whose whom what how why where whether
+    is are was were am do does did can could will would should has have had be been being may might must let's
+    i he she we they there you
+    my your his her its our their this these those some any every each all no another both either many much more most few less several
+    a an the not very really too just also only about exactly actually
+    best worst biggest largest smallest highest lowest longest shortest tallest fastest oldest newest latest first last next new good better other same big great average \
+    main current total nearest closest cheapest top own whole
+    mr mrs ms dr saint st san santa new north south east west los las el la port fort mount lake united
+    say spell pronounce call make cook get buy find fix use want need see tell give take put go
+    till right old young little long half keep
+    capital price population distance definition meaning difference number name word history
+    hundred thousand million point dot plus minus times divided percent
+    """.split(whereSeparator: \.isWhitespace).map(String.init))
+
+  // MARK: They went on
+
+  /// What came in after it counted belongs to the question: "on Friday", "I mean Porto". Not when it begins something new, because that's
+  /// more likely someone next to them: "Mike, did you call Steve".
+  public static func isMore(_ words: String) -> Bool {
+    let t = VoiceRouter.plain(words)
+    guard !t.isEmpty else { return false }
+    // They're putting it right.
+    if t.range(of: #"^((no|oh|sorry|wait|um|well) )*(i mean|i meant|actually|rather|instead|make that|or|and|but|not)\b"#, options: .regularExpression) != nil { return true }
+    // A question of its own, with a name or a word in front of it or not. "When it rains" and "where I live" go on.
+    if t.range(of: #"^(\w+ ){0,2}(did|do|does|are|is|was|were|can|could|have|has|will|would|should|what's|who's|how's|don't|didn't) (you|we|i|he|she|they|it|that|this|the|your|my|there|anyone|anybody)\b"#, options: .regularExpression) != nil { return false }
+    // Something that's said to someone, or about themselves.
+    return t.range(of: #"^(hey|hi|hello|yeah|yep|yes|no|nope|okay|ok|sure|right(?! now)|sorry|thanks|thank you|bye|excuse me|i|i'm|i'll|i've|i'd|we|we're|we'll|he|he's|she|she's|they|they're|you|you're|it's|that's|there's|let's|what|who|why|how)\b"#, options: .regularExpression) == nil
+  }
+}
+
+/// How often Claude may start on something that may not count. Each one uses their plan, or costs money.
+public struct EarlyStarts: Sendable {
+  public static let perQuestion = 4, perMinute = 20
+  private var here = 0
+  private var times: [TimeInterval] = []
+
+  public init() {}
+
+  /// They've begun to ask something else.
+  public mutating func newQuestion() { here = 0 }
+
+  /// Whether there may be one more, and if so it's counted. `now` in seconds, on any clock that only goes forward.
+  public mutating func start(at now: TimeInterval) -> Bool {
+    times.removeAll { now - $0 >= 60 }
+    guard here < Self.perQuestion, times.count < Self.perMinute else { return false }
+    here += 1
+    times.append(now)
+    return true
+  }
+}
+
+/// Their words on the display, while they talk. Every new picture replaces the buttons, and a press on one that was just replaced is lost.
+/// So new words come up when they pause, and every few seconds while they don't.
+public struct LiveWords: Sendable {
+  /// Without a new word for this long, they've paused. A press that's lost to that picture does little harm: a question goes out by itself soon after.
+  public static let pause: TimeInterval = 0.5
+  /// In a longer message, which only a press sends. By then they've pressed, if that was the end.
+  public static let longPause: TimeInterval = 1.5
+  /// The longest they wait for their words while they go on.
+  public static let most: TimeInterval = 3
+
+  /// What's on the display.
+  public private(set) var shown = ""
+  private var since = -TimeInterval.infinity
+
+  public init() {}
+
+  /// `words` just changed. Nil when they can be drawn now, or how long to wait until then.
+  public mutating func change(_ words: String, pause: TimeInterval = LiveWords.pause, at now: TimeInterval) -> TimeInterval? {
+    // The first ones say that it hears them, and bring the button to send it. None means that it starts over.
+    if shown.isEmpty || words.isEmpty || now - since >= Self.most { show(words, at: now) }
+    return words == shown ? nil : min(pause, since + Self.most - now)
+  }
+
+  public mutating func show(_ words: String, at now: TimeInterval) {
+    if shown != words { since = now }
+    shown = words
+  }
+}

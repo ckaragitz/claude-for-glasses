@@ -6,7 +6,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { query, type Options, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { query, type HookCallback, type Options, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { Wire } from "./events.ts";
 import { asksMail, findGmail, GMAIL_SIGN_IN, HIDDEN, MAIL_HINT, MAIL_RULES, mailOptions, MailWatch, NoMarks, type Mailbox } from "./mail.ts";
 import { TurnMapper } from "./runner.ts";
@@ -35,6 +35,8 @@ export interface Ask {
   schema?: Record<string, unknown>;
   /** Worth thinking about for longer. */
   careful?: boolean;
+  /** It went out while they may still go on, and this is what it's known by until `counts` says that they were done. */
+  early?: string;
 }
 
 /** `failed` means there's no answer from here, so the phone may ask somewhere else. */
@@ -44,13 +46,15 @@ export interface Chatting {
   ask(a: Ask, emit: (e: ChatWire) => void, signal: AbortSignal): Promise<void>;
   /** They're about to ask something, so get Claude Code ready. */
   warm(a: Conversation): void;
+  /** They were done, so the question that went out early counts. */
+  counts(early: string): void;
   close(): void;
 }
 
 export type Conversation = Pick<Ask, "chat" | "history" | "system" | "web">;
 
-/** How a question is asked: `box` when it's about their mail, `hint` when it may turn out to be. */
-interface How { box?: Mailbox; hint?: boolean }
+/** How a question is asked: `box` when it's about their mail, `hint` when it may turn out to be, `sure` when it may still be taken back. */
+interface How { box?: Mailbox; hint?: boolean; sure?: Promise<boolean> }
 
 /** Your plan pays, so a key or another provider set up in the environment must not be used instead. */
 const PAID = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"];
@@ -116,6 +120,8 @@ class Live {
   dropped = false;
   /** It has been asked something, so it knows what was said before that. */
   asked = false;
+  /** Resolves once the question it has now counts, or is taken back. */
+  sure?: Promise<boolean>;
   closed = false;
   private waiting: SDKUserMessage[] = [];
   private wake?: () => void;
@@ -187,6 +193,8 @@ class Live {
 const WARM = 3;
 /** How long Claude Code gets to stop, in milliseconds. After that a new one is quicker. */
 const STOPS_WITHIN = 1500;
+/** How long a web search waits to hear that its question counts, in milliseconds. The phone hangs up on one that doesn't. */
+const SURE_WITHIN = 4000;
 /** Where Claude Code says it got a key that's billed by use. A plan sign-in isn't a key. */
 export const KEYED = ["/login managed key", "ANTHROPIC_API_KEY", "apiKeyHelper"];
 
@@ -205,6 +213,8 @@ export class Chats implements Chatting {
   /** Which exchanges came from their mail, so the one that searches the web is never told what they said. */
   private mailed = new Set<string>();
   private box?: Promise<Mailbox | string>;
+  /** The questions that may still be taken back. */
+  private early = new Map<string, () => void>();
 
   /** `mail` lets it read Gmail. */
   constructor(private opts: { model?: string; idleMs?: number; start?: Start; mail?: boolean } = {}) {
@@ -270,8 +280,22 @@ export class Chats implements Chatting {
     this.rest(a.chat, live);
   }
 
+  counts(early: string) { this.early.get(early)?.(); }
+
+  /** Whether a question that went out early counts. */
+  private sure(early: string, signal: AbortSignal): Promise<boolean> {
+    return new Promise((r) => {
+      const end = (yes: boolean) => { clearTimeout(late); this.early.delete(early); r(yes); };
+      const late = setTimeout(() => end(true), SURE_WITHIN).unref();
+      this.early.set(early, () => end(true));
+      if (signal.aborted) end(false);
+      signal.addEventListener("abort", () => end(false), { once: true });
+    });
+  }
+
   async ask(a: Ask, emit: (e: ChatWire) => void, signal: AbortSignal): Promise<void> {
     const started = Date.now();
+    const sure = a.early ? this.sure(a.early, signal) : undefined;
     emit({ type: "phase", phase: "thinking", label: a.photo ? "Looking" : "Thinking" });
     // All the wearer gets to see of this answer. The phone sends it back with the next question.
     let text = "", gap = "";
@@ -280,7 +304,7 @@ export class Chats implements Chatting {
       emit(e);
     };
     const hint = !!this.opts.mail && !a.once && !a.schema;
-    let end = hint && asksMail(a.question) ? "mail" : await this.turn(this.apart(a, hint), tell, signal, { hint });
+    let end = hint && asksMail(a.question) ? "mail" : await this.turn(this.apart(a, hint), tell, signal, { hint, sure });
     let mail = false;
     if (end === "mail") {
       if (text) gap = "\n\n";
@@ -333,6 +357,7 @@ export class Chats implements Chatting {
       if (!a.once) this.keep(a.chat, live);
       const fresh = !live.asked;
       live.asked = true;
+      live.sure = how.sure;
       live.begin();
       const stop = () => { if (a.once || how.box) live.close(); else live.stop(); };
       const tell = (e: ChatWire) => { if (!signal.aborted && !live.stopping) emit(e); };
@@ -373,7 +398,11 @@ export class Chats implements Chatting {
 
   private start(a: Conversation, key: string, box?: Mailbox): Live {
     const options = chatOptions(a, this.model, folder());
-    const live = new Live(this.starter, key, box ? mailOptions(options, box) : options);
+    // What they may not have finished saying isn't searched for yet. Claude can think about it meanwhile, and that's most of the wait.
+    const hold: HookCallback = async () => (await live.sure) === false
+      ? { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "The wearer took the question back." } } : {};
+    if (a.web) options.hooks = { PreToolUse: [{ matcher: "WebSearch", hooks: [hold] }] };
+    const live: Live = new Live(this.starter, key, box ? mailOptions(options, box) : options);
     live.heard = a.history.map((t) => t.q.trim());
     return live;
   }
@@ -474,7 +503,14 @@ function sample(schema: Record<string, any>, said: string): unknown {
 export class MockChats implements Chatting {
   close() {}
   warm() {}
-  async ask(a: Ask, emit: (e: ChatWire) => void): Promise<void> {
+  private early = new Map<string, () => void>();
+  counts(early: string) { this.early.get(early)?.(); }
+  async ask(a: Ask, emit: (e: ChatWire) => void, signal?: AbortSignal): Promise<void> {
+    // One that would need a search waits until it counts.
+    if (a.early && /search for/.test(a.question)) {
+      await new Promise<void>((r) => { this.early.set(a.early!, r); signal?.addEventListener("abort", () => r(), { once: true }); });
+      this.early.delete(a.early);
+    }
     if (/no answer/.test(a.question)) return emit({ type: "failed", message: reason("rate_limit") });
     emit({ type: "phase", phase: "writing", label: "Writing" });
     if (a.schema) {

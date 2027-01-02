@@ -285,7 +285,10 @@ struct HudMirror: View {
       }
       Spacer(minLength: 0)
       Waveform(level: max(voiceEnergy, snap.partialTranscript.isEmpty ? 0.3 : 0.45), tint: tint).frame(height: 30)
-      hudButton("Cancel", "xmark") { act.back() }
+      HStack(spacing: 10) {
+        if !snap.partialTranscript.isEmpty { hudButton("Send", "checkmark", primary: true) { act.draft(.send) } }
+        hudButton("Cancel", "xmark") { act.back() }
+      }
     }
   }
 

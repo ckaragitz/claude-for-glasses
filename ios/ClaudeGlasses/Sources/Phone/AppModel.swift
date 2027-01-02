@@ -348,9 +348,12 @@ final class AppModel {
     didSet {
       // They went on, or it's written another way now.
       if ahead?.start.fits(partial) == false { dropAhead() }
-      scheduleRender()
+      if partial != oldValue { drawWords() }
     }
   }
+  /// What of that is on the glasses.
+  @ObservationIgnored private var liveWords = LiveWords()
+  @ObservationIgnored private var wordsWaiting: Task<Void, Never>?
   /// What the glasses wrote while the wearer tries out "Claude" in Settings, newest first. Nil when they aren't. It's never saved.
   var nameTries: [NameAttempt]?
   struct NameAttempt: Identifiable {
@@ -447,6 +450,11 @@ final class AppModel {
   var settledAt: Date?
   /// They've pressed the button to send it, and their last words may still come.
   var sendClock: Task<Void, Never>? { didSet { if (sendClock == nil) != (oldValue == nil) { scheduleRender() } } }
+  /// Their question counted before it was sure that they're done, and they may still go on.
+  @ObservationIgnored var mayGoOn: MayGoOn?
+  @ObservationIgnored var earlyStarts = EarlyStarts()
+  /// When the last word of their last request came in.
+  @ObservationIgnored var lastWord: ContinuousClock.Instant?
   /// When that went out by itself.
   @ObservationIgnored var wentOut: ContinuousClock.Instant?
   /// What they've asked, as far as they've said it, while it isn't sure yet that they're done.
@@ -987,11 +995,15 @@ final class AppModel {
         self?.glasses.log.notice("Pressed a button that opens a screen")
         self?.goBack(to: $0)
       },
-      stopChat: { [weak self] in self?.stopChat() },
+      stopChat: { [weak self] in
+        // It counted just before they pressed Send, and that's where Stop is now.
+        guard let self, !self.pressedTooLate() else { return }
+        self.stopChat()
+      },
       later: { [weak self] in self?.later() },
       offer: { [weak self] in self?.settleOffer($0) },
       draft: { [weak self] in
-        self?.glasses.log.notice("Pressed \(String(describing: $0), privacy: .public) on a longer message")
+        self?.glasses.log.notice("Pressed \(String(describing: $0), privacy: .public) on what they're saying")
         guard let self else { return }
         if $0 == .send, self.pressedTooLate() { return }
         if $0 == .send, self.screen == .listening { self.sendOnceWritten() } else { self.draftCommand($0) }
@@ -1069,6 +1081,18 @@ final class AppModel {
     }
   }
 
+  /// New words while they talk. They don't come up one by one, because the buttons have to stay long enough for a press.
+  private func drawWords() {
+    wordsWaiting?.cancel()
+    guard let wait = liveWords.change(partial, pause: draft == nil ? LiveWords.pause : LiveWords.longPause, at: ProcessInfo.processInfo.systemUptime) else { return scheduleRender() }
+    wordsWaiting = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(wait))
+      guard let self, !Task.isCancelled, self.screen == .listening else { return }
+      self.liveWords.show(self.partial, at: ProcessInfo.processInfo.systemUptime)
+      self.scheduleRender()
+    }
+  }
+
   func renderNow() {
     // First, so what changes on the bell is in this picture, and doesn't need one of its own.
     let queued = renderQueued
@@ -1087,7 +1111,10 @@ final class AppModel {
     }
     // Everything rests on its first frame, so nothing is left hanging in the air.
     if !somethingMoving, tick != 0 { tick = 0 }
-    let now = snapshot
+    var now = snapshot
+    // Once they've pressed the button, all of it is there.
+    if sendClock != nil { liveWords.show(partial, at: ProcessInfo.processInfo.systemUptime) }
+    if screen == .listening { now.partialTranscript = liveWords.shown }
     glasses.show(now, actions)
     visibleDrawn = GlassesScreens.visible(now)
     if let r = GlassesScreens.atWork(now), r.id == pageOpened, r.feed.isCurrent, !(r.feed.steps.isEmpty && r.feed.plan.isEmpty && r.feed.log.isEmpty) { pageOpened = nil }
@@ -1466,7 +1493,8 @@ final class AppModel {
     if let head { glasses.log.notice("It had a head start of \(GlassesController.seconds(since: head.at), format: .fixed(precision: 1)) s") }
     // What Claude remembers about this goes along with the question.
     let known = head == nil ? context(for: text) : ""
-    let asked = ContinuousClock.now
+    let asked = ContinuousClock.now, spoke = aloud ? lastWord : nil
+    lastWord = nil
     // The list as Chat sees it now. It answers with a number.
     let listed = head?.listed ?? pointable, mayPass = head?.mayPass ?? (image == nil && canHandOver), up = listed.firstIndex { $0.id == seeing }.map { $0 + 1 }
     let task = Task { @MainActor [weak self] in
@@ -1483,6 +1511,7 @@ final class AppModel {
         }
         if case .done = event {
           if let r = passing?.request {
+            await self.surelyDone()
             await self.reportDone()
             guard !Task.isCancelled else { return }
             self.glasses.log.notice("Chat passed it on after \(GlassesController.seconds(since: asked), format: .fixed(precision: 1)) s")
@@ -1497,6 +1526,7 @@ final class AppModel {
         if case .text = e, wasEmpty {
           UIImpactFeedbackGenerator(style: .soft).impactOccurred()
           self.glasses.log.notice("First words after \(GlassesController.seconds(since: asked), format: .fixed(precision: 1)) s, photo: \(image != nil)")
+          if let spoke { self.glasses.log.notice("That's \(GlassesController.seconds(since: spoke), format: .fixed(precision: 2)) s after the last word") }
         }
         // It looks something up first, so what it said until now wasn't the answer.
         if case .step = e, self.chat.answer.isEmpty { self.sayBeforeStep() }

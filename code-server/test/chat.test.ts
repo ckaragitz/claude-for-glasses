@@ -227,6 +227,43 @@ test("of three questions right after each other, the last one is answered", asyn
   chats.close();
 });
 
+test("a question that may still go on holds its web search until it counts", async () => {
+  /** Stands in for a Claude Code that searches first, if the hook lets it. */
+  const searched: string[] = [], waiting: string[] = [];
+  const start: any = (prompt: AsyncIterable<any>, options: any) => {
+    async function* run() {
+      for await (const m of prompt) {
+        const q = m.message.content.find((p: any) => /rome|oslo/i.test(p.text)).text;
+        yield { type: "system", subtype: "init" };
+        waiting.push(q);
+        const r = await options.hooks.PreToolUse[0].hooks[0]({}, undefined, {});
+        if (r.hookSpecificOutput?.permissionDecision === "deny") { yield { type: "result", subtype: "error_during_execution", is_error: true }; continue; }
+        searched.push(q);
+        yield* reply("Sunny").slice(1);
+      }
+    }
+    return Object.assign(run(), { close() {}, async interrupt() {} });
+  };
+  const chats = new Chats({ start }), url = await serve(chats);
+  const counts = (early: string) => fetch(`${url}/counts`, { method: "POST", headers, body: JSON.stringify({ early }) });
+  // One that's taken back is never searched for.
+  await hangUp(url, ask({ question: "weather in Rome", early: "a" }), () => waiting.length);
+  const later = post(url, ask({ question: "weather in Oslo", early: "b" }));
+  while (waiting.length < 2) await new Promise((r) => setTimeout(r, 5));
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(searched, []);
+  assert.equal((await counts("nobody")).status, 200);
+  assert.equal((await counts("")).status, 400);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(searched, []);
+  await counts("b");
+  assert.equal(text((await later).events), "Sunny");
+  assert.deepEqual(searched, ["weather in Oslo"]);
+  // One that counts from the start doesn't wait, and neither does one from an older app.
+  assert.equal(text((await post(url, ask({ question: "Rome again", history: [{ q: "weather in Oslo", a: "Sunny" }] }))).events), "Sunny");
+  chats.close();
+});
+
 test("one that doesn't stop is replaced", async () => {
   const f = stoppable(60_000), chats = new Chats({ start: f.start }), url = await serve(chats);
   await hangUp(url, ask({ question: "the weather…" }), () => f.started[0]?.said.length ?? 0);

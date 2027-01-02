@@ -83,6 +83,23 @@ final class HeadStartTests: XCTestCase {
     }
   }
 
+  /// Their computer holds its web searches until it hears that the question counts.
+  func testTheirComputerHearsThatItCounts() async throws {
+    let mac = MacChat(computers: [try XCTUnwrap(CodeServerClient(url: try CodeServer.url().absoluteString, token: CodeServer.token))], key: nil)
+    let wrote = LockedBox("")
+    let head = HeadStart("search for the news") { mac.ask("search for the news", photo: nil, context: nil, sure: $0) }
+    let reader = Task { for await e in head.answer { if case .text(let t) = e { wrote.value += t } } }
+    try await Task.sleep(for: .milliseconds(600))
+    XCTAssertEqual(wrote.value, "", "it waits")
+    head.take()
+    await reader.value
+    XCTAssertTrue(wrote.value.contains("search for the news"), wrote.value)
+    // One that counts from the start has nothing to wait for.
+    var text = ""
+    for await e in mac.ask("search for the weather", photo: nil, context: nil) { if case .text(let t) = e { text += t } }
+    XCTAssertTrue(text.contains("search for the weather"), text)
+  }
+
   func testTheKeyForgetsADroppedOneToo() async throws {
     let engine = ChatEngine(config: ClaudeConfig(apiKey: "sk-test", baseURL: try FakeAPI.url()))
     for counts in [false, true] {
@@ -97,13 +114,18 @@ final class HeadStartTests: XCTestCase {
     XCTAssertEqual(owed, 0)
   }
 
-  func testOnlyForTheSameWords() {
-    let head = HeadStart("what's the weather in rome") { _ in AsyncStream { $0.finish() } }
-    for same in ["what's the weather in rome", "What’s the weather in Rome?", " What's the weather, in Rome. "] { XCTAssertTrue(head.fits(same), same) }
-    for other in ["what's the weather in rome tomorrow", "what's the weather in", "what's the weather in Rouen", ""] { XCTAssertFalse(head.fits(other), other) }
+  func testOnlyForTheSameQuestion() {
+    func fits(_ asked: String, _ said: String) -> Bool { HeadStart(asked) { _ in AsyncStream { $0.finish() } }.fits(said) }
+    for same in ["what's the weather in rome", "What’s the weather in Rome?", " What's the weather, in Rome. ", "what is the weather in rome", "So, what's the weather in Rome, please", "um what's the uh weather in Rome"] {
+      XCTAssertTrue(fits("what's the weather in rome", same), same)
+    }
+    for other in ["what's the weather in rome tomorrow", "what's the weather in", "what's the weather in Rouen", "what was the weather in Rome", "what's the weather not in Rome", ""] {
+      XCTAssertFalse(fits("what's the weather in rome", other), other)
+    }
     // What's left out here would change the question.
-    for (a, b) in [("what is C", "What is C++?"), ("what's 5 + 3", "What's 5 - 3?"), ("is $20 a lot", "Is €20 a lot?"), ("what's 5 times 3", "What's .5 times 3?"), ("what's 15 times 3", "What's 1.5 times 3?"), ("what is 5", "What is 5!")] {
-      XCTAssertFalse(HeadStart(a) { _ in AsyncStream { $0.finish() } }.fits(b), b)
+    for (a, b) in [("what is C", "What is C++?"), ("what's 5 + 3", "What's 5 - 3?"), ("is $20 a lot", "Is €20 a lot?"), ("what's 5 times 3", "What's .5 times 3?"), ("what's 15 times 3", "What's 1.5 times 3?"), ("what is 5", "What is 5!"),
+                   ("how do you say", "How do you say please?"), ("how do you say in Spanish", "how do you say please in Spanish"), ("is it safe", "is it not safe"), ("can I eat this", "can't I eat this"), ("", "")] {
+      XCTAssertFalse(fits(a, b), b)
     }
   }
 }

@@ -297,6 +297,14 @@ public enum Spoken {
     return heard.split(whereSeparator: \.isWhitespace).dropFirst(end.at).joined(separator: " ")
   }
 
+  /// Whether Claude's own voice is in this, when Claude had begun to answer and they may have gone on all the same.
+  public static func hasOwn(_ said: String, in heard: String) -> Bool {
+    let own = list(said), words = list(heard)
+    // Two words in a row that Claude says too are Claude's. So is the one that Claude has just begun with.
+    let pairs = Set(zip(own, own.dropFirst()).map { "\($0) \($1)" })
+    return words.first.map { $0 == own.first } == true || zip(words, words.dropFirst()).contains { pairs.contains("\($0) \($1)") }
+  }
+
   /// How many words came before theirs.
   public static func cameIn(_ mine: String, in heard: String) -> Int { max(0, list(heard).count - list(mine).count) }
 
