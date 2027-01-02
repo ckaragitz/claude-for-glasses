@@ -111,7 +111,8 @@ struct MicTestView: View {
   }
 
   private func play(_ file: URL) {
-    guard model.micTest == nil else { return }
+    // Not while a stopped round is still on its way out either.
+    guard model.micTask == nil else { return }
     try? Sound.forPlaying()
     player = try? AVAudioPlayer(contentsOf: file)
     player?.play()

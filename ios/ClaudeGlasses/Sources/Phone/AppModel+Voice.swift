@@ -15,7 +15,7 @@ extension AppModel {
   private var microphoneOff: String? {
     if !microphoneAllowed, !settings.simulatedGlasses { return "not allowed" }
     if onCall { return "on a call" }
-    if micTest != nil { return "trying out another one" }
+    if micTest != nil || Sound.changing { return "trying out another one" }
     if glasses.takingPhoto { return "taking a photo" }
     if [.listening, .check].contains(screen) || mayGoOn != nil || handsFreeOn || nameTries != nil || assisting != nil && assistant?.checkingIn != true { return nil }
     return quiet ? "quiet" : settings.handsFree ? "not connected" : "hands-free is off"

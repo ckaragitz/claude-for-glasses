@@ -835,6 +835,8 @@ final class AppModel {
   }
 
   func updateAwake() {
+    // The whole app would wait for that. It's done again right after.
+    guard !Sound.changing else { return }
     // The test is also about a locked iPhone, and it goes on when the glasses drop out.
     if micTest != nil { return awake.start() }
     if !settings.stayAwake || settings.simulatedGlasses || glassesStatus == .needsRegistration { awake.stop() }

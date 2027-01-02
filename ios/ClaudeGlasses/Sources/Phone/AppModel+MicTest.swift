@@ -14,6 +14,8 @@ extension AppModel {
     micProblem = nil
     micTask = Task { @MainActor in
       if let no = await micRefused(way) { micProblem = no } else if !Task.isCancelled { await runMicTest(way, round) }
+      // Stopped while the glasses were still changing over: both had to wait for that.
+      if Task.isCancelled { updateMicrophone(); updateAwake() }
       // The glasses need a moment to close one before the next can open. Not in this task, because a stopped one doesn't wait.
       if Task.isCancelled { await Task { try? await Task.sleep(for: .seconds(2)) }.value }
       micTask = nil

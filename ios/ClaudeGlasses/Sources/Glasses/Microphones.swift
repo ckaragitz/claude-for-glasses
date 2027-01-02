@@ -13,6 +13,8 @@ import OSLog
 enum Sound {
   /// The call microphone is on. Claude's voice then goes the same way, and nothing may switch the session back underneath it.
   static var calling = false
+  /// iOS is changing over to it, on another thread. That takes as long as the glasses need, and whatever sets the session meanwhile waits for it.
+  static var changing = false
 
   /// For Claude's voice, and the silence that keeps the app awake. Both use this, so neither one stops the other.
   static func forPlaying() throws {
@@ -44,8 +46,6 @@ final class CallMicrophone: GlassesSound {
   private var watching: [any NSObjectProtocol] = []
   /// Not before the change is done: an engine that starts in the middle of it can take the app down.
   private var changed = false
-  /// iOS is at it, on another thread. It takes as long as the glasses need, or until the wearer has answered iOS's question.
-  private var changing = false
   private(set) var device: String?
   private(set) var problem: String?
 
@@ -68,13 +68,13 @@ final class CallMicrophone: GlassesSound {
         MainActor.assumeIsolated { self?.listen() }
       })
     }
-    changing = true
+    Sound.changing = true
     do { device = try await Self.changeOver(anywhere: anywhere) } catch {
-      changing = false
+      Sound.changing = false
       if !Sound.calling { Self.changeBack() }
       throw error
     }
-    changing = false
+    Sound.changing = false
     // They stopped it meanwhile, and this changed over after all.
     guard Sound.calling else {
       Self.changeBack()
@@ -137,8 +137,8 @@ final class CallMicrophone: GlassesSound {
     engine = nil
     guard Sound.calling else { return }
     Sound.calling = false
-    // In the middle of changing over it would wait for that, and the whole app with it. `open` does it once that's done.
-    if !changing { Self.changeBack() }
+    // In the middle of changing over, the whole app would wait for that. `open` does it once that's done.
+    if !Sound.changing { Self.changeBack() }
   }
 
   private static func changeBack() {
