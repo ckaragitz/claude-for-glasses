@@ -42,6 +42,29 @@ public enum Turn: Equatable, Sendable {
     }
   }
 
+  /// The glasses call a sentence over after about two seconds, also in the middle of one. Then the rest gets this much longer.
+  public static let rest: TimeInterval = 2.5
+
+  /// Whether what the glasses called over is only the beginning: "what's the weather in". Not everything that ends on a small word is.
+  static func stopsShort(_ said: String) -> Bool {
+    guard VoiceRouter.unfinished(said) else { return false }
+    let who = "(it|this|that|these|those|he|she|they|we|you|i|everyone)"
+    // "What is that", "what's going on", "what's it for", "who are they talking about". And "I'm in": the glasses begin every sentence with a
+    // capital, so "Traffic" after it would look like the name of a place.
+    let whole = #"(^| )(that|going on)$|^i'm in$|^(what|who|which|where)('s|'re| is| are| am| was| were) \#(who) (for|about|\w+ing (for|about|in|on|at|with|to|of|by))$"#
+    return VoiceRouter.plain(said).range(of: whole, options: .regularExpression) == nil
+  }
+
+  /// All of it, when the glasses called it over after `begun` and this came then.
+  public static func whole(_ begun: String, then more: String, _ ctx: VoiceContext = VoiceContext()) -> String {
+    guard !begun.isEmpty else { return more }
+    guard !more.isEmpty else { return begun }
+    // They've begun again, or want something else now.
+    if VoiceRouter.isStart(begun, of: more) || VoiceRouter.dropsIt(more, ctx) { return more }
+    // The glasses end every sentence with a dot or a question mark, also this one.
+    return begun.replacingOccurrences(of: #"[\s.,?!…]+$"#, with: "", options: .regularExpression) + " " + more
+  }
+
   public static func of(_ said: String) -> Turn {
     guard !said.isEmpty, !VoiceRouter.unfinished(said) else { return .goesOn }
     return isWhole(said) ? .done : .open

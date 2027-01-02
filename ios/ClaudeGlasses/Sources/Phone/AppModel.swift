@@ -519,7 +519,7 @@ final class AppModel {
   @ObservationIgnored var reportWhenAsked: (id: String, turn: Int)?
   /// They said what they just said wasn't about this app.
   @ObservationIgnored var notFeedback = false
-  /// What they've said so far, of something that takes more than one breath.
+  /// What they've said so far, of something that takes more than one breath, or that the glasses called over in the middle.
   @ObservationIgnored var told = ""
   /// They tapped a notification about a report.
   var feedbackOpen = false
