@@ -251,7 +251,7 @@ enum OnThisPhone {
       }
       Task {
         try? await Task.sleep(for: .seconds(30))
-        once.resume(.success(pieces.all.isEmpty ? nil : pieces.all))
+        once.resume(.success(nil))
       }
     }
   }
