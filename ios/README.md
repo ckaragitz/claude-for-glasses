@@ -210,7 +210,9 @@ another word, Settings shows what the glasses write, and the wearer can say that
 
 Nobody presses Enter when they speak, and the glasses only say that a sentence is over about 2 seconds after the last word. So the app judges
 it from the words (`Turn`). A question for Chat that's plainly whole, like "What's the weather in Lisbon?", counts after 1.2 seconds without a
-new word. "What's the weather in" waits 8 seconds for the rest. Everything else waits 2, because a shorter wait cuts people off when they pause.
+new word. Everything else waits 2, because a shorter wait cuts people off when they pause. "What's the weather in" waits for the rest until about
+4.5 seconds after the last word. The glasses call it over before that and write the rest as a sentence of its own, so the app puts the two together
+(`Turn.stopsShort`, `Turn.whole`). The price is that a question that really ends on such a word, like "What is a boat hook for?", waits that long too.
 
 So that they don't wait for nothing either, a question for Chat already goes out while it isn't sure yet (`HeadStart`), after 0.4 seconds or 1,
 with nothing new on the glasses. When they go on, that answer is dropped and the whole question goes out. Claude doesn't search the web before

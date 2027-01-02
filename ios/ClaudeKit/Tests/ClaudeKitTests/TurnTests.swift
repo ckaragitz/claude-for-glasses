@@ -29,6 +29,43 @@ final class TurnTests: XCTestCase {
     XCTAssertNil(Turn.goesOn.head)
   }
 
+  /// The glasses call a sentence over in a longer pause, also in the middle of it.
+  func testAQuestionCalledOverInTheMiddleWaitsForTheRest() {
+    for s in ["what's the weather in", "What's the weather in?", "how do I get to", "remind me to", "set a timer for", "tell me a", "who wrote the", "what's the tallest building in", "what's the meaning of", "what's that in", "is it far to the",
+              "fix the login page and", "make a slide deck about", "what's the weather um", "um", "I found a bug in the"] {
+      XCTAssertTrue(VoiceRouter.stopsShort(s), s)
+    }
+    for s in ["", "what is that", "tell me about that", "what's the weather in Lisbon", "who wrote Moby Dick", "stop", "what's going on", "What's it for?", "what is this about", "who are they talking about", "what am I looking at", "what are you waiting for"] {
+      XCTAssertFalse(VoiceRouter.stopsShort(s), s)
+    }
+  }
+
+  func testACommandThatEndsOnASmallWordIsWhole() {
+    for s in ["hold on", "hang on", "voice on", "turn your voice on", "what are my agents working on"] { XCTAssertFalse(VoiceRouter.stopsShort(s), s) }
+    var c = VoiceContext()
+    c.checkingIn = true
+    XCTAssertFalse(VoiceRouter.stopsShort("carry on", c))
+    c = VoiceContext()
+    c.options = ["Plan A", "Plan B"]
+    XCTAssertFalse(VoiceRouter.stopsShort("plan A", c))
+    XCTAssertTrue(VoiceRouter.stopsShort("the one with the", c))
+    c = VoiceContext()
+    c.approvalUp = true
+    XCTAssertFalse(VoiceRouter.stopsShort("no, hold on", c))
+  }
+
+  func testTheRestIsPutToIt() {
+    XCTAssertEqual(Turn.whole("What's the weather in", then: "Lisbon"), "What's the weather in Lisbon")
+    XCTAssertEqual(Turn.whole("What's the weather in.", then: "Lisbon?"), "What's the weather in Lisbon?")
+    XCTAssertEqual(Turn.whole("", then: "Lisbon"), "Lisbon")
+    // Nothing more came, so it stays as it was.
+    XCTAssertEqual(Turn.whole("What is a boat hook for?", then: ""), "What is a boat hook for?")
+    // They've begun again, or don't want it any more.
+    XCTAssertEqual(Turn.whole("What's the weather in", then: "what's the weather in Lisbon"), "what's the weather in Lisbon")
+    XCTAssertEqual(Turn.whole("fix the login page and", then: "never mind"), "never mind")
+    XCTAssertEqual(Turn.whole("how do I get to", then: "the next stop"), "how do I get to the next stop")
+  }
+
   func testWhatComesAfterBelongsToIt() {
     for more in ["on Friday", "tomorrow", "in Porto", "and in Madrid", "for two people", "no I mean Porto", "sorry, I meant Porto", "actually in Porto", "when it rains", "where I live", "with kids", "right now", "if you don't mind the cold", "or Porto", "this weekend",
                  "next to the river", "Friday", "on the weekend", "in a small pan", "last night", "by train", "times two", "divided by three"] {

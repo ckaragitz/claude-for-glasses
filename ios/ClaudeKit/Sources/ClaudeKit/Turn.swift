@@ -42,6 +42,27 @@ public enum Turn: Equatable, Sendable {
     }
   }
 
+  /// The glasses call a sentence over after about two seconds, also in the middle of one. Then the rest gets this much longer.
+  public static let rest: TimeInterval = 2.5
+
+  /// Whether what the glasses called over is only the beginning: "what's the weather in". Not everything that ends on a small word is.
+  static func stopsShort(_ said: String) -> Bool {
+    guard VoiceRouter.unfinished(said) else { return false }
+    let who = "(it|this|that|these|those|he|she|they|we|you|i|everyone)"
+    // "What is that", "what's going on", "what's it for", "who are they talking about".
+    let whole = #"(^| )(that|going on)$|^(what|who|which|where)('s|'re| is| are| am| was| were) \#(who) (for|about|\w+ing (for|about|in|on|at|with|to|of|by))$"#
+    return VoiceRouter.plain(said).range(of: whole, options: .regularExpression) == nil
+  }
+
+  /// All of it, when the glasses called it over after `begun` and this came then.
+  public static func whole(_ begun: String, then more: String) -> String {
+    guard !more.isEmpty else { return begun }
+    // They've begun again, or don't want it any more.
+    if VoiceRouter.isStart(begun, of: more) || VoiceRouter.route(more) == .stop { return more }
+    // The glasses end every sentence with a dot or a question mark, also this one.
+    return [begun.replacingOccurrences(of: #"[\s.,?!…]+$"#, with: "", options: .regularExpression), more].filter { !$0.isEmpty }.joined(separator: " ")
+  }
+
   public static func of(_ said: String) -> Turn {
     guard !said.isEmpty, !VoiceRouter.unfinished(said) else { return .goesOn }
     return isWhole(said) ? .done : .open

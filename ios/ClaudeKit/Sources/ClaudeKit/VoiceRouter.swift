@@ -265,6 +265,17 @@ public enum VoiceRouter {
       || said.lowercased().range(of: #"\b(um|uh)[.,]*$"#, options: .regularExpression) != nil
   }
 
+  /// The glasses have called it over, and it's only the beginning. What holds no words of theirs is never missing any: "hold on",
+  /// "what are my agents working on", "Plan A" out of the choices they were given.
+  public static func stopsShort(_ said: String, _ ctx: VoiceContext = VoiceContext()) -> Bool {
+    guard Turn.stopsShort(said) else { return false }
+    switch route(said, ctx) {
+    case .ask, .remind, .remember, .todo, .forget, .finished, .look, .agent, .code, .followUp, .assistant, .make, .tellSession, .feedback, .project: return true
+    case .answer(let one): return ctx.options?.contains(one) != true
+    default: return false
+    }
+  }
+
   public static func route(_ said: String, _ ctx: VoiceContext = VoiceContext(), now: Date = Date()) -> VoiceCommand {
     let text = said.trimmingCharacters(in: .whitespacesAndNewlines)
     let t = normalize(text)
