@@ -482,9 +482,9 @@ extension AppModel {
     if let since = speaker.audible, since > q.at, ContinuousClock.now - since > .seconds(0.5) { return false }
     glasses.log.notice("They went on after it counted, so that answer is taken back")
     chatTask?.cancel()
-    // It may have been answered already.
+    // It may have been answered already. The next question waits for this.
     let engine = chatEngine
-    Task { await engine.takeBack() }
+    takingBack = Task { await engine.takeBack() }
     (prompt, photo, chat, turns, again) = (q.prompt, q.photo, q.chat, q.turns, q.again)
     listen(q.intent, already: true)
     guard screen == .listening else { return true }
@@ -613,9 +613,10 @@ extension AppModel {
   private func startAhead() {
     guard screen == .listening, ahead == nil, draft == nil, isForChat(partial) else { return }
     guard earlyStarts.start(at: ProcessInfo.processInfo.systemUptime) else { return }
-    let engine = chatEngine, question = partial, known = context(for: partial)
+    let engine = chatEngine, question = partial, known = context(for: partial), takingBack = takingBack
     ahead = Ahead(
       start: HeadStart(question, spent: { [weak self] d in Task { @MainActor [weak self] in self?.spent(d) } }) { sure in
+        await takingBack?.value
         await (engine as? MacChat)?.setPlanOnly(false)
         return engine.ask(question, photo: nil, context: known.isEmpty ? nil : known, sure: sure)
       },

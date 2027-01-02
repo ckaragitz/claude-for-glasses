@@ -151,7 +151,7 @@ final class HeadStartTests: XCTestCase {
     }
     // What's left out here would change the question.
     for (a, b) in [("what is C", "What is C++?"), ("what's 5 + 3", "What's 5 - 3?"), ("is $20 a lot", "Is €20 a lot?"), ("what's 5 times 3", "What's .5 times 3?"), ("what's 15 times 3", "What's 1.5 times 3?"), ("what is 5", "What is 5!"),
-                   ("how do you say", "How do you say please?"), ("how do you say in Spanish", "how do you say please in Spanish"), ("is it safe", "is it not safe"), ("can I eat this", "can't I eat this"), ("", "")] {
+                   ("how do you say", "How do you say please?"), ("how do you say in Spanish", "how do you say please in Spanish"), ("how do you translate", "how do you translate please"), ("is it safe", "is it not safe"), ("can I eat this", "can't I eat this"), ("", "")] {
       XCTAssertFalse(fits(a, b), b)
     }
   }

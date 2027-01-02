@@ -16,6 +16,8 @@ public actor MacChat: ChatAnswering {
   private var keyKnows = 0
   /// Who answered the last question, once that's part of the conversation.
   private var answeredBy: Place?
+  /// How much the key's engine knew before it was asked that.
+  private var keyKnew = 0
   private var keyAsked = Date.distantPast
   private var lastAsk = Date.distantPast
   private var chat = UUID().uuidString
@@ -54,8 +56,10 @@ public actor MacChat: ChatAnswering {
     guard let by = answeredBy else { return }
     answeredBy = nil
     said.removeLast()
-    keyKnows = min(keyKnows, said.count)
-    if by == .remote { await key?.takeBack() }
+    guard by == .remote else { return }
+    // It goes back to before it was told what the computer had answered, too.
+    keyKnows = keyKnew
+    await key?.takeBack()
   }
 
   private func forget() {
@@ -178,6 +182,7 @@ public actor MacChat: ChatAnswering {
     let earlier = missed.isEmpty ? nil : "Said since then in this conversation, answered by you:\n\n" + missed.joined(separator: "\n\n")
     let all = [earlier, context].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
     keyAsked = Date()
+    keyKnew = keyKnows
     var answer = ""
     for await e in key.ask(text, photo: photo, context: all.isEmpty ? nil : all, sure: sure) {
       if elseTry, answer.isEmpty, case .error(let why, _) = e { return why }

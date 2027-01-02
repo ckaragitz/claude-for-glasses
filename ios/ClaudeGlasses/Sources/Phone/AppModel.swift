@@ -452,6 +452,7 @@ final class AppModel {
   var sendClock: Task<Void, Never>? { didSet { if (sendClock == nil) != (oldValue == nil) { scheduleRender() } } }
   /// Their question counted before it was sure that they're done, and they may still go on.
   @ObservationIgnored var mayGoOn: MayGoOn?
+  @ObservationIgnored var takingBack: Task<Void, Never>?
   @ObservationIgnored var earlyStarts = EarlyStarts()
   /// When the last word of their last request came in.
   @ObservationIgnored var lastWord: ContinuousClock.Instant?
@@ -1453,6 +1454,8 @@ final class AppModel {
   func stopChat() {
     hush()
     chatTask?.cancel()
+    // They don't want it, so nothing that's said now brings it back.
+    if mayGoOn != nil { mayGoOn = nil; updateMicrophone() }
     guard chat.isBusy else { return }
     chat.apply(.done(stopReason: "stopped", elapsedMs: 0))
     chat.apply(.phase(.done, "Stopped"))
@@ -1497,7 +1500,9 @@ final class AppModel {
     lastWord = nil
     // The list as Chat sees it now. It answers with a number.
     let listed = head?.listed ?? pointable, mayPass = head?.mayPass ?? (image == nil && canHandOver), up = listed.firstIndex { $0.id == seeing }.map { $0 + 1 }
+    let takingBack = takingBack
     let task = Task { @MainActor [weak self] in
+      await takingBack?.value
       let sofar = await live?.context()
       if head == nil { await (engine as? MacChat)?.setPlanOnly(over != nil) }
       let context = [known, sofar, forCode && mayPass ? HandOver.mustPass(seeing: up) : nil].compactMap { $0 }.joined(separator: "\n\n")

@@ -50,7 +50,7 @@ public final class HeadStart: Sendable {
     }.filter { !["", "um", "uh"].contains($0) }
     while words.count > 1, let first = words.first, ["hey", "ok", "okay", "so", "well", "oh", "please"].contains(first) { words.removeFirst() }
     // "How do you say please" is about the word.
-    if words.count > 2, words.last == "please", !["say", "spell", "write", "pronounce", "for", "word", "is", "of"].contains(words[words.count - 2]) { words.removeLast() }
+    if words.count > 2, words.last == "please", !words.contains(where: { ["say", "spell", "write", "type", "pronounce", "translate", "sign", "word"].contains($0) }) { words.removeLast() }
     return words.flatMap { word -> [Substring] in
       for (short, whole) in [("what's", "what"), ("who's", "who"), ("where's", "where"), ("how's", "how"), ("when's", "when"), ("it's", "it"), ("that's", "that")] where word == short { return [Substring(whole), "is"] }
       return [word]

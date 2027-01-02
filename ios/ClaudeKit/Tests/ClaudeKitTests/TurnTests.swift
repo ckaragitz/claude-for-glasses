@@ -31,7 +31,7 @@ final class TurnTests: XCTestCase {
 
   func testWhatComesAfterBelongsToIt() {
     for more in ["on Friday", "tomorrow", "in Porto", "and in Madrid", "for two people", "no I mean Porto", "sorry, I meant Porto", "actually in Porto", "when it rains", "where I live", "with kids", "right now", "if you don't mind the cold", "or Porto", "this weekend",
-                 "next to the river", "Friday"] {
+                 "next to the river", "Friday", "on the weekend", "in a small pan", "last night", "by train"] {
       XCTAssertTrue(Turn.isMore(more), more)
     }
   }
@@ -39,7 +39,8 @@ final class TurnTests: XCTestCase {
   /// Someone next to them, or something new. The glasses write it word by word, so the start of it has to be told apart too.
   func testWhatSomeoneElseSaysDoesnt() {
     for other in ["Mike, did you call Steve", "did you call Steve", "hey Sam are you hungry", "I'll be right there", "yeah I know", "thanks", "what's that", "we should go", "are you coming", "Anna can you pass the salt", "it's over there", "", "um", "please",
-                  "and then he left", "and I told her that", "but what about Steve", "when are you coming", "that's so funny", "this is great", "no I don't think so", "actually I think we're done", "right over there", "cloud stop", "Claude, what's the time", "and Claude stop"] {
+                  "and then he left", "and I told her that", "but what about Steve", "when are you coming", "that's so funny", "this is great", "no I don't think so", "actually I think we're done", "right over there", "cloud stop", "Claude, what's the time", "and Claude stop",
+                  "by the way, did you call Steve", "of course", "in fact he did", "for sure", "in a minute", "at least try it", "to be honest", "on my way"] {
       let words = other.split(separator: " ")
       for n in 0...words.count { XCTAssertFalse(Turn.isMore(words.prefix(n).joined(separator: " ")), words.prefix(n).joined(separator: " ")) }
     }

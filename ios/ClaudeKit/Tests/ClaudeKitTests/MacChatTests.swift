@@ -71,6 +71,11 @@ final class MacChatTests: XCTestCase {
     XCTAssertGreaterThan(second.spent, 0)
     let told = try XCTUnwrap(key.asked.value.last?.1)
     XCTAssertTrue(told.contains("Wearer: first") && told.contains("From your Mac: first") && told.contains("it is noon"))
+    // They went on after all. The key forgets that one, so it's told again what came before it.
+    await c.takeBack()
+    _ = await ask(c, "no answer please, tonight")
+    let again = try XCTUnwrap(key.asked.value.last?.1)
+    XCTAssertTrue(again.contains("Wearer: first") && !again.contains("no answer"), again)
     // It was there for that one, so it isn't told again.
     _ = await ask(c, "no answer again")
     XCTAssertNil(key.asked.value.last?.1)

@@ -72,7 +72,7 @@ public enum Turn: Equatable, Sendable {
     best worst biggest largest smallest highest lowest longest shortest tallest fastest oldest newest latest first last next new good better other same big great average \
     main current total nearest closest cheapest top own whole
     mr mrs ms dr saint st san santa new north south east west los las el la port fort mount lake united
-    say spell pronounce call make cook get buy find fix use want need see tell give take put go
+    say spell pronounce translate sign call make cook get buy find fix use want need see tell give take put go
     till right old young little long half keep
     capital price population distance definition meaning difference number name word history
     hundred thousand million point dot plus minus times divided percent
@@ -86,8 +86,10 @@ public enum Turn: Equatable, Sendable {
   public static func isMore(_ words: String) -> Bool {
     let t = VoiceRouter.plain(words)
     func has(_ pattern: String) -> Bool { t.range(of: #"^((no|oh|sorry|wait|um|uh|well) )*("# + pattern + #")(?![\w'])"#, options: .regularExpression) != nil }
-    // "On Friday", "in Porto", "for two people".
-    if has("on|in|at|for|from|to|with|without|near|around|by|before|after|during|until|till|under|over|between|of|within|than|per|versus|vs|through|along|inside|outside") { return true }
+    // "On Friday", "in the evening", "for two people". Not "by the way", so "by the" isn't enough yet.
+    let phrases = "by the way|by now|of course|in fact|in an? (sec|second|minute|moment|bit)|in that case|in my|for (sure|real|now|me|you)|to (be|me|you)|at (least|all)|on (my way|it|the other)|after (all|you)|with (me|you)"
+    let small = "the|a|an|my|your|that|this"
+    if has(#"(?!(\#(phrases))(?![\w']))(on|in|at|for|from|to|with|without|near|around|by|before|after|during|until|till|under|over|between|of|within|than|per|versus|vs|through|along|inside|outside) ((\#(small)) )?(?!(\#(small))(?![\w']))\w+"#) { return true }
     if has("today|tonight|tomorrow|yesterday|next|last|(mon|tues|wednes|thurs|fri|satur|sun)day|right now|this (morning|afternoon|evening|week|weekend|month|year|summer|winter|spring|fall|time)") { return true }
     // They're putting it right.
     if has("i mean|i meant|make (it|that)|rather|instead") { return true }
