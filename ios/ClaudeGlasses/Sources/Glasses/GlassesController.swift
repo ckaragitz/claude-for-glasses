@@ -12,7 +12,8 @@ import UIKit
 ///
 /// Privacy: this talks to the glasses over Bluetooth on the phone. Speech is
 /// transcribed on the glasses/phone by the toolkit. The camera is only opened for a single photo
-/// when the wearer asks for one, and is closed right after. Analytics are opted out in Info.plist.
+/// when the wearer asks for one, or for a round of the microphone test, and is closed right after.
+/// Analytics are opted out in Info.plist.
 @MainActor
 final class GlassesController {
   enum Status: Equatable {
@@ -786,6 +787,21 @@ final class GlassesController {
     startListening()
   }
 
+  // MARK: Microphone test
+
+  /// Turns the speech recognition off, and waits until it is. Only one thing can have the microphone.
+  func speechOff() async {
+    guard let speech, speech.state != .stopped else { return }
+    speech.stop()
+    for _ in 0..<20 where speech.state != .stopped { try? await Task.sleep(for: .milliseconds(50)) }
+  }
+
+  func cameraSound(into log: SoundLog) throws -> CameraSound {
+    guard let session else { throw LookError.notConnected }
+    guard let camera = try session.addCamera(config: CameraSound.config) else { throw LookError.failed("The camera isn't available") }
+    return CameraSound(camera, into: log)
+  }
+
   // MARK: Camera (Look)
 
   enum LookError: LocalizedError {
@@ -826,10 +842,7 @@ final class GlassesController {
       }
     }
     // Also when it's only just starting, like right after the photo before.
-    if let speech, speech.state != .stopped {
-      speech.stop()
-      for _ in 0..<20 where speech.state != .stopped { try? await Task.sleep(for: .milliseconds(50)) }
-    }
+    await speechOff()
     let data = mock == nil ? try await still(from: s) : try await simulatedPhoto(from: s)
     log.notice("Photo after \(Self.seconds(since: began), format: .fixed(precision: 1)) s, \(data.count / 1024) KB")
     // Taking one can put the display away for a moment.

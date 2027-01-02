@@ -360,6 +360,17 @@ final class AppModel {
     let id = UUID()
     let heard: String
   }
+  /// The round of the microphone test that's going on.
+  var micTest: MicTest.Going? { didSet { if micTest != oldValue { scheduleRender() } } }
+  /// Every round so far, newest last. The recordings are files next to it.
+  var micResults: [MicTest.Result] = []
+  /// Why a round can't start.
+  var micProblem: String?
+  var micTask: Task<Void, Never>?
+  /// What's hearing them right now, for the test.
+  @ObservationIgnored var micOpen: (any GlassesSound)?
+  @ObservationIgnored var micScreen = ScreenWatch()
+  @ObservationIgnored var micWriting = false
   var prompt: String?
   var photo: UIImage? { didSet { photoOnGlasses = photo.map(Self.forGlasses) } }
   /// The same photo, drawn to fit the glasses.
@@ -821,6 +832,8 @@ final class AppModel {
   }
 
   func updateAwake() {
+    // The test is also about a locked iPhone, and it goes on when the glasses drop out.
+    if micTest != nil { return awake.start() }
     if !settings.stayAwake || settings.simulatedGlasses || glassesStatus == .needsRegistration { awake.stop() }
     else if glassesStatus == .connected { awake.start() }
     // They left for another app. "Hey Meta, open the Claude app" only gets through while this one is awake.
@@ -867,6 +880,7 @@ final class AppModel {
   func handle(_ input: GlassesInput) {
     touched = .now
     switch input {
+    case .action where micTest != nil, .capture where micTest != nil: stopMicTest()
     case .action where pressedTooLate(): break
     case .action where screen == .check: draftCommand(.more)
     // The listening screen came up by itself, just as they pressed the button for it.
@@ -897,6 +911,7 @@ final class AppModel {
     case .desktop(let id), .ideas(let id), .full(.some(let id)): show(.run(id))
     case .full(nil): show(.chat)
     case .quiet: wake()
+    case .micTest: stopMicTest()
     case .headsUp: endHeadsUp()
     case .approval, .question, .plan, .alert, .failed: later()
     case .notices: show(assisting == nil ? .home : .assistant)
@@ -1043,6 +1058,7 @@ final class AppModel {
     s.notSetUp = !isSetUp && !isDemo
     s.place = isSetUp ? placeForAll?.name ?? "Defaults" : nil
     s.agentsOff = agentsOff
+    s.micTest = micTest
     s.assistant = assistant
     s.alert = alerts.first?.attention
     s.agentNames = settings.agents.map(\.name)
@@ -1601,6 +1617,7 @@ final class AppModel {
   /// Takes one photo with the glasses, then listens for the question (unless it was already asked).
   func look(question: String? = nil) {
     guard settings.lookEnabled else { return }
+    stopMicTest()
     putAwayTurn()
     prompt = nil
     let aloud = bySpeech
@@ -1713,6 +1730,7 @@ final class AppModel {
   /// Whether a card may take over the glasses right now. In the middle of a sentence, an answer
   /// or a meeting it waits as a line on the screen instead.
   var canInterrupt: Bool {
+    if micTest != nil { return false }
     // A card that's being read stays put, so nobody allows one thing and gets another.
     if requestInView != nil || [.alert, .reminder, .headsUp, .check, .starting].contains(screen) { return false }
     if case .question(let id) = screen, runs.contains(where: { $0.id == id && $0.feed.question != nil }) { return false }

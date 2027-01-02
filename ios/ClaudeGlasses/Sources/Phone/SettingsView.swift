@@ -75,6 +75,7 @@ struct SettingsView: View {
           Toggle("Intro and celebration animations", isOn: $model.settings.glassesAnimations)
           Toggle("Keep working when the iPhone is locked", isOn: $model.settings.stayAwake)
           NavigationLink("Try it without glasses") { SimulatedGlassesView() }
+          NavigationLink("Microphone test") { MicTestView() }
         } header: {
           SwiftUI.Text("Glasses")
         } footer: {
@@ -89,7 +90,7 @@ struct SettingsView: View {
         } header: {
           SwiftUI.Text("Privacy")
         } footer: {
-          SwiftUI.Text("Look takes one photo when you press it or ask Claude to look, and sends it only to Claude. The camera is off the rest of the time. With the web on, agents can search and open any site.")
+          SwiftUI.Text("Look takes one photo when you press it or ask Claude to look, and sends it only to Claude. The camera is off the rest of the time, except in the microphone test under Glasses. With the web on, agents can search and open any site.")
         }
 
         Section {
@@ -123,6 +124,8 @@ struct SettingsView: View {
                      detail: "Go straight from this iPhone to Anthropic with your key. Anthropic doesn't train on API data by default. If you connect your own computer, they go through it while it's awake, on your Claude account, and that account's privacy settings apply. You can change that under Local or Remote.")
           PrivacyRow(icon: "waveform", title: "Your voice",
                      detail: "Turned into text by Meta's speech feature on the glasses side. This app only gets the text. What you say to Claude goes to Claude, a question already when you pause, and so does what Assistant hears while it's on. Everything else is thrown away on this phone.")
+          PrivacyRow(icon: "mic", title: "The microphone test",
+                     detail: "Records only while you run it, for a few seconds each time, and can pick up people near you. The recordings stay on this iPhone, which also turns them into text, until you delete them.")
           PrivacyRow(icon: "speaker.wave.2", title: "Claude's voice",
                      detail: "Off until you add an ElevenLabs key. Then what Claude says out loud goes to ElevenLabs to become sound: answers or their first line, what it asks and plans for a job, its question about a report, the report if you have it read out, heads-ups, what your Projects ask and answer, and names of jobs, threads, reminders and meetings. Never code or commands. ElevenLabs keeps it, under your account's settings there.")
           PrivacyRow(icon: "note.text", title: "Notes and memory",

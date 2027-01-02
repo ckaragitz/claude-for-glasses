@@ -702,7 +702,8 @@ wants Claude rather than Meta's AI.
 | ✉️ **Email, if you say so** | Off by default, read-only, and only on your own Mac, through the Gmail connector of your Claude account. Claude looks when you ask about your email. The Claude that reads it can't search the web, send anything or start work on your Mac, so an email can't talk it into that. |
 | 🌟 **Projects, if you connect them** | Their threads report to your own computer, on one locked address that takes in nothing else. They send titles, steps, messages and questions. When one needs your yes, also exactly what it would do, like a command or the change to a file. No other code or files. |
 | 🔑 **Your key stays put** | It's saved in the iPhone Keychain and locked to **this phone**. It never syncs to iCloud. |
-| 📷 **Camera off unless you ask** | Look is off out of the box. When it's on, it opens for a few seconds when you ask, takes one photo, then closes. Nothing else it sees is kept or sent, and the camera never runs in the background. |
+| 📷 **Camera off unless you ask** | Look is off out of the box. When it's on, it opens for a few seconds when you ask, takes one photo, then closes. Nothing else it sees is kept or sent, and it doesn't run in the background. The microphone test is the one exception. |
+| 🎤 **The microphone test, if you run it** | Settings → Microphone test tries two ways to hear you better. It records only while you run it, for a few seconds each time, and can pick up people near you. Half of it uses the camera, because that's how its sound comes, and its pictures are thrown away. The recordings stay on your iPhone, which also turns them into text, until you delete them. |
 | 🔊 **Its voice, if you say so** | Off until you add an ElevenLabs key. Then what Claude says out loud goes to ElevenLabs to become sound: answers or their first line, also about your email, what it asks and plans for a job, its question about a bug report, the report itself if you have it read out, heads-ups, what your Projects ask and answer, and the names of jobs, threads, reminders and meetings. Never code or commands. ElevenLabs keeps it under your account's settings there. |
 | 🐞 **Feedback, if you log it** | A report goes on GitHub, where everyone can read it, with your account's name on it. You read the exact text first, and nothing is posted before you say so. What you said in your own words only goes to Claude, and is deleted from your iPhone once the report is logged. |
 | 🚫 **Toolkit analytics off** | The app opts out of the Meta developer toolkit's analytics and crash reports. |
@@ -715,7 +716,7 @@ wants Claude rather than Meta's AI.
 **What it can't promise.** The glasses are still Meta hardware, running Meta
 software, and they pair through the Meta AI app. This app controls what *it* does,
 not what Meta's own software does. Meta's speech feature turns your voice into
-text: the app receives only the text, but where that conversion happens is up to
+text: the app receives only the text, except in the microphone test, but where that conversion happens is up to
 Meta's software. "Hey Meta" is Meta's wake word. Saying "Hey Meta, open the Claude app"
 hands over to Claude, and from then on your questions go to Claude. Take five
 minutes in the Meta AI app's privacy settings and turn off what you don't want.
@@ -742,7 +743,7 @@ on a Mac. The newest parts haven't been on the glasses yet, so here's what has b
 
 | | Works | Not tried yet |
 | --- | --- | --- |
-| **On real glasses** | Connecting and leaving, moving between buttons and pinching them, spoken questions, Look, switching between Local and Remote, finding the right project by name, asking about new email, the bell when something needs you | Assistant, plans, the job list and progress screens, long requests, Claude's voice, reporting a bug by voice, the screens of your Projects, the list behind the bell, staying closed when the iPhone app restarts, the action and capture buttons, "Hey Meta" |
+| **On real glasses** | Connecting and leaving, moving between buttons and pinching them, spoken questions, Look, switching between Local and Remote, finding the right project by name, asking about new email, the bell when something needs you | Assistant, plans, the job list and progress screens, long requests, Claude's voice, reporting a bug by voice, the screens of your Projects, the list behind the bell, staying closed when the iPhone app restarts, the action and capture buttons, "Hey Meta", the microphone test |
 | **In the iPhone simulator, with Meta's simulated glasses** | The job list. A job from the first question to the plan, the yes and the result, and one that waited in the queue. Claude's side was scripted. | |
 | **With real Claude** | Chat and Look, on a Mac and with an API key. An open terminal, approvals, questions, alerts and the list of sessions. Questions and plans for a task. A real Project whose threads report to the Mac, with a question and a yes | An agent's job in the cloud, such as a deck from start to finish. Cowork in the Claude app, messages to background sessions, Claude Code cloud sessions, sharing memory with the Claude app, writing a bug report, saying something to a whole Project |
 | **With other services** | Reading Gmail, from the Mac | Google Drive, ElevenLabs, logging a report on GitHub, and the agent's files in Microsoft Office itself |

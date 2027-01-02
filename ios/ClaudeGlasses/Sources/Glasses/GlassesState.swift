@@ -55,6 +55,8 @@ enum GlassesScreen: Equatable, Sendable {
   case headsUp
   /// Nothing to see, and nothing is heard, until they press the button.
   case quiet
+  /// Trying out the microphones, from Settings.
+  case micTest
 }
 
 extension GlassesScreen {
@@ -107,6 +109,7 @@ extension GlassesScreen {
     case .reminder: "A reminder"
     case .headsUp: "A word before a meeting"
     case .quiet: "Quiet"
+    case .micTest: "The microphone test"
     }
   }
 
@@ -359,6 +362,7 @@ struct GlassesSnapshot: Sendable {
   var place: String? = nil
   /// Agents run in their Anthropic account, which takes a key.
   var agentsOff = false
+  var micTest: MicTest.Going?
   /// Animation frame, advanced only while something is in progress.
   var tick: Int = 0
   /// What the clocks on it go by.
@@ -420,7 +424,7 @@ struct GlassesSnapshot: Sendable {
 
   var mode: Mode {
     switch screen {
-    case .home, .more, .chat, .help, .reminder, .quiet, .feedback, .notices: .chat
+    case .home, .more, .chat, .help, .reminder, .quiet, .feedback, .notices, .micTest: .chat
     case .failed: failed?.mode ?? .agents
     case .listening: draft != nil ? .code : listenIntent.planned.flatMap(run)?.mode ?? (listenIntent == .command && assistant != nil ? .assistant : listenIntent.mode)
     case .assistant, .wrapUp, .headsUp: .assistant

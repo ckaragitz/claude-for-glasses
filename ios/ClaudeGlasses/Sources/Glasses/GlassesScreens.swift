@@ -46,6 +46,7 @@ enum GlassesScreens {
     case .assistant: assistant(s, act)
     case .headsUp: headsUp(s, act)
     case .quiet: quiet(s, act)
+    case .micTest: s.micTest.map { micTest($0, act) } ?? home(s, act)
     case .wrapUp: wrapUp(s, act)
     case .agents: agents(s, act)
     case .code: code(s, act)
@@ -594,6 +595,19 @@ enum GlassesScreens {
       Text("Press the action button to talk.", style: .meta, color: .secondary)
       ButtonGroup(alignment: .start) {
         Button(label: "Wake up", style: .outline) { Task { @MainActor in act.back() } }.actionRole(.primary)
+      }
+    }
+  }
+
+  /// What to say while a microphone is tried out. It also shows whether the screen stays there meanwhile.
+  @MainActor
+  static func micTest(_ t: MicTest.Going, _ act: GlassesActions) -> FlexBox {
+    FlexBox(direction: .column, spacing: 14, padding: EdgeInsets(all: 24)) {
+      header("Microphone test", trailing: t.way.name)
+      Text(t.title, style: .heading)
+      Text(t.detail, style: .body)
+      ButtonGroup(alignment: .start) {
+        Button(label: "Stop", style: .outline) { Task { @MainActor in act.back() } }.actionRole(.primary)
       }
     }
   }

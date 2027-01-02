@@ -10,7 +10,7 @@ extension AppModel {
 
   /// `asked` when they want to hear it now, also with the voice off. `next` when it goes before what's still to be said.
   func speak(_ lines: [String], asked: Bool = false, next: Bool = false) {
-    guard let voice, talks || asked, !quiet, !onCall, assisting == nil, !glasses.takingPhoto, !deaf else { return }
+    guard let voice, talks || asked, !quiet, !onCall, assisting == nil, !glasses.takingPhoto, micTest == nil, !deaf else { return }
     // Simulated glasses sound through whatever the iPhone uses.
     speaker.say(lines, as: settings.voiceId, with: voice, anywhere: settings.simulatedGlasses, next: next)
   }
@@ -55,12 +55,12 @@ extension AppModel {
   /// `soon` for what has its own time, like a timer: a long answer goes on after it.
   func announce(_ lines: [String], soon: Bool = false, while still: @escaping @MainActor () -> Bool) {
     guard talks else { return }
-    if soon, speaker.speaking { return speak(lines, next: true) }
+    if soon, speaker.speaking, micTest == nil { return speak(lines, next: true) }
     Task { @MainActor [weak self] in
       // A long answer or a long message can take minutes. After ten, it's old news.
       for _ in 0..<1200 {
         guard let self, still() else { return }
-        if !self.speaker.speaking, ![.listening, .check].contains(self.screen), !self.chat.isBusy { return self.speak(lines) }
+        if !self.speaker.speaking, ![.listening, .check].contains(self.screen), !self.chat.isBusy, self.micTest == nil { return self.speak(lines) }
         try? await Task.sleep(for: .milliseconds(500))
       }
     }

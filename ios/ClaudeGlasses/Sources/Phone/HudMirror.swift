@@ -82,6 +82,14 @@ struct HudMirror: View {
         Spacer(minLength: 0)
         hudButton("Talk", "waveform", primary: true) { act.listen(.command) }
       }
+    case .micTest:
+      VStack(alignment: .leading, spacing: 10) {
+        header("Microphone test", active: true, trailing: snap.micTest?.way.name)
+        SwiftUI.Text(snap.micTest?.title ?? "").font(Theme.title(24))
+        SwiftUI.Text(snap.micTest?.detail ?? "").font(.body).foregroundStyle(Theme.secondary)
+        Spacer(minLength: 0)
+        hudButton("Stop", "stop.fill") { act.back() }
+      }
     case .question(let id): if let r = snap.run(id) { question(r) } else { agents }
     case .run(let id), .desktop(let id), .full(.some(let id)), .ideas(let id):
       if let r = snap.run(id) { if r.detailed { job(r) } else { run(r) } } else { agents }

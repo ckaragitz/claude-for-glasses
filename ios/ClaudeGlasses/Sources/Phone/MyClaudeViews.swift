@@ -128,7 +128,7 @@ struct EraseView: View {
   var body: some View {
     Form {
       Section {
-        PrivacyRow(icon: "iphone", title: "On this iPhone", detail: "Notes, memory, reminders, chats, settings, your brand kits, and every key and sign-in.")
+        PrivacyRow(icon: "iphone", title: "On this iPhone", detail: "Notes, memory, reminders, chats, settings, your brand kits, recordings of the microphone test, and every key and sign-in.")
         PrivacyRow(icon: "cloud", title: "In your Anthropic account", detail: "The agents this app made, their history and files, the design skills with your brand kits' files, and the GitHub token.")
         PrivacyRow(icon: "folder", title: "Not erased", detail: "Finished files in the Files app or your Google Drive, agents you built yourself, and anything on your own computer or at ElevenLabs. Anthropic keeps API messages for a limited time under its own policy.")
       }

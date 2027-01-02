@@ -176,9 +176,8 @@ final class Speaker {
   }
 
   private func getReady() throws {
-    // Just like the silence that keeps the app awake, so neither one stops the other. That's also why it's never turned off here.
-    if Self.session.category != .playback || !Self.session.categoryOptions.contains(.mixWithOthers) { try Self.session.setCategory(.playback, options: .mixWithOthers) }
-    try Self.session.setActive(true)
+    // It's never turned off here, because the silence that keeps the app awake needs it too.
+    try Sound.forPlaying()
     guard anywhere || Self.inEar else { throw Nowhere() }
   }
 
