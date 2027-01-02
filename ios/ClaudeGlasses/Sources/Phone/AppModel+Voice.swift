@@ -1,6 +1,7 @@
 import ClaudeKit
 import Foundation
 import OSLog
+import UIKit
 
 // Talking to Claude: "Claude, …" hands-free, the action button, or a tap.
 extension AppModel {
@@ -15,7 +16,7 @@ extension AppModel {
     if !microphoneAllowed, !settings.simulatedGlasses { return "not allowed" }
     if onCall { return "on a call" }
     if glasses.takingPhoto { return "taking a photo" }
-    if [.listening, .check].contains(screen) || handsFreeOn || nameTries != nil || assisting != nil && assistant?.checkingIn != true { return nil }
+    if [.listening, .check].contains(screen) || mayGoOn != nil || handsFreeOn || nameTries != nil || assisting != nil && assistant?.checkingIn != true { return nil }
     return quiet ? "quiet" : settings.handsFree ? "not connected" : "hands-free is off"
   }
   private var microphoneWanted: Bool { microphoneOff == nil }
@@ -167,6 +168,8 @@ extension AppModel {
     cutOff = over && already
     hush()
     if talks { voice?.getReady() }
+    mayGoOn = nil
+    earlyStarts.newQuestion()
     calledByName = false
     sendClock?.cancel()
     sendClock = nil
@@ -205,19 +208,20 @@ extension AppModel {
     if draft != nil { armDraftDeadline() } else { armListenDeadline(seconds: 12) }
   }
 
-  func armListenDeadline(seconds: Double) {
+  /// `head` is when Claude starts on it, if it's a question for Chat.
+  func armListenDeadline(seconds: Double, head: Double? = nil) {
     listenDeadline?.cancel()
-    let early = min(seconds, HeadStart.pause)
     listenDeadline = Task { @MainActor [weak self] in
-      try? await Task.sleep(for: .seconds(early))
-      guard !Task.isCancelled else { return }
-      self?.startAhead()
-      try? await Task.sleep(for: .seconds(seconds - early))
+      if let head {
+        try? await Task.sleep(for: .seconds(head))
+        guard !Task.isCancelled else { return }
+        self?.startAhead()
+      }
+      try? await Task.sleep(for: .seconds(seconds - (head ?? 0)))
       guard let self, !Task.isCancelled, self.screen == .listening else { return }
       if !self.partial.isEmpty || self.listenIntent == .look {
-        // Taken before the recognizer called it final, so its final version must not run again.
-        self.settled()
-        self.finishListening(self.partial)
+        // Sooner than they'd be sure to be done, so until then it can be taken back.
+        self.countsNow(unless: (self.sentence?.changed ?? .now) + .seconds(Turn.open.wait), pressed: false)
       } else {
         self.glasses.log.notice("Heard nothing. Microphone on: \(self.glasses.isListening)")
         self.cancelListening()
@@ -243,6 +247,7 @@ extension AppModel {
     if settledAt != nil, isFinal || !recent { settledAt = nil }
     if let sent = sentence?.sent {
       text = Spoken.more(text, after: sent)
+      if text != sentence?.text, goOn(with: text, isFinal: isFinal) { return }
       // Just after that, it may also be all of it once more, written in another way.
       if recent, text == sentence?.text {
         if isFinal { speaker.forgetEcho() }
@@ -262,6 +267,8 @@ extension AppModel {
         return
       }
     }
+    // The microphone is only still on for the rest of their question.
+    if mayGoOn != nil, !handsFreeOn, assisting == nil { return }
     let all = text
     // What they say a while after Claude is theirs, also when it's in Claude's words: "Say “Claude, take notes”."
     if !whole, let s = sentence, speaker.wasSilent(by: s.began) { speaker.forgetEcho() }
@@ -337,7 +344,7 @@ extension AppModel {
         return armDraftDeadline()
       }
       // Hearing the same words again doesn't mean they're still talking.
-      if isFinal, !partial.isEmpty { finishListening(partial) } else if isFinal || partial != before { armListenDeadline(seconds: Self.patience(partial)) }
+      if isFinal, !partial.isEmpty { finishListening(partial) } else if isFinal || partial != before { waitForMore(partial) }
     } else if let said = called {
       // They've closed the listening screen, and it's still the same "Claude".
       if said.isEmpty, namePause.counted { return }
@@ -347,7 +354,7 @@ extension AppModel {
       sentence?.theirs = Spoken.cameIn(text, in: all)
       calledByName = !isFinal
       partial = said
-      if isFinal, !said.isEmpty { finishListening(said) } else { armListenDeadline(seconds: Self.patience(said)) }
+      if isFinal, !said.isEmpty { finishListening(said) } else { waitForMore(said) }
     } else if let assisting, assistant?.checkingIn != true {
       lastHeard = Date()
       assistant?.hearing = text
@@ -372,7 +379,7 @@ extension AppModel {
           if self.greeting == nil { self.greeting = was.greeting }
           if self.hint == nil { self.hint = was.hint }
         }
-        self.armListenDeadline(seconds: Self.patience(""))
+        self.waitForMore("")
       }
     }
     // Everything else wasn't for Claude, so it's dropped right here.
@@ -392,10 +399,11 @@ extension AppModel {
   }
 
   /// They've pressed the button to send it. The glasses write a little later than people speak, so the last words may still be on their way.
-  /// It goes once no new word has come for a second, and after a second and a half at the latest. Pressing again sends it right away.
-  func sendOnceWritten() {
-    let latest = ContinuousClock.now + .seconds(1.5)
-    guard sendClock == nil, writtenBy(latest) > .now else { return sendNow() }
+  /// It goes once no new word has come for a moment, and after a second and a half at the latest. Pressing again sends it right away.
+  func sendOnceWritten(by last: ContinuousClock.Instant? = nil) {
+    let latest = last ?? .now + .seconds(1.5)
+    guard sendClock == nil else { return sendNow(unless: .now) }
+    guard writtenBy(latest) > .now else { return sendNow(unless: latest) }
     // If that was all, the answer is on its way already.
     startAhead()
     sendClock = Task { @MainActor [weak self] in
@@ -407,20 +415,100 @@ extension AppModel {
       self.sendClock = nil
       guard self.screen == .listening else { return }
       self.wentOut = .now
-      self.sendNow()
+      self.sendNow(unless: latest)
     }
   }
 
   /// It may have turned into a longer message since they pressed, or ended with "start over".
-  private func sendNow() {
+  private func sendNow(unless until: ContinuousClock.Instant) {
     if draft != nil {
       guard let c = VoiceRouter.draft(partial), c.does != .more else { return draftCommand(.send) }
       settled()
       return settle(c)
     }
+    countsNow(unless: until, pressed: true)
+  }
+
+  /// What they've said is their request. It may be sooner than it's sure that they're done. When more of it comes in after all, before
+  /// `until`, its answer is taken back. That's only for a question for Chat, because nothing else can be.
+  private func countsNow(unless until: ContinuousClock.Instant, pressed: Bool) {
+    let may = sentence.flatMap { s in
+      until > .now && isForChat(partial)
+        ? MayGoOn(until: until, pressed: pressed, intent: listenIntent, before: before, byName: calledByName, cutOff: cutOff, sent: s.sent, theirs: s.theirs, namePause: namePause, spoken: speaker.trace,
+                  prompt: prompt, photo: photo, chat: chat, turns: turns, again: again)
+        : nil
+    }
     // The recognizer may still be in the middle of it, and its final version must not run again.
     if sentence != nil, !partial.isEmpty { settled() }
+    // Already now, so that the microphone stays on for the rest.
+    mayGoOn = may
     finishListening(partial)
+    guard let may else { return }
+    // It went somewhere else after all.
+    guard screen == .chat, chat.isBusy else { mayGoOn = nil; return updateMicrophone() }
+    Task { @MainActor [weak self] in
+      await self?.surelyDone()
+      guard let self, self.mayGoOn?.at == may.at else { return }
+      self.mayGoOn = nil
+      self.updateMicrophone()
+    }
+  }
+
+  /// A question that counted before it was sure that they were done, and how things were until then.
+  struct MayGoOn {
+    let at = ContinuousClock.now
+    var until: ContinuousClock.Instant
+    /// They sent it themselves, and only their last words are still missing.
+    let pressed: Bool
+    let intent: ListenIntent
+    let before: GlassesScreen
+    let byName: Bool
+    let cutOff: Bool
+    let sent: String?
+    let theirs: Int?
+    let namePause: NamePause
+    let spoken: (spoken: [(text: String, until: ContinuousClock.Instant)], stoppedAt: ContinuousClock.Instant)
+    let prompt: String?
+    let photo: UIImage?
+    let chat: Feed
+    let turns: [ChatTurn]
+    let again: (() -> Void)?
+  }
+
+  /// They did go on: "what's the weather in Lisbon", and then "on Friday". It listens again as if the question had never counted.
+  private func goOn(with more: String, isFinal: Bool) -> Bool {
+    guard let q = mayGoOn, q.until > .now, screen == .chat, let s = sentence else { return false }
+    // Once Claude has been saying the answer for a moment, it may be Claude.
+    if let since = speaker.audible, since > q.at, ContinuousClock.now - since > .seconds(0.5) { return false }
+    let belongs = Turn.isMore(more)
+    // The next word decides, so it gets the time to come in.
+    if belongs == nil { mayGoOn?.until = max(q.until, s.changed + .seconds(0.8)) }
+    guard belongs == true else { return false }
+    glasses.log.notice("They went on after it counted, so that answer is taken back")
+    chatTask?.cancel()
+    // It may have been answered already. The next question waits for this.
+    let engine = chatEngine
+    takingBack = Task { await engine.takeBack() }
+    waitingQuestion = nil
+    (prompt, photo, chat, turns, again) = (q.prompt, q.photo, q.chat, q.turns, q.again)
+    listen(q.intent, already: true)
+    guard screen == .listening else { return true }
+    before = q.before
+    calledByName = q.byName
+    cutOff = q.cutOff
+    namePause = q.namePause
+    speaker.trace = q.spoken
+    settledAt = nil
+    sentence?.sent = q.sent
+    sentence?.theirs = q.theirs
+    heard(s.text, isFinal: isFinal)
+    if q.pressed, screen == .listening { sendOnceWritten(by: q.until) }
+    return true
+  }
+
+  /// Until they can't go on any more. What does something waits for that.
+  func surelyDone() async {
+    while let until = mayGoOn?.until, until > .now, !Task.isCancelled { try? await Task.sleep(until: until, clock: .continuous) }
   }
 
   /// It went out by itself just now, so this press was still meant to send it, and not for what came up instead.
@@ -432,7 +520,7 @@ extension AppModel {
   /// When their last word is surely there. One that stops in the middle gets longer: "What's the weather in".
   private func writtenBy(_ latest: ContinuousClock.Instant) -> ContinuousClock.Instant {
     guard let s = sentence else { return .now }
-    return min(latest, s.changed + .seconds(VoiceRouter.unfinished(partial) ? 2 : 1))
+    return min(latest, s.changed + .seconds(turn(partial).tail))
   }
 
   /// They're talking to Claude, so the listening screen comes up.
@@ -473,9 +561,17 @@ extension AppModel {
   /// Their folders and their Claude Projects.
   private var projectNames: [String] { codeProjects.map(\.name) + boards.map(\.name) }
 
-  /// Longer when they've stopped in the middle: "remind me to…"
-  /// The glasses themselves call a sentence over after about 2.1 seconds. Much less than that would send the first half of one with a pause in it.
-  private static func patience(_ said: String) -> Double { said.isEmpty || VoiceRouter.unfinished(said) ? 8 : 2 }
+  /// Whether they sound done. Only a question for Chat gets the short wait, because its answer can still be taken back.
+  private func turn(_ said: String) -> Turn {
+    let t = Turn.of(said)
+    return t == .done && (draft != nil || !isForChat(said)) ? .open : t
+  }
+
+  /// They've said this much. It counts when nothing more comes.
+  private func waitForMore(_ said: String) {
+    let t = turn(said)
+    armListenDeadline(seconds: t.wait, head: t.head)
+  }
 
   func cancelListening() {
     listenDeadline?.cancel()
@@ -491,7 +587,8 @@ extension AppModel {
 
   func finishListening(_ text: String) {
     let intent = listenIntent, over = cutOff
-    if sendClock != nil { wentOut = .now }
+    lastWord = sentence?.changed
+    if sendClock != nil || !text.isEmpty { wentOut = .now }
     if !text.isEmpty { bringBack = nil }
     // Closing the listening screen drops it, and this is what it was for.
     let head = ahead
@@ -520,9 +617,11 @@ extension AppModel {
   /// They've been quiet for a moment. A question for Chat goes out already, and nothing on the glasses changes until it's sure that they're done.
   private func startAhead() {
     guard screen == .listening, ahead == nil, draft == nil, isForChat(partial) else { return }
-    let engine = chatEngine, question = partial, known = context(for: partial)
+    guard earlyStarts.start(at: ProcessInfo.processInfo.systemUptime) else { return }
+    let engine = chatEngine, question = partial, known = context(for: partial), takingBack = takingBack
     ahead = Ahead(
       start: HeadStart(question, spent: { [weak self] d in Task { @MainActor [weak self] in self?.spent(d) } }) { sure in
+        await takingBack?.value
         await (engine as? MacChat)?.setPlanOnly(false)
         return engine.ask(question, photo: nil, context: known.isEmpty ? nil : known, sure: sure)
       },

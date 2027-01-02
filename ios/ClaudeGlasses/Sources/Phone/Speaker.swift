@@ -27,6 +27,11 @@ final class Speaker {
   /// When the sound that's there so far runs out.
   @ObservationIgnored private var endsAt = ContinuousClock.now
   @ObservationIgnored private var spoken: [(text: String, until: ContinuousClock.Instant)] = []
+  /// What the microphone may still be hearing of Claude, to go back to that after Claude has said something that doesn't count.
+  var trace: (spoken: [(text: String, until: ContinuousClock.Instant)], stoppedAt: ContinuousClock.Instant) {
+    get { (spoken, stoppedAt) }
+    set { (spoken, stoppedAt) = newValue }
+  }
   private let log = Logger(subsystem: "ClaudeGlasses", category: "voice")
 
   private static let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: ElevenLabs.rate, channels: 1, interleaved: false)!
@@ -77,6 +82,9 @@ final class Speaker {
     let recent = spoken.filter { ContinuousClock.now - $0.until < Self.lingers }
     return recent.isEmpty ? nil : recent.map(\.text).joined(separator: " ")
   }
+
+  /// Since when they hear what it's saying now, or since when they heard what it said last.
+  @ObservationIgnored private(set) var audible: ContinuousClock.Instant?
 
   /// Claude stopped talking a few seconds ago, so a new sentence isn't its own.
   var silentAgain: Bool { wasSilent(by: .now) }
@@ -149,6 +157,7 @@ final class Speaker {
   private func started(_ asked: ContinuousClock.Instant) {
     let took = GlassesController.seconds(since: asked) + Self.session.outputLatency
     last = (took, Self.outputs.first?.portName ?? "this iPhone")
+    audible = .now + .seconds(Self.session.outputLatency)
     problem = nil
     log.notice("Talking after \(took, format: .fixed(precision: 2)) s, through \(Self.outputs.first?.portType.rawValue ?? "nothing", privacy: .public)")
   }

@@ -256,11 +256,11 @@ test("a long task comes back as a short list, and a session keeps the title it w
 
 test("side questions keep only what fits, and give up in time", async () => {
   const { ideas, outline } = await import("../src/aside.ts");
-  const says = (answer: string): Chatting => ({ close() {}, warm() {}, async ask(a, emit) { assert.ok(a.once); emit({ type: "text", text: answer }); } });
+  const says = (answer: string): Chatting => ({ close() {}, warm() {}, counts() {}, async ask(a, emit) { assert.ok(a.once); emit({ type: "text", text: answer }); } });
   assert.deepEqual(await outline(says(`{"title":"Date fix","steps":["Fix it"," ","Test it"],"project":"shop"}`), "x", ["shop", "Shop"]), { title: "Date fix", steps: ["Fix it", "Test it"], project: "shop" });
   assert.deepEqual(await outline(says(`{"title":"Date fix","steps":["Fix it"],"project":"made up"}`), "x", ["shop"]), { title: "Date fix", steps: ["Fix it"] });
   assert.equal(await outline(says("Sorry"), "x", []), undefined);
   assert.deepEqual(await ideas(says(`{"ideas":["Commit this","Commit this","${"long ".repeat(30)}"]}`), "x"), ["Commit this"]);
-  const never: Chatting = { close() {}, warm() {}, ask: (_a, _e, signal) => new Promise((r) => signal.addEventListener("abort", () => r())) };
+  const never: Chatting = { close() {}, warm() {}, counts() {}, ask: (_a, _e, signal) => new Promise((r) => signal.addEventListener("abort", () => r())) };
   assert.deepEqual(await ideas(never, "x", 20), []);
 });

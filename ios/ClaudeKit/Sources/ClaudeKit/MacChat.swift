@@ -14,6 +14,10 @@ public actor MacChat: ChatAnswering {
   private var said: [Said] = []
   /// How many of those the key's engine was part of, or has been told about.
   private var keyKnows = 0
+  /// The last question is part of the conversation.
+  private var counted = false
+  /// How much the key's engine knew before it was asked that question. Nil when it wasn't.
+  private var keyKnew: Int?
   private var keyAsked = Date.distantPast
   private var lastAsk = Date.distantPast
   private var chat = UUID().uuidString
@@ -48,9 +52,19 @@ public actor MacChat: ChatAnswering {
     await key?.reset()
   }
 
+  public func takeBack() async {
+    if counted { said.removeLast() }
+    counted = false
+    // Its engine may have been done with it already. It also goes back to before it was told what the computer had answered.
+    guard let knew = keyKnew else { return }
+    (keyKnows, keyKnew) = (knew, nil)
+    await key?.takeBack()
+  }
+
   private func forget() {
     said = []
     keyKnows = 0
+    (counted, keyKnew) = (false, nil)
     chat = UUID().uuidString
   }
 
@@ -64,12 +78,17 @@ public actor MacChat: ChatAnswering {
     _ = try? await computers[lastGood].send("POST", "/v1/chat/warm", body: body, timeout: 5)
   }
 
-  public nonisolated func ask(_ text: String, photo: Data?, context: String?) -> AsyncStream<HudEvent> { ask(text, photo: photo, context: context, sure: { true }) }
+  public nonisolated func ask(_ text: String, photo: Data?, context: String?) -> AsyncStream<HudEvent> { ask(text, photo: photo, context: context, early: nil, sure: { true }) }
 
   public nonisolated func ask(_ text: String, photo: Data?, context: String?, sure: @escaping @Sendable () async -> Bool) -> AsyncStream<HudEvent> {
+    ask(text, photo: photo, context: context, early: UUID().uuidString, sure: sure)
+  }
+
+  /// `early` is what their computer knows it by while it may still be taken back.
+  private nonisolated func ask(_ text: String, photo: Data?, context: String?, early: String?, sure: @escaping @Sendable () async -> Bool) -> AsyncStream<HudEvent> {
     AsyncStream { c in
       let task = Task {
-        await self.run(text, photo: photo, context: context, sure: sure) { c.yield($0) }
+        await self.run(text, photo: photo, context: context, early: early, sure: sure) { c.yield($0) }
         c.finish()
       }
       c.onTermination = { _ in task.cancel() }
@@ -86,10 +105,11 @@ public actor MacChat: ChatAnswering {
     case cancelled
   }
 
-  private func run(_ text: String, photo: Data?, context: String?, sure: @escaping @Sendable () async -> Bool, emit: @escaping @Sendable (HudEvent) -> Void) async {
+  private func run(_ text: String, photo: Data?, context: String?, early: String?, sure: @escaping @Sendable () async -> Bool, emit: @escaping @Sendable (HudEvent) -> Void) async {
     let started = Date()
     if Date().timeIntervalSince(lastAsk) > idleReset { forget() }
     lastAsk = Date()
+    (counted, keyKnew) = (false, nil)
     let mine = chat
     emit(.phase(.thinking, photo == nil ? "Thinking" : "Looking"))
 
@@ -101,7 +121,7 @@ public actor MacChat: ChatAnswering {
       if Task.isCancelled { return }
       switch place {
       case .local:
-        guard let reason = await askComputers(text, photo: photo, context: context, chat: mine, started: started, sure: sure, emit: emit) else { return }
+        guard let reason = await askComputers(text, photo: photo, context: context, chat: mine, started: started, early: early, sure: sure, emit: emit) else { return }
         why = why ?? reason
       case .remote:
         guard let key else { continue }
@@ -117,18 +137,27 @@ public actor MacChat: ChatAnswering {
   }
 
   /// Nil when it was answered, or there's nothing more to do. Otherwise why no computer could, with nothing shown yet.
-  private func askComputers(_ text: String, photo: Data?, context: String?, chat mine: String, started: Date, sure: @Sendable () async -> Bool, emit: @escaping @Sendable (HudEvent) -> Void) async -> String? {
+  private func askComputers(_ text: String, photo: Data?, context: String?, chat mine: String, started: Date, early: String?, sure: @escaping @Sendable () async -> Bool, emit: @escaping @Sendable (HudEvent) -> Void) async -> String? {
     var why: String?
     let up = probes()
     for i in order where await up[i].value {
       if Task.isCancelled { return nil }
       let mac = computers[i]
-      let body = question(text, photo: photo, context: context, system: glassesSystemPrompt, history: said, chat: chat, once: false)
+      let body = question(text, photo: photo, context: context, system: glassesSystemPrompt, history: said, chat: chat, once: false, early: early)
+      // Claude Code there holds its web searches until it hears this.
+      let counts = Task {
+        guard let early, await sure(), !Task.isCancelled else { return }
+        _ = try? await mac.send("POST", "/v1/chat/counts", body: ["early": .string(early)], timeout: 5)
+      }
+      defer { counts.cancel() }
       switch await stream(mac, body, photo: photo, emit: emit) {
       case .answered(let a, let stop, let mail):
         lastGood = i
         // A declined question stays out of the conversation, as it does with the key.
-        if stop != "refusal", await sure(), mine == chat { said.append(Said(q: text, a: a, mail: mail)) }
+        if stop != "refusal", await sure(), !Task.isCancelled, mine == chat {
+          said.append(Said(q: text, a: a, mail: mail))
+          counted = true
+        }
         emit(.note("Answered on your Claude plan"))
         emit(.phase(.done, "Done"))
         emit(.done(stopReason: stop, elapsedMs: Int(Date().timeIntervalSince(started) * 1000)))
@@ -152,14 +181,16 @@ public actor MacChat: ChatAnswering {
     let earlier = missed.isEmpty ? nil : "Said since then in this conversation, answered by you:\n\n" + missed.joined(separator: "\n\n")
     let all = [earlier, context].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
     keyAsked = Date()
+    keyKnew = keyKnows
     var answer = ""
     for await e in key.ask(text, photo: photo, context: all.isEmpty ? nil : all, sure: sure) {
       if elseTry, answer.isEmpty, case .error(let why, _) = e { return why }
       emit(e)
       if case .text(let t) = e { answer += t }
-      if case .done(let stop, _) = e, stop != "refusal", await sure(), mine == chat {
+      if case .done(let stop, _) = e, stop != "refusal", await sure(), !Task.isCancelled, mine == chat {
         said.append(Said(q: text, a: answer, mail: false))
         keyKnows = said.count
+        counted = true
       }
     }
     return nil
@@ -206,13 +237,14 @@ public actor MacChat: ChatAnswering {
     throw CodeModeError(why ?? Self.asleep)
   }
 
-  private func question(_ text: String, photo: Data?, context: String?, system: String, history: [Said], chat: String, once: Bool) -> JSON {
+  private func question(_ text: String, photo: Data?, context: String?, system: String, history: [Said], chat: String, once: Bool, early: String? = nil) -> JSON {
     var b: [String: JSON] = [
       "chat": .string(chat), "question": .string(text), "system": .string(system), "web": .bool(web && !once), "once": .bool(once),
       "history": Self.history(history),
     ]
     if let context, !context.isEmpty { b["context"] = .string(context) }
     if let photo { b["photo"] = .string(photo.base64EncodedString()) }
+    if let early { b["early"] = .string(early) }
     return .object(b)
   }
 

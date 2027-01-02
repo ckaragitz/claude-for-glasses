@@ -214,6 +214,19 @@ test("a question that's dropped leaves Claude Code ready for the whole one", asy
   chats.close();
 });
 
+test("one that's taken back after its answer keeps Claude Code ready too", async () => {
+  const f = fake(), url = await serve(new Chats({ start: f.start }));
+  const history = [{ q: "first", a: "one" }];
+  await post(url, ask({ history, question: "the weather in Rome" }));
+  // The phone hasn't got that one.
+  await post(url, ask({ history, question: "the weather in Rome on Friday" }));
+  assert.equal(f.started.length, 1);
+  assert.match(JSON.stringify(f.started[0]!.said[1]), /took back/);
+  await post(url, ask({ history: [...history, { q: "the weather in Rome on Friday", a: "x" }], question: "and tomorrow" }));
+  assert.equal(f.started.length, 1);
+  assert.doesNotMatch(JSON.stringify(f.started[0]!.said[2]), /took back/);
+});
+
 test("of three questions right after each other, the last one is answered", async () => {
   const f = stoppable(), chats = new Chats({ start: f.start }), url = await serve(chats);
   const [one, two, three] = await Promise.all(["the…", "the weather…", "the weather in Rome"].map(async (question, i) => {
@@ -224,6 +237,46 @@ test("of three questions right after each other, the last one is answered", asyn
   for (const r of [one!, two!]) assert.ok(!r.events.some((e) => ["done", "failed"].includes(e.type)));
   assert.equal(text(three!.events), "Answer 3");
   assert.equal(f.started.length, 1);
+  chats.close();
+});
+
+test("a question that may still go on holds its web search until it counts", async () => {
+  /** Stands in for a Claude Code that searches first, if the hook lets it. */
+  const searched: string[] = [], waiting: string[] = [];
+  const start: any = (prompt: AsyncIterable<any>, options: any) => {
+    async function* run() {
+      for await (const m of prompt) {
+        const q = m.message.content.find((p: any) => /rome|oslo/i.test(p.text)).text;
+        yield { type: "system", subtype: "init" };
+        waiting.push(q);
+        const r = await options.hooks.PreToolUse[0].hooks[0]({}, undefined, {});
+        if (r.hookSpecificOutput?.permissionDecision === "deny") { yield { type: "result", subtype: "error_during_execution", is_error: true }; continue; }
+        searched.push(q);
+        yield* reply("Sunny").slice(1);
+      }
+    }
+    return Object.assign(run(), { close() {}, async interrupt() {} });
+  };
+  const chats = new Chats({ start }), url = await serve(chats);
+  const counts = (early: string) => fetch(`${url}/counts`, { method: "POST", headers, body: JSON.stringify({ early }) });
+  // One that's taken back is never searched for.
+  await hangUp(url, ask({ question: "weather in Rome", early: "a" }), () => waiting.length);
+  const later = post(url, ask({ question: "weather in Oslo", early: "b" }));
+  while (waiting.length < 2) await new Promise((r) => setTimeout(r, 5));
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(searched, []);
+  assert.equal((await counts("nobody")).status, 200);
+  assert.equal((await counts("")).status, 400);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(searched, []);
+  await counts("b");
+  assert.equal(text((await later).events), "Sunny");
+  assert.deepEqual(searched, ["weather in Oslo"]);
+  // The phone sends both at almost the same time, so this may get here first.
+  await counts("c");
+  assert.equal(text((await post(url, ask({ question: "Oslo or Rome", early: "c", history: [{ q: "weather in Oslo", a: "Sunny" }] }))).events), "Sunny");
+  // One that counts from the start doesn't wait, and neither does one from an older app.
+  assert.equal(text((await post(url, ask({ question: "Rome again", history: [{ q: "weather in Oslo", a: "Sunny" }] }))).events), "Sunny");
   chats.close();
 });
 

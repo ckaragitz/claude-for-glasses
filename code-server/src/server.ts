@@ -198,7 +198,8 @@ function askFrom(b: Record<string, unknown>): Ask {
   const photos = Array.isArray(b.photos) ? b.photos.map(String) : [];
   if (photos.some((p) => !/^[A-Za-z0-9+/]+=*$/.test(p))) throw new HttpError(400, "The photo should be base64");
   const schema = b.schema && typeof b.schema === "object" && !Array.isArray(b.schema) ? b.schema as Record<string, unknown> : undefined;
-  return { chat, question, system, history: said(b), web: b.web === true, once: b.once === true, ...(photo ? { photo } : {}), ...(context ? { context } : {}),
+  const early = str(b.early);
+  return { chat, question, system, history: said(b), web: b.web === true, once: b.once === true, ...(early ? { early } : {}), ...(photo ? { photo } : {}), ...(context ? { context } : {}),
     ...(photos.length ? { photos } : {}), ...(schema ? { schema } : {}), ...(b.careful === true ? { careful: true } : {}) };
 }
 
@@ -287,6 +288,12 @@ export function makeServer(sessions = makeSessions(), chats: Chatting = mock ? n
         const b = await body(req, 8_000_000), system = str(b.system), chat = str(b.chat);
         if (!system || !chat) throw new HttpError(400, "Missing system or chat");
         chats.warm({ chat, system, history: said(b), web: b.web === true });
+        return send(res, 200, { ok: true });
+      }
+      if (parts[1] === "chat" && parts[2] === "counts" && req.method === "POST") {
+        const early = str((await body(req, 1000)).early);
+        if (!early) throw new HttpError(400, "Missing which question");
+        chats.counts(early);
         return send(res, 200, { ok: true });
       }
       if (parts[1] === "chat" && req.method === "POST") {
