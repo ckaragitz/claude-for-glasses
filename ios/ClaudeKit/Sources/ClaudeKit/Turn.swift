@@ -82,15 +82,22 @@ public enum Turn: Equatable, Sendable {
 
   /// What came in after it counted belongs to the question: "on Friday", "no, I mean Porto". It may just as well be someone next to them,
   /// and then the answer has to stay. So only what can hardly begin a sentence of its own counts, and it has to be sure from the first words,
-  /// because they come in one by one.
-  public static func isMore(_ words: String) -> Bool {
+  /// because they come in one by one. Nil when the next word decides: "on", "by the".
+  public static func isMore(_ words: String) -> Bool? {
     let t = VoiceRouter.plain(words)
+    if t.isEmpty { return false }
+    return goesWith(t) ? true : ["x", "it", "mean"].contains { goesWith("\(t) \($0)") } ? nil : false
+  }
+
+  private static func goesWith(_ t: String) -> Bool {
     func has(_ pattern: String) -> Bool { t.range(of: #"^((no|oh|sorry|wait|um|uh|well) )*("# + pattern + #")(?![\w'])"#, options: .regularExpression) != nil }
     // "On Friday", "in the evening", "for two people". Not "by the way", so "by the" isn't enough yet.
     let phrases = "by the way|by now|of course|in fact|in an? (sec|second|minute|moment|bit)|in that case|in my|for (sure|real|now|me|you)|to (be|me|you)|at (least|all)|on (my way|it|the other)|after (all|you)|with (me|you)"
     let small = "the|a|an|my|your|that|this"
     if has(#"(?!(\#(phrases))(?![\w']))(on|in|at|for|from|to|with|without|near|around|by|before|after|during|until|till|under|over|between|of|within|than|per|versus|vs|through|along|inside|outside) ((\#(small)) )?(?!(\#(small))(?![\w']))\w+"#) { return true }
     if has("today|tonight|tomorrow|yesterday|next|last|(mon|tues|wednes|thurs|fri|satur|sun)day|right now|this (morning|afternoon|evening|week|weekend|month|year|summer|winter|spring|fall|time)") { return true }
+    // "What's twelve plus thirty", and then "times two".
+    if has(#"(plus|minus|times|divided by|multiplied by) \w+"#) { return true }
     // They're putting it right.
     if has("i mean|i meant|make (it|that)|rather|instead") { return true }
     // "And in Madrid", not "and then he left". "When it rains", not "when are you coming".

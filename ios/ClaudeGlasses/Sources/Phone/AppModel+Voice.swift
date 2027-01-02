@@ -447,8 +447,8 @@ extension AppModel {
     // It went somewhere else after all.
     guard screen == .chat, chat.isBusy else { mayGoOn = nil; return updateMicrophone() }
     Task { @MainActor [weak self] in
-      try? await Task.sleep(until: may.until, clock: .continuous)
-      guard let self, self.mayGoOn?.until == may.until else { return }
+      await self?.surelyDone()
+      guard let self, self.mayGoOn?.at == may.at else { return }
       self.mayGoOn = nil
       self.updateMicrophone()
     }
@@ -457,7 +457,7 @@ extension AppModel {
   /// A question that counted before it was sure that they were done, and how things were until then.
   struct MayGoOn {
     let at = ContinuousClock.now
-    let until: ContinuousClock.Instant
+    var until: ContinuousClock.Instant
     /// They sent it themselves, and only their last words are still missing.
     let pressed: Bool
     let intent: ListenIntent
@@ -477,14 +477,19 @@ extension AppModel {
 
   /// They did go on: "what's the weather in Lisbon", and then "on Friday". It listens again as if the question had never counted.
   private func goOn(with more: String, isFinal: Bool) -> Bool {
-    guard let q = mayGoOn, q.until > .now, screen == .chat, let all = sentence?.text, Turn.isMore(more) else { return false }
+    guard let q = mayGoOn, q.until > .now, screen == .chat, let s = sentence else { return false }
     // Once Claude has been saying the answer for a moment, it may be Claude.
     if let since = speaker.audible, since > q.at, ContinuousClock.now - since > .seconds(0.5) { return false }
+    let belongs = Turn.isMore(more)
+    // The next word decides, so it gets the time to come in.
+    if belongs == nil { mayGoOn?.until = max(q.until, s.changed + .seconds(0.8)) }
+    guard belongs == true else { return false }
     glasses.log.notice("They went on after it counted, so that answer is taken back")
     chatTask?.cancel()
     // It may have been answered already. The next question waits for this.
     let engine = chatEngine
     takingBack = Task { await engine.takeBack() }
+    waitingQuestion = nil
     (prompt, photo, chat, turns, again) = (q.prompt, q.photo, q.chat, q.turns, q.again)
     listen(q.intent, already: true)
     guard screen == .listening else { return true }
@@ -496,7 +501,7 @@ extension AppModel {
     settledAt = nil
     sentence?.sent = q.sent
     sentence?.theirs = q.theirs
-    heard(all, isFinal: isFinal)
+    heard(s.text, isFinal: isFinal)
     if q.pressed, screen == .listening { sendOnceWritten(by: q.until) }
     return true
   }

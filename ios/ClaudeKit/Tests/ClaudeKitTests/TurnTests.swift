@@ -31,8 +31,8 @@ final class TurnTests: XCTestCase {
 
   func testWhatComesAfterBelongsToIt() {
     for more in ["on Friday", "tomorrow", "in Porto", "and in Madrid", "for two people", "no I mean Porto", "sorry, I meant Porto", "actually in Porto", "when it rains", "where I live", "with kids", "right now", "if you don't mind the cold", "or Porto", "this weekend",
-                 "next to the river", "Friday", "on the weekend", "in a small pan", "last night", "by train"] {
-      XCTAssertTrue(Turn.isMore(more), more)
+                 "next to the river", "Friday", "on the weekend", "in a small pan", "last night", "by train", "times two", "divided by three"] {
+      XCTAssertEqual(Turn.isMore(more), true, more)
     }
   }
 
@@ -42,8 +42,11 @@ final class TurnTests: XCTestCase {
                   "and then he left", "and I told her that", "but what about Steve", "when are you coming", "that's so funny", "this is great", "no I don't think so", "actually I think we're done", "right over there", "cloud stop", "Claude, what's the time", "and Claude stop",
                   "by the way, did you call Steve", "of course", "in fact he did", "for sure", "in a minute", "at least try it", "to be honest", "on my way"] {
       let words = other.split(separator: " ")
-      for n in 0...words.count { XCTAssertFalse(Turn.isMore(words.prefix(n).joined(separator: " ")), words.prefix(n).joined(separator: " ")) }
+      for n in 0...words.count { XCTAssertNotEqual(Turn.isMore(words.prefix(n).joined(separator: " ")), true, words.prefix(n).joined(separator: " ")) }
     }
+    // For some, the first word isn't enough to tell.
+    for start in ["on", "by the", "and", "when", "no I", "times"] { XCTAssertNil(Turn.isMore(start), start) }
+    for other in ["", "Mike", "did", "are you", "Claude", "by the way", "thanks"] { XCTAssertEqual(Turn.isMore(other), false, other) }
   }
 
   func testEarlyStartsHaveLimits() {

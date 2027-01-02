@@ -14,10 +14,10 @@ public actor MacChat: ChatAnswering {
   private var said: [Said] = []
   /// How many of those the key's engine was part of, or has been told about.
   private var keyKnows = 0
-  /// Who answered the last question, once that's part of the conversation.
-  private var answeredBy: Place?
-  /// How much the key's engine knew before it was asked that.
-  private var keyKnew = 0
+  /// The last question is part of the conversation.
+  private var counted = false
+  /// How much the key's engine knew before it was asked that question. Nil when it wasn't.
+  private var keyKnew: Int?
   private var keyAsked = Date.distantPast
   private var lastAsk = Date.distantPast
   private var chat = UUID().uuidString
@@ -53,19 +53,18 @@ public actor MacChat: ChatAnswering {
   }
 
   public func takeBack() async {
-    guard let by = answeredBy else { return }
-    answeredBy = nil
-    said.removeLast()
-    guard by == .remote else { return }
-    // It goes back to before it was told what the computer had answered, too.
-    keyKnows = keyKnew
+    if counted { said.removeLast() }
+    counted = false
+    // Its engine may have been done with it already. It also goes back to before it was told what the computer had answered.
+    guard let knew = keyKnew else { return }
+    (keyKnows, keyKnew) = (knew, nil)
     await key?.takeBack()
   }
 
   private func forget() {
     said = []
     keyKnows = 0
-    answeredBy = nil
+    (counted, keyKnew) = (false, nil)
     chat = UUID().uuidString
   }
 
@@ -110,7 +109,7 @@ public actor MacChat: ChatAnswering {
     let started = Date()
     if Date().timeIntervalSince(lastAsk) > idleReset { forget() }
     lastAsk = Date()
-    answeredBy = nil
+    (counted, keyKnew) = (false, nil)
     let mine = chat
     emit(.phase(.thinking, photo == nil ? "Thinking" : "Looking"))
 
@@ -157,7 +156,7 @@ public actor MacChat: ChatAnswering {
         // A declined question stays out of the conversation, as it does with the key.
         if stop != "refusal", await sure(), !Task.isCancelled, mine == chat {
           said.append(Said(q: text, a: a, mail: mail))
-          answeredBy = .local
+          counted = true
         }
         emit(.note("Answered on your Claude plan"))
         emit(.phase(.done, "Done"))
@@ -191,7 +190,7 @@ public actor MacChat: ChatAnswering {
       if case .done(let stop, _) = e, stop != "refusal", await sure(), !Task.isCancelled, mine == chat {
         said.append(Said(q: text, a: answer, mail: false))
         keyKnows = said.count
-        answeredBy = .remote
+        counted = true
       }
     }
     return nil
