@@ -44,6 +44,8 @@ final class CallMicrophone: GlassesSound {
   private var watching: [any NSObjectProtocol] = []
   /// Not before the change is done: an engine that starts in the middle of it can take the app down.
   private var changed = false
+  /// iOS is at it, on another thread. It takes as long as the glasses need, or until the wearer has answered iOS's question.
+  private var changing = false
   private(set) var device: String?
   private(set) var problem: String?
 
@@ -66,13 +68,16 @@ final class CallMicrophone: GlassesSound {
         MainActor.assumeIsolated { self?.listen() }
       })
     }
+    changing = true
     do { device = try await Self.changeOver(anywhere: anywhere) } catch {
-      if !Sound.calling { try? Sound.forPlaying() }
+      changing = false
+      if !Sound.calling { Self.changeBack() }
       throw error
     }
+    changing = false
     // They stopped it meanwhile, and this changed over after all.
     guard Sound.calling else {
-      try? Sound.forPlaying()
+      Self.changeBack()
       throw CancellationError()
     }
     changed = true
@@ -132,8 +137,12 @@ final class CallMicrophone: GlassesSound {
     engine = nil
     guard Sound.calling else { return }
     Sound.calling = false
-    let s = AVAudioSession.sharedInstance()
-    try? s.setPreferredInput(nil)
+    // In the middle of changing over it would wait for that, and the whole app with it. `open` does it once that's done.
+    if !changing { Self.changeBack() }
+  }
+
+  private static func changeBack() {
+    try? AVAudioSession.sharedInstance().setPreferredInput(nil)
     // Never off, or the silence that keeps the app awake would end with it.
     try? Sound.forPlaying()
   }
